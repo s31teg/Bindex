@@ -558,64 +558,75 @@ describe("the limits that keep the faces from crossing", () => {
     expect(checkValues({ ...wide, corner_r: 18.11 }).ok).toBe(false);
   });
 
-  it("makes a mesh with no crossing faces on both sides of the corner limit and the chamfer limit", () => {
-    const sets: Values[] = [];
-    // Corner radius at the limit, for several roundings and shelf depths.
-    for (const top_fillet of [0, 0.8, 2, 5]) {
-      for (const label_h of [3, 15, 40]) {
-        for (const label_margin of [1, 2.5, 5.5]) {
-          const base = {
-            ...d,
-            box_in_w: 100,
-            box_in_d: 200,
-            label_h,
-            label_margin,
-            label_w: 30,
-            top_fillet,
-            label_corner_r: 0.5,
-          };
-          const shelf = label_h + 0.6 + 2 * label_margin;
-          const limit = shelf - Math.max(1, top_fillet + 0.5);
-          for (const corner_r of [limit, limit - 0.4]) {
-            const set = { ...base, corner_r: Math.floor(corner_r * 100) / 100 };
-            if (checkValues(set).ok) sets.push(set);
+  // Searching a mesh for crossing faces is slow: on a small CI machine this
+  // took 34 s, more than the suite's 30 s limit for one test.
+  it(
+    "makes a mesh with no crossing faces on both sides of the corner limit and the chamfer limit",
+    {
+      timeout: 300_000,
+    },
+    () => {
+      const sets: Values[] = [];
+      // Corner radius at the limit, for several roundings and shelf depths.
+      for (const top_fillet of [0, 0.8, 2, 5]) {
+        for (const label_h of [3, 15, 40]) {
+          for (const label_margin of [1, 2.5, 5.5]) {
+            const base = {
+              ...d,
+              box_in_w: 100,
+              box_in_d: 200,
+              label_h,
+              label_margin,
+              label_w: 30,
+              top_fillet,
+              label_corner_r: 0.5,
+            };
+            const shelf = label_h + 0.6 + 2 * label_margin;
+            const limit = shelf - Math.max(1, top_fillet + 0.5);
+            for (const corner_r of [limit, limit - 0.4]) {
+              const set = {
+                ...base,
+                corner_r: Math.floor(corner_r * 100) / 100,
+              };
+              if (checkValues(set).ok) sets.push(set);
+            }
           }
         }
       }
-    }
-    // Base chamfer at the limit for several widths.
-    for (const box_in_w of [10.6, 12, 20, 54]) {
-      const ins_w = box_in_w - 0.6;
-      const set = {
-        ...d,
-        box_in_w,
-        label_w: 5,
-        label_corner_r: 0,
-        corner_r: 0,
-        base_chamfer: Math.min(5, Math.floor(((ins_w - 5) / 2) * 100) / 100),
-      };
-      if (checkValues(set).ok) sets.push(set);
-    }
-    expect(sets.length).toBeGreaterThanOrEqual(30);
-    const failures: string[] = [];
-    for (const set of sets) {
-      const mesh = mustBuild(set);
-      const crossings = findCrossings(mesh);
-      if (crossings.count > 0 || !isClean(checkMesh(mesh))) {
-        failures.push(
-          `${JSON.stringify(set)}: ${crossings.count} ${crossings.examples[0]}`,
-        );
+      // Base chamfer at the limit for several widths.
+      for (const box_in_w of [10.6, 12, 20, 54]) {
+        const ins_w = box_in_w - 0.6;
+        const set = {
+          ...d,
+          box_in_w,
+          label_w: 5,
+          label_corner_r: 0,
+          corner_r: 0,
+          base_chamfer: Math.min(5, Math.floor(((ins_w - 5) / 2) * 100) / 100),
+        };
+        if (checkValues(set).ok) sets.push(set);
       }
-      const second = referenceVolume(set, 0.2);
-      const m = measureMesh(mesh);
-      if (Math.abs(m.volume / second - 1) > 0.002) {
-        failures.push(
-          `${JSON.stringify(set)}: volume ${m.volume} against ${second}`,
-        );
+      expect(sets.length).toBeGreaterThanOrEqual(30);
+      const failures: string[] = [];
+      for (const set of sets) {
+        const mesh = mustBuild(set);
+        const crossings = findCrossings(mesh);
+        if (crossings.count > 0 || !isClean(checkMesh(mesh))) {
+          failures.push(
+            `${JSON.stringify(set)}: ${crossings.count} ${crossings.examples[0]}`,
+          );
+        }
+        const second = referenceVolume(set, 0.2);
+        const m = measureMesh(mesh);
+        if (Math.abs(m.volume / second - 1) > 0.002) {
+          failures.push(
+            `${JSON.stringify(set)}: volume ${m.volume} against ${second}`,
+          );
+        }
       }
-    }
-    expect(failures).toEqual([]);
-  });
+      expect(failures).toEqual([]);
+    },
+  );
 
   it("leaves a flat base at least 5 mm wide", () => {
     // A 10 mm insert with a 5 mm chamfer each side would be a roof.
