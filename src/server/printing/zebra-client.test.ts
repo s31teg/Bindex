@@ -617,8 +617,13 @@ describe("a printer that accepts the connection and closes it", () => {
         send({ host: "127.0.0.1", port: server.port }, "^XA^XZ\n", quick),
       );
       expect(error).toBeInstanceOf(UnavailableError);
-      // The connection opened, so this is not "unreachable".
-      expect(isPrinterUnreachable(error), name).toBe(false);
+      // A connection that opened and was then closed is not "unreachable". A
+      // reset can also land before the connection counts as open (it does on
+      // Linux, not on macOS), and then it is a failed connection: either is a
+      // failed send, so only the close is held to one answer.
+      if (name !== "resets at once") {
+        expect(isPrinterUnreachable(error), name).toBe(false);
+      }
       expect((error as Error).message).toMatch(
         name === "resets at once"
           ? /dropped the connection/
