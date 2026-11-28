@@ -1,0 +1,43 @@
+name: Pages
+
+# Publishes the static site in site/ (the landing page and the scoop insert
+# generator) with GitHub Pages. Pages has to be switched on once, by hand, in
+# the repository's settings (Settings > Pages > Source: GitHub Actions) before
+# the first run of this workflow can succeed (it fails at configure-pages
+# without it). If a push came first, switch Pages on and then run this
+# workflow once by hand (Actions > Pages > Run workflow). See docs/site.md.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+  workflow_dispatch:
+
+# Only what the three Pages actions need: read the code, write the Pages
+# deployment, and ask for the token that proves the deployment is ours.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a run already deploying is not cut short.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Publish site/ with GitHub Pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v5

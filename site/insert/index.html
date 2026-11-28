@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Scoop insert with a label pocket for organiser box bins</title>
+    <meta
+      name="description"
+      content="Type the size of your organiser box bin and your label, see the insert in 3D, and download it as STL or 3MF. It runs in your browser."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="insert.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="../">
+        <picture>
+          <source
+            srcset="../assets/mark-dark.svg"
+            media="(prefers-color-scheme: dark)"
+          />
+          <img src="../assets/mark.svg" alt="" width="28" height="28" />
+        </picture>
+        <span>Bindex</span>
+      </a>
+      <nav aria-label="Site">
+        <a href="../">About</a>
+        <a href="https://github.com/s31teg/Bindex">Repository</a>
+      </nav>
+    </header>
+
+    <main class="page">
+      <section class="intro">
+        <h1>Scoop insert for organiser box bins</h1>
+        <p>
+          A block that sits at the front of one bin. A pocket on top holds a
+          label; behind it the block drops straight down and then curves
+          forward into the floor, so small parts can be slid up the curve with
+          a finger. Type the size of your bin and your label, check the
+          preview, and download a file for your slicer.
+        </p>
+        <p class="quiet">
+          Everything happens in your browser. Nothing is uploaded, nothing is
+          stored, and the page asks no other site for anything.
+        </p>
+        <noscript>
+          <p class="notice">
+            This page needs JavaScript to draw the insert and make the file.
+          </p>
+        </noscript>
+      </section>
+
+      <aside class="result" aria-label="Preview and downloads">
+        <div class="stage" id="stage">
+          <canvas
+            id="preview"
+            tabindex="0"
+            role="img"
+            aria-label="3D preview of the insert"
+            aria-describedby="preview-help"
+          ></canvas>
+          <p class="stage-note" id="stage-stale" hidden>
+            Greyed: this is the last insert that was valid. Fix the values below
+            to update it.
+          </p>
+          <p class="stage-empty" id="stage-empty" hidden>
+            There is no valid insert to show yet. Fix the values marked below.
+          </p>
+          <p class="stage-empty" id="stage-nogl" hidden>
+            This browser cannot draw the 3D preview (WebGL is off or missing).
+            Everything else works: type your values and download the file.
+          </p>
+          <div class="zoom" id="zoom">
+            <button type="button" class="icon-button" id="zoom-out" aria-label="Zoom out">
+              <span aria-hidden="true">&minus;</span>
+            </button>
+            <button type="button" class="icon-button" id="zoom-in" aria-label="Zoom in">
+              <span aria-hidden="true">+</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="views" id="views" role="group" aria-label="View of the insert">
+          <button type="button" data-view="front" aria-pressed="false">Front three-quarter</button>
+          <button type="button" data-view="back" aria-pressed="true">Back three-quarter</button>
+          <button type="button" data-view="top" aria-pressed="false">Top</button>
+          <button type="button" data-view="side" aria-pressed="false">Side</button>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="show-bin" checked />
+          <span class="box" aria-hidden="true"></span>
+          <span>Show the bin round it as an outline</span>
+        </label>
+        <p class="small quiet" id="preview-help">
+          Drag to turn it, pinch or scroll to zoom. With the keyboard, the
+          arrow keys turn it and plus and minus zoom.
+        </p>
+        <p class="caption" id="caption"></p>
+
+        <dl class="sizes" aria-label="Sizes worked out from the values">
+          <div>
+            <dt>Insert width</dt>
+            <dd><span data-derived="ins_w">-</span> mm</dd>
+          </div>
+          <div>
+            <dt>Insert depth</dt>
+            <dd><span data-derived="depth">-</span> mm</dd>
+          </div>
+          <div>
+            <dt>Insert height</dt>
+            <dd><span data-derived="ins_h">-</span> mm</dd>
+          </div>
+          <div>
+            <dt>Label shelf depth</dt>
+            <dd><span data-derived="shelf_d">-</span> mm</dd>
+          </div>
+        </dl>
+
+        <div class="status" id="status" role="status" aria-live="polite"></div>
+
+        <div class="downloads">
+          <button type="button" class="primary" id="download-stl">Download STL</button>
+          <button type="button" class="secondary" id="download-3mf">Download 3MF</button>
+        </div>
+        <p class="small quiet" id="download-note"></p>
+        <p class="small" id="download-done" role="status" aria-live="polite"></p>
+      </aside>
+
+      <form class="values" id="values" novalidate>
+        <div class="values-head">
+          <h2>Your dimensions</h2>
+          <button type="button" class="secondary" id="reset">Reset to the defaults</button>
+        </div>
+        <p class="small quiet">
+          All sizes are in millimetres. The address of this page holds your
+          values, so you can copy it to share or keep this insert.
+        </p>
+        <div id="groups"></div>
+      </form>
+
+      <section class="notes print" aria-labelledby="print-title">
+        <h2 id="print-title">Printing it</h2>
+        <ul>
+          <li>Print it flat on its base, label pocket upward. It needs no supports.</li>
+          <li>
+            The base edges carry a small chamfer so the insert sits clear of the
+            fillet in the bin's floor, and the front corners are rounded for the
+            moulded corners of the bin.
+          </li>
+          <li>
+            Where the scoop meets the floor it thins to nothing, as in the
+            original design. The last fraction of a millimetre is thinner than
+            any nozzle, so a slicer will usually leave it out.
+          </li>
+          <li>
+            If it fits too tightly or too loosely, change "Gap each side" and make
+            it again. A printer that is a little over or under size is what that
+            gap is for.
+          </li>
+          <li>
+            STL carries only the shape, in millimetres by convention. 3MF states
+            its unit and names the object. Use whichever your slicer opens.
+          </li>
+        </ul>
+      </section>
+
+      <section class="notes checked" aria-labelledby="checked-title">
+        <h2 id="checked-title">What has and has not been checked</h2>
+        <p><strong>Checked.</strong></p>
+        <ul>
+          <li>
+            At the default dimensions the generated shape matches the original
+            design: the volume, surface area, centre of mass and bounding box
+            agree, and the surface lies within a few hundredths of a millimetre
+            of the original's.
+          </li>
+          <li>
+            Hundreds of combinations of values, from every field's lowest to its
+            highest, were each made into a closed solid with every face pointing
+            outward. Each solid's volume agrees with a second calculation made
+            from the description of the shape, and its left and right halves
+            have the same volume. More than a hundred of them were also searched
+            for faces that pass through each other, and none had any.
+          </li>
+          <li>
+            The STL and the 3MF are read back by the project's tests and give the
+            same shape that was written. The 3MF zip passes the unzip tool's
+            integrity test.
+          </li>
+          <li>
+            A combination that would fold the shape over itself, leave no flat
+            base, leave the label pocket without a wall or make the insert
+            deeper than the bin is refused, with a sentence that says which
+            value to change.
+          </li>
+        </ul>
+        <p><strong>Not checked.</strong></p>
+        <ul>
+          <li>
+            Nobody on the project has printed a generated file or sliced one.
+            The STL and the 3MF of two sizes were loaded once with the command
+            line of Bambu Studio 02.09.02.62, which read each as one sound part
+            of the right size. The 3MF has not been tried against a 3MF
+            validator.
+          </li>
+          <li>
+            Some of the limits that refuse a combination are this project's own,
+            found by testing. No test can try every combination, so an odd one
+            that is accepted could still make a poor shape. A combination the
+            original design would have built may be refused.
+          </li>
+        </ul>
+        <p class="small quiet">
+          Part of <a href="../">Bindex</a>, an open-source workshop inventory.
+          The source of this page is in the
+          <a href="https://github.com/s31teg/Bindex">repository</a>, under the
+          <code>site</code> folder, with the same licence.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

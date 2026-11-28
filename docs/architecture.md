@@ -116,7 +116,19 @@ e2e/                     Playwright suite
 test/                    shared test helpers, fake printer, repository-wide tests
 public/                  icons, logo files, the scanner's .wasm
 docs/                    this directory
+site/                    a static site, not part of the app (see below)
 ```
+
+### The insert generator site (`site/`)
+
+`site/` is a small static site that GitHub Pages serves: a page where anyone types the dimensions of their own organiser-box bin and label and downloads a printable "scoop insert" as STL or 3MF. It is separate from the app: nothing under `src/` imports it, the runtime stage of the Docker image does not copy it, and the app never serves it.
+
+- **No dependency.** Plain JavaScript modules with JSDoc types, no build step, no package, no CDN, no font from another site. Everything runs in the visitor's browser and no request leaves it. Addresses are relative, because a project site is served under `/<repository>/`.
+- **`site/insert/`** holds one module per job: `params.js` (the sixteen values, their limits and the check that refuses a combination with a plain sentence saying what to change), `geometry.js` (the mesh), `stl.js` and `threemf.js` (the two file writers; the 3MF zip is written by hand, stored, with a CRC-32), and the page's own modules. The modules import nothing but each other, so they also run in Node.
+- **The mesh** is a sweep of cross-sections along X. At any x the section is one polygon in the Y-Z plane with a fixed number of points in a fixed order; sections are taken wherever something changes, with two at the same x where the shape jumps (the label pocket's side walls). Neighbouring sections are joined, the two ends are ear-clipped, points that coincide are welded, and the result is one closed, outward-facing surface.
+- **How the geometry is tested.** `test/insert-params.test.ts`, `test/insert-geometry.test.ts` and `test/insert-files.test.ts` import the site's modules directly and run with `npm run check`. At the default dimensions the generated shape is compared with the figures of the original design (volume, area, centre of mass, bounding box) and with a reference mesh of it (`test/fixtures/scoop-insert-reference-mesh.json`, coordinates only, both ways within 0.05 mm). A sweep of more than 300 sets the checker accepts must each give a closed mesh (every edge used once in each direction, no zero-area triangle, no repeated point, positive volume) whose volume agrees within 0.2 % with a second calculation written from the description of the shape that reads the raw values and shares no code with the mesh (`test/helpers/reference-volume.ts`), whose box is exactly the insert's, and whose left and right halves have the same volume. The hand-picked sets, 80 of the random ones and further sets at the limits that keep the shape from folding are also searched for faces that cross (a test helper looks for triangle pairs that pass through each other: a mesh can pair up every edge and still fold over itself), and the first 40 sets are compared with their mirror image point for point. The STL and 3MF writers are read back from their bytes; the zip's CRC-32 is recomputed with Node's own, and `unzip` lists and tests the 3MF when the machine has it.
+- **The page and its publishing.** `site/index.html` is a short landing page; `site/insert/index.html` with `page.js`, `viewer.js` (a small WebGL viewer), `address.js` and `insert.css` is the generator. `.github/workflows/pages.yml` publishes the folder with GitHub Pages. [site.md](site.md) covers the layout, the one setting to switch on, running it locally and the tests.
+- **What has not been checked.** Nobody on the project has printed a generated file or sliced one; [site.md](site.md) says what a slicer's command line was used for.
 
 ## Routes and screens
 

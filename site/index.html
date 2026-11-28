@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bindex: workshop inventory and printable bin inserts</title>
+    <meta
+      name="description"
+      content="Bindex is a self-hosted workshop inventory. This site makes a printable scoop insert for organiser box bins, in your browser."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="insert/insert.css" />
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="./">
+        <picture>
+          <source
+            srcset="assets/mark-dark.svg"
+            media="(prefers-color-scheme: dark)"
+          />
+          <img src="assets/mark.svg" alt="" width="28" height="28" />
+        </picture>
+        <span>Bindex</span>
+      </a>
+    </header>
+
+    <main class="page landing">
+      <section class="intro">
+        <h1>Bindex</h1>
+        <p>
+          Bindex is a self-hosted workshop inventory: small parts in organiser
+          boxes, tools in cabinets, thermal labels with QR codes, and an API so
+          Claude can answer "what do I have?".
+        </p>
+        <p>
+          This small site belongs to it. It makes things to print for your own
+          organiser boxes, from your own measurements, in your browser.
+        </p>
+      </section>
+
+      <section class="notes">
+        <h2>Make a scoop insert</h2>
+        <p>
+          A block for the front of one bin, with a pocket for a label on top and
+          a curved scoop behind it. Type your bin and label sizes, see it in 3D,
+          and download it as STL or 3MF.
+        </p>
+        <p>
+          <a class="button-link" href="insert/">Open the insert generator</a>
+        </p>
+      </section>
+
+      <section class="notes">
+        <h2>The project</h2>
+        <p>
+          The source of Bindex and of this site is on GitHub, under the MIT
+          licence.
+        </p>
+        <p>
+          <a class="button-link plain" href="https://github.com/s31teg/Bindex">Bindex on GitHub</a>
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

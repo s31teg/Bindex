@@ -30,6 +30,15 @@ Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes
 
 Bambu Lab and MakerWorld are trademarks of their owners. Bindex is not affiliated with them.
 
+## A printable insert for organiser box bins
+
+Bindex's owner keeps parts in organiser boxes. The repository also holds a small web page that makes a printable **scoop insert** for one bin of such a box: a block that sits at the front of the bin, with a pocket on top for a 35 x 15 mm label and, behind it, a curved scoop so small parts can be slid up the curve with a finger. You type the inside size of your bin and the size of your label, the page shows the insert in 3D, and you download it as **STL** or **3MF** for your slicer. It prints flat on its base with no supports.
+
+- **Where.** Once GitHub Pages is switched on for the repository, the page is at <https://s31teg.github.io/Bindex/insert/>. The files are in the [`site/`](site/) folder, and [docs/site.md](docs/site.md) says how it is laid out, published and run on your own machine.
+- **It runs in your browser.** Plain JavaScript and WebGL, no server, no account, no tracking, no library and no request to any other site. The address of the page holds your values, so a link reproduces an insert.
+- **What was checked.** At the default dimensions the generated shape matches the original design's volume, surface area, centre of mass and bounding box, and the surface lies within a few hundredths of a millimetre of a reference mesh of it. Hundreds of combinations of values, from each field's lowest to its highest, each gave a closed solid with every face pointing outward and a volume that agrees with a second calculation written from the description of the shape; more than a hundred of them were also searched for faces that pass through each other, and none had any; both file writers are read back by the tests. A combination that would fold the shape over itself, leave no flat base, leave the label pocket without a wall or make the insert deeper than the bin is refused with a sentence that says which value to change. Testing cannot try every combination, so an odd accepted one could still make a poor shape.
+- **What was not.** Nobody on the project has printed a generated file or sliced one, and the 3MF has not been tried against a 3MF validator. The STL and the 3MF of two sizes were loaded once with the command line of Bambu Studio 02.09.02.62, which read each as one sound part of the right size. Treat the first print as a test.
+
 ## Screenshots
 
 <table>
