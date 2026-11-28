@@ -121,7 +121,10 @@ jobs:
         # Portainer does not rebuild an existing image unless the file says
         # pull_policy: build, and without it Compose looks for bindex:latest in
         # a registry when the image is missing.
-        run: docker compose config | grep -q 'pull_policy: build'
+        # A block scalar: the command holds a colon followed by a space, which
+        # a plain YAML value may not.
+        run: |
+          docker compose config | grep -q 'pull_policy: build'
       # Build the image exactly as `docker compose up` does.
       - run: docker compose build
       - name: Start the stack (database, migrations, app)

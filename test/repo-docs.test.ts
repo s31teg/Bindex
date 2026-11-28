@@ -1366,3 +1366,48 @@ describe("the scanner: what the documents say is what the code does", () => {
     expect(overlay.match(/stroke-accent/g) ?? []).toHaveLength(1);
   });
 });
+
+describe("the CI workflow file is one GitHub can read", () => {
+  const lines = read(".github/workflows/ci.yml").split("\n");
+
+  // The repository has no YAML parser to load the file with, so this guards
+  // the mistake that has happened: a one-line value that holds a colon
+  // followed by a space ("grep -q 'pull_policy: build'") is not valid YAML,
+  // and GitHub then runs no job at all. Such a command goes in a block scalar.
+  it("writes no one-line value that holds a colon and a space", () => {
+    const offending = lines
+      .map((line, index) => ({ line, number: index + 1 }))
+      .filter(({ line }) => {
+        const value = /^\s*(?:-\s+)?[A-Za-z_-]+:\s+(.*)$/.exec(line)?.[1];
+        if (value === undefined) return false;
+        const plain = value.trim();
+        // Block scalars, quoted strings, flow collections and comments are fine.
+        if (/^[|>'"[{#]/.test(plain) || plain === "") return false;
+        return /:\s/.test(plain.replace(/\s+#.*$/, ""));
+      })
+      .map(({ line, number }) => `${number}: ${line.trim()}`);
+    expect(offending).toEqual([]);
+  });
+
+  it("keeps its four jobs, each with steps", () => {
+    const text = lines.join("\n");
+    for (const job of ["check", "e2e", "docker", "gitleaks"]) {
+      expect(text, job).toMatch(new RegExp(`^  ${job}:$`, "m"));
+    }
+    expect(text.match(/^ {4}steps:$/gm) ?? []).toHaveLength(4);
+  });
+
+  it("gives every step a command or an action", () => {
+    // A step begins with "      - "; what follows up to the next step must hold run: or uses:.
+    const steps = lines
+      .join("\n")
+      .split(/^ {6}- /m)
+      .slice(1);
+    expect(steps.length).toBeGreaterThan(10);
+    for (const step of steps) {
+      expect(/(^|\n)\s*(run|uses):/.test(`\n${step}`), step.slice(0, 80)).toBe(
+        true,
+      );
+    }
+  });
+});
