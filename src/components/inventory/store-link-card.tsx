@@ -28,10 +28,12 @@ export type StoreLinkCardProps = {
   /** The form's Name and Spec as they stand now, saved or not. */
   readHints: () => { name: string; spec: string };
   /**
-   * A match filled the Product name with `line` (a found product or a chosen
-   * variant). The form fills an empty Name and Spec from it.
+   * A match filled the Product name with `line` and the Pack size with
+   * `packQty` (a found product or a chosen variant). The form fills a Name and
+   * Spec that are empty, or that the last match filled, and starts the
+   * quantity at the pack size when nothing was counted.
    */
-  onMatch?: (line: string) => void;
+  onMatch?: (match: { line: string; packQty: string }) => void;
 };
 
 /**
@@ -65,7 +67,7 @@ export function StoreLinkCard({
       (query) => findStoreTextAction({ query, ...readHints() }),
       (next) => {
         setValues(next);
-        onMatch?.(next.productName);
+        onMatch?.({ line: next.productName, packQty: next.packQty });
       },
     );
 

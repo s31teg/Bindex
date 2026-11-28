@@ -291,21 +291,66 @@ function fillEmpty(current: StoredDraft, suggestion: StoredDraft): StoredDraft {
  * that, an EMPTY name and an EMPTY size are filled from the matched variant's
  * wording (`nameAndSpecToFill`: "M4x10 BHCS Machine Screw (10PCS) - AA175"
  * gives "BHCS Machine Screw" and "M4x10"). What the owner typed is never
- * replaced. With no photo reading (no API key) the owner types or pastes the
- * bag's printed line into Find, and this is what turns the match into the
- * item's name and size, as a reading would have.
+ * replaced; a name or size that the PREVIOUS match filled (the draft's
+ * supplier still holds its product line) is replaced, so a second Find for
+ * another product does not leave the first one's name on the item. With no
+ * photo reading (no API key) the owner types or pastes the bag's printed line
+ * into Find, and this is what turns the match into the item's name and size,
+ * as a reading would have.
  */
 export function storeMatchPatch(
-  draft: Pick<IntakeDraft, "name" | "spec" | "material">,
+  draft: Pick<IntakeDraft, "name" | "spec" | "material"> & {
+    supplier?: Pick<SupplierDraft, "productName"> | null;
+  },
   supplier: NonNullable<IntakeDraftPatch["supplier"]>,
 ): IntakeDraftPatch {
   const line = supplier.productName ?? null;
-  const fill = nameAndSpecToFill(draft, line);
+  const fill = nameAndSpecToFill(
+    draft,
+    line,
+    draft.supplier?.productName ?? null,
+  );
   return {
     supplier,
     ...(fill.name ? { name: fill.name.slice(0, TRUNCATE_TO.name) } : {}),
     ...(fill.spec ? { spec: fill.spec.slice(0, TRUNCATE_TO.spec) } : {}),
   };
+}
+
+/**
+ * Applies a store match to a draft in one locked step: the draft is read
+ * again under the row lock, so a name or size set while the store lookup ran
+ * (a lookup takes seconds) is seen and kept, never overwritten by a copy read
+ * before it. With `startQuantity` a part with no quantity yet starts at the
+ * match's pack size.
+ */
+export async function applyStoreMatch(
+  db: Database,
+  id: string,
+  supplier: NonNullable<IntakeDraftPatch["supplier"]>,
+  options: { startQuantity?: boolean } = {},
+): Promise<IntakeView> {
+  await transact(db, async (tx) => {
+    const row = await lockRow(tx, id);
+    requireDraft(row);
+    const stored = readStored(row.prefill);
+    const draft = fullDraft(stored);
+    const patch: IntakeDraftPatch = storeMatchPatch(draft, supplier);
+    const packQty = supplier.packQty ?? null;
+    if (
+      options.startQuantity &&
+      packQty &&
+      draft.kind === "part" &&
+      !draft.quantity
+    ) {
+      patch.quantity = packQty;
+    }
+    await tx
+      .update(intakes)
+      .set({ prefill: applyPatch(stored, parsePatch(patch)) })
+      .where(eq(intakes.id, id));
+  });
+  return getIntake(db, id);
 }
 
 // --- Extraction result ---------------------------------------------------------------

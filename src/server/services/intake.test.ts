@@ -804,7 +804,7 @@ describe("extraction with a vision model", () => {
     });
   });
 
-  it("fits a name with no size to the label's first line, and with a size to the second", async () => {
+  it("keeps a name with no size whole (the label cuts it and says so), as it does with a size", async () => {
     const line = "Linear Bearing Assortment";
     const read = (spec: string | null): PackagingReading => ({
       ...READING,
@@ -824,7 +824,7 @@ describe("extraction with a vision model", () => {
       },
       store: fakeStore({}).store,
     });
-    expect(noSize.finished.draft.name).toBe("Assortment");
+    expect(noSize.finished.draft.name).toBe(line);
     const second = await createIntake(t.db);
     await addPhoto(second.id);
     const withSize = await extract(second.id, {

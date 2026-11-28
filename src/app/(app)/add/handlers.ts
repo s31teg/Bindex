@@ -12,6 +12,7 @@ import { ValidationError } from "@/server/errors";
 import { printLabels } from "@/server/printing/jobs";
 import { getDefaultPrinter } from "@/server/printing/printers";
 import {
+  applyStoreMatch,
   commitIntake,
   createIntake,
   discardIntake,
@@ -19,7 +20,6 @@ import {
   type IntakeDraftPatch,
   intakeDraftPatchSchema,
   startExtraction,
-  storeMatchPatch,
   updateIntakeDraft,
 } from "@/server/services/intake";
 import { findPlaceForNewItem } from "@/server/services/locations";
@@ -152,20 +152,16 @@ type SupplierFields = NonNullable<IntakeDraftPatch["supplier"]>;
  * Applies a chosen product to the draft: the supplier card, an empty name and
  * size from the product's wording (never what the owner typed), and the
  * quantity when nothing has been counted yet (it starts at the pack size).
+ * One locked step (`applyStoreMatch`): the draft is read under the lock.
  */
 async function applySupplier(
   { db }: ActionContext,
   id: string,
   supplier: SupplierFields,
 ): Promise<IntakeSnapshot> {
-  const current = (await getIntake(db, id)).draft;
-  // The supplier card, and an empty name and size from the match's wording.
-  const patch: IntakeDraftPatch = storeMatchPatch(current, supplier);
-  const packQty = supplier.packQty ?? null;
-  if (packQty && current.kind === "part" && !current.quantity) {
-    patch.quantity = packQty;
-  }
-  return toSnapshot(await updateIntakeDraft(db, id, patch));
+  return toSnapshot(
+    await applyStoreMatch(db, id, supplier, { startQuantity: true }),
+  );
 }
 
 export type LookUpOutcome =

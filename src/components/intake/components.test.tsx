@@ -148,6 +148,12 @@ describe("ReadingStatus", () => {
       "Photos are not read on this server. Type the details in.",
     );
     expect(html).not.toContain("<button");
+    // And says where the line printed on the packaging goes, by the name of the link.
+    expect(html).toContain("under");
+    expect(html).toContain("Supplier");
+    expect(html).toContain("Add link");
+    expect(html).toContain("line printed on the packaging");
+    expect(html).toContain("Find");
   });
 
   it("a failure says what happened and offers both ways on", () => {

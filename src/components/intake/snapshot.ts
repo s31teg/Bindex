@@ -283,9 +283,17 @@ export function fieldSource(
   field: SourcedField,
   value: string | null,
   extraction: IntakeSnapshot["extraction"],
+  storeFilled?: { name: boolean; spec: boolean },
 ): FieldSource | null {
   const matched = extraction.store?.status === "matched";
-  if (!extraction.reading && !matched) return null;
+  // A name or size that the supplier card's product line gives (Find filled
+  // it) is "from store", whether or not a photo was read.
+  const filled =
+    value !== null &&
+    value.trim() !== "" &&
+    (field === "name" || field === "spec") &&
+    storeFilled?.[field] === true;
+  if (!extraction.reading && !matched) return filled ? "store" : null;
   if (field === "kind") {
     if (extraction.reading?.kind === value) return "photo";
     return value === "part" ? null : "edited";
@@ -294,6 +302,7 @@ export function fieldSource(
   const reading = extraction.reading;
   if (field === "name") {
     if (same(value, reading?.name ?? reading?.productName)) return "photo";
+    if (filled) return "store";
     if (
       extraction.store?.status === "matched" &&
       same(value, extraction.store.productName)
@@ -303,7 +312,8 @@ export function fieldSource(
     return "edited";
   }
   if (field === "category") return "edited";
-  return same(value, reading?.[field]) ? "photo" : "edited";
+  if (same(value, reading?.[field])) return "photo";
+  return filled ? "store" : "edited";
 }
 
 // --- Words for decoded codes -------------------------------------------------------------

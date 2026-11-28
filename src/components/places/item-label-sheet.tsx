@@ -13,6 +13,7 @@ import { LabelControls } from "@/components/printing/label-controls";
 import { ResultNote } from "@/components/printing/note";
 import { BottomSheet, Button, Skeleton, VisuallyHidden } from "@/components/ui";
 import {
+  asSentence,
   itemLabelTitle,
   type LoadFailure,
   loadFailure,
@@ -117,7 +118,7 @@ export function LabelSheetFailure({
   return (
     <div className="flex flex-col gap-3" role="alert">
       <p className="type-body m-0">
-        The label could not be loaded. {failure.message}
+        The label could not be loaded. {asSentence(failure.message)}
       </p>
       {failure.signInHref ? (
         <a

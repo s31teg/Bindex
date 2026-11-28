@@ -25,6 +25,12 @@ type ButtonOwnProps = {
    * such state: it is disabled as before.)
    */
   busy?: boolean;
+  /**
+   * Ignores the press and looks disabled, like `busy`, but keeps the label and
+   * shows no progress: for a button that waits while another action runs. Not
+   * natively disabled, so focus stays. (A link is disabled as before.)
+   */
+  held?: boolean;
   /** The progress word, for example "Printing…". Defaults to the children. */
   busyLabel?: string;
   /** Stretch to the container width. */
@@ -66,6 +72,7 @@ export function Button(props: ButtonProps) {
     size = "md",
     icon,
     busy = false,
+    held = false,
     busyLabel,
     block = false,
     className,
@@ -75,8 +82,9 @@ export function Button(props: ButtonProps) {
   const isLink = rest.href !== undefined;
   // Busy: stay focusable and refuse the press (a click also covers Enter, Space
   // and a form's implicit submit).
-  const holdsFocus = busy && !rest.disabled && !isLink;
-  const disabled = Boolean(rest.disabled) || (busy && isLink);
+  const waits = busy || held;
+  const holdsFocus = waits && !rest.disabled && !isLink;
+  const disabled = Boolean(rest.disabled) || (waits && isLink);
   const classes = cx(
     "type-button inline-flex min-w-11 flex-none items-center justify-center gap-2 whitespace-nowrap rounded-md border",
     size === "lg" ? "h-13 px-5" : "h-11 px-4",

@@ -66,6 +66,12 @@ export function loadFailure(
   };
 }
 
+/** The message as a sentence: an action's message such as "Sign in to continue" has no full stop of its own. */
+export function asSentence(message: string): string {
+  const text = message.trim();
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 /** The sheet's title: "Part label" or "Tool label". */
 export function itemLabelTitle(kind: "part" | "tool"): string {
   return kind === "tool" ? "Tool label" : "Part label";

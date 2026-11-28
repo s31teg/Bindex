@@ -388,6 +388,108 @@ describe("POST /intakes/{id}/lookup", () => {
     });
   });
 
+  const bhcs = {
+    supplier: "Example Store",
+    productName: "M4x10 BHCS Machine Screw (10PCS) - AA175",
+    productCode: "AA175",
+    variantId: "1",
+    url: "https://store.example.com/products/bhcs",
+    packQty: 10,
+    priceMinor: 199,
+    currency: "GBP",
+    imageUrl: null,
+    available: true,
+  };
+  const nut = {
+    ...bhcs,
+    productName: "M3x5x4 Round Threaded Brass Heat-Insert Nut (20PCS) - AB012",
+    productCode: "AB012",
+    variantId: "2",
+    url: "https://store.example.com/products/nut",
+    packQty: 20,
+  };
+
+  it("keeps a name and size set while the store lookup runs (the draft is read again after the lookup)", async () => {
+    const draft = await create();
+    // A store that answers slowly: the answer is held until the test lets it go.
+    let answer: (match: unknown) => void = () => {};
+    findProduct.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const pending = api.call(lookup.POST, {
+      method: "POST",
+      path: "/x",
+      ...id(draft.id),
+      body: { query: "M4x10 BHCS Machine Screw" },
+    });
+    await vi.waitFor(() => expect(findProduct).toHaveBeenCalled());
+    // The owner names the item while the store is still looking.
+    const edited = await api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      ...id(draft.id),
+      body: { name: "My screws", spec: "M4" },
+    });
+    expect(edited.status).toBe(200);
+    answer({ status: "matched", proposal: bhcs });
+
+    const done = await pending;
+    expect(done.status).toBe(200);
+    expect(done.body.intake.draft).toMatchObject({
+      name: "My screws",
+      spec: "M4",
+      supplier: { productCode: "AA175" },
+    });
+    const read = await api.call(one.GET, {
+      path: "/x",
+      ...id(draft.id),
+      as: "read",
+    });
+    expect(read.body.draft).toMatchObject({ name: "My screws", spec: "M4" });
+  });
+
+  it("a second Find for another product replaces the name and size the first one filled, and never what was typed", async () => {
+    const call = (draftId: string, proposal: unknown) => {
+      findProduct.mockResolvedValue({ status: "matched", proposal });
+      return api.call(lookup.POST, {
+        method: "POST",
+        path: "/x",
+        ...id(draftId),
+        body: { query: "anything" },
+      });
+    };
+
+    const draft = await create();
+    const first = await call(draft.id, bhcs);
+    expect(first.body.intake.draft).toMatchObject({
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+    });
+    const second = await call(draft.id, nut);
+    expect(second.body.intake.draft).toMatchObject({
+      name: "Brass Heat-Insert Nut",
+      spec: "M3x5x4",
+      supplier: { productCode: "AB012" },
+    });
+
+    // A name the owner changed after the first Find is theirs.
+    const own = await create();
+    await call(own.id, bhcs);
+    await api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      ...id(own.id),
+      body: { name: "Machine screws, black" },
+    });
+    const kept = await call(own.id, nut);
+    expect(kept.body.intake.draft).toMatchObject({
+      name: "Machine screws, black",
+      spec: "M3x5x4", // the size was still the first match's
+    });
+  });
+
   it("says why typed text found nothing, and leaves the draft as it was", async () => {
     const draft = await create({ name: "Keep" });
     findProduct.mockResolvedValue({ status: "none", reason: "name_needed" });

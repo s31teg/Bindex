@@ -102,6 +102,33 @@ describe("Button", () => {
     expect(prevented).toBe(1);
   });
 
+  it("held ignores the press and keeps focus like busy, but keeps its label and shows no progress", () => {
+    const calls: string[] = [];
+    const held = Button({
+      held: true,
+      onClick: () => calls.push("held"),
+      children: "Put here",
+    });
+    let prevented = 0;
+    (
+      held as unknown as {
+        props: { onClick: (event: { preventDefault(): void }) => void };
+      }
+    ).props.onClick({ preventDefault: () => prevented++ });
+    expect(calls).toEqual([]);
+    expect(prevented).toBe(1);
+    const html = render(
+      <Button held busyLabel="Saving…">
+        Put here
+      </Button>,
+    );
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).not.toContain("aria-busy");
+    expect(html).not.toMatch(/ disabled(=| |>)/);
+    expect(html).toContain(">Put here<");
+    expect(html).not.toContain("Saving");
+  });
+
   it("a busy link is disabled as before", () => {
     const html = render(
       <Button href="/x" busy>

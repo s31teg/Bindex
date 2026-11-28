@@ -1,10 +1,6 @@
 import { z } from "zod";
 import { route, uuidParam } from "@/server/http";
-import {
-  getIntake,
-  storeMatchPatch,
-  updateIntakeDraft,
-} from "@/server/services/intake";
+import { applyStoreMatch, getIntake } from "@/server/services/intake";
 import { findStoreProduct, lookUpProductUrl } from "@/server/services/store";
 
 /**
@@ -19,7 +15,9 @@ import { findStoreProduct, lookUpProductUrl } from "@/server/services/store";
  * from; `none` says why nothing was found. A match also fills the draft's
  * name and spec when they are empty, from the matched variant's wording
  * ("M4x10 BHCS Machine Screw (10PCS) - AA175" gives "BHCS Machine Screw" and
- * "M4x10"); what is already there is never replaced.
+ * "M4x10"); what the owner set is never replaced, even when it was set
+ * while the store lookup ran. A name or size that an earlier match filled is
+ * replaced by the new match's.
  */
 export const POST = route({
   scope: "write",
@@ -60,12 +58,9 @@ export const POST = route({
       return {
         match,
         // An empty name and size are filled from the match's wording; what
-        // is there is kept.
-        intake: await updateIntakeDraft(
-          db,
-          params.id,
-          storeMatchPatch(draft, supplier),
-        ),
+        // is there is kept. The draft is read again under the row lock, after
+        // the store answered, so what was set meanwhile is not overwritten.
+        intake: await applyStoreMatch(db, params.id, supplier),
       };
     }
     return { match, intake: await getIntake(db, params.id) };

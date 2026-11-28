@@ -215,6 +215,129 @@ test("a quantity typed just before leaving the page is saved", async ({
   await expect.poll(() => labelQtyOf(app, arranged.insert.id)).toBe(30);
 });
 
+/**
+ * Fails the saves of `qty` (the request does not get through) while `down` is
+ * true. `attempts()` counts them.
+ */
+async function failSaves(page: Page, qty: number) {
+  const state = { down: true, attempts: 0 };
+  await page.route("**/places/**", async (route) => {
+    const request = route.request();
+    if (state.down && isAction(request) && savedQty(request) === qty) {
+      state.attempts += 1;
+      await route.abort("failed");
+      return;
+    }
+    await route.continue();
+  });
+  return state;
+}
+
+async function bagOnWith(
+  sheet: ReturnType<Page["getByRole"]>,
+  qty: number,
+): Promise<ReturnType<Page["getByRole"]>> {
+  await sheet.getByRole("switch", { name: BAG }).click();
+  const field = sheet.getByRole("textbox", { name: "Pieces in the bag" });
+  await field.fill(String(qty));
+  await expect(
+    sheet
+      .getByRole("status")
+      .filter({ hasText: `Saved. The label shows ${qty} pcs.` }),
+  ).toBeVisible();
+  return field;
+}
+
+test("a quantity whose save failed is saved again by Print label, and the label shows what the field shows", async ({
+  app,
+  page,
+}) => {
+  const arranged = await arrange(app);
+  const sheet = await openSheet(page, arranged);
+  const field = await bagOnWith(sheet, 10);
+  app.allowConsoleError(/Failed to load resource|ERR_FAILED|Failed to fetch/);
+  const down = await failSaves(page, 33);
+
+  await field.fill("33");
+  await expect(sheet.getByRole("alert")).toContainText(
+    "The quantity was not saved.",
+  );
+  expect(down.attempts).toBe(1);
+  expect(await labelQtyOf(app, arranged.insert.id)).toBe(10);
+
+  // The database is back: Print label saves 33 first, then prints it.
+  down.down = false;
+  await fakePrinter.clearJobs();
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  await expect(
+    sheet
+      .getByRole("status")
+      .filter({ hasText: /Label sent to Workshop Zebra/ }),
+  ).toBeVisible();
+  await expect
+    .poll(async () => (await fakePrinter.snapshot()).labels.length)
+    .toBe(1);
+  const label = (await fakePrinter.snapshot()).labels[0] as string;
+  expect(label).toContain("33 PCS");
+  expect(label).not.toContain("10 PCS");
+  expect(await labelQtyOf(app, arranged.insert.id)).toBe(33);
+  await expect(field).toHaveValue("33");
+});
+
+test("Print label does not print while the quantity cannot be saved, and says nothing was printed", async ({
+  app,
+  page,
+}) => {
+  const arranged = await arrange(app);
+  const sheet = await openSheet(page, arranged);
+  const field = await bagOnWith(sheet, 10);
+  app.allowConsoleError(/Failed to load resource|ERR_FAILED|Failed to fetch/);
+  const down = await failSaves(page, 33);
+
+  await field.fill("33");
+  await expect(sheet.getByRole("alert")).toContainText(
+    "The quantity was not saved.",
+  );
+  await fakePrinter.clearJobs();
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  await expect(
+    sheet.getByRole("alert").filter({ hasText: "nothing was printed" }),
+  ).toBeVisible();
+  expect(down.attempts).toBe(2); // the print tried the save again
+  expect((await fakePrinter.snapshot()).labels).toHaveLength(0);
+  expect(await labelQtyOf(app, arranged.insert.id)).toBe(10);
+});
+
+test("a quantity typed just before the page is hidden is saved at once, not after the quiet moment", async ({
+  app,
+  page,
+}) => {
+  const arranged = await arrange(app);
+  const sheet = await openSheet(page, arranged);
+  await sheet.getByRole("switch", { name: BAG }).click();
+  const field = sheet.getByRole("textbox", { name: "Pieces in the bag" });
+  const sentAt: number[] = [];
+  page.on("request", (request) => {
+    if (isAction(request) && savedQty(request) === 30) {
+      sentAt.push(Date.now());
+    }
+  });
+
+  const typedAt = Date.now();
+  await field.fill("30");
+  // The phone locks: the page becomes hidden well inside the 700 ms.
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => labelQtyOf(app, arranged.insert.id)).toBe(30);
+  expect(sentAt).toHaveLength(1);
+  expect((sentAt[0] as number) - typedAt).toBeLessThan(600);
+});
+
 test("the sheet is not loaded until it is opened", async ({ app, page }) => {
   const arranged = await arrange(app);
   const loads: Request[] = [];

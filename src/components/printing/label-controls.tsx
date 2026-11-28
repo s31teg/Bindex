@@ -14,6 +14,7 @@ import {
 import type { FittedLabel } from "@/lib/labels/fit";
 import type { LabelTemplate } from "@/lib/labels/templates";
 import { type ActionOutcome, type Note, ResultNote } from "./note";
+import { savedBeforePrint } from "./saved-before-print";
 import { UNREACHABLE_NOTE, useBusyNote } from "./use-busy-note";
 import { useLatestSave } from "./use-latest-save";
 
@@ -102,38 +103,29 @@ export function LabelControls({
     saver,
     busy: saving,
     note: saveNote,
-  } = useLatestSave<number | null>((labelQty) =>
-    saveQtyAction({ itemId, labelQty }),
+  } = useLatestSave<number | null>(
+    (labelQty) => saveQtyAction({ itemId, labelQty }),
+    "The quantity",
   );
 
   const kind = "itemId" in target ? "item" : "place";
   const browserHref = `/labels/print?${kind}=${encodeURIComponent(code)}&copies=${copies}`;
 
-  /**
-   * Saves what was typed and waits until it is in, so the print job and the
-   * print page read the latest quantity. Null means printing may go on; a note
-   * means it may not, and says so.
-   */
-  async function savedBeforePrint(): Promise<Note | null> {
-    const result = await saver.flush();
-    if (result?.tone !== "fail") return null;
-    return {
-      tone: "fail",
-      text: "Not printed. The quantity in the bag was not saved.",
-    };
-  }
-
   const inBar = primary && barLead !== undefined;
 
-  /** Print in browser: a quantity still waiting is saved before the page that reads it opens. */
+  /**
+   * Print in browser: a quantity still waiting, or one whose save failed, is
+   * saved before the page that reads it opens. If that fails again the page
+   * does not open.
+   */
   function openBrowserPrint(event: MouseEvent<HTMLAnchorElement>) {
-    if (!saver.busy) return;
+    if (!saver.unsaved) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
       return;
     event.preventDefault();
     void (async () => {
       try {
-        const refused = await savedBeforePrint();
+        const refused = await savedBeforePrint(saver);
         if (refused) print.setNote(refused);
         else window.location.assign(browserHref);
       } catch {
@@ -159,7 +151,7 @@ export function LabelControls({
         busyLabel={`Sending to ${printerName}…`}
         onClick={() =>
           print.run("print", async () => {
-            const refused = await savedBeforePrint();
+            const refused = await savedBeforePrint(saver);
             if (refused) return { ok: true, data: refused };
             return printAction({ target, copies });
           })
@@ -209,7 +201,7 @@ export function LabelControls({
           <Toggle
             label="In a bag: print quantity on label"
             checked={bagOn}
-            disabled={saving}
+            busy={saving}
             onCheckedChange={(next) => {
               setBagOn(next);
               saver.cancel();

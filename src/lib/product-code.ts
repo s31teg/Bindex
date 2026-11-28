@@ -4,11 +4,15 @@
  *
  * A code is two or three capital letters, an optional hyphen, then letters or
  * digits ending in a digit ("AB012", "ABC-12"), optionally preceded by one
- * capital letter and a hyphen ("B-ZC003"), and it must close the name or follow
- * a separator. A hyphen glued to the code ("(10PCS) -AA003") is a separator,
- * but only after whitespace, a closing bracket or a pack token ("(12PCS)-PJ001",
- * "10PCS-AB012"): "GT2-AB012" is not. When a name holds several,
- * the last one wins: shops put the code at the end.
+ * capital letter and a hyphen ("B-ZC003"). It is the shop's code only when
+ * something says so: it is the whole text, it follows a separator, a closing
+ * bracket, a pack count or a "Model:" or "Part No:" label, it ends the line
+ * after a comma, or it opens a line before a size ("AA175 M4x10 ..."). A part
+ * number that ends a description with nothing before it ("Stepper Driver
+ * TMC2209", "Timing Belt GT2") belongs to the name. A hyphen glued to the code
+ * ("(10PCS) -AA003") is a separator, but only after whitespace, a closing
+ * bracket or a pack token ("(12PCS)-PJ001", "10PCS-AB012"): "GT2-AB012" is not.
+ * When a name holds several, the last one wins: shops put the code at the end.
  */
 
 import { partNameFits } from "./labels/fit";
@@ -60,27 +64,59 @@ const PRODUCT_CODE =
 /**
  * Text before a code that marks it as the shop's code rather than part of the
  * product's description: a separator ("- ", "– ", ":", "|", "/", "#", an
- * opening bracket) or a closing bracket ("(10PCS)AB030"). Without one a code
- * must close the name. This keeps "GT2 belt" and "DIN912 M3x10" (a standard
- * and a belt profile) from being read as product codes.
+ * opening bracket), a closing bracket ("(10PCS)AB030", "(10PCS) AB030"), a
+ * pack count ("10pcs AB030") or a "Model:", "Part No:" or "SKU:" label.
+ * A code that follows none of these belongs to the name: "Stepper Driver
+ * TMC2209", "Connector XT60" and "Timing Belt GT2" name a part, and the same
+ * line with a "(2PCS)" after it must give the same name.
  */
-const CODE_LEAD = /(?:[-\u2013\u2014:|/#([]|[)\]])\s*$/;
+const CODE_LEAD =
+  /(?:[-\u2013\u2014:|/#([]|[)\]]|\d\s*(?:pcs?|pieces?|pce|st(?:ü|ue|u)ck|stk|packs?)(?:\s*\/\s*(?:bag|pack|box|set|lot|pkt)s?)?|\b(?:pack|box|bag|set)\s+of\s+\d{1,5}|\b(?:model|(?:part|item|product)\s*(?:no\.?|number|code)|sku)\s*[:#]?)\s*$/i;
 /** Nothing but whitespace, closing brackets and punctuation follows. */
 const CODE_TRAIL = /^[\s)\].,;]*$/;
+
+/**
+ * A code at the very start of a line, followed by a thread or a measurement
+ * with more than one dimension ("AA175 M4x10 BHCS Machine Screw"): a shop
+ * puts its code first. It needs three digits or a hyphen, so "GT2 6mm Belt"
+ * and "MK8 M3x8 Nozzle" keep their names.
+ */
+/** A standard, not a shop: "DIN912 M3x10 Socket Head Cap Screw" has no code in front. */
+const STANDARD_BODY = /^(?:DIN|ISO|JIS|ANSI|ASTM|EN|NEMA)/;
+const LEADING_CODE_THEN_SIZE = /^\s*((?:[A-Z]-)?[A-Z]{2,3}-?[A-Z0-9]*\d)\s+/;
 
 /** Where every product code in a text starts, and the code itself, in order. */
 function productCodeSpans(text: string): { code: string; index: number }[] {
   const found: { code: string; index: number }[] = [];
+  const leading = LEADING_CODE_THEN_SIZE.exec(text);
+  const lead = leading?.[1];
+  if (
+    leading &&
+    lead &&
+    (/\d{3}/.test(lead) || lead.includes("-")) &&
+    !STANDARD_BODY.test(lead)
+  ) {
+    const first = sizeTokens(text.slice(leading[0].length))[0];
+    if (first && first.index === 0 && (first.thread || first.dimensions > 1)) {
+      found.push({ code: lead, index: leading[0].indexOf(lead) });
+    }
+  }
   for (const match of text.matchAll(PRODUCT_CODE)) {
     const code = match[1];
-    if (!code) continue;
+    if (!code || found.some((other) => other.index === match.index)) continue;
     const before = text.slice(0, match.index);
     const after = text.slice(match.index + code.length);
-    if (CODE_TRAIL.test(after) || CODE_LEAD.test(before)) {
+    // A code that is the whole text ("AB012") is a code; one that ends a
+    // description is a code only when a separator or a label says so.
+    const alone = before.trim() === "" && CODE_TRAIL.test(after);
+    // After a comma only when the code ends the line: "Machine Screw, Pack of
+    // 10, AA175" has a code, "Stepper Driver, TMC2209 Silent Module" a model.
+    const afterComma = /,\s*$/.test(before) && CODE_TRAIL.test(after);
+    if (alone || afterComma || CODE_LEAD.test(before)) {
       found.push({ code, index: match.index });
     }
   }
-  return found;
+  return found.sort((a, b) => a.index - b.index);
 }
 
 /** Where the last product code in a text starts, and the code itself. */
@@ -92,27 +128,48 @@ export function extractProductCode(text: string): string | null {
   return productCodeSpan(text)?.code ?? null;
 }
 
+/** A word for one piece: "pcs", "pieces", "Stück", "stk". */
+const COUNT_UNIT = "(?:pcs?|pieces?|pce|st(?:ü|ue|u)ck|stk)";
+
 const PACK_PATTERNS = [
-  // "(20PCS)", "( 20 pcs )"
-  /\(\s*(\d{1,5})\s*(?:pcs?|pieces?)\s*\)/i,
+  // "(20PCS)", "( 20 pcs )", "(50 Stück)"
+  new RegExp(String.raw`\(\s*(\d{1,5})\s*${COUNT_UNIT}\s*\)`, "i"),
   // "(Pack of 10)"
   /\(\s*(?:pack|box|bag|set)\s+of\s+(\d{1,5})\s*\)/i,
-  // "10 pcs/bag"
-  /(?<![A-Za-z0-9])(\d{1,5})\s*(?:pcs?|pieces?)\s*\/\s*(?:bag|pack|box|set|pkt)s?(?![A-Za-z])/i,
+  // "10 pcs/bag", "50Pcs/Lot"
+  new RegExp(
+    String.raw`(?<![A-Za-z0-9])(\d{1,5})\s*${COUNT_UNIT}\s*\/\s*(?:bag|pack|box|set|pkt|lot)s?(?![A-Za-z])`,
+    "i",
+  ),
   // "20 pcs", "20PCS"
-  /(?<![A-Za-z0-9])(\d{1,5})\s*(?:pcs?|pieces?)(?![A-Za-z])/i,
+  new RegExp(
+    String.raw`(?<![A-Za-z0-9])(\d{1,5})\s*${COUNT_UNIT}(?![A-Za-z])`,
+    "i",
+  ),
   // "Pack of 10"
   /(?<![A-Za-z0-9])(?:pack|box|bag|set)\s+of\s+(\d{1,5})(?![A-Za-z0-9])/i,
+  // "Qty: 50", "Quantity 50"
+  /(?<![A-Za-z0-9])(?:qty|quantity)\s*[:.=]?\s*(\d{1,5})(?![A-Za-z0-9])/i,
+  // "4-Pack", "2 Pack", "50 Packs"
+  /(?<![A-Za-z0-9.])(\d{1,5})\s?-?\s?packs?(?![A-Za-z])/i,
   // "10个": the Chinese measure word for a piece
   /(?<![A-Za-z0-9])(\d{1,5})\s*[\u4e2a\u500b]/,
 ];
 
 /**
- * "x20" or "x 20" (lower-case x only). It is a pack size only when it is not a
- * dimension: the "x" must not follow a digit, with or without spaces ("M3x5",
- * "M5 x 16", "0.5 x 10 x 20" are sizes, not packs of 5, 16 and 20).
+ * A count of pairs ("(5 Pairs)", "5 Pairs"). It is left out of a name like
+ * any count, but it is not a pack size: a pair is two pieces.
  */
-const PACK_TIMES = /(?<![A-Za-z0-9])x\s?(\d{1,5})(?![A-Za-z0-9])/g;
+const PAIR_COUNT =
+  /\(\s*\d{1,5}\s*pairs?\s*\)|(?<![A-Za-z0-9.])\d{1,5}\s*pairs?(?![A-Za-z])/i;
+
+/**
+ * "x20" or "x 20", and a capital "X50" with no space and at least two digits
+ * ("SHCS X50"; "X1" and "X1C" are models). It is a pack size only when it is
+ * not a dimension: the "x" must not follow a digit, with or without spaces
+ * ("M3x5", "M5 x 16", "M4 X 10", "0.5 x 10 x 20" are sizes, not packs).
+ */
+const PACK_TIMES = /(?<![A-Za-z0-9])[xX]\s?(\d{1,5})(?![A-Za-z0-9])/g;
 
 type Span = { index: number; length: number };
 
@@ -121,6 +178,8 @@ function packFromTimes(text: string): (Span & { value: number }) | null {
     const before = text.slice(0, match.index).trimEnd();
     if (/\d$/.test(before)) continue;
     const value = Number.parseInt(match[1] ?? "", 10);
+    if (match[0].startsWith("X") && (value < 2 || /\s/.test(match[0])))
+      continue;
     if (value > 0) {
       return { index: match.index, length: match[0].length, value };
     }
@@ -200,6 +259,8 @@ const NUM = String.raw`\d+(?:\.\d+)?`;
 const FRACTION = String.raw`${NUM}(?:/\d+)?`;
 const QUOTE = `(?:''|"|\u2033)`;
 const UNIT = String.raw`(?:\s?(?:mm|cm|in|inch))`;
+/** The unit after the second and later numbers of a size: "10mm x 33m" ends in metres. */
+const LATER_UNIT = String.raw`(?:\s?(?:mm|cm|inch|in|m))`;
 const TIMES = String.raw`\s{0,2}[x×*]\s{0,2}`;
 /**
  * A spec-looking token: dimensions joined by a multiplication sign, a
@@ -210,7 +271,7 @@ const TIMES = String.raw`\s{0,2}[x×*]\s{0,2}`;
  * pack count such as "(20PCS)" and a code such as "AB012" are not sizes.
  */
 const SPEC_TOKEN = new RegExp(
-  String.raw`(?<![A-Za-z0-9.])(?:[MmDd#]?${FRACTION}${QUOTE}?(?:-${NUM})?${UNIT}?(?:${TIMES}${FRACTION}${QUOTE}?${UNIT}?)+(?:\+${NUM})?|[Mm]${NUM})(?![A-Za-z0-9])`,
+  String.raw`(?<![A-Za-z0-9.])(?:[MmDd#]?${FRACTION}${QUOTE}?(?:-${NUM})?${UNIT}?(?:${TIMES}${FRACTION}${QUOTE}?${LATER_UNIT}?)+(?:\s?\+\s?${NUM})?|[Mm]${NUM})(?![A-Za-z0-9])`,
   "gi",
 );
 
@@ -316,6 +377,9 @@ function printablePart(text: string): string {
 const CODE_LABEL =
   /(?:\b(?:model|item|sku|part|product)(?:\s*(?:no\.?|number|code))?\s*[:#]\s*)?[\s\-–—:|/#([]*$/i;
 
+/** NEMA frames and four-digit fan or profile sizes at the start of a line. */
+const OPENING_SIZE = /^\s*(NEMA\s?\d{2}|\d{4})(?=\s+[A-Za-z])/i;
+
 const LEADING_CODE =
   /^\s*(?:[A-Z]-)?[A-Z]{2,3}-?[A-Z0-9]*\d\s*[-\u2013\u2014:|/]\s+/;
 
@@ -396,6 +460,13 @@ function analyse(line: string): Analysis {
   const opening = LEADING_CODE.exec(text);
   if (opening) cut({ index: 0, length: opening[0].length });
   for (let span = packSpan(text); span; span = packSpan(text)) cut(span);
+  for (
+    let pairs = PAIR_COUNT.exec(text);
+    pairs;
+    pairs = PAIR_COUNT.exec(text)
+  ) {
+    cut({ index: pairs.index, length: pairs[0].length });
+  }
 
   const sizes = sizeTokens(text);
   let best: SizeToken | null = null;
@@ -418,24 +489,38 @@ function analyse(line: string): Analysis {
   } else if (!best) {
     designation = designations[0] ?? null;
   }
+  // A frame or fan size that opens a line with no other size ("NEMA 17
+  // Stepper Motor", "4010 Axial Fan 24V") is the size: it tells two parts apart.
+  const opener = !designation && !best ? OPENING_SIZE.exec(blanked) : null;
   if (designation) {
     spec = designation.token;
   } else if (best) {
     spec = best.text.trim().replace(/^[Dd](?=\d)/, "");
+  } else if (opener?.[1]) {
+    spec = opener[1];
   }
   const spans: Span[] = [...sizes];
   if (designation) {
     spans.push({ index: designation.index, length: designation.token.length });
+  } else if (opener?.[1]) {
+    spans.push({
+      index: opener[0].indexOf(opener[1]),
+      length: opener[1].length,
+    });
   }
   for (const span of spans.sort((a, b) => b.index - a.index)) cut(span);
 
   text = text
     .replace(/\(\s*\)|\[\s*\]/g, " ")
+    // A hyphen left hanging by a size that was cut: "GT2-6mm Belt" is "GT2- Belt".
+    .replace(/(?<=[\p{L}\p{N}])-(?=\s|$)/gu, " ")
     .replace(/\s+/g, " ")
     .replace(/(\s[-–—:|/])(?:\s+[-–—:|/])+(?=\s|$)/g, "$1")
     .replace(/^[\s\-–—:|/,;)\]]+/, "")
     .replace(/[\s\-–—:|/,;([]+$/, "")
     .trim();
+  // A joiner left at the end or the start by a size that was cut: "Tape x".
+  text = text.replace(/^(?:[x×*+]\s+)+|(?:\s+[x×*+])+$/gi, "").trim();
   return { text, printed: plain, spec };
 }
 
@@ -452,11 +537,55 @@ export function specFromProductLine(
   return analyse(line).spec;
 }
 
+const same = (a: string | null | undefined, b: string | null | undefined) =>
+  (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+/**
+ * Which of the item's name and size are what a store match's product line
+ * gave: each equals what `nameAndSpecToFill` would fill from that line (the
+ * name as it would be made with the size and material now on the item). A
+ * field the owner typed or changed differs, and is not listed. An empty field
+ * is never the match's. This is how a later match knows it may replace a
+ * field its predecessor filled, and how the draft's chips say "from store".
+ */
+export function filledByStoreLine(
+  current: {
+    name?: string | null;
+    spec?: string | null;
+    material?: string | null;
+  },
+  line: string | null | undefined,
+): { name: boolean; spec: boolean } {
+  const none = { name: false, spec: false };
+  if (!line) return none;
+  const spec = (current.spec ?? "").trim();
+  const name = (current.name ?? "").trim();
+  const fromLine = specFromProductLine(line);
+  const filledName =
+    name !== "" &&
+    same(
+      name,
+      nameFromProductLine(line, {
+        material: current.material,
+        ...(spec ? { spec } : {}),
+      }),
+    );
+  return {
+    name: filledName,
+    spec: spec !== "" && same(spec, fromLine),
+  };
+}
+
 /**
  * What a store match gives the item's name and size: the name and size of a
  * printed product line, for the fields that are still empty. A field the
  * owner has filled in is left out, so what they typed is never replaced. The
  * name leaves the material out when it is known and too long to fit the label.
+ *
+ * `previousLine` is the product line of the match that was applied before
+ * this one. A field that match filled (it still holds what that line gives)
+ * counts as empty, so a second Find for another product replaces it; a field
+ * the owner typed or changed since is kept.
  *
  * Used where Find applies a match (the draft on the server, the by-hand form
  * in the browser), so both fill the same way.
@@ -468,18 +597,22 @@ export function nameAndSpecToFill(
     material?: string | null;
   },
   line: string | null | undefined,
+  previousLine?: string | null,
 ): { name?: string; spec?: string } {
   const fill: { name?: string; spec?: string } = {};
   if (!line) return fill;
-  const typedSpec = (current.spec ?? "").trim();
-  if ((current.name ?? "").trim() === "") {
+  const before = filledByStoreLine(current, previousLine);
+  const nameOpen = (current.name ?? "").trim() === "" || before.name;
+  const specOpen = (current.spec ?? "").trim() === "" || before.spec;
+  const typedSpec = specOpen ? "" : (current.spec ?? "").trim();
+  if (nameOpen) {
     const name = nameFromProductLine(line, {
       material: current.material,
       ...(typedSpec ? { spec: typedSpec } : {}),
     });
     if (name) fill.name = name;
   }
-  if (typedSpec === "") {
+  if (specOpen) {
     const spec = specFromProductLine(line);
     if (spec) fill.spec = spec;
   }
@@ -512,6 +645,8 @@ function withoutMaterial(text: string, material: string): string {
   );
 }
 
+// --- Words that say what a part is, and words that do not ----------------------------------
+
 const PREPOSITIONS = new Set([
   "for",
   "with",
@@ -528,37 +663,8 @@ const PREPOSITIONS = new Set([
   "+",
 ]);
 
-/** Words that are only a size or a count: "20T", "24V", "5mm", "4010", "42-40", "M3". */
-function isSizeWord(word: string): boolean {
-  return (
-    /^\(?\d[\d.]*(?:[-/x×]\d[\d.]*)*[A-Za-z]{0,3}\)?$/i.test(word) ||
-    /^[Mm]\d/.test(word)
-  );
-}
-
-/** Words that stand for something that cannot end or start a name. */
-function isDangling(word: string): boolean {
-  return PREPOSITIONS.has(word.toLowerCase());
-}
-
-/** A word that qualifies the thing rather than naming it: "Male", "Female-Female". */
-function isQualifier(word: string): boolean {
-  return /^(?:fe)?male(?:-(?:fe)?male)?$/i.test(word);
-}
-
-/**
- * A leading abbreviation or designation: "BHCS", "SHCS", "GT2", "PTFE". In a
- * line that is all capitals every word looks like one, so there it must hold
- * a digit or no vowel.
- */
-function isAbbreviation(word: string, lineIsUpper: boolean): boolean {
-  if (!/^[A-Z0-9-]{2,6}$/.test(word)) return false;
-  if ((word.match(/[A-Z]/g)?.length ?? 0) < 2) return false;
-  return !lineIsUpper || /\d/.test(word) || !/[AEIOUY]/.test(word);
-}
-
-/** Words alone are not a name for a thing: a material or a colour does not say what the part is. */
-const NOT_A_THING = new Set([
+/** A material or a colour does not say what the part is. */
+const MATERIAL_OR_COLOUR = new Set([
   "brass",
   "steel",
   "stainless",
@@ -571,104 +677,270 @@ const NOT_A_THING = new Set([
   "blue",
   "green",
   "yellow",
+  "orange",
+  "grey",
+  "gray",
+  "purple",
+  "pink",
+  "clear",
+  "transparent",
   "silver",
   "gold",
   "copper",
+  "bronze",
+  "iron",
+  "titanium",
   "zinc",
   "plastic",
+  "rubber",
+  "silicone",
+  "carbon",
+  "hardened",
+  "plated",
+  "galvanised",
+  "galvanized",
+  "anodised",
+  "anodized",
+  "chrome",
+  "oxide",
+  "nbr",
+  "epdm",
+]);
+
+/** Words for a count, a kit or a pack: they say how it is sold, not what it is. */
+const SOLD_AS = new Set([
+  "kit",
+  "set",
+  "assortment",
+  "assorted",
+  "pack",
+  "packs",
+  "pair",
+  "pairs",
+  "pcs",
+  "pc",
+  "piece",
+  "pieces",
+  "lot",
+  "bulk",
+  "bundle",
+  "combo",
+  "qty",
+  "quantity",
+]);
+
+/** The bare name of a standard or a rating: its number says which. */
+const STANDARD_WORDS = new Set([
+  "din",
+  "iso",
+  "en",
+  "jis",
+  "ansi",
+  "astm",
+  "grade",
+  "class",
+  "type",
+]);
+
+/** An angle or a unit written as a word. */
+const UNIT_WORDS = new Set([
+  "degree",
+  "degrees",
+  "deg",
+  "mm",
+  "cm",
+  "m",
+  "inch",
+  "in",
+  "v",
+  "a",
+  "w",
+  "ohm",
 ]);
 
 /**
- * Leaves out what follows a comma, " for ", " with " or " - ", as long as
- * what stands before it still names the thing. The last such place is tried
- * first, so as little as possible goes.
+ * Words before the noun that describe it without saying which part it is, and
+ * that may be left out of a name that does not fit: "Round Threaded Brass
+ * Heat-Insert Nut" and "Heat-Insert Nut" are one part. A shape or a head type
+ * ("Flat", "Pan", "Hex") is not one of them: it tells two parts apart.
  */
-function withoutAfterSeparator(
-  text: string,
-  fits: (name: string) => boolean,
-  material: string | null,
-): string {
-  const places = [...text.matchAll(/,|\s(?:for|with)\s|\s[-–—]\s/gi)]
-    .map((match) => match.index)
-    .filter((index) => {
-      const before = tidyEnds(text.slice(0, index));
-      if (!/\p{L}/u.test(before)) return false;
-      if (material && before.toLowerCase() === material.trim().toLowerCase()) {
-        return false;
-      }
-      const words = before.toLowerCase().split(" ");
-      return !words.every((word) => NOT_A_THING.has(word));
-    })
-    .reverse();
-  let current = text;
-  for (const index of places) {
-    current = tidyEnds(text.slice(0, index));
-    if (fits(current)) return current;
-  }
-  return current;
+const DESCRIBING = new Set([
+  "round",
+  "threaded",
+  "standard",
+  "universal",
+  "metric",
+  "premium",
+  "genuine",
+  "original",
+  "quality",
+  "high-quality",
+  "professional",
+  "durable",
+  "generic",
+]);
+
+/** A word that qualifies the thing rather than naming it: "Male", "Female-Female", "Compression". */
+const QUALIFIERS =
+  /^(?:(?:fe)?male(?:-(?:fe)?male)?|compression|extension|torsion|left|right)$/i;
+
+/** A word without its brackets and commas, in lower case. */
+function bare(word: string): string {
+  return word.replace(/^[([]+|[)\],;:.]+$/g, "").toLowerCase();
+}
+
+/** A word that does not name a thing: a preposition, a material, a count word, a standard, a unit. */
+function isFiller(word: string): boolean {
+  const w = bare(word);
+  return (
+    w === "" ||
+    PREPOSITIONS.has(w) ||
+    MATERIAL_OR_COLOUR.has(w) ||
+    SOLD_AS.has(w) ||
+    STANDARD_WORDS.has(w) ||
+    UNIT_WORDS.has(w) ||
+    QUALIFIERS.test(w)
+  );
+}
+
+/** A word that can name a thing: letters only, and not a filler. "BHCS", "Screw", "Heat-Insert". */
+function isThingWord(word: string): boolean {
+  const w = bare(word);
+  return /^\p{L}[\p{L}'-]*$/u.test(w) && w.length >= 2 && !isFiller(w);
+}
+
+/** Whether a text holds a word that says what the part is. */
+function namesThing(text: string): boolean {
+  return text.split(/\s+/).some(isThingWord);
 }
 
 /**
- * The last whole words of a name that fit the label, the longest run first. A
- * run does not start with a preposition, and a name does not end in a
- * preposition, a comma, a size or a qualifier such as "Female-Female". A word that does not fit alone is kept
- * whole. With a leading abbreviation ("SHCS") or a head type ("Socket Head",
- * "Flat Head") that the run would drop, that word is kept in front of the
- * last words that still fit, so two screws that differ in it get two names.
+ * A word that helps tell two parts apart and must not be dropped: anything
+ * with a digit ("TMC2209", "XT60", "221-413", "4010", "10k", "DIN912", "24V")
+ * and a qualifier such as "Male-Female" or "Compression".
  */
-function lastWords(text: string, fits: (name: string) => boolean): string {
-  let words = text.split(" ").filter(Boolean);
-  const upper = text === text.toUpperCase();
-  const last = words.at(-1);
-  if (last?.endsWith(",")) words[words.length - 1] = last.replace(/,+$/, "");
-  while (
-    words.length > 1 &&
-    (isSizeWord(words.at(-1) ?? "") ||
-      isDangling(words.at(-1) ?? "") ||
-      isQualifier(words.at(-1) ?? ""))
-  ) {
-    words = words.slice(0, -1);
-  }
-  let start = words.length - 1;
-  for (let i = 0; i < words.length; i++) {
-    const first = words[i] ?? "";
-    if (i < words.length - 1 && isDangling(first)) continue;
-    if (fits(words.slice(i).join(" "))) {
-      start = i;
-      break;
-    }
-  }
-  if (start === 0) return words.join(" ");
+function isIdentifier(word: string): boolean {
+  const w = bare(word);
+  return /\d/.test(w) || QUALIFIERS.test(w);
+}
 
-  // The word to keep in front: an abbreviation, else the head type.
-  let lead: string | null = null;
-  let rest = words.slice(1);
-  if (isAbbreviation(words[0] ?? "", upper)) {
-    lead = words[0] ?? "";
-  } else {
-    const head = words.findIndex(
-      (word, i) => i < start && /^head$/i.test(words[i + 1] ?? "") && !!word,
-    );
-    if (head >= 0) {
-      lead = words[head] ?? "";
-      rest = words.slice(head + 2);
-    }
-  }
-  if (lead) {
-    for (let i = 0; i < rest.length; i++) {
-      const tail = rest.slice(i);
-      if (tail.length < 1 || (isAbbreviation(lead, upper) && tail.length < 2)) {
-        break;
-      }
-      if (fits(`${lead} ${tail.join(" ")}`)) return `${lead} ${tail.join(" ")}`;
-    }
-  }
-  return words.slice(start).join(" ");
+/** A word that can end a name: a noun, not a count word, a standard, a material or a preposition. */
+function isNounWord(word: string): boolean {
+  return /^\p{L}[\p{L}'-]*$/u.test(word) && isThingWord(word);
+}
+
+/** The place where a description gives way to more words: a comma, " for ", " with ", " - ". */
+const SEPARATOR = /,|\s(?:for|with)\s|\s[-–—]\s/gi;
+
+/**
+ * The word the line is about: the last word before the first separator, when
+ * it is a noun ("Screw" in "Socket Head Cap Screw, Stainless Steel"). A name
+ * that leaves it out does not say what the part is.
+ */
+function headNoun(text: string): string | null {
+  const first = text.search(/,|\s(?:for|with)\s|\s[-–—]\s/i);
+  const head = (first >= 0 ? text.slice(0, first) : text)
+    .split(/\s+/)
+    .filter(Boolean)
+    .at(-1);
+  return head && isNounWord(head) ? bare(head) : null;
 }
 
 /** The lower-case words of a text. */
 function wordsOf(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+/**
+ * Whether `short` is a fair name for the thing `line` describes: it names a
+ * thing, keeps the word the line is about, and leaves out nothing that tells
+ * two parts apart (a model, a number, a qualifier).
+ */
+function keepsTheThing(short: string, line: string): boolean {
+  if (!namesThing(short)) return false;
+  const head = headNoun(line);
+  if (head && !wordsOf(short).includes(head.replace(/'/g, ""))) return false;
+  const kept = new Set(wordsOf(short));
+  return line
+    .split(/\s+/)
+    .filter(isIdentifier)
+    .every((word) => wordsOf(word).every((part) => kept.has(part)));
+}
+
+/** A name does not end in a preposition, a comma, a hyphen or a standard's bare name. */
+function endsWell(name: string): boolean {
+  const last = name.split(/\s+/).at(-1) ?? "";
+  if (/[,;:-]$/.test(last)) return false;
+  // "Food Grade" is a phrase; a "Grade" or "Class" with no number is a standard cut short.
+  if (/\bfood grade$/i.test(name)) return true;
+  const w = bare(last);
+  return !PREPOSITIONS.has(w) && !STANDARD_WORDS.has(w);
+}
+
+/**
+ * Leaves out what follows a comma, " for ", " with " or " - ", as long as what
+ * stands before it still names the thing and what goes holds nothing that
+ * tells two parts apart. The last such place is tried first, so as little as
+ * possible goes. Returns the candidates, longest first.
+ */
+function cutsAtSeparators(text: string): string[] {
+  const cuts: string[] = [];
+  for (const match of [...text.matchAll(SEPARATOR)].reverse()) {
+    const before = tidyEnds(text.slice(0, match.index));
+    const gone = text.slice(match.index);
+    if (!/\p{L}/u.test(before) || !endsWell(before)) continue;
+    if (gone.split(/\s+/).some(isIdentifier)) continue;
+    if (!keepsTheThing(before, text)) continue;
+    cuts.push(before);
+  }
+  return cuts;
+}
+
+/**
+ * Drops describing words from the front of a line that ends in its noun, one
+ * at a time, until what is left fits. Only the describing words of
+ * `DESCRIBING` may go; at any other word the line is not shortened. Null when
+ * the line does not end in a noun or no such name fits.
+ */
+function withoutDescribingWords(
+  text: string,
+  fits: (name: string) => boolean,
+): string | null {
+  const words = text.split(" ").filter(Boolean);
+  if (words.length < 2 || !isNounWord(words.at(-1) ?? "")) return null;
+  for (let i = 1; i < words.length; i++) {
+    if (!DESCRIBING.has(bare(words[i - 1] ?? ""))) return null;
+    const tail = words.slice(i).join(" ");
+    // A tail that starts with a preposition is not a name.
+    if (PREPOSITIONS.has(bare(words[i] ?? ""))) continue;
+    if (fits(tail) && keepsTheThing(tail, text)) return tail;
+  }
+  return null;
+}
+
+/**
+ * Whether a name the photo reading gave is a fair name for the printed line:
+ * it uses only words the line prints, in the order it prints them; it is not
+ * a material alone, a size or a count (it must name a thing); and it keeps
+ * the word the line is about and everything that tells two parts apart.
+ */
+function readingIsFair(
+  reading: string,
+  printed: string,
+  text: string,
+): boolean {
+  if (reading === "") return false;
+  if (sizeTokens(reading).length > 0 || packSpan(reading) !== null)
+    return false;
+  if (productCodeSpans(asciiForms(reading)).length > 0) return false;
+  const printedWords = wordsOf(printed);
+  let at = 0;
+  for (const word of wordsOf(reading)) {
+    const found = printedWords.indexOf(word, at);
+    if (found < 0) return false;
+    at = found + 1;
+  }
+  return keepsTheThing(reading, text);
 }
 
 /**
@@ -679,18 +951,29 @@ function wordsOf(text: string): string[] {
  * line after the English one is left out, and so is everything from the
  * first character the label font cannot print. A designation such as a
  * bearing's "608ZZ" is left out too when it becomes the spec (see
- * `specFromProductLine`).
+ * `specFromProductLine`), and so is a frame or fan size that opens a line
+ * with no other size ("NEMA 17", "4010").
  *
- * A name that fits the label is kept word for word. What "fits" is asked of
- * the label code (`partNameFits`): with a size the second line, and the third
- * as well when no material is known to put there; with no size the first
- * line. A longer name is shortened in this order, stopping at the first
- * that fits: what follows a comma, " for ", " with " or " - " (while what
- * stands before it still names the thing); the material, when it is known
- * and printed in the name; a name the photo reading gave, when it fits and
- * uses only words the line prints; and last, a leading abbreviation or head
- * type with as many of the last words as still fit. Null when nothing with a
- * letter in it is left: the caller falls back.
+ * The cleaned line is the name whenever it prints whole on the label. What
+ * "prints whole" means is asked of the label code (`partNameFits`): with a
+ * size the second line, and the third as well when no material is known to
+ * put there; with no size the first line. A name that does not is shortened
+ * only by these steps, tried in this order, each accepted only if what is
+ * left fits and still names the thing, keeps the word the line is about and
+ * leaves out no model, number or qualifier:
+ *
+ * 1. what follows a comma, " for ", " with " or " - " goes;
+ * 2. the material goes, when it is known and printed in the line;
+ * 3. the photo reading's own name is used, when it uses only words the line
+ *    prints, in its order, and is not a material, a size or a count;
+ * 4. for a line that ends in its noun, describing words at the front go
+ *    ("Round Threaded Heat-Insert Nut" is "Heat-Insert Nut").
+ *
+ * When none of them gives a name, the name is the cleaned line, with the
+ * material left out when it is known and printed in it; the label cuts it and
+ * says so. A long true name is better than a short wrong one: a name is never
+ * cut down to its last words ("90 Degree", "Kit", "Bearing"). Null when
+ * nothing that names a thing is left: the caller falls back.
  *
  * `spec` says whether the item has a size: given, it overrides what the line
  * itself shows (a size the owner typed, or one the reading gave).
@@ -705,26 +988,38 @@ export function nameFromProductLine(
 ): string | null {
   if (!line) return null;
   const { text, printed, spec } = analyse(line);
-  if (!/\p{L}/u.test(text)) return null;
+  // Nothing that names a part is left ("Kit", "Black"): the caller falls back.
+  // A model ("XT60", "PT1000") names a part, though it is no plain word.
+  const names = text
+    .split(/\s+/)
+    .some((word) => /\p{L}/u.test(word) && !isFiller(word));
+  if (!names) return null;
   const material = options.material?.trim() || null;
   const hasSpec = options.spec !== undefined ? !!options.spec : spec !== null;
   const fits = (name: string) =>
     partNameFits(name, { hasSpec, hasMaterial: material !== null });
   if (fits(text)) return text;
 
-  let name = withoutAfterSeparator(text, fits, material);
-  if (fits(name)) return name;
+  // The same line with the material left out, when it is known and printed in it.
+  let lean = text;
   if (material) {
-    const lean = withoutMaterial(name, material);
-    if (/\p{L}/u.test(lean)) name = lean;
-    if (fits(name)) return name;
+    const without = withoutMaterial(text, material);
+    if (without !== text && keepsTheThing(without, text)) lean = without;
+  }
+  // Each way of shortening in turn: the line, what follows a separator, the
+  // line without its material, and that again with what follows a separator.
+  const candidates = [text, ...cutsAtSeparators(text)];
+  if (lean !== text) candidates.push(lean, ...cutsAtSeparators(lean));
+  for (const candidate of candidates) {
+    if (fits(candidate)) return candidate;
   }
   const reading = tidyEnds(options.readingName ?? "");
-  if (reading && fits(reading)) {
-    const printedWords = new Set(wordsOf(printed));
-    if (wordsOf(reading).every((word) => printedWords.has(word))) {
-      return reading;
-    }
+  if (reading && fits(reading) && readingIsFair(reading, printed, text)) {
+    return reading;
   }
-  return lastWords(name, fits);
+  for (const candidate of candidates) {
+    const shorter = withoutDescribingWords(candidate, fits);
+    if (shorter) return shorter;
+  }
+  return lean;
 }

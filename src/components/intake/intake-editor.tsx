@@ -7,6 +7,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -35,8 +36,10 @@ import {
   useToast,
 } from "@/components/ui";
 import type { PlaceOption } from "@/lib/place-options";
+import { filledByStoreLine } from "@/lib/product-code";
 import { formatSpec } from "@/lib/spec";
 import { CodesList } from "./codes-list";
+import { createDiscardRest } from "./discard-rest";
 import {
   allFields,
   bagQuantity,
@@ -164,6 +167,16 @@ export function IntakeEditor({
   const [printAfter, setPrintAfter] = useState(printerName !== null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const leave = useRef(() => {});
+  const [discardRest] = useState(() =>
+    createDiscardRest({
+      reset: () => {
+        setDiscarding(false);
+        setConfirmDiscard(false);
+      },
+      leave: () => leave.current(),
+    }),
+  );
 
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const uploadChain = useRef<Promise<void>>(Promise.resolve());
@@ -445,7 +458,7 @@ export function IntakeEditor({
 
   /** An empty name or size that Find filled in on the server is filled in the form too, even one the owner cleared. */
   const takeFound = (next: IntakeSnapshot) => {
-    const changes = filledByMatch(formRef.current, next.draft);
+    const changes = filledByMatch(formRef.current, next.draft, snapshot.draft);
     if (Object.keys(changes).length > 0) update(changes);
   };
 
@@ -569,6 +582,24 @@ export function IntakeEditor({
     );
   };
 
+  // The router keeps this page while /add is open on top of it. When it is
+  // hidden the dialog goes back to rest, and when Back shows a discarded draft
+  // again the owner goes to /add (see discard-rest.ts).
+  useLayoutEffect(() => {
+    leave.current = () => router.replace(addAddress as Route);
+  }, [router, addAddress]);
+  useLayoutEffect(() => {
+    const shown = (event: PageTransitionEvent) => {
+      if (event.persisted) discardRest.shown();
+    };
+    window.addEventListener("pageshow", shown);
+    discardRest.shown(); // the page is shown again after it was hidden
+    return () => {
+      window.removeEventListener("pageshow", shown);
+      discardRest.hidden();
+    };
+  }, [discardRest]);
+
   const discard = async () => {
     setDiscarding(true);
     const result = await discardDraft({ id });
@@ -578,6 +609,7 @@ export function IntakeEditor({
       toast.show({ message: result.error.message, kind: "error" });
       return;
     }
+    discardRest.markDiscarded();
     toast.show({ message: "Draft discarded." });
     router.push(addAddress as Route);
   };
@@ -611,8 +643,13 @@ export function IntakeEditor({
     nameBox.current?.querySelector("input")?.focus();
   };
 
+  // What the supplier card's product line gave the name and size (Find filled them).
+  const storeFilled = filledByStoreLine(
+    { name: form.name, spec: form.spec, material: form.material },
+    snapshot.draft.supplier?.productName,
+  );
   const src = (field: SourcedField, value: string | null) =>
-    fieldSource(field, value, extraction);
+    fieldSource(field, value, extraction, storeFilled);
 
   const firstError = ERROR_ORDER.map((key) => errors[key]).find(Boolean);
   const isTool = form.kind === "tool";

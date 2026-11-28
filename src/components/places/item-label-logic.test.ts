@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ActionOutcome, Note } from "@/components/printing/note";
 import {
+  asSentence,
   itemLabelTitle,
   loadFailure,
   printLabelName,
@@ -114,6 +115,14 @@ describe("loadFailure", () => {
         "/login?next=%2F",
       ).signInHref,
     ).toBe("/login?next=%2F");
+  });
+});
+
+describe("asSentence", () => {
+  it("adds the full stop an action's message lacks, and keeps one that is there", () => {
+    expect(asSentence("Sign in to continue")).toBe("Sign in to continue.");
+    expect(asSentence("Something went wrong.")).toBe("Something went wrong.");
+    expect(asSentence("Is it there?")).toBe("Is it there?");
   });
 });
 

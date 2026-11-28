@@ -83,16 +83,25 @@ export function followServer(
  * that is empty. `followServer` skips a field the owner touched in this visit,
  * and a field they typed in and then cleared is touched yet empty: the server
  * filled it (it was empty there too), so the form takes it as well. A field
- * with text in it is never changed.
+ * with text in it is never changed, except one that still holds what the
+ * draft had before the match (`before`): the match replaced it on the server
+ * (it was the earlier match's), and nothing the owner typed is in it.
  */
 export function filledByMatch(
   form: FormState,
   draft: DraftSnapshot,
+  before?: DraftSnapshot,
 ): Partial<FormState> {
   const changes: Partial<FormState> = {};
+  const same = (a: string, b: string | null | undefined) =>
+    b != null && a.trim().toLowerCase() === b.trim().toLowerCase();
   for (const key of ["name", "spec"] as const) {
     const found = draft[key];
-    if (form[key].trim() === "" && found) changes[key] = found;
+    if (!found) continue;
+    if (form[key].trim() === "") changes[key] = found;
+    else if (found !== before?.[key] && same(form[key], before?.[key])) {
+      changes[key] = found;
+    }
   }
   return changes;
 }

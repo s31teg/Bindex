@@ -22,6 +22,9 @@ import {
   fillFromMatch,
   IDLE,
   type ItemFormState,
+  type MatchFilled,
+  matchFilledAfter,
+  startQuantityFromMatch,
 } from "./form-state";
 import { StoreLinkCard } from "./store-link-card";
 
@@ -72,6 +75,8 @@ export function ItemForm({
   const [bagged, setBagged] = useState(values.bagged === "on");
   // The bag quantity starts from the starting quantity until it is typed over.
   const [startQty, setStartQty] = useState(Number(values.quantity) || 0);
+  // The Name and Spec the last Find wrote: a later Find may replace them, text typed over them stays.
+  const matchFilled = useRef<MatchFilled>({});
   const [labelQty, setLabelQty] = useState(values.labelQty);
   const labelQtyTyped = useRef(values.labelQty.trim() !== "");
   const part = kind === "part";
@@ -173,7 +178,7 @@ export function ItemForm({
             <QuantityStepper
               label="Starting quantity"
               name="quantity"
-              defaultValue={Number(values.quantity) || 0}
+              value={startQty}
               onChange={(next) => {
                 setStartQty(next);
                 if (bagged) {
@@ -228,26 +233,43 @@ export function ItemForm({
       <StoreLinkCard
         defaults={values}
         fieldError={fieldError}
-        onMatch={(line) => {
-          // Find fills an empty Name and Spec from the match; typed text stays.
+        onMatch={({ line, packQty }) => {
+          // Find fills a Name and Spec that are empty or that the last Find
+          // filled; typed text stays. A pack size starts the quantity when
+          // nothing was counted (the draft's Find does the same).
           const form = formRef.current;
           if (!form) return;
           const field = (name: string) => {
             const element = form.elements.namedItem(name);
             return element instanceof HTMLInputElement ? element : null;
           };
-          const fill = fillFromMatch(
-            {
-              name: field("name")?.value ?? "",
-              spec: field("spec")?.value ?? "",
-              material: field("material")?.value ?? "",
-            },
-            line,
-          );
+          const current = {
+            name: field("name")?.value ?? "",
+            spec: field("spec")?.value ?? "",
+            material: field("material")?.value ?? "",
+          };
+          const fill = fillFromMatch(current, line, matchFilled.current);
           const name = field("name");
           const spec = field("spec");
           if (fill.name && name) name.value = fill.name;
           if (fill.spec && spec) spec.value = fill.spec;
+          matchFilled.current = matchFilledAfter(
+            current,
+            fill,
+            matchFilled.current,
+          );
+          const start =
+            mode === "create" && part
+              ? startQuantityFromMatch(startQty, packQty)
+              : null;
+          if (start !== null) {
+            setStartQty(start);
+            if (bagged) {
+              setLabelQty((now) =>
+                bagLabelQty(now, labelQtyTyped.current, start),
+              );
+            }
+          }
         }}
         readHints={() => {
           // What is typed now, saved or not.

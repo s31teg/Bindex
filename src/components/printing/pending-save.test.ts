@@ -178,3 +178,95 @@ describe("LatestSave", () => {
     expect(await saver.flush()).toBe("ok");
   });
 });
+
+describe("LatestSave and a save that fails", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** A save that answers "fail" while `down` is true, and records what it was given. */
+  function flaky() {
+    const state = { down: true, calls: [] as number[] };
+    const save = async (value: number) => {
+      state.calls.push(value);
+      return state.down ? "fail" : "ok";
+    };
+    return { state, save };
+  }
+  const isFailure = (r: string) => r === "fail";
+
+  it("keeps a value whose save failed, and flush tries it again (the quantity is not lost)", async () => {
+    const { state, save } = flaky();
+    const saver = new LatestSave(save, { isFailure });
+    saver.type(33, 700);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(state.calls).toEqual([33]);
+    expect(saver.busy).toBe(false);
+    expect(saver.unsaved).toBe(true); // the field shows 33, the database does not
+
+    state.down = false;
+    expect(await saver.flush()).toBe("ok");
+    expect(state.calls).toEqual([33, 33]);
+    expect(saver.unsaved).toBe(false);
+    expect(await saver.flush()).toBeNull(); // saved: nothing more to do
+  });
+
+  it("flush answers with the failure when the retry fails too, so a print is refused", async () => {
+    const { state, save } = flaky();
+    const saver = new LatestSave(save, { isFailure });
+    saver.submit(33);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await saver.flush()).toBe("fail");
+    expect(state.calls).toEqual([33, 33]);
+    expect(saver.unsaved).toBe(true);
+    state.down = false;
+    expect(await saver.flush()).toBe("ok");
+  });
+
+  it("is tried again by the next change, which replaces the failed value", async () => {
+    const { state, save } = flaky();
+    const saver = new LatestSave(save, { isFailure });
+    saver.submit(33);
+    await vi.advanceTimersByTimeAsync(0);
+    state.down = false;
+    saver.type(34, 700);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(state.calls).toEqual([33, 34]); // 33 is never saved after 34
+    expect(saver.unsaved).toBe(false);
+    expect(await saver.flush()).toBeNull();
+  });
+
+  it("does not bring back a failed value after cancel (the quantity no longer matters)", async () => {
+    const { state, save } = flaky();
+    const saver = new LatestSave(save, { isFailure });
+    saver.submit(33);
+    await vi.advanceTimersByTimeAsync(0);
+    saver.cancel();
+    expect(saver.unsaved).toBe(false);
+    expect(await saver.flush()).toBeNull();
+    expect(state.calls).toEqual([33]);
+  });
+
+  it("does not keep a failure of a save that was running when cancel came", async () => {
+    const { calls, finish, save } = slowSave();
+    const saver = new LatestSave(save, { isFailure });
+    saver.submit(33);
+    saver.cancel();
+    finish[0]?.("fail");
+    await tick();
+    expect(saver.unsaved).toBe(false);
+    expect(await saver.flush()).toBeNull();
+    expect(calls).toEqual([33]);
+  });
+
+  it("dispose tries a failed value once more", async () => {
+    const { state, save } = flaky();
+    const saver = new LatestSave(save, { isFailure });
+    saver.submit(33);
+    await vi.advanceTimersByTimeAsync(0);
+    state.down = false;
+    saver.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state.calls).toEqual([33, 33]);
+    expect(saver.unsaved).toBe(false);
+  });
+});

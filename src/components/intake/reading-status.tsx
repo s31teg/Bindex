@@ -35,7 +35,11 @@ export function ReadingStatus({
       return (
         <p className="type-small m-0 flex items-start gap-2 text-muted">
           <Icon icon={Info} size={16} className="mt-0.5" />
-          Photos are not read on this server. Type the details in.
+          <span className="min-w-0">
+            Photos are not read on this server. Type the details in. Or, under
+            Supplier, press Add link and paste the line printed on the packaging
+            into Find: it fills the name and size.
+          </span>
         </p>
       );
     case "waiting":

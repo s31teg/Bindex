@@ -1,4 +1,5 @@
 import net from "node:net";
+import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnavailableError } from "@/server/errors";
 import {
@@ -650,6 +651,108 @@ describe("a printer that accepts the connection and closes it", () => {
       expect(Buffer.concat(received).toString()).toBe("^XA^FDhello^FS^XZ\n");
     } finally {
       server.close();
+    }
+  });
+});
+
+describe("a busy event loop across the settle time", () => {
+  /**
+   * A printer stand-in that runs in its own thread, so it can close a
+   * connection while this thread is busy. It closes each connection 5 ms after
+   * accepting it.
+   */
+  async function printerThatClosesLater() {
+    const worker = new Worker(
+      `
+      const net = require("node:net");
+      const { parentPort } = require("node:worker_threads");
+      const server = net.createServer((socket) => {
+        socket.on("error", () => {});
+        socket.on("data", () => parentPort.postMessage("data"));
+        setTimeout(() => socket.end(), 5);
+      });
+      server.listen(0, "127.0.0.1", () =>
+        parentPort.postMessage(server.address().port));
+      `,
+      { eval: true },
+    );
+    const port = await new Promise<number>((resolve) => {
+      worker.once("message", (message) => resolve(message as number));
+    });
+    return { worker, port };
+  }
+
+  it("fails the send when the printer closed while the loop was blocked: the write waits for the close that is already waiting", async () => {
+    const { worker, port } = await printerThatClosesLater();
+    const SETTLE = 37;
+    const real = globalThis.setTimeout;
+    // The moment the settle timer is set, this thread is busy for 100 ms: the
+    // timer is due when the loop is free again, with the close still unread.
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: []
+    ) => {
+      const timer = real(handler, ms, ...rest);
+      if (ms === SETTLE) {
+        const until = Date.now() + 100;
+        while (Date.now() < until) {
+          // busy
+        }
+      }
+      return timer;
+    }) as typeof setTimeout);
+    const restore = setZebraTimeouts({ ...quick.timeouts, settleMs: SETTLE });
+    try {
+      const error = await rejection(
+        send({ host: "127.0.0.1", port }, "^XA^FDhello^FS^XZ\n"),
+      );
+      expect(error).toBeInstanceOf(UnavailableError);
+      expect((error as Error).message).toBe(
+        `Printer at 127.0.0.1:${port} closed the connection before taking the label`,
+      );
+    } finally {
+      restore();
+      spy.mockRestore();
+      await worker.terminate();
+    }
+  });
+
+  it("a printer that stays open through a busy loop still gets the job", async () => {
+    const received: Buffer[] = [];
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.on("data", (chunk) => received.push(chunk));
+      socket.on("end", () => socket.end());
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const port = (server.address() as net.AddressInfo).port;
+    const SETTLE = 37;
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+      ...rest: []
+    ) => {
+      const timer = real(handler, ms, ...rest);
+      if (ms === SETTLE) {
+        const until = Date.now() + 100;
+        while (Date.now() < until) {
+          // busy
+        }
+      }
+      return timer;
+    }) as typeof setTimeout);
+    const restore = setZebraTimeouts({ ...quick.timeouts, settleMs: SETTLE });
+    try {
+      await send({ host: "127.0.0.1", port }, "^XA^FDhello^FS^XZ\n");
+      expect(Buffer.concat(received).toString()).toBe("^XA^FDhello^FS^XZ\n");
+    } finally {
+      restore();
+      spy.mockRestore();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

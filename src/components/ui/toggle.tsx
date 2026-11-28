@@ -14,6 +14,11 @@ export type ToggleProps = {
   /** Submits "on" under this name when checked, so it works inside a form. */
   name?: string;
   disabled?: boolean;
+  /**
+   * Looks disabled and ignores the press, but is not natively disabled, so a
+   * keyboard user who pressed it keeps focus while a save runs.
+   */
+  busy?: boolean;
   className?: string;
 };
 
@@ -72,6 +77,7 @@ export function Toggle({
   onCheckedChange,
   name,
   disabled = false,
+  busy = false,
   className,
 }: ToggleProps) {
   const labelId = useId();
@@ -79,10 +85,11 @@ export function Toggle({
   const on = checked ?? inner;
 
   function flip() {
+    if (busy) return;
     flipToggle(on, checked !== undefined, setInner, onCheckedChange);
   }
 
-  const tone = toggleClasses(on, disabled);
+  const tone = toggleClasses(on, disabled || busy);
   return (
     <div
       className={cx(
@@ -92,7 +99,10 @@ export function Toggle({
     >
       <span
         id={labelId}
-        className={cx("type-body", disabled ? "text-muted" : "text-ink")}
+        className={cx(
+          "type-body",
+          disabled || busy ? "text-muted" : "text-ink",
+        )}
       >
         {label}
       </span>
@@ -103,8 +113,9 @@ export function Toggle({
         aria-checked={on}
         aria-labelledby={labelId}
         disabled={disabled}
+        aria-disabled={busy || undefined}
         onClick={flip}
-        className="flex h-11 w-13 flex-none items-center justify-center border-0 bg-transparent p-0 disabled:cursor-not-allowed"
+        className="flex h-11 w-13 flex-none items-center justify-center border-0 bg-transparent p-0 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed"
       >
         <span
           className={cx(

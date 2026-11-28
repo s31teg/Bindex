@@ -318,12 +318,7 @@ export function CheckSession({ view, initialKey }: CheckSessionProps) {
           label="Count actions"
           className="lg:mx-6 lg:w-auto lg:max-w-5xl lg:rounded-md lg:border"
         >
-          <Button
-            size="lg"
-            variant="ghost"
-            onClick={skip}
-            disabled={busy !== null}
-          >
+          <Button size="lg" variant="ghost" onClick={skip} held={busy !== null}>
             Skip
           </Button>
           <Button
@@ -336,7 +331,7 @@ export function CheckSession({ view, initialKey }: CheckSessionProps) {
             }
             busy={busy === "matches"}
             busyLabel="Saving…"
-            disabled={busy !== null}
+            held={busy !== null}
           >
             Matches
           </Button>
@@ -346,7 +341,7 @@ export function CheckSession({ view, initialKey }: CheckSessionProps) {
             onClick={save}
             busy={busy === "save"}
             busyLabel="Saving…"
-            disabled={busy !== null}
+            held={busy !== null}
           >
             <span className="max-[359px]:hidden">Save count</span>
             <span className="min-[360px]:hidden">Save</span>

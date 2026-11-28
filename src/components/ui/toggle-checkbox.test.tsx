@@ -15,6 +15,14 @@ describe("Toggle", () => {
     expect(html).toContain(">Auto-print<");
   });
 
+  it("busy looks disabled and ignores the press, but is not natively disabled, so focus stays", () => {
+    const html = render(<Toggle label="Bag" checked busy />);
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).not.toMatch(/ disabled(=|>| )/);
+    expect(html).toContain("bg-muted");
+    expect(render(<Toggle label="Bag" disabled />)).toMatch(/ disabled=""/);
+  });
+
   it("is off by default, with the knob on the left", () => {
     const html = render(<Toggle label="Ask first" />);
     expect(html).toContain('aria-checked="false"');

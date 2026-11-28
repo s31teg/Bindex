@@ -9,6 +9,7 @@ import {
   extractProductCode,
   extractSpec,
   extractSpecs,
+  filledByStoreLine,
   nameAndSpecToFill,
   nameFromProductLine,
   parseProductName,
@@ -23,9 +24,22 @@ describe("extractProductCode", () => {
     ["B-ZC003", "B-ZC003"],
     ["Bambu Lab Hotend - B-ZC003", "B-ZC003"],
     ["AB012", "AB012"],
-    ["Stainless Screw Set ABC-12", "ABC-12"],
-    ["Washer ABC1D2", "ABC1D2"],
-    ["Insert AB012 (older AB011)", "AB011"],
+    ["Stainless Screw Set - ABC-12", "ABC-12"],
+    ["Washer - ABC1D2", "ABC1D2"],
+    ["Insert - AB012 (older - AB011)", "AB011"],
+    // After a pack count, a bracket or a comma, and after a Model: or Part No: label.
+    ["Insert 10pcs AB012", "AB012"],
+    ["Insert 10 pcs/bag AB012", "AB012"],
+    ["Insert Pack of 10 AB012", "AB012"],
+    ["Insert (10PCS) AB012", "AB012"],
+    ["Insert, AB012", "AB012"],
+    ["Insert, Pack of 10, AB012", "AB012"],
+    ["Insert Model: AB012", "AB012"],
+    ["Insert Part No: AB012", "AB012"],
+    ["Insert Part No. AB012", "AB012"],
+    // The code opens the line and a thread or a size follows.
+    ["AA175 M4x10 BHCS Machine Screw", "AA175"],
+    ["B-AA175 M4x10 BHCS Machine Screw", "B-AA175"],
     // A code glued to its hyphen, after whitespace.
     ["M3x23 SHCS Machine Screw (10PCS) -AA003", "AA003"],
     ["Screw -AA003", "AA003"],
@@ -55,6 +69,32 @@ describe("extractProductCode", () => {
     "Belt 6mm-GT2-AB012",
   ])("finds nothing in %j", (text) => {
     expect(extractProductCode(text)).toBeNull();
+  });
+
+  it.each([
+    // A part number at the end of a line is the part's, not the shop's: only a
+    // separator, a bracket, a pack count or a Model: label makes it a code.
+    "Stepper Driver TMC2209",
+    "Connector XT60",
+    "Micro Limit Switch KW10",
+    "Timing Belt GT2",
+    "Stainless Screw Set ABC-12",
+    "Washer ABC1D2",
+    "Stepper Driver TMC2209 (2PCS)",
+    "Stepper Driver, TMC2209 Silent Module",
+  ])("leaves a part number to the name: %j", (text) => {
+    expect(extractProductCode(text)).toBeNull();
+  });
+
+  it("gives one product written two ways one name", () => {
+    for (const [plain, counted] of [
+      ["Stepper Driver TMC2209", "Stepper Driver TMC2209 (2PCS)"],
+      ["Connector XT60", "Connector XT60 (5PCS)"],
+      ["Micro Limit Switch KW10", "Micro Limit Switch KW10 (5PCS)"],
+      ["Timing Belt GT2", "Timing Belt GT2 (2PCS)"],
+    ] as const) {
+      expect(nameFromProductLine(counted), counted).toBe(plain);
+    }
   });
 
   it.each([
@@ -298,11 +338,12 @@ describe("nameFromProductLine and specFromProductLine", () => {
       "Heat-Insert Nut",
       "M3x5x4",
     ],
-    // Too long: the material goes first, then the last whole words that fit.
+    // Too long: the material goes first. A name that still does not fit is
+    // kept whole (the label cuts it and says so), never cut down to its last words.
     [
       "Stainless Steel Socket Head Cap Screw M5x20",
       "Stainless steel",
-      "Socket Cap Screw",
+      "Socket Head Cap Screw",
       "M5x20",
     ],
     [
@@ -317,7 +358,7 @@ describe("nameFromProductLine and specFromProductLine", () => {
     [
       "Heavy Duty Black Zinc Plated Hex Nut M6",
       "Steel",
-      "Plated Hex Nut",
+      "Heavy Duty Black Zinc Plated Hex Nut",
       "M6",
     ],
     // Bearings: the designation is the spec when the line has no size.
@@ -325,7 +366,7 @@ describe("nameFromProductLine and specFromProductLine", () => {
     [
       "Steel Deep Groove Ball Bearings - 6202ZZ (2PCS) - EA039",
       "Steel",
-      "Ball Bearings",
+      "Deep Groove Ball Bearings",
       "6202ZZ",
     ],
     ["Ball Bearing 608-2RS", null, "Ball Bearing", "608-2RS"],
@@ -334,14 +375,20 @@ describe("nameFromProductLine and specFromProductLine", () => {
     ["6202ZZ Bearing 15x35x11", null, "Bearing", "6202ZZ"],
     // No size.
     ["Zip Ties (100PCS)", null, "Zip Ties", null],
-    // No size: the name is the first line of the label, which holds 13 characters.
-    ["Compression Spring - AB099", null, "Spring", null],
+    // No size: the first line of the label holds 13 characters, but a name is
+    // not cut down to fit it: "Compression" tells it from "Extension".
+    ["Compression Spring - AB099", null, "Compression Spring", null],
     ["PLA Basic 1kg", null, "PLA Basic 1kg", null],
-    ["Heat-Insert Nut", null, "Nut", null],
+    ["Heat-Insert Nut", null, "Heat-Insert Nut", null],
     ["Hinge Pin", null, "Hinge Pin", null],
     // A word longer than the line stands alone, whole.
     ["Polytetrafluoroethylene", null, "Polytetrafluoroethylene", null],
-    ["Polytetrafluoroethylene Washer", null, "Washer", null],
+    [
+      "Polytetrafluoroethylene Washer",
+      null,
+      "Polytetrafluoroethylene Washer",
+      null,
+    ],
     // Nothing left, or nothing odd to name: no name, so the caller falls back.
     ["", null, null, null],
     ["   ", null, null, null],
@@ -360,18 +407,27 @@ describe("nameFromProductLine and specFromProductLine", () => {
     expect(specFromProductLine(line)).toBe(spec);
   });
 
-  it("gives a name the label prints whole, unless one word is longer than its line", () => {
+  it("gives a name the label prints whole, and when none does, the whole line (the label cuts it and says so)", () => {
+    const cut: string[] = [];
     for (const [line, material] of rows) {
       const name = nameFromProductLine(line, { material });
       if (name === null || !name.includes(" ")) continue;
-      expect(
-        partNameFits(name, {
-          hasSpec: specFromProductLine(line) !== null,
-          hasMaterial: material !== null,
-        }),
-        `${line} -> ${name}`,
-      ).toBe(true);
+      const fits = partNameFits(name, {
+        hasSpec: specFromProductLine(line) !== null,
+        hasMaterial: material !== null,
+      });
+      if (!fits) cut.push(`${line} -> ${name}`);
     }
+    // Only a long true name is left to the label's cut: never a fragment.
+    // These are the whole line, with the material left out when it is known.
+    expect(cut).toEqual([
+      "Stainless Steel Socket Head Cap Screw M5x20 -> Socket Head Cap Screw",
+      "Heavy Duty Black Zinc Plated Hex Nut M6 -> Heavy Duty Black Zinc Plated Hex Nut",
+      "Steel Deep Groove Ball Bearings - 6202ZZ (2PCS) - EA039 -> Deep Groove Ball Bearings",
+      "Compression Spring - AB099 -> Compression Spring",
+      "Heat-Insert Nut -> Heat-Insert Nut",
+      "Polytetrafluoroethylene Washer -> Polytetrafluoroethylene Washer",
+    ]);
     expect(partNameBudget()).toBe(18);
   });
 
@@ -412,7 +468,68 @@ describe("nameFromProductLine and specFromProductLine", () => {
       nameFromProductLine("Steelworks Hex Nut Assortment Kit M3", {
         material: "Steel",
       }),
-    ).toBe("Nut Assortment Kit");
+    ).toBe("Steelworks Hex Nut Assortment Kit");
+  });
+});
+
+describe("nameAndSpecToFill after an earlier match", () => {
+  const first = "M4x10 BHCS Machine Screw (10PCS) - AA175";
+  const second = "M3x5x4 Round Threaded Brass Heat-Insert Nut (20PCS) - AB012";
+
+  it("replaces a name and size the earlier line filled", () => {
+    expect(
+      nameAndSpecToFill(
+        { name: "BHCS Machine Screw", spec: "M4x10" },
+        second,
+        first,
+      ),
+    ).toEqual({ name: "Brass Heat-Insert Nut", spec: "M3x5x4" });
+  });
+
+  it("keeps what the owner typed or changed since", () => {
+    expect(
+      nameAndSpecToFill({ name: "Screws", spec: "M4x10" }, second, first),
+    ).toEqual({ spec: "M3x5x4" });
+    expect(
+      nameAndSpecToFill(
+        { name: "BHCS Machine Screw", spec: "M4" },
+        second,
+        first,
+      ),
+    ).toEqual({ name: "Brass Heat-Insert Nut" });
+    expect(
+      nameAndSpecToFill({ name: "Screws", spec: "M4" }, second, first),
+    ).toEqual({});
+  });
+
+  it("without an earlier line, or with one that filled nothing, keeps what is there", () => {
+    expect(
+      nameAndSpecToFill({ name: "BHCS Machine Screw", spec: "M4x10" }, second),
+    ).toEqual({});
+    expect(
+      nameAndSpecToFill(
+        { name: "BHCS Machine Screw", spec: "M4x10" },
+        second,
+        "Hex Nut M3",
+      ),
+    ).toEqual({});
+  });
+
+  it("says which fields an earlier line filled", () => {
+    expect(
+      filledByStoreLine({ name: "BHCS Machine Screw", spec: "M4x10" }, first),
+    ).toEqual({ name: true, spec: true });
+    expect(
+      filledByStoreLine({ name: "bhcs machine screw ", spec: "M4" }, first),
+    ).toEqual({ name: true, spec: false });
+    expect(filledByStoreLine({ name: "", spec: "" }, first)).toEqual({
+      name: false,
+      spec: false,
+    });
+    expect(filledByStoreLine({ name: "Screws", spec: null }, null)).toEqual({
+      name: false,
+      spec: false,
+    });
   });
 });
 

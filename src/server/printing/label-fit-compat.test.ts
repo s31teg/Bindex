@@ -19,8 +19,16 @@ import {
 import { buildInlineJob, buildRecallJob, type PrinterProfile } from "./zpl";
 
 /**
- * Compares the label fitting with the fitting of the first commit over 5,760
+ * Compares the label fitting with a reconstruction of it, over 5,760
  * combinations of name, size, material, quantity, glyph ratio and resolution.
+ * The reconstruction is `legacyFit` below, written for this test: the fitting
+ * as it was before a part's name could flow on to the third line, every line
+ * cut to its own budget and a bag's quantity kept whole. It is not code taken
+ * from a commit: the first commit's `fitLabel` already lets the name flow on,
+ * so there is no commit to compare with. It uses today's helpers
+ * (`selectTier`, `truncateText`, `fitWithTail`), so it shows what the flow-on
+ * changed and nothing else.
+ *
  * The owner has stored formats on a real printer: a label that fitted before
  * the name could flow on to the third line must print the same bytes now, and
  * a name that flowed must lose nothing silently. Kept so it stays true.

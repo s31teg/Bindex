@@ -111,6 +111,8 @@ Leave the others out. The Compose file sets `DATABASE_URL`, `PGPASSWORD` (from `
 
 **The printer.** The host that runs the stack must be able to reach the printer's address on TCP port 9100. Enter the printer's own network address in Bindex, not `127.0.0.1` (that is the container itself). See [printing](printing.md#set-up-the-printer).
 
+**Profiles.** A Compose profile is turned on in the command line with `--profile`, and Portainer's form has no such flag. Compose also reads the variable `COMPOSE_PROFILES` (for example `backup`, or `backup,tunnel`), so the way to turn a profile on from Portainer should be to add that variable among the stack's environment variables. Nobody has tried this: the `backup` and `tunnel` profiles cannot be relied on from Portainer yet.
+
 **Not tried.** Nobody has run this project's `backup` profile in Portainer. Its bind mounts are relative to the repository folder (`./backups` and `./scripts/backup.sh`), and a Portainer Git stack keeps that folder inside Portainer's own data, so expect it to need absolute paths, and a backup folder of your own outside Portainer's data. The `tunnel` profile has not been tried in Portainer either: it needs `TUNNEL_TOKEN`, `PUBLIC_BASE_URL`, `TRUSTED_PROXY_HOPS=1` and `BINDEX_PORT=127.0.0.1:3060` in the form, as in [the tunnel profile](#the-tunnel-profile). The `docker compose` commands in the other sections assume a shell in the folder that holds `docker-compose.yml`; for a Portainer stack nobody has worked out the equivalents (restoring, resetting a password, the command-line tool).
 
 ## Public address and HTTPS

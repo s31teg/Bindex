@@ -90,7 +90,9 @@ describe("the sheet while it loads and when the load fails", () => {
         onTryAgain={() => {}}
       />,
     );
-    expect(html).toContain("Sign in to continue");
+    expect(html).toContain(
+      "The label could not be loaded. Sign in to continue.",
+    );
     expect(html).toContain('href="/login?next=%2Fplaces%2FABC123"');
     expect(html).toContain(">Sign in<");
     expect(html).not.toContain("Try again");

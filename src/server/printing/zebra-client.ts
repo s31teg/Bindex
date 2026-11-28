@@ -351,16 +351,28 @@ function connect(
 
 /**
  * Writes `zpl` to the printer and closes. Resolves once every byte has been
- * handed to the network and the printer has neither reset nor closed the
- * connection during the linger time after it. It does not mean the label
- * printed.
+ * handed to the network and the printer has not reset the connection during
+ * the linger time after it. It does not mean the label printed.
  *
- * Our own end of the connection stays open until the linger time has passed.
- * A printer takes a job and keeps the connection open until the client closes
- * it, so a connection that the other side closes first has not taken the label:
- * something else holds the port, or a print server dropped it while busy. That
- * is a failure, not a send. (Closing our end together with the last byte would
- * make every close look the same, and a refused label would count as sent.)
+ * What it does, in order:
+ *
+ * 1. After connecting it waits a short settle time (`settleMs`) before the
+ *    first byte. A connection that the other side closes or resets in that
+ *    time has taken nothing: something else holds the port, or a print server
+ *    dropped it while busy. That fails with "closed the connection before
+ *    taking the label".
+ * 2. Then it writes the job together with its own close (`end(data)`) and
+ *    watches the linger time (`lingerMs`) for a reset. A reset or a drop
+ *    before the bytes are out fails the send.
+ * 3. A close by the printer after the bytes were handed over counts as SENT.
+ *    A printer that closes its end after taking a label must never be
+ *    reported as a failure: a retry would print the label a second time.
+ *
+ * The settle check is best effort. It catches what has been delivered by the
+ * time the settle time is up, and the write is deferred one turn of the event
+ * loop so that a close which is already waiting is delivered first. A busy
+ * process, or a printer that closes later than the settle time, can still
+ * slip through; the job is then counted as sent.
  */
 export function send(
   address: PrinterAddress,
@@ -401,15 +413,19 @@ export function send(
       //   would print the label a second time.
       let written = false;
       let flushed = false;
+      // Set by "end" and "close", so the write can see a close that came first.
+      let ended = false;
       const closedBeforeTheJob = () =>
         settle(
           unavailable(address, "closed the connection before taking the label"),
         );
       socket.on("error", (error) => settle(fromSocketError(address, error)));
       socket.on("end", () => {
+        ended = true;
         if (!written) closedBeforeTheJob();
       });
       socket.on("close", () => {
+        ended = true;
         if (flushed) settle();
         else if (!written) closedBeforeTheJob();
         else
@@ -422,15 +438,32 @@ export function send(
       });
       settleTimer = setTimeout(() => {
         if (settled) return;
-        written = true;
-        socket.end(
-          typeof zpl === "string" ? Buffer.from(zpl, "utf8") : zpl,
-          () => {
-            flushed = true;
-            clearTimeout(sendTimer);
-            lingerTimer = setTimeout(() => settle(), limits.lingerMs);
-          },
-        );
+        // Not written from here. When the event loop was busy across the
+        // settle time, this timer runs before a close that is already waiting
+        // is delivered (timers come before I/O). The check phase comes after
+        // the I/O phase, so a close that is waiting has been delivered by the
+        // time the immediate runs.
+        setImmediate(() => {
+          if (settled) return;
+          if (
+            ended ||
+            socket.destroyed ||
+            socket.readableEnded ||
+            !socket.writable
+          ) {
+            closedBeforeTheJob();
+            return;
+          }
+          written = true;
+          socket.end(
+            typeof zpl === "string" ? Buffer.from(zpl, "utf8") : zpl,
+            () => {
+              flushed = true;
+              clearTimeout(sendTimer);
+              lingerTimer = setTimeout(() => settle(), limits.lingerMs);
+            },
+          );
+        });
       }, limits.settleMs);
     });
   });

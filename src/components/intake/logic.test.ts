@@ -259,6 +259,27 @@ describe("fieldSource", () => {
     expect(fieldSource("name", "", extraction)).toBeNull();
     expect(fieldSource("name", null, extraction)).toBeNull();
   });
+  it("says from store for a name and size that Find filled from the product line, with or without a reading", () => {
+    const filled = { name: true, spec: true };
+    expect(fieldSource("name", "BHCS Machine Screw", extraction, filled)).toBe(
+      "store",
+    );
+    expect(fieldSource("spec", "M4x10", extraction, filled)).toBe("store");
+    // A photo reading's own value is still from the photo.
+    expect(fieldSource("name", "Heat-set insert", extraction, filled)).toBe(
+      "photo",
+    );
+    // A field that is not the line's stays edited.
+    expect(
+      fieldSource("name", "My screws", extraction, { name: false, spec: true }),
+    ).toBe("edited");
+    const none = toSnapshot(view()).extraction;
+    expect(fieldSource("name", "BHCS Machine Screw", none, filled)).toBe(
+      "store",
+    );
+    expect(fieldSource("name", "My screws", none)).toBeNull();
+    expect(fieldSource("name", "", none, filled)).toBeNull();
+  });
   it("shows no source at all when nothing was read and no store matched", () => {
     const none = toSnapshot(view()).extraction;
     expect(fieldSource("kind", "part", none)).toBeNull();
@@ -366,6 +387,26 @@ describe("form state", () => {
     );
     // Nothing found, nothing to take.
     expect(filledByMatch(empty, draft())).toEqual({});
+  });
+
+  it("takes the new name and size when the form still holds what the earlier match gave, and never what was typed over it", () => {
+    const before = draft({ name: "BHCS Machine Screw", spec: "M4x10" });
+    const server = draft({ name: "Brass Heat-Insert Nut", spec: "M3x5x4" });
+    // The form shows the earlier match's words (the field counts as touched).
+    expect(filledByMatch(formFromDraft(before), server, before)).toEqual({
+      name: "Brass Heat-Insert Nut",
+      spec: "M3x5x4",
+    });
+    // The owner typed over the name: it stays theirs.
+    expect(
+      filledByMatch(
+        { ...formFromDraft(before), name: "My screws" },
+        server,
+        before,
+      ),
+    ).toEqual({ spec: "M3x5x4" });
+    // The server kept what it had: nothing to take.
+    expect(filledByMatch(formFromDraft(before), before, before)).toEqual({});
   });
 
   it("keeps a typed quantity over the pack size", () => {

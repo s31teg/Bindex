@@ -172,7 +172,7 @@ export function PutHere({
                     </span>
                     <Button
                       onClick={() => put(item)}
-                      disabled={pending}
+                      held={pending}
                       aria-label={`Put ${item.name} ${item.spec ?? ""} here`.replace(
                         /\s+/g,
                         " ",

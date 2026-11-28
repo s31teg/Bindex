@@ -711,6 +711,59 @@ describe("chooseVariantHandler", () => {
     expect(kept.draft).toMatchObject({ name: "Inserts", spec: "M3" });
   });
 
+  it("a second product replaces the name and size the first one filled, and never what the owner changed", async () => {
+    const choice = (name: string, code: string) => ({
+      url: `${PRODUCT_URL}?id=41000000000002`,
+      productName: "Store product",
+      name,
+      variantId: "41000000000002",
+      productCode: code,
+      packQty: 10,
+      imageUrl: null,
+    });
+    const pick = (id: string, name: string, code: string) =>
+      chooseVariantHandler(
+        chooseVariantSchema.parse({ id, variant: choice(name, code) }),
+        context(),
+      );
+
+    const draft = await createIntake(t.db);
+    const first = await pick(
+      draft.id,
+      "M4x10 BHCS Machine Screw (10PCS) - AA175",
+      "AA175",
+    );
+    expect(first.draft).toMatchObject({
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+    });
+    // Another product: the card changes, and so do the name and size the first one filled.
+    const second = await pick(
+      draft.id,
+      "M3x5x4 Brass Heat-Set Insert Nut (20PCS) - AB012",
+      "AB012",
+    );
+    expect(second.draft).toMatchObject({
+      name: "Brass Heat-Set Insert Nut",
+      spec: "M3x5x4",
+      supplier: { productCode: "AB012" },
+    });
+
+    // The owner changes the name: from then on it is theirs.
+    const own = await createIntake(t.db);
+    await pick(own.id, "M4x10 BHCS Machine Screw (10PCS) - AA175", "AA175");
+    await updateIntakeDraft(t.db, own.id, { name: "Black screws" });
+    const kept = await pick(
+      own.id,
+      "M3x5x4 Brass Heat-Set Insert Nut (20PCS) - AB012",
+      "AB012",
+    );
+    expect(kept.draft).toMatchObject({
+      name: "Black screws",
+      spec: "M3x5x4",
+    });
+  });
+
   it("refuses an address that is not a web address", () => {
     const draft = { id: crypto.randomUUID() };
     expect(() =>
