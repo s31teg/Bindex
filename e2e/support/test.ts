@@ -46,6 +46,27 @@ export type Api = {
 
 let cachedSession: Cookie[] | undefined;
 
+/**
+ * A background prefetch that was under way when the session ended. When the
+ * owner signs out, the router fetches the links on the page again; one that
+ * leaves a moment after the cookie is gone is redirected to the sign-in page,
+ * and Next answers that redirected prefetch (/login?...&_rsc=...) with 404.
+ * The browser logs the 404; nothing is shown and nothing is wrong, and whether
+ * it happens depends on timing (it does on a slow machine). Anything else that
+ * fails to load is still an error.
+ */
+function isPrefetchSentToSignIn(text: string, address: string): boolean {
+  if (!/Failed to load resource/.test(text) || !/\b404\b/.test(text)) {
+    return false;
+  }
+  try {
+    const url = new URL(address);
+    return url.pathname === "/login" && url.searchParams.has("_rsc");
+  } catch {
+    return false;
+  }
+}
+
 function createApp(page: Page, baseURL: string): App {
   const problems: string[] = [];
   const allowed: RegExp[] = [];
@@ -54,6 +75,7 @@ function createApp(page: Page, baseURL: string): App {
     if (message.type() !== "error") return;
     const text = message.text();
     if (allowed.some((pattern) => pattern.test(text))) return;
+    if (isPrefetchSentToSignIn(text, message.location().url)) return;
     problems.push(`console error on ${page.url()}: ${text}`);
   });
   page.on("pageerror", (error) => {
