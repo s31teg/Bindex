@@ -1,5 +1,6 @@
 import { holdingText, placeHref } from "@/components/places/model";
 import type { BreadcrumbItem } from "@/components/ui";
+import { firstNoteLine } from "@/lib/place-options";
 import type {
   ContentRow,
   LocationDetail,
@@ -8,8 +9,7 @@ import type {
 
 /** The first line of a note, trimmed; null when there is none. */
 export function firstLine(text: string | null | undefined): string | null {
-  const line = text?.split("\n")[0]?.trim();
-  return line ? line : null;
+  return firstNoteLine(text);
 }
 
 /** The place this one is inside, or null at the top level. */

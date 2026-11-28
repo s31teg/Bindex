@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { flattenPlaces } from "./place-options";
+import { firstNoteLine, flattenPlaces } from "./place-options";
 
 const tree = [
   {
@@ -54,5 +54,39 @@ describe("flattenPlaces", () => {
       b2: "box1",
       garage: null,
     });
+  });
+});
+
+describe("flattenPlaces descriptions", () => {
+  const leaf = (id: string, notes?: string | null) => ({
+    id,
+    code: null,
+    kind: "box" as const,
+    name: id,
+    notes,
+    children: [],
+  });
+
+  it("takes the description from the first line of the notes; a node without notes gets null", () => {
+    const flat = flattenPlaces([
+      leaf("a", "Screws & Nuts\nmore text"),
+      leaf("b", null),
+      leaf("c"),
+      leaf("d", "  \nSecond"),
+    ]);
+    expect(flat.map((p) => p.description)).toEqual([
+      "Screws & Nuts",
+      null,
+      null,
+      null,
+    ]);
+  });
+});
+
+describe("firstNoteLine", () => {
+  it("is the first line, trimmed, or null", () => {
+    expect(firstNoteLine(" Hex & Torx \nx")).toBe("Hex & Torx");
+    expect(firstNoteLine("")).toBeNull();
+    expect(firstNoteLine(undefined)).toBeNull();
   });
 });

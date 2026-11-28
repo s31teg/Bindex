@@ -4,6 +4,7 @@ import {
   CompartmentMap,
   compartmentLabel,
   compartmentName,
+  fitClasses,
   type MapCompartment,
 } from "./compartment-map";
 import { CompartmentMapKey } from "./compartment-map-key";
@@ -122,7 +123,7 @@ describe("CompartmentMap", () => {
     expect(html).toContain('aria-label="C3, 8 left, low"');
     expect(html).toContain('aria-label="D2, out"');
     expect(html).toContain('aria-label="E3-F4, empty"');
-    expect(html).toContain("auto-rows-[44px]");
+    expect(html).toContain("auto-rows-[60px]");
     expect(html).toContain("minmax(44px, 1fr)");
     expect(html).toContain("data-map-cell");
   });
@@ -195,51 +196,6 @@ describe("CompartmentMap", () => {
     expect(html).toContain('aria-label="Low stock"');
   });
 
-  describe("agrees with the key, which draws the glyph for Occupied", () => {
-    const inStock = 'aria-label="In stock"';
-    const cell = (extra: Parameters<typeof c>[3], selectedId?: string) =>
-      render(
-        <CompartmentMap
-          rows={2}
-          cols={4}
-          compartments={[
-            c("x", 0, 0, { state: "occupied", quantity: 132, ...extra }),
-          ]}
-          selectedId={selectedId}
-        />,
-      );
-
-    it("an in-stock cell draws the glyph above its number, as the key says", () => {
-      const html = cell({});
-      expect(html).toContain(inStock);
-      expect(html).toMatch(
-        /aria-label="In stock"[\s\S]*type-code font-bold">132</,
-      );
-      expect(render(<CompartmentMapKey />)).toContain(inStock);
-      expect(render(<CompartmentMapKey />)).toContain("Occupied");
-    });
-
-    it("an in-stock cell without a quantity shows the glyph alone", () => {
-      const html = render(
-        <CompartmentMap
-          rows={1}
-          cols={2}
-          compartments={[c("x", 0, 0, { state: "occupied" })]}
-        />,
-      );
-      expect(html).toContain(inStock);
-    });
-
-    it("a merged cell of two rows has room for glyph, range and number", () => {
-      expect(cell({ rowSpan: 2, colSpan: 2 })).toContain(inStock);
-    });
-
-    it("a merged cell of one row, and a selected cell, have no room: the glyph is left out", () => {
-      expect(cell({ colSpan: 2 })).not.toContain(inStock);
-      expect(cell({}, "x")).not.toContain(inStock);
-    });
-  });
-
   it("an out cell shows the empty bin and a 0, never blank", () => {
     const html = render(
       <CompartmentMap
@@ -307,10 +263,14 @@ describe("CompartmentMap", () => {
     expect(html.match(/data-map-cell/g)).toHaveLength(2);
   });
 
-  it("adds a 56 px row height from the desktop breakpoint", () => {
+  it("has 60 px rows, 64 px from the desktop breakpoint, for the grid and the row numbers alike", () => {
+    const html = render(<CompartmentMap rows={2} cols={1} compartments={[]} />);
+    // The cells' grid and the row-number column share one row size.
     expect(
-      render(<CompartmentMap rows={1} cols={1} compartments={[]} />),
-    ).toContain("lg:auto-rows-[56px]");
+      html.match(/auto-rows-\[60px\] lg:auto-rows-\[64px\]/g),
+    ).toHaveLength(2);
+    expect(html).not.toContain("auto-rows-[44px]");
+    expect(html).not.toContain("lg:auto-rows-[56px]");
   });
 
   it("covers cells no compartment claims with plain empty cells", () => {
@@ -330,10 +290,313 @@ describe("CompartmentMap", () => {
 });
 
 describe("CompartmentMapKey", () => {
-  it("names every state", () => {
+  it("lists Empty, Low, Out and Selected, in that order, and no Occupied", () => {
     const html = render(<CompartmentMapKey />);
-    for (const word of ["Empty", "Occupied", "Low", "Out", "Selected"]) {
-      expect(html).toContain(word);
-    }
+    const words = [...html.matchAll(/<\/span>([A-Za-z]+)<\/li>/g)].map(
+      (m) => m[1],
+    );
+    expect(words).toEqual(["Empty", "Low", "Out", "Selected"]);
+    expect(html).not.toContain("Occupied");
+    // A cell in stock has no glyph, so the key has none for it either.
+    expect(html).not.toContain('aria-label="In stock"');
+    expect(html).toContain('aria-label="Low stock"');
+    expect(html).toContain('aria-label="Out of stock"');
+  });
+});
+
+/** The text of a cell's markup with the tags taken out, lines kept apart by "|". */
+const words = (html: string) =>
+  html
+    .replace(/<wbr\/?>/g, "")
+    .replace(/<[^>]+>/g, "|")
+    .split("|")
+    .filter(Boolean);
+
+/** The markup of the one cell "x" of a small map, from its opening tag to the map's end. */
+const one = (
+  rest: Partial<MapCompartment>,
+  props: { selectedId?: string; rows?: number; cols?: number } = {},
+) => {
+  const html = render(
+    <CompartmentMap
+      rows={props.rows ?? 2}
+      cols={props.cols ?? 4}
+      compartments={[c("x", 0, 0, rest)]}
+      selectedId={props.selectedId}
+    />,
+  );
+  return html.slice(html.indexOf('<div role="img" data-map-cell'));
+};
+
+const hexNut: Partial<MapCompartment> = {
+  state: "occupied",
+  quantity: 20,
+  itemName: "Hex Nut M3",
+  words: { size: "M3", name: "Hex Nut" },
+  itemCount: 1,
+};
+
+describe("fitClasses", () => {
+  const step = (chars: number) => fitClasses(chars)?.name;
+  it("picks the smallest step that holds the size on one line", () => {
+    expect(step(2)).toBe("@min-[48px]:block");
+    expect(step(6)).toBe("@min-[48px]:block");
+    expect(step(7)).toBe("@min-[56px]:block");
+    expect(step(8)).toBe("@min-[64px]:block");
+    expect(step(10)).toBe("@min-[80px]:block");
+    expect(step(21)).toBe("@min-[160px]:block");
+  });
+
+  it("gives the matching size class", () => {
+    expect(fitClasses(7)?.size).toBe("@min-[56px]:line-clamp-1");
+    expect(fitClasses(2)?.size).toBe("@min-[48px]:line-clamp-1");
+  });
+
+  it("has no step for a size over 21 characters: it always takes two lines", () => {
+    expect(fitClasses(22)).toBeNull();
+  });
+
+  it("counts a '+1' as two characters more", () => {
+    expect(fitClasses(6 + "+1".length)?.name).toBe("@min-[64px]:block");
+    expect(fitClasses(2 + "+1".length)?.name).toBe("@min-[48px]:block");
+  });
+});
+
+describe("a cell with words", () => {
+  it("shows the size, the name and the quantity, in that order, and no mark", () => {
+    const html = one(hexNut);
+    // The words of the cell itself, not its spoken label.
+    expect(words(html.replace(/aria-label="[^"]*"/, ""))).toEqual([
+      "M3",
+      "Hex Nut",
+      "20",
+    ]);
+    expect(html).not.toContain('aria-label="In stock"');
+  });
+
+  it("takes one line for the size from its step, and two lines below it, with the name hidden until the step", () => {
+    const html = one(hexNut);
+    expect(html).toMatch(
+      /class="type-code line-clamp-2 min-w-0 font-bold \[overflow-wrap:anywhere\] @min-\[48px\]:line-clamp-1"/,
+    );
+    expect(html).toMatch(
+      /class="type-caption-condensed hidden truncate @min-\[48px\]:block text-muted"/,
+    );
+  });
+
+  it("uses the step a longer size needs", () => {
+    const html = one({
+      ...hexNut,
+      words: { size: "M3×10×5", name: "Screw" },
+    });
+    expect(html).toContain("@min-[56px]:line-clamp-1");
+    expect(html).toContain("@min-[56px]:block");
+  });
+
+  it("breaks a size only before a ×, with a <wbr>", () => {
+    const html = one({
+      ...hexNut,
+      words: { size: "M2×3.5×4", name: "Screw" },
+    });
+    expect(html).toContain("M2<wbr/>×3.5<wbr/>×4");
+    expect(html).not.toMatch(/<wbr\/>[^×]/);
+  });
+
+  it("shows the name from the 48 px step in a cell two rows tall, whatever the size", () => {
+    const html = one({
+      ...hexNut,
+      rowSpan: 2,
+      words: { size: "M3×10×5", name: "Screw" },
+    });
+    expect(html).toContain("@min-[56px]:line-clamp-1");
+    expect(html).toMatch(/hidden truncate @min-\[48px\]:block/);
+    expect(html).not.toContain("@min-[56px]:block");
+  });
+
+  it("is a size container with 4 px of border and padding a side, in every state", () => {
+    const plain = one(hexNut);
+    expect(plain).toContain("@container");
+    expect(plain).toMatch(/@container[^"]*border-0 bg-surface p-1 /);
+    const low = one({ ...hexNut, state: "low" });
+    expect(low).toMatch(
+      /@container[^"]*border-2 border-on-warn-fill bg-warn-fill p-0\.5/,
+    );
+    const selected = one(hexNut, { selectedId: "x" });
+    expect(selected).toMatch(
+      /@container[^"]*border-2 border-on-accent bg-accent p-0\.5/,
+    );
+    // Empty cells are containers too, so every cell of a map is the same.
+    expect(one({})).toMatch(/@container[^"]*border-0 bg-surface p-1 /);
+  });
+
+  it("an item without a size shows its name: the first word, then the rest, each cut on its own", () => {
+    const html = one({
+      state: "occupied",
+      quantity: 3,
+      itemName: "Compression Spring",
+      words: { size: null, name: "Compression Spring" },
+      itemCount: 1,
+    });
+    expect(html).toMatch(
+      /class="type-caption-condensed min-w-0 truncate font-semibold">Compression</,
+    );
+    expect(html).toMatch(
+      /class="type-caption-condensed block truncate font-semibold">Spring</,
+    );
+    expect(html).not.toContain("hyphens");
+    expect(html).not.toContain("line-clamp-2");
+  });
+
+  it("a one-word name has a first line only", () => {
+    const html = one({
+      state: "occupied",
+      quantity: 1,
+      words: { size: null, name: "Deburring" },
+      itemCount: 1,
+    });
+    expect(html.match(/type-caption-condensed/g)).toHaveLength(1);
+  });
+
+  it("several items: the first size with a '+1' that is never cut, '2 items', no quantity", () => {
+    const html = one({
+      state: "occupied",
+      itemName: "2 items: Hex Nut M5, Washer M5",
+      words: { size: "M5", name: "Hex Nut" },
+      itemCount: 2,
+    });
+    expect(html).toContain(
+      '<span class="type-code flex-none pl-0.5 font-bold">+1</span>',
+    );
+    expect(html).toMatch(
+      /hidden truncate @min-\[48px\]:block text-muted">2 items</,
+    );
+    expect(html).not.toContain(">Hex Nut<");
+    expect(html).not.toContain("type-code block");
+  });
+
+  it("several items without a size put the '+n' beside the first word", () => {
+    const html = one({
+      state: "occupied",
+      words: { size: null, name: "Spring Washer" },
+      itemCount: 3,
+    });
+    expect(html).toContain(">+2</span>");
+  });
+});
+
+describe("a cell's quantity line", () => {
+  it("in stock: the number alone, muted, no glyph", () => {
+    const html = one(hexNut);
+    expect(html).toContain(
+      '<span class="type-code block text-muted">20</span>',
+    );
+    expect(html).not.toContain("<svg");
+  });
+
+  it("selected: the number is not muted", () => {
+    const html = one(hexNut, { selectedId: "x" });
+    expect(html).toContain('<span class="type-code block">20</span>');
+    expect(html).not.toContain("text-muted");
+  });
+
+  it("low: the low glyph in the current colour before the number", () => {
+    const html = one({ ...hexNut, state: "low", quantity: 6 });
+    expect(html).toContain('aria-label="Low stock"');
+    expect(html).toContain("fill-current");
+    expect(html).toMatch(
+      /aria-label="Low stock"[\s\S]*type-code font-bold">6</,
+    );
+    expect(html).not.toContain("text-muted");
+  });
+
+  it("out: the out glyph and a 0; selected, the glyph takes the current colour", () => {
+    const out = one({ ...hexNut, state: "out", quantity: undefined });
+    expect(out).toContain('aria-label="Out of stock"');
+    expect(out).toContain("fill-danger-text");
+    expect(out).toContain('type-code font-bold">0<');
+    const selected = one(
+      { ...hexNut, state: "out", quantity: undefined },
+      { selectedId: "x" },
+    );
+    expect(selected).toContain('aria-label="Out of stock"');
+    expect(selected).not.toContain("fill-danger-text");
+    expect(selected).toContain("fill-current");
+  });
+
+  it("occupied at 0 because the item is in stock elsewhere: a 0 and no glyph", () => {
+    const html = one({ ...hexNut, quantity: 0 });
+    expect(html).toContain('<span class="type-code block text-muted">0</span>');
+    expect(html).not.toContain("<svg");
+  });
+
+  it("several items, low: the low glyph alone; out: the out glyph with 0", () => {
+    const several = { words: { size: "M5", name: "Hex Nut" }, itemCount: 2 };
+    const low = one({ state: "low", ...several });
+    expect(low).toContain('aria-label="Low stock"');
+    expect(low).not.toMatch(/type-code font-bold">\d/);
+    const out = one({ state: "out", ...several });
+    expect(out).toContain('type-code font-bold">0<');
+  });
+});
+
+describe("the range of a merged compartment", () => {
+  it("an empty merged compartment shows its range, muted", () => {
+    const html = render(
+      <CompartmentMap
+        rows={4}
+        cols={6}
+        compartments={[c("m", 3, 4, { colSpan: 2 })]}
+      />,
+    );
+    expect(html).toContain(
+      '<span class="type-code block truncate font-bold text-muted">E4-F4</span>',
+    );
+  });
+
+  it("a selected empty cell shows its name in on-accent", () => {
+    const html = one({}, { selectedId: "x" });
+    expect(html).toContain(
+      '<span class="type-code block truncate font-bold">A1</span>',
+    );
+  });
+
+  it("an occupied merged cell shows its words and not its range", () => {
+    const html = one({ ...hexNut, colSpan: 2, rowSpan: 2 });
+    expect(html).not.toContain(">A1-B2<");
+    expect(html).toContain(">Hex Nut<");
+  });
+});
+
+describe("compartmentLabel with words", () => {
+  it("always names the whole item and its size, in every state", () => {
+    const spoken = (rest: Partial<MapCompartment>, sel = false) =>
+      compartmentLabel(c("1", 0, 0, rest), sel);
+    expect(spoken(hexNut)).toBe("A1, Hex Nut M3, 20 left");
+    expect(
+      spoken({
+        state: "low",
+        quantity: 6,
+        itemName: "Socket Head Cap Screw M3×10",
+      }),
+    ).toBe("A1, Socket Head Cap Screw M3×10, 6 left, low");
+    expect(spoken({ state: "out", itemName: "BHCS Machine Screw M4×10" })).toBe(
+      "A1, BHCS Machine Screw M4×10, out",
+    );
+    expect(
+      spoken({
+        state: "occupied",
+        itemName: "2 items: Hex Nut M5, Washer M5",
+      }),
+    ).toBe("A1, 2 items: Hex Nut M5, Washer M5, occupied");
+    expect(
+      spoken(
+        {
+          state: "occupied",
+          quantity: 132,
+          itemName: "Heat-Insert Nut M3×5×4",
+        },
+        true,
+      ),
+    ).toBe("A1, Heat-Insert Nut M3×5×4, 132 left, selected");
   });
 });

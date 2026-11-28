@@ -187,6 +187,27 @@ describe("topBarSearchForPath", () => {
     expect(topBarSearchForPath("/places", search)).toEqual({ query: "" });
   });
 
+  it("keeps the Inventory size, and only a real one", () => {
+    expect(
+      topBarSearchForPath(
+        "/inventory",
+        new URLSearchParams("q=nut&size=m3&filter=low"),
+      ),
+    ).toEqual({ query: "nut", filter: "low", size: "M3" });
+    expect(
+      topBarSearchForPath("/inventory", new URLSearchParams("size=bogus")),
+    ).toEqual({ query: "" });
+    expect(
+      topBarSearchForPath("/places", new URLSearchParams("size=M3")),
+    ).toEqual({ query: "" });
+  });
+
+  it("the top bar's form carries the size as a hidden input", () => {
+    const html = render(<TopBar query="nut" filter="low" size="M3" />);
+    expect(html).toMatch(/<input type="hidden" name="size" value="M3"\/>/);
+    expect(render(<TopBar query="nut" />)).not.toContain('name="size"');
+  });
+
   it("puts the query in the top bar's field", () => {
     const html = render(<TopBar query="m3" filter="low" />);
     expect(html).toContain('value="m3"');

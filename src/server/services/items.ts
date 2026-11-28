@@ -7,6 +7,8 @@ import {
   formatSpec,
   looseSpecKey as looseSpecKeyOf,
   normaliseSpec,
+  parseThreadSize,
+  THREAD_SIZE_PATTERN,
 } from "@/lib/spec";
 import { type StockState, stockState } from "@/lib/stock-state";
 import {
@@ -565,6 +567,8 @@ export type SearchItemsInput = {
   /** Matches the location and everything beneath it. */
   locationId?: string;
   state?: "low" | "out" | "ok";
+  /** A metric thread size as `threadSize` gives it ("M3", "M2.5"): items whose spec starts with it. */
+  size?: string;
   includeArchived?: boolean;
   /** Default 30, at most 100. */
   limit?: number;
@@ -742,8 +746,8 @@ export async function getItemSummaries(
 
 async function runSearch(
   db: Database,
-  input: SearchItemsInput & { ids?: readonly string[] },
-): Promise<SearchItemsResult> {
+  input: SearchItemsInput & { ids?: readonly string[]; sizes?: boolean },
+): Promise<SearchItemsResult & { sizes?: SizeCount[] }> {
   const limit = input.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) {
     throw new ValidationError("limit must be a whole number of 1 or more");
@@ -763,6 +767,10 @@ async function runSearch(
     !["low", "out", "ok"].includes(input.state)
   ) {
     throw new ValidationError("state must be low, out or ok");
+  }
+  const thread = input.size === undefined ? null : parseThreadSize(input.size);
+  if (input.size !== undefined && thread === null) {
+    throw new ValidationError("size must be a metric thread such as M3");
   }
   const cursor = input.cursor ? decodeCursor(input.cursor) : null;
 
@@ -818,6 +826,7 @@ async function runSearch(
     hasQuery ? sql`s.tier is not null` : undefined,
     input.includeArchived ? undefined : sql`not s.archived`,
     input.kind ? sql`s.kind = ${input.kind}` : undefined,
+    thread ? sql`s.thread = ${thread.slice(1)}::numeric` : undefined,
     input.locationId
       ? sql`exists (select 1 from stock sx where sx.item_id = s.id and sx.location_id in (select id from subtree))`
       : undefined,
@@ -847,7 +856,7 @@ async function runSearch(
     ? sql`where (c.tier, c.neg_score, c.name_key, c.id) > (${cursor.tier}::int, ${cursor.negScore}::numeric, ${cursor.nameKey}::text, ${cursor.id}::uuid)`
     : sql``;
 
-  const statement = sql`
+  const ctes = sql`
     with recursive
     ${subtree}
     qty as (
@@ -865,7 +874,8 @@ async function runSearch(
              )) as photo_id,
              ${flags[0]} as hit_code, ${flags[1]} as hit_pc, ${flags[2]} as hit_spec,
              ${flags[3]} as hit_fts, ${flags[4]} as hit_sim,
-             ${rankFts} as rank_fts, ${rankSim} as rank_sim
+             ${rankFts} as rank_fts, ${rankSim} as rank_sim,
+             nullif(trim_scale(substring(i.spec_norm from ${THREAD_SIZE_PATTERN}::text)::numeric), 0) as thread
       from items i
       left join qty q on q.item_id = i.id
       left join public_codes pc on pc.item_id = i.id
@@ -891,7 +901,25 @@ async function runSearch(
       select s.*, count(*) over ()::int as total
       from ranked s
       ${filters.length > 0 ? sql`where ${sql.join(filters, sql` and `)}` : sql``}
-    ),
+    )`;
+
+  if (input.sizes) {
+    // The sizes of every match, with how many items each has.
+    const counted = rowsOf<{ size: string; count: number | string }>(
+      await db.execute(sql`${ctes}
+        select 'M' || thread::text as size, count(*)::int as count
+        from counted where thread is not null
+        group by thread order by thread`),
+    );
+    return {
+      items: [],
+      nextCursor: null,
+      total: 0,
+      sizes: counted.map((r) => ({ size: r.size, count: Number(r.count) })),
+    };
+  }
+
+  const statement = sql`${ctes},
     page as (
       select * from counted c
       ${cursorFilter}
@@ -970,6 +998,22 @@ async function runSearch(
     nextCursor: hasMore && last ? encodeCursor(last) : null,
     total,
   };
+}
+
+export type SizeCount = { size: string; count: number };
+
+/**
+ * The thread sizes among the items a search finds ("M2", "M2.5", "M3" ...,
+ * smallest first), each with how many items have it. It takes the search's
+ * own filters (query, kind, state, place), not `size`, so the counts say what
+ * choosing each size would give.
+ */
+export async function countsBySize(
+  db: Database,
+  input: Omit<SearchItemsInput, "size" | "cursor" | "limit"> = {},
+): Promise<SizeCount[]> {
+  const result = await runSearch(db, { ...input, sizes: true });
+  return result.sizes ?? [];
 }
 
 // --- Counts for the filter chips -----------------------------------------------------------------

@@ -9,7 +9,8 @@ import { RowMarker } from "@/components/row-list";
 import { EmptyState, Icon } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { KindIcon } from "./kind-icon";
-import { holdingText, kindLabel, type PlaceTreeNode, placeHref } from "./model";
+import { holdingText, type PlaceTreeNode, placeHref } from "./model";
+import { PlaceName } from "./place-name";
 import { revealRow } from "./scroll-row";
 
 export type PlaceTreeProps = {
@@ -69,10 +70,11 @@ function Rows({
               >
                 <KindIcon kind={node.kind} className="text-muted" />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="type-body-strong truncate">
-                    <span className="sr-only">{kindLabel(node.kind)} </span>
-                    {node.name}
-                  </span>
+                  <PlaceName
+                    kind={node.kind}
+                    name={node.name}
+                    description={node.description}
+                  />
                   <span className="type-small truncate text-muted">
                     {holdingText(node)}
                   </span>

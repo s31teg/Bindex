@@ -296,6 +296,14 @@
   font-stretch: 100%;
   letter-spacing: 0.005em;
 }
+@utility type-caption-condensed {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  font-stretch: 75%;
+  letter-spacing: 0.005em;
+}
 @utility type-caps-label {
   font-family: var(--font-sans);
   font-size: 12px;

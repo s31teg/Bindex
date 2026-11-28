@@ -19,7 +19,12 @@ type Place = { id: string; code: string | null; name: string };
 
 export async function createPlace(
   api: Api,
-  input: { kind: string; name: string; parentId?: string | null },
+  input: {
+    kind: string;
+    name: string;
+    parentId?: string | null;
+    notes?: string;
+  },
 ): Promise<Place> {
   return api.post<Place>("/api/v1/locations", input);
 }
@@ -32,7 +37,13 @@ export type BoxMade = {
 /** An organiser box with one compartment per cell. */
 export async function createBox(
   api: Api,
-  input: { name: string; rows: number; cols: number; parentId?: string | null },
+  input: {
+    name: string;
+    rows: number;
+    cols: number;
+    parentId?: string | null;
+    notes?: string;
+  },
 ): Promise<BoxMade> {
   return api.post<BoxMade>("/api/v1/locations/boxes", input);
 }

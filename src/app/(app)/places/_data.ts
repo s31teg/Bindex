@@ -15,6 +15,7 @@ import {
   type TreeNode,
 } from "@/server/services/locations";
 import { itemFacts } from "./_facts";
+import { firstLine } from "./_view";
 
 /** The whole place tree, read once per request however many components ask. */
 export const loadTree = cache(
@@ -30,6 +31,7 @@ export function toPlaceTree(nodes: readonly TreeNode[]): PlaceTreeNode[] {
       code: node.code,
       kind: node.kind,
       name: node.name,
+      description: firstLine(node.notes),
       itemCount: node.itemCount,
       lowCount: Math.max(0, node.lowOrOutCount - node.outCount),
       outCount: node.outCount,

@@ -139,7 +139,7 @@ export function PlaceEditPanel({
             label="Notes"
             defaultValue={place.notes ?? ""}
             rows={3}
-            help="What it is for, for example Hex & Torx."
+            help="What it is for, for example Hex & Torx. The first line shows beside the name in the place list."
             error={rename.failure?.fields.notes}
           />
           <FormError

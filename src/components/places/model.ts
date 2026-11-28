@@ -48,6 +48,8 @@ export type PlaceTreeNode = {
   code: string | null;
   kind: LocationKind;
   name: string;
+  /** The first line of its notes ("Screws & Nuts"), shown after the name; null when none. */
+  description: string | null;
   /** Distinct items held in it or anything inside it. */
   itemCount: number;
   /** Of those, how many are low (above 0, at or under their minimum). */
@@ -139,8 +141,9 @@ export function compartmentState(
 
 /**
  * A box's compartments as the map draws them. A compartment holding one item
- * shows its quantity and names it for screen readers; with several it shows
- * only its state.
+ * shows its size, its name and its quantity; with several it shows the first
+ * one's size (or name) with "+n" and the number of items, and no quantity.
+ * Every cell names what it holds for screen readers.
  */
 export function toMapCompartments(
   compartments: readonly BoxCompartment[],
@@ -148,6 +151,9 @@ export function toMapCompartments(
   return compartments.map((c) => {
     const state = compartmentState(c.items);
     const only = c.items.length === 1 ? c.items[0] : undefined;
+    const first = c.items[0];
+    const spoken = (item: Pick<CompartmentItem, "name" | "spec">) =>
+      item.spec?.trim() ? `${item.name} ${item.spec.trim()}` : item.name;
     return {
       id: c.id,
       rowIdx: c.rowIdx,
@@ -156,10 +162,21 @@ export function toMapCompartments(
       colSpan: c.colSpan,
       state,
       ...(state !== "empty" && only ? { quantity: only.qty } : {}),
+      ...(first
+        ? {
+            words: {
+              size: first.spec?.trim() ? first.spec.trim() : null,
+              name: first.name,
+            },
+            itemCount: c.items.length,
+          }
+        : {}),
       ...(only
-        ? { itemName: only.spec ? `${only.name} ${only.spec}` : only.name }
+        ? { itemName: spoken(only) }
         : c.items.length > 1
-          ? { itemName: `${c.items.length} items` }
+          ? {
+              itemName: `${c.items.length} items: ${c.items.map(spoken).join(", ")}`,
+            }
           : {}),
     };
   });

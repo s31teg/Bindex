@@ -108,9 +108,67 @@ describe("compartment state", () => {
       quantity: 132,
       itemName: "Heat-set insert M3×5×4",
     });
-    expect(b).toMatchObject({ state: "low", itemName: "2 items" });
+    expect(b).toMatchObject({
+      state: "low",
+      itemName: "2 items: Heat-set insert M3×5×4, Heat-set insert M3×5×4",
+    });
     expect(b?.quantity).toBeUndefined();
     expect(c).toMatchObject({ state: "empty" });
+  });
+
+  describe("the words of a cell", () => {
+    const hexNut = {
+      ...item("ok", 20),
+      name: "Hex Nut",
+      spec: "M3",
+    };
+
+    it("one item gives its size and name, a count of 1, the quantity and the spoken name", () => {
+      const [a] = toMapCompartments([cell("A5", 4, 0, [hexNut])]);
+      expect(a).toMatchObject({
+        words: { size: "M3", name: "Hex Nut" },
+        itemCount: 1,
+        quantity: 20,
+        itemName: "Hex Nut M3",
+      });
+    });
+
+    it("an item without a size, or with a blank one, has size null", () => {
+      const [a, b] = toMapCompartments([
+        cell("A1", 0, 0, [{ ...hexNut, spec: null }]),
+        cell("B1", 0, 1, [{ ...hexNut, spec: "  " }]),
+      ]);
+      expect(a?.words).toEqual({ size: null, name: "Hex Nut" });
+      expect(b?.words).toEqual({ size: null, name: "Hex Nut" });
+      expect(a?.itemName).toBe("Hex Nut");
+      expect(b?.itemName).toBe("Hex Nut");
+    });
+
+    it("a size is trimmed", () => {
+      const [a] = toMapCompartments([
+        cell("A1", 0, 0, [{ ...hexNut, spec: " M3×8 " }]),
+      ]);
+      expect(a?.words?.size).toBe("M3×8");
+    });
+
+    it("several items give the first one's words, the count, no quantity and every name spoken", () => {
+      const washer = { ...item("ok", 4, "w"), name: "Washer", spec: "M5" };
+      const nut = { ...hexNut, spec: "M5" };
+      const [a] = toMapCompartments([cell("E3", 2, 4, [nut, washer])]);
+      expect(a).toMatchObject({
+        words: { size: "M5", name: "Hex Nut" },
+        itemCount: 2,
+        itemName: "2 items: Hex Nut M5, Washer M5",
+      });
+      expect(a?.quantity).toBeUndefined();
+    });
+
+    it("an empty compartment has no words and no count", () => {
+      const [a] = toMapCompartments([cell("D1", 0, 3)]);
+      expect(a?.words).toBeUndefined();
+      expect(a?.itemCount).toBeUndefined();
+      expect(a?.itemName).toBeUndefined();
+    });
   });
 });
 

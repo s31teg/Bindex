@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
 import { inventoryHref } from "@/app/(app)/inventory/query";
 import { SearchField } from "@/components/ui";
+import { parseThreadSize } from "@/lib/spec";
 import { createSearchDebounce, isLatest, searchText } from "./search-debounce";
 
 export type LiveSearchFieldProps = {
@@ -14,6 +15,8 @@ export type LiveSearchFieldProps = {
   query: string;
   /** The Inventory filter the search keeps. */
   filter?: string;
+  /** The Inventory size the search keeps ("M3"). */
+  size?: string | null;
   resultCount?: string;
   enterKeyHint?: "search";
   wrapperClassName?: string;
@@ -21,6 +24,25 @@ export type LiveSearchFieldProps = {
 
 const FILTERS = ["parts", "tools", "low", "out"] as const;
 type Filter = (typeof FILTERS)[number];
+
+/** The address a search goes to: the new text, with the tab and the size kept. */
+export function liveSearchHref(
+  text: string,
+  filter?: string,
+  size?: string | null,
+): string {
+  const known = (FILTERS as readonly string[]).includes(filter ?? "");
+  return inventoryHref(
+    {
+      q: "",
+      filter: known ? (filter as Filter) : "all",
+      size: parseThreadSize(size),
+      pages: 1,
+      item: null,
+    },
+    { q: text },
+  );
+}
 
 /**
  * The Inventory search box, live: about 250 ms after the last keystroke the
@@ -33,6 +55,7 @@ export function LiveSearchField({
   label,
   query,
   filter,
+  size,
   resultCount,
   enterKeyHint,
   wrapperClassName,
@@ -43,6 +66,10 @@ export function LiveSearchField({
   const latest = useRef(0);
   const shown = useRef(query);
   shown.current = query;
+  // The debounce is made once; it reads the tab and the size as they are now,
+  // not as they were on the first render.
+  const keep = useRef({ filter, size });
+  keep.current = { filter, size };
 
   const debounce = useRef<ReturnType<typeof createSearchDebounce> | null>(null);
   if (debounce.current === null) {
@@ -53,16 +80,7 @@ export function LiveSearchField({
       // also renders in a static shell, where the pathname is not known.
       const where = window.location.pathname;
       if (where === "/inventory" && text === shown.current) return;
-      const known = (FILTERS as readonly string[]).includes(filter ?? "");
-      const href = inventoryHref(
-        {
-          q: "",
-          filter: known ? (filter as Filter) : "all",
-          pages: 1,
-          item: null,
-        },
-        { q: text },
-      );
+      const href = liveSearchHref(text, keep.current.filter, keep.current.size);
       startTransition(() => {
         // A newer question has been asked since: this one is not worth showing.
         if (!isLatest(sequence, latest.current)) return;

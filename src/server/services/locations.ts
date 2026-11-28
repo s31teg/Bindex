@@ -70,6 +70,8 @@ export type TreeNode = {
   kind: LocationKind;
   name: string;
   code: string | null;
+  /** The place's notes as typed; lists show their first line beside the name. */
+  notes: string | null;
   sort: number;
   archived: boolean;
   gridRows: number | null;
@@ -1728,7 +1730,7 @@ export async function getTree(
              (count(*) filter (where item_qty = 0))::int as out_count
         from per_item group by root_id
     )
-    select l.id, l.parent_id, l.kind, l.name, c.code, l.sort,
+    select l.id, l.parent_id, l.kind, l.name, l.notes, c.code, l.sort,
            l.archived_at is not null as archived,
            l.grid_rows, l.grid_cols, l.row_idx, l.col_idx, l.row_span, l.col_span,
            coalesce(a.item_count, 0) as item_count,
@@ -1752,6 +1754,7 @@ export async function getTree(
       kind: r.kind as LocationKind,
       name: r.name as string,
       code: (r.code as string | null) ?? null,
+      notes: (r.notes as string | null) ?? null,
       sort: Number(r.sort),
       archived: Boolean(r.archived),
       gridRows: num(r.grid_rows),

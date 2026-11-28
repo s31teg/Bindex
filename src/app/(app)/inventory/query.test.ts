@@ -11,6 +11,7 @@ describe("parseInventoryQuery", () => {
     expect(parseInventoryQuery({})).toEqual({
       q: "",
       filter: "all",
+      size: null,
       pages: 1,
       item: null,
     });
@@ -21,10 +22,17 @@ describe("parseInventoryQuery", () => {
       parseInventoryQuery({
         q: "  m3 ",
         filter: "low",
+        size: "M3",
         pages: "3",
         item: "7k2q-9x",
       }),
-    ).toEqual({ q: "m3", filter: "low", pages: 3, item: "7K2Q9X" });
+    ).toEqual({
+      q: "m3",
+      filter: "low",
+      size: "M3",
+      pages: 3,
+      item: "7K2Q9X",
+    });
   });
 
   it("falls back for values it does not know", () => {
@@ -36,6 +44,16 @@ describe("parseInventoryQuery", () => {
     expect(query).toMatchObject({ filter: "all", pages: 1, item: null });
     expect(parseInventoryQuery({ pages: "9999" }).pages).toBe(MAX_PAGES);
     expect(parseInventoryQuery({ pages: "x" }).pages).toBe(1);
+  });
+
+  it("reads a size and ignores one that is not a thread size", () => {
+    expect(parseInventoryQuery({ size: "M3" }).size).toBe("M3");
+    expect(parseInventoryQuery({ size: "m3" }).size).toBe("M3");
+    expect(parseInventoryQuery({ size: "3" }).size).toBe("M3");
+    expect(parseInventoryQuery({ size: "M2.50" }).size).toBe("M2.5");
+    for (const size of ["M3x8", "M300", "608", "", "bogus"]) {
+      expect(parseInventoryQuery({ size }).size).toBeNull();
+    }
   });
 
   it("takes the first of a repeated parameter", () => {
@@ -56,6 +74,25 @@ describe("inventoryHref", () => {
     );
     expect(inventoryHref(base, { filter: "all", item: "7K2Q9X" })).toBe(
       "/inventory?q=m3&item=7K2Q9X",
+    );
+  });
+
+  it("writes q, filter, size, pages and item in that order, and leaves size out when null", () => {
+    const all = parseInventoryQuery({
+      q: "nut",
+      filter: "low",
+      size: "M3",
+      pages: "2",
+      item: "7K2Q9X",
+    });
+    expect(inventoryHref(all)).toBe(
+      "/inventory?q=nut&filter=low&size=M3&pages=2&item=7K2Q9X",
+    );
+    expect(inventoryHref(all, { size: null })).toBe(
+      "/inventory?q=nut&filter=low&pages=2&item=7K2Q9X",
+    );
+    expect(inventoryHref(parseInventoryQuery({ size: "M2.5" }))).toBe(
+      "/inventory?size=M2.5",
     );
   });
 

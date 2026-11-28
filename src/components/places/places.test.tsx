@@ -1,11 +1,19 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "@/components/ui";
 import type { PlaceOption } from "@/lib/place-options";
+import type { RemovalState } from "@/server/services/locations";
 import { EditMap, editCellLabel } from "./edit-map";
 import { clampSize, GridPreview } from "./grid-preview";
 import { KindIcon } from "./kind-icon";
 import type { BoxCompartment, PlaceTreeNode } from "./model";
-import { matchPlaces, PlacePicker, WholeBoxLink } from "./place-picker";
+import { PlaceEditPanel } from "./place-edit";
+import {
+  matchPlaces,
+  PickRow,
+  PlacePicker,
+  WholeBoxLink,
+} from "./place-picker";
 import { PlaceTree, roomsFirst } from "./place-tree";
 
 vi.mock("next/navigation", () => ({
@@ -34,6 +42,7 @@ const node = (
   outCount: 0,
   children: [],
   ...over,
+  description: over.description ?? null,
 });
 
 describe("PlaceTree", () => {
@@ -74,6 +83,74 @@ describe("PlaceTree", () => {
     expect(html).not.toContain("lucide-house");
     expect(html).not.toContain("lucide-inbox");
     expect(html).not.toContain("lucide-rows-3");
+  });
+
+  describe("a place with a description", () => {
+    const withNotes = [
+      node({
+        name: "Box 01",
+        kind: "box",
+        code: "BQQW6D",
+        itemCount: 1,
+        description: "Screws & Nuts",
+      }),
+      node({ name: "Wall", kind: "shelf" }),
+    ];
+    const html = render(<PlaceTree nodes={withNotes} />);
+    const row = (name: string) => {
+      const from = html.indexOf(`>${name}`);
+      return html.slice(
+        html.lastIndexOf("<a ", from),
+        html.indexOf("</a>", from),
+      );
+    };
+
+    it("shows the name, an aria-hidden en dash and the description, muted", () => {
+      const box = row("Box 01");
+      expect(box).toContain("Box 01");
+      expect(box).toContain('<span aria-hidden="true">\u00a0\u2013</span>');
+      expect(box).toMatch(/text-muted">Screws &amp; Nuts</);
+      // The kind is said first, the comma stays out of sight.
+      expect(box).toContain('<span class="sr-only">Organiser box </span>');
+      expect(box).toContain('<span class="sr-only">,</span>');
+    });
+
+    it("a place without one is the name alone, with no dash", () => {
+      const wall = row("Wall");
+      expect(wall).not.toContain("\u2013");
+      expect(wall).not.toContain('sr-only">,');
+      expect(wall).toContain("Wall");
+    });
+
+    it("never cuts the name before the description: the name is flex-none, the description is the part that is cut", () => {
+      const box = row("Box 01");
+      expect(box).toMatch(/type-body-strong flex max-w-full min-w-0 flex-none/);
+      // Only the name's own box is cut; the dash is a box of its own that
+      // shrinks first, so a name that fits the row alone keeps its last letters.
+      expect(box).toMatch(
+        /<span class="max-w-full min-w-0 flex-none truncate"><span class="sr-only">Organiser box <\/span>Box 01<\/span>/,
+      );
+      expect(box).toMatch(
+        /<span class="type-body min-w-0 overflow-hidden text-muted">/,
+      );
+      expect(box).toMatch(
+        /type-body min-w-24 flex-1 basis-0 truncate text-muted">Screws/,
+      );
+      // The description wraps under the name when less than 6rem is left.
+      expect(box).toContain("flex-wrap");
+    });
+
+    it("reads to a screen reader as 'Organiser box Box 01, Screws & Nuts'", () => {
+      // What a reader hears: the visible and the sr-only text, never the
+      // aria-hidden dash.
+      const heard = row("Box 01")
+        .replace(/<span aria-hidden="true">[^<]*<\/span>/g, "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ")
+        .replace(/ ,/g, ",");
+      expect(heard).toContain("Organiser box Box 01, Screws & Nuts");
+    });
   });
 
   it("marks the open place with aria-current and the 8 px marker", () => {
@@ -190,6 +267,7 @@ describe("PlacePicker", () => {
       code: "RRRRRR",
       kind: "room",
       name: "Office",
+      description: null,
       path: "Office",
       boxId: null,
       depth: 0,
@@ -199,6 +277,7 @@ describe("PlacePicker", () => {
       code: "BQQW6D",
       kind: "box",
       name: "Box 01",
+      description: null,
       path: "Office / Box 01",
       boxId: null,
       depth: 1,
@@ -208,6 +287,7 @@ describe("PlacePicker", () => {
       code: "CCCCCC",
       kind: "compartment",
       name: "B2",
+      description: null,
       path: "Office / Box 01 / B2",
       boxId: "b",
       depth: 2,
@@ -260,6 +340,21 @@ describe("PlacePicker", () => {
     expect(matchPlaces(places, "b2")).toEqual([]);
     expect(matchPlaces(places, "  ")).toEqual([]);
   });
+
+  it("also finds a place by a word of its description, and still by code", () => {
+    const described = places.map((p) =>
+      p.id === "b" ? { ...p, description: "Screws & Nuts" } : p,
+    );
+    expect(matchPlaces(described, "screws").map((p) => p.id)).toEqual(["b"]);
+    expect(matchPlaces(described, "box screws").map((p) => p.id)).toEqual([
+      "b",
+    ]);
+    expect(matchPlaces(described, "SCREWS nuts").map((p) => p.id)).toEqual([
+      "b",
+    ]);
+    expect(matchPlaces(described, "bqqw6d").map((p) => p.id)).toEqual(["b"]);
+    expect(matchPlaces(described, "washers")).toEqual([]);
+  });
 });
 
 describe("WholeBoxLink", () => {
@@ -273,5 +368,85 @@ describe("WholeBoxLink", () => {
     expect(html).toContain("Use the whole box");
     // No horizontal padding or margin: its text starts at the map's edge.
     expect(html).not.toMatch(/\b(px|pl|ml|-ml)-/);
+  });
+});
+
+describe("PickRow", () => {
+  const box: PlaceOption = {
+    id: "b",
+    code: "BQQW6D",
+    kind: "box",
+    name: "Box 01",
+    description: "Screws & Nuts",
+    path: "Office / Box 01",
+    boxId: null,
+    depth: 1,
+  };
+
+  it("shows the description beside the name and keeps the path line when searching", () => {
+    const html = render(
+      <PickRow
+        place={box}
+        chosen={false}
+        onChoose={() => {}}
+        detail="Office / Box 01"
+      />,
+    );
+    expect(html).toContain("Box 01");
+    expect(html).toMatch(/text-muted">Screws &amp; Nuts</);
+    expect(html).toContain('<span aria-hidden="true">\u00a0\u2013</span>');
+    expect(html).toContain(
+      '<span class="type-small truncate text-muted">Office / Box 01</span>',
+    );
+  });
+
+  it("is the old row when the place has no description", () => {
+    const html = render(
+      <PickRow
+        place={{ ...box, description: null }}
+        chosen={false}
+        onChoose={() => {}}
+      />,
+    );
+    expect(html).not.toContain("\u2013");
+    expect(html).not.toContain("min-w-24");
+  });
+});
+
+describe("the Notes field of a place", () => {
+  it("says its first line shows beside the name in the place list", () => {
+    const removal = {
+      id: "b",
+      name: "Box 01",
+      kind: "box",
+      archived: false,
+      canDelete: true,
+      canArchive: true,
+      own: null,
+      inside: { total: 0, shown: [], ids: [] },
+      stockOnHand: { here: false, inside: false },
+      assignedItems: 0,
+      next: "archive",
+      sentences: { why: null, archive: "", delete: "", deleteWhy: null },
+    } as unknown as RemovalState;
+    const html = render(
+      <ToastProvider>
+        <PlaceEditPanel
+          place={{
+            id: "b",
+            name: "Box 01",
+            notes: "Screws & Nuts",
+            parentId: null,
+            archived: false,
+            removal,
+            afterDeleteHref: "/places",
+          }}
+          moveOptions={[]}
+        />
+      </ToastProvider>,
+    );
+    expect(html).toContain(
+      "What it is for, for example Hex &amp; Torx. The first line shows beside the name in the place list.",
+    );
   });
 });

@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CODE_PATTERN } from "@/lib/codes";
+import { threadSize } from "@/lib/spec";
 import { stockState } from "@/lib/stock-state";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
 import {
@@ -13,6 +14,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { allocateCode } from "./codes";
 import {
   archiveItem,
+  countsBySize,
   countsByState,
   createItem,
   deleteItem,
@@ -1015,5 +1017,153 @@ describe("archived items and large quantities", () => {
     expect(counts).toMatchObject({ all: 1, out: 0 });
     const found = await searchItems(t.db, { state: "ok" });
     expect(found.items[0]?.quantity).toBe(3_000_000_000);
+  });
+});
+
+describe("the size filter", () => {
+  const SPECS = [
+    "M3",
+    "M3×8",
+    "M3×5×4",
+    "m2.5 x 10",
+    "M2.50×6",
+    "M3.0",
+    "M 4",
+    "M8 washer",
+    "M3-0.5",
+    "M30",
+    "M10×30",
+    "M300",
+    "M3.",
+    "M",
+    "M0",
+    "mm5",
+    "10mm × 33m",
+    "608-2RS",
+    "NEMA 17",
+    "GT2 6mm",
+    "#6-32",
+    "1/4-20",
+  ];
+
+  async function seedSpecs(specs: readonly string[]) {
+    for (const [n, spec] of specs.entries()) {
+      await seed(`Part ${String(n).padStart(2, "0")}`, { spec });
+    }
+  }
+
+  it("counts the same sizes in SQL as the JS rule gives", async () => {
+    await seedSpecs(SPECS);
+    await seed("Deburring Tool", { kind: "tool" });
+    const expected = new Map<string, number>();
+    for (const spec of SPECS) {
+      const size = threadSize(spec);
+      if (size) expected.set(size, (expected.get(size) ?? 0) + 1);
+    }
+    const counts = await countsBySize(t.db);
+    expect(new Map(counts.map((c) => [c.size, c.count]))).toEqual(expected);
+    // Numeric order, not text order.
+    expect(counts.map((c) => c.size)).toEqual([
+      "M2.5",
+      "M3",
+      "M4",
+      "M8",
+      "M10",
+      "M30",
+    ]);
+  });
+
+  it("counts in numeric order: M2, M2.5, M3, M10", async () => {
+    await seedSpecs(["M10", "M3×8", "M2.5", "M2", "M3"]);
+    expect(await countsBySize(t.db)).toEqual([
+      { size: "M2", count: 1 },
+      { size: "M2.5", count: 1 },
+      { size: "M3", count: 2 },
+      { size: "M10", count: 1 },
+    ]);
+  });
+
+  it("returns only the items of a size, with its total, across Load more", async () => {
+    await seedSpecs(["M3", "M3×8", "M3×5×4", "M3.0", "M30", "M4", "608-2RS"]);
+    const first = await searchItems(t.db, { size: "M3", limit: 2 });
+    expect(first.total).toBe(4);
+    expect(first.items).toHaveLength(2);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await searchItems(t.db, {
+      size: "M3",
+      limit: 2,
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(second.total).toBe(4);
+    expect(second.items).toHaveLength(2);
+    expect(second.nextCursor).toBeNull();
+    const all = [...first.items, ...second.items];
+    expect(new Set(all.map((i) => i.id)).size).toBe(4);
+    for (const item of all) expect(threadSize(item.spec)).toBe("M3");
+  });
+
+  it("takes M2.5 as a size and never mixes M3 with M30", async () => {
+    await seedSpecs(["M30", "M2.5×10", "m2.50", "M3"]);
+    const m3 = await searchItems(t.db, { size: "M3" });
+    expect(m3.items.map((i) => i.spec)).toEqual(["M3"]);
+    expect((await searchItems(t.db, { size: "m2.5" })).total).toBe(2);
+    expect((await searchItems(t.db, { size: "3" })).total).toBe(1);
+  });
+
+  it("refuses a size that is not a metric thread", async () => {
+    for (const size of ["bogus", "M3x8", "", "M0", "M300"]) {
+      await expect(searchItems(t.db, { size })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+    }
+    await expect(searchItems(t.db, { size: "bogus" })).rejects.toThrow(
+      "size must be a metric thread such as M3",
+    );
+  });
+
+  it("counts follow the query, the kind and the state, and ignore only the size", async () => {
+    const box = await makeLocation(t.db);
+    await seed("Hex nut", { spec: "M3", at: box.id, qty: 2, minQty: 10 });
+    await seed("Hex nut long", {
+      spec: "M3×8",
+      at: box.id,
+      qty: 50,
+      minQty: 10,
+    });
+    await seed("Hex nut", { spec: "M4", at: box.id, qty: 0, minQty: 10 });
+    await seed("Washer", { spec: "M5", at: box.id, qty: 5, minQty: 1 });
+    await seed("Spring", { kind: "tool", spec: "M6", at: box.id, qty: 1 });
+
+    expect(await countsBySize(t.db, { state: "low" })).toEqual([
+      { size: "M3", count: 1 },
+    ]);
+    expect(await countsBySize(t.db, { state: "out" })).toEqual([
+      { size: "M4", count: 1 },
+    ]);
+    expect(await countsBySize(t.db, { query: "hex" })).toEqual([
+      { size: "M3", count: 2 },
+      { size: "M4", count: 1 },
+    ]);
+    expect(await countsBySize(t.db, { kind: "tool" })).toEqual([
+      { size: "M6", count: 1 },
+    ]);
+    expect(await countsBySize(t.db, { query: "hex", state: "low" })).toEqual([
+      { size: "M3", count: 1 },
+    ]);
+    // The size filter and the count agree: the total of a size is its count.
+    for (const { size, count } of await countsBySize(t.db)) {
+      expect((await searchItems(t.db, { size })).total).toBe(count);
+    }
+    expect(await countsBySize(t.db, { query: "zzzzqqq" })).toEqual([]);
+  });
+
+  it("leaves archived items out of the counts unless asked", async () => {
+    const gone = await seed("Gone", { spec: "M3" });
+    await seed("Here", { spec: "M4" });
+    await archiveItem(t.db, gone.id);
+    expect((await countsBySize(t.db)).map((c) => c.size)).toEqual(["M4"]);
+    expect(
+      (await countsBySize(t.db, { includeArchived: true })).map((c) => c.size),
+    ).toEqual(["M3", "M4"]);
   });
 });

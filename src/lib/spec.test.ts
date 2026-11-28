@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { SPEC_EXAMPLES } from "../../test/fixtures/spec-examples";
-import { formatSpec, looseSpecKey, normaliseSpec } from "./spec";
+import {
+  formatSpec,
+  looseSpecKey,
+  normaliseSpec,
+  parseThreadSize,
+  threadSize,
+} from "./spec";
 
 describe("normaliseSpec", () => {
   it("canonicalises the documented example", () => {
@@ -102,5 +108,65 @@ describe("looseSpecKey", () => {
     expect(looseSpecKey("608-2rs")).toBe("6082rs");
     expect(looseSpecKey("608/2RS")).toBe("6082rs");
     expect(looseSpecKey("M3 x 5")).toBe("m3x5");
+  });
+});
+
+/** The size rule of the Inventory size filter: every example of design-spec amendment 29. */
+export const THREAD_EXAMPLES: readonly (readonly [
+  string | null,
+  string | null,
+])[] = [
+  ["M3", "M3"],
+  ["M3×8", "M3"],
+  ["M3×5×4", "M3"],
+  ["m2.5 x 10", "M2.5"],
+  ["M2.50×6", "M2.5"],
+  ["M3.0", "M3"],
+  ["M 4", "M4"],
+  ["M8 washer", "M8"],
+  ["M3-0.5", "M3"],
+  ["M30", "M30"],
+  ["M10×30", "M10"],
+  ["M300", null],
+  ["M3.", null],
+  ["M", null],
+  ["M0", null],
+  ["mm5", null],
+  ["10mm × 33m", null],
+  ["608-2RS", null],
+  ["NEMA 17", null],
+  ["GT2 6mm", null],
+  ["#6-32", null],
+  ["1/4-20", null],
+  [null, null],
+];
+
+describe("threadSize", () => {
+  it.each(THREAD_EXAMPLES)("%j is %j", (spec, size) => {
+    expect(threadSize(spec)).toBe(size);
+  });
+
+  it("is never M3 for M30, and ignores an empty spec", () => {
+    expect(threadSize("M30")).not.toBe("M3");
+    expect(threadSize("")).toBeNull();
+    expect(threadSize(undefined)).toBeNull();
+  });
+});
+
+describe("parseThreadSize", () => {
+  it("reads a size from the address in any of its forms", () => {
+    for (const value of ["M3", "m3", "3", " M3 "]) {
+      expect(parseThreadSize(value)).toBe("M3");
+    }
+    expect(parseThreadSize("M2.50")).toBe("M2.5");
+    expect(parseThreadSize("M30")).toBe("M30");
+  });
+
+  it("ignores anything that is not a size", () => {
+    for (const value of ["M3x8", "M300", "608", "", "M0", "M3.", "bogus"]) {
+      expect(parseThreadSize(value)).toBeNull();
+    }
+    expect(parseThreadSize(null)).toBeNull();
+    expect(parseThreadSize(undefined)).toBeNull();
   });
 });

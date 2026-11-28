@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
@@ -27,6 +27,13 @@ export type MapCompartment = {
   quantity?: number;
   /** The part, for the spoken label. */
   itemName?: string;
+  /**
+   * What the cell shows in words: the size (the item's spec) and the name of
+   * the item, or of the first of several. Leave out to show the state only.
+   */
+  words?: { size: string | null; name: string };
+  /** How many items the compartment holds; more than one shows "+n". */
+  itemCount?: number;
   /** Link mode: the cell opens this page. */
   href?: string;
 };
@@ -75,14 +82,115 @@ export function compartmentLabel(c: MapCompartment, selected: boolean): string {
   return parts.join(", ");
 }
 
+/**
+ * A cell is its own container (`@container`), so what it shows follows its
+ * own width, not the window's. Padding plus border is 4 px a side for every
+ * cell (4 px padding, or 2 px border and 2 px padding), so cells of one map
+ * switch together.
+ */
 const CELL =
-  "relative box-border flex min-w-0 flex-col items-center justify-center gap-0.5 p-0 text-ink";
+  "@container relative box-border flex min-w-0 flex-col items-stretch justify-center overflow-hidden text-center text-ink";
 
 function cellTone(c: MapCompartment, selected: boolean): string {
-  if (selected) return "border-2 border-on-accent bg-accent text-on-accent";
+  if (selected)
+    return "border-2 border-on-accent bg-accent p-0.5 text-on-accent";
   if (c.state === "low")
-    return "border-2 border-on-warn-fill bg-warn-fill text-on-warn-fill";
-  return "border-0 bg-surface active:bg-surface-2";
+    return "border-2 border-on-warn-fill bg-warn-fill p-0.5 text-on-warn-fill";
+  return "border-0 bg-surface p-1 active:bg-surface-2";
+}
+
+/**
+ * Container widths (the cell's inside, in px) at which a size of so many
+ * characters fits one line with the name under it. Written out whole, because
+ * Tailwind only generates classes it finds in the source.
+ */
+const FIT_STEPS = {
+  48: { size: "@min-[48px]:line-clamp-1", name: "@min-[48px]:block" },
+  56: { size: "@min-[56px]:line-clamp-1", name: "@min-[56px]:block" },
+  64: { size: "@min-[64px]:line-clamp-1", name: "@min-[64px]:block" },
+  72: { size: "@min-[72px]:line-clamp-1", name: "@min-[72px]:block" },
+  80: { size: "@min-[80px]:line-clamp-1", name: "@min-[80px]:block" },
+  96: { size: "@min-[96px]:line-clamp-1", name: "@min-[96px]:block" },
+  128: { size: "@min-[128px]:line-clamp-1", name: "@min-[128px]:block" },
+  160: { size: "@min-[160px]:line-clamp-1", name: "@min-[160px]:block" },
+} as const;
+/** One character of the size (type-code, Martian Mono 12 px at 75%), rounded up. */
+const SIZE_CHAR_PX = 7.3;
+/** The name needs at least this much room to be worth showing. */
+const NAME_MIN_PX = 48;
+
+/** The classes that put a size of `chars` characters on one line, or null when no step holds it. */
+export function fitClasses(chars: number) {
+  const need = Math.max(NAME_MIN_PX, Math.ceil(chars * SIZE_CHAR_PX));
+  const step = (
+    Object.keys(FIT_STEPS).map(Number) as (keyof typeof FIT_STEPS)[]
+  )
+    .sort((a, b) => a - b)
+    .find((s) => s >= need);
+  return step === undefined ? null : FIT_STEPS[step];
+}
+
+/** A size that may break onto a second line before a × sign ("M2×3.5" / "×4"), never inside a number. */
+function SizeText({ size }: { size: string }) {
+  const parts = size.split(/(?=×)/u);
+  return (
+    <>
+      {parts.map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one string, in order
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
+
+/**
+ * The cell's quantity line: the number alone in stock (muted), and the glyph
+ * before it when low or out, so the state never rests on the fill's colour.
+ */
+function QuantityLine({
+  c,
+  selected,
+}: {
+  c: MapCompartment;
+  selected: boolean;
+}) {
+  const onFill = selected || c.state === "low";
+  if (c.state === "out") {
+    return (
+      <span className="flex items-center justify-center gap-0.5">
+        <StockGlyph
+          state="out"
+          size={20}
+          tone={selected ? "current" : "state"}
+        />
+        <span className="type-code font-bold">0</span>
+      </span>
+    );
+  }
+  if (c.quantity === undefined) {
+    // Several items: no one number. A low one still says so.
+    return c.state === "low" ? (
+      <span className="flex items-center justify-center">
+        <StockGlyph state="low" size={20} tone="current" />
+      </span>
+    ) : null;
+  }
+  if (c.state === "low") {
+    return (
+      <span className="flex items-center justify-center gap-0.5">
+        <StockGlyph state="low" size={20} tone="current" />
+        <span className="type-code font-bold">{c.quantity}</span>
+      </span>
+    );
+  }
+  return (
+    <span className={cx("type-code block", !onFill && "text-muted")}>
+      {c.quantity}
+    </span>
+  );
 }
 
 function CellContent({
@@ -93,46 +201,80 @@ function CellContent({
   selected: boolean;
 }) {
   const merged = (c.rowSpan ?? 1) > 1 || (c.colSpan ?? 1) > 1;
+  const tall = (c.rowSpan ?? 1) > 1;
   const onFill = selected || c.state === "low";
-  const range = merged || selected;
-  const qtyClass = selected ? "type-qty-sm" : "type-code font-bold";
-  // An in-stock cell draws the key's "Occupied" glyph above its number: 20 px
-  // of glyph, 2 px of gap and the number fit the 44 px row. A selected cell
-  // (range, number) and a merged cell of one row (range, glyph, number) have
-  // no room for it; the key's Selected swatch carries no glyph either.
-  const glyphWithNumber = !selected && (!merged || (c.rowSpan ?? 1) > 1);
+  if (c.state === "empty" || !c.words) {
+    // Empty: blank, or its name when merged or selected.
+    return (
+      <>
+        {(merged || selected) && (
+          <span
+            className={cx(
+              "type-code block truncate font-bold",
+              !onFill && "text-muted",
+            )}
+          >
+            {compartmentName(c)}
+          </span>
+        )}
+        {c.state !== "empty" && <QuantityLine c={c} selected={selected} />}
+      </>
+    );
+  }
+  const more = Math.max(0, (c.itemCount ?? 1) - 1);
+  const plus = more > 0 ? `+${more}` : "";
+  const { size, name } = c.words;
+  const plusMark = more > 0 && (
+    <span className="type-code flex-none pl-0.5 font-bold">{plus}</span>
+  );
+  if (!size) {
+    // No size: the name is the words, its first word on one line and the
+    // rest on the next, each cut with an ellipsis when it does not fit.
+    const [head = "", ...rest] = name.trim().split(/\s+/u);
+    return (
+      <>
+        <span className="flex min-w-0 justify-center">
+          <span className="type-caption-condensed min-w-0 truncate font-semibold">
+            {head}
+          </span>
+          {plusMark}
+        </span>
+        {rest.length > 0 && (
+          <span className="type-caption-condensed block truncate font-semibold">
+            {rest.join(" ")}
+          </span>
+        )}
+        <QuantityLine c={c} selected={selected} />
+      </>
+    );
+  }
+  // The size is monospace, so its width is known from its length: it takes
+  // one line, with the name under it, from the step its length needs, and two
+  // lines (broken before a ×) without the name below that.
+  const fit = fitClasses(size.length + plus.length);
   return (
     <>
-      {range && (
-        <span className={cx("type-code font-bold", !onFill && "text-muted")}>
-          {compartmentName(c)}
+      <span className="flex min-w-0 items-start justify-center">
+        <span
+          className={cx(
+            "type-code line-clamp-2 min-w-0 font-bold [overflow-wrap:anywhere]",
+            fit?.size,
+          )}
+        >
+          <SizeText size={size} />
         </span>
-      )}
-      {c.state === "occupied" && c.quantity !== undefined && (
-        <>
-          {glyphWithNumber && <StockGlyph state="ok" size={20} />}
-          <span className={qtyClass}>{c.quantity}</span>
-        </>
-      )}
-      {c.state === "occupied" && c.quantity === undefined && !selected && (
-        <StockGlyph state="ok" size={20} />
-      )}
-      {c.state === "low" && (
-        <span className="flex items-center gap-1">
-          <StockGlyph state="low" size={20} tone="current" />
-          <span className={qtyClass}>{c.quantity}</span>
-        </span>
-      )}
-      {c.state === "out" && (
-        <span className="flex items-center gap-1">
-          <StockGlyph
-            state="out"
-            size={20}
-            tone={selected ? "current" : "state"}
-          />
-          <span className={qtyClass}>0</span>
-        </span>
-      )}
+        {plusMark}
+      </span>
+      <span
+        className={cx(
+          "type-caption-condensed hidden truncate",
+          tall ? fitClasses(0)?.name : fit?.name,
+          !onFill && "text-muted",
+        )}
+      >
+        {more > 0 ? `${c.itemCount} items` : name}
+      </span>
+      <QuantityLine c={c} selected={selected} />
     </>
   );
 }
@@ -252,7 +394,7 @@ export function CompartmentMap({
     target?.focus();
   }
 
-  const rowSize = "auto-rows-[44px] lg:auto-rows-[56px]";
+  const rowSize = "auto-rows-[60px] lg:auto-rows-[64px]";
   return (
     <div className={cx("flex w-full min-w-0 flex-col gap-2", className)}>
       {/* biome-ignore lint/a11y/useSemanticElements: a group of cells; the arrow-key handler lives on it */}

@@ -1,5 +1,6 @@
 import { parseCode } from "@/lib/codes";
 import type { ItemKind } from "@/lib/domain";
+import { parseThreadSize } from "@/lib/spec";
 
 /** How many rows one "page" of the list holds. */
 export const PAGE_SIZE = 30;
@@ -13,6 +14,8 @@ export type InventoryQuery = {
   /** What was typed in the search field. */
   q: string;
   filter: Filter;
+  /** The chosen thread size ("M3", "M2.5"), or null for every size. */
+  size: string | null;
   /** How many pages are showing: "Load more" asks for one more. */
   pages: number;
   /** The code of the item whose detail panel is open (desktop). */
@@ -33,6 +36,7 @@ export function parseInventoryQuery(params: SearchParams): InventoryQuery {
     filter: (FILTERS as readonly string[]).includes(filter)
       ? (filter as Filter)
       : "all",
+    size: parseThreadSize(first(params.size)),
     pages: Number.isInteger(pages)
       ? Math.min(Math.max(pages, 1), MAX_PAGES)
       : 1,
@@ -49,6 +53,7 @@ export function inventoryHref(
   const search = new URLSearchParams();
   if (next.q) search.set("q", next.q);
   if (next.filter !== "all") search.set("filter", next.filter);
+  if (next.size) search.set("size", next.size);
   if (next.pages > 1) search.set("pages", String(next.pages));
   if (next.item) search.set("item", next.item);
   const text = search.toString();

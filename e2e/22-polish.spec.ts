@@ -118,7 +118,7 @@ test.describe("desktop, 1440 px", () => {
         const found = await placeOf(page, name);
         const where = `${width} px ${withPanel ? "with" : "without"} the panel`;
         seen.push(
-          `${where}: ${found.table.width} px of table, ${found.material ? "eight columns" : "condensed"}`,
+          `${where}: ${found.table.width} px of table, ${found.material ? "seven columns" : "condensed"}`,
         );
         expect(found.table.scroll, `${where}: the table scrolls sideways`).toBe(
           0,
@@ -138,22 +138,23 @@ test.describe("desktop, 1440 px", () => {
       }
     }
     // Both sets were met on the way: the rule is in use, not only the wide case.
-    expect(seen.some((line) => line.endsWith("eight columns"))).toBe(true);
+    expect(seen.some((line) => line.endsWith("seven columns"))).toBe(true);
     expect(seen.some((line) => line.endsWith("condensed"))).toBe(true);
 
     // The case the report is about: 1180 px, no panel, 890 px of table: the
-    // eight columns need 908 px for this place, so Material and Code are gone.
+    // seven columns need 890 px for this place, so Material and Code are gone
+    // (the table is condensed under the next fixed step, 920 px).
     await page.setViewportSize({ width: 1180, height: 900 });
     await app.visit(`/inventory?q=${encodeURIComponent(name)}`);
     const report = await placeOf(page, name);
-    expect(report.table.width).toBeLessThan(908);
+    expect(report.table.width).toBeLessThan(920);
     expect(report.material, "Material at 890 px of table").toBe(false);
     expect(report.code, "Code at 890 px of table").toBe(false);
     expect(
       report.place.cut,
       `"${report.place.text}" is cut`,
     ).toBeLessThanOrEqual(0);
-    // And as soon as the table has the room, the eight columns are back.
+    // And as soon as the table has the room, the seven columns are back.
     await page.setViewportSize({ width: 1440, height: 900 });
     await app.visit(`/inventory?q=${encodeURIComponent(name)}`);
     const wide = await placeOf(page, name);

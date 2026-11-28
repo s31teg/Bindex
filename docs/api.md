@@ -743,7 +743,7 @@ One tree of places covers rooms, furniture, organiser boxes and their compartmen
 
 ### `GET /locations` (read)
 
-The whole tree in one answer. Each node carries its subtree's `itemCount` and `totalQty`, and `lowOrOutCount` and `outCount`. The last two count the items in the subtree that are low or out on their **total in all places** against their minimum, as Inventory judges them, not on the part of them held inside the subtree: an item with 2 in this box and 40 elsewhere is not low here. Archived places are left out unless `includeArchived=true`.
+The whole tree in one answer. Each node carries its subtree's `itemCount` and `totalQty`, and `lowOrOutCount` and `outCount`. The last two count the items in the subtree that are low or out on their **total in all places** against their minimum, as Inventory judges them, not on the part of them held inside the subtree: an item with 2 in this box and 40 elsewhere is not low here. Each node also carries the place's `notes` as typed (`null` when it has none; the app shows the first line of it beside the name in its place list), so a client can label a place without asking for it by itself. Archived places are left out unless `includeArchived=true`.
 
 ```sh
 curl https://bindex.example.com/api/v1/locations -H "Authorization: Bearer bdx_..."
@@ -754,6 +754,7 @@ curl https://bindex.example.com/api/v1/locations -H "Authorization: Bearer bdx_.
   "items": [
     {
       "id": "5506f9e9-4ff2-4dfe-b38b-e39c172facb8", "parentId": null, "kind": "box", "name": "Box 01", "code": "19T337",
+      "notes": "Screws & Nuts",
       "gridRows": 1, "gridCols": 2, "itemCount": 1, "totalQty": 7, "lowOrOutCount": 1, "outCount": 0, "archived": false,
       "children": [ { "id": "d14112d4-...", "kind": "compartment", "name": "A1", "code": "AFKAPV", "rowIdx": 0, "colIdx": 0, "children": [], "...": "..." } ],
       "...": "..."

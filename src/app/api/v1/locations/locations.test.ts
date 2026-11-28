@@ -193,6 +193,29 @@ describe("GET /locations (tree)", () => {
   });
 });
 
+describe("GET /locations: notes", () => {
+  it("carries each place's notes as typed, null when it has none", async () => {
+    const room = await api.call(collection.POST, {
+      method: "POST",
+      path: "/locations",
+      body: { kind: "room", name: "Garage", notes: "Back half\nsecond line" },
+    });
+    expect(room.status).toBe(201);
+    await makeRoom("Office");
+    const tree = await api.call(collection.GET, {
+      path: "/locations",
+      as: "read",
+    });
+    const notes = Object.fromEntries(
+      tree.body.items.map((n: { name: string; notes: string | null }) => [
+        n.name,
+        n.notes,
+      ]),
+    );
+    expect(notes).toEqual({ Garage: "Back half\nsecond line", Office: null });
+  });
+});
+
 describe("GET /locations/{idOrCode}", () => {
   it("returns the path, the children and, for a box, the grid with items", async () => {
     const room = await makeRoom();

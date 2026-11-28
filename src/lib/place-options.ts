@@ -6,6 +6,8 @@ export type PlaceOption = {
   code: string | null;
   kind: LocationKind;
   name: string;
+  /** The first line of the place's notes ("Screws & Nuts"); null when none. */
+  description: string | null;
   path: string;
   /** Id of the box a compartment belongs to; null for everything else. */
   boxId: string | null;
@@ -17,8 +19,15 @@ type TreeLike = {
   code: string | null;
   kind: LocationKind;
   name: string;
+  notes?: string | null;
   children: TreeLike[];
 };
+
+/** The first line of a note, trimmed; null when there is none. */
+export function firstNoteLine(text: string | null | undefined): string | null {
+  const line = text?.split("\n")[0]?.trim();
+  return line ? line : null;
+}
 
 /**
  * Flattens the place tree into choosable options, depth-first in tree order.
@@ -41,6 +50,7 @@ export function flattenPlaces(
       code: node.code,
       kind: node.kind,
       name: node.name,
+      description: firstNoteLine(node.notes),
       path: names.join(separator),
       boxId: node.kind === "compartment" ? boxId : null,
       depth,

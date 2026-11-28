@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   Tag,
 } from "lucide-react";
+import { parseThreadSize } from "@/lib/spec";
 
 export type TabKey = "inventory" | "places" | "scan" | "check" | "more";
 export type SidebarKey =
@@ -131,11 +132,13 @@ export function hideTabBarForPath(pathname: string): boolean {
 export function topBarSearchForPath(
   pathname: string,
   search?: { get(name: string): string | null } | null,
-): { query: string; filter?: string } {
+): { query: string; filter?: string; size?: string } {
   if (pathname !== "/inventory") return { query: "" };
   const filter = search?.get("filter");
+  const size = parseThreadSize(search?.get("size"));
   return {
     query: (search?.get("q") ?? "").trim().slice(0, 200),
     ...(filter && filter !== "all" ? { filter } : {}),
+    ...(size ? { size } : {}),
   };
 }

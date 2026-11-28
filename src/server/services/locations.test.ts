@@ -1936,6 +1936,28 @@ describe("getTree", () => {
     expect(boxNode.parentId).toBe(shelf.id);
   });
 
+  it("returns each place's notes, null when it has none", async () => {
+    const room = await createLocation(t.db, {
+      kind: "room",
+      name: "Office",
+      notes: "Where the work happens",
+    });
+    const { box } = await createBox(t.db, {
+      parentId: room.id,
+      name: "Box 01",
+      rows: 1,
+      cols: 2,
+      notes: "Screws & Nuts\nSorted by size",
+    });
+    const roots = await getTree(t.db);
+    const office = roots.find((n) => n.id === room.id);
+    expect(office?.notes).toBe("Where the work happens");
+    const boxNode = office?.children.find((n) => n.id === box.id);
+    expect(boxNode?.notes).toBe("Screws & Nuts\nSorted by size");
+    // The compartments carry the field too, empty here.
+    expect(boxNode?.children.map((c) => c.notes)).toEqual([null, null]);
+  });
+
   it("uses one query, not one per node", async () => {
     const room = await createLocation(t.db, { kind: "room", name: "Office" });
     await createBox(t.db, { parentId: room.id, name: "Box", rows: 3, cols: 3 });

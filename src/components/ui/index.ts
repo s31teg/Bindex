@@ -4,6 +4,7 @@ export * from "./button";
 export * from "./card";
 export * from "./checkbox";
 export * from "./chip";
+export * from "./choice-chips";
 export * from "./code-block";
 export * from "./dialog";
 export * from "./empty-state";

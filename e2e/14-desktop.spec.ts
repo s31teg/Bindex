@@ -59,7 +59,11 @@ test("desktop: inventory table with the detail panel", async ({
   const row = table.getByRole("row").filter({ hasText: name });
   await expect(row).toContainText("M3×23");
   await expect(row.getByRole("img", { name: "Low stock" })).toBeVisible();
-  await expect(row).toContainText("Low · min 10");
+  // The state is in the Quantity cell: the glyph, the number and the short chip
+  // (the minimum is the Minimum column, not part of the chip).
+  await expect(row.getByText("Low", { exact: true })).toBeVisible();
+  await expect(row).not.toContainText("Low · min");
+  await expect(row.getByRole("cell").nth(5)).toHaveText("10");
 
   // Select the row: the detail panel opens beside the table.
   await row.getByRole("link", { name }).click();
@@ -89,7 +93,7 @@ test("desktop: inventory table with the detail panel", async ({
           .quantity,
     )
     .toBe(5);
-  // The table follows too, without a reload: the Quantity cell of the row says 5.
+  // The table follows too, without a reload: the Quantity cell of the row says 5 (and LOW).
   // (The row's text also holds the random tag in the name, which can contain a 5.)
   const quantityColumn = await table
     .getByRole("columnheader")
@@ -103,7 +107,8 @@ test("desktop: inventory table with the detail panel", async ({
       .filter({ hasText: name })
       .getByRole("cell")
       .nth(quantityColumn),
-  ).toHaveText("5");
+    // 5 is still low (minimum 10), so the cell ends with the LOW chip.
+  ).toHaveText(/^5\s*Low$/);
 
   // Close the panel.
   await page.getByRole("link", { name: "Close details" }).click();

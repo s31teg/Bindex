@@ -7,6 +7,7 @@ import {
   BottomSheet,
   Button,
   Chip,
+  ChoiceChips,
   Dialog,
   FilterChips,
   Qty,
@@ -26,10 +27,23 @@ const KINDS = [
   { value: "low", label: "Low 3" },
 ];
 
+const SIZES = [
+  { value: "all", label: "All sizes" },
+  ...["M2", "M2.5", "M3", "M4", "M5", "M6", "M8", "M10", "M12"].map(
+    (size, n) => ({
+      value: size,
+      label: size,
+      detail: String(18 - n * 2),
+      detailLabel: `${18 - n * 2} items`,
+    }),
+  ),
+];
+
 /** Button-mode segmented control and filter chips with local state. */
 export function ChoiceDemos() {
   const [segment, setSegment] = useState("all");
   const [chip, setChip] = useState("parts");
+  const [size, setSize] = useState("M3");
   return (
     <div className="flex flex-col gap-4">
       <SegmentedControl
@@ -44,6 +58,7 @@ export function ChoiceDemos() {
         onChange={setChip}
         label="Filter by kind"
       />
+      <ChoiceChips items={SIZES} value={size} onChange={setSize} label="Size" />
     </div>
   );
 }

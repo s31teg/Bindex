@@ -6,7 +6,6 @@ import {
   type DataTableRow,
   DENSE_FREE_COLUMN_MIN_PX,
   RowLink,
-  StatusCell,
   StockCell,
 } from "@/components/data-table";
 import { InventoryRow } from "@/components/inventory-row";
@@ -81,7 +80,7 @@ export function InventoryPhoneList({
  * table "Garage / Wall rack +1" shows whole while Name keeps the rest.
  *
  * The table gives up Material and Code (its condensed set) BEFORE it cuts a
- * place. The full set of eight columns shows only when the table is wide
+ * place. The full set of seven columns shows only when the table is wide
  * enough for the fixed columns, Name at its 200 px minimum and the longest
  * place of the rows shown (`fullSetNeedPx`); a container query on the table's
  * own wrapper decides, and since its condition cannot be computed, the table
@@ -125,33 +124,28 @@ export function placeNeedPx(
 }
 
 /**
- * The eight columns of the design. The table condenses by its own width (a
+ * The seven columns of the design. The table condenses by its own width (a
  * container query on its wrapper), with or without the detail panel beside it:
- * the full set of eight shows when the table is wide enough for it and for the
- * longest place shown (at least 722 px plus the place), and below that Material
- * and Code go (the panel shows both, and so does the item page), the state
- * column shrinks to the short LOW or OUT chip, and Name still keeps its 200 px.
- * The table therefore never scrolls sideways from 1024 px up: a 1024 px window
- * leaves it about 720 px.
+ * the full set of seven shows when the table is wide enough for it and for the
+ * longest place shown (at least 704 px plus the place), and below that Material
+ * and Code go (the panel shows both, and so does the item page) and Name still
+ * keeps its 200 px. The table therefore never scrolls sideways from 1024 px
+ * up: a 1024 px window leaves it about 720 px. The state is not a column of its
+ * own: the Quantity cell holds the glyph, the number and, for a low or out
+ * part, the short LOW or OUT chip.
  *
  * Name is the free column and Place is sized to its content (see above).
  */
 const COLUMNS = {
-  state: {
-    key: "state",
-    header: "State",
-    width: "122px",
-    narrow: { width: "64px" },
-  },
   name: { key: "name", header: "Name" },
   spec: { key: "spec", header: "Spec", width: "92px" },
   material: {
     key: "material",
     header: "Material",
-    width: "80px",
+    width: "128px",
     narrow: { hidden: true },
   },
-  quantity: { key: "quantity", header: "Quantity", width: "76px" },
+  quantity: { key: "quantity", header: "Quantity", width: "132px" },
   min: { key: "min", header: "Minimum", width: "68px" },
   place: { key: "place", header: "Place" },
   code: {
@@ -196,7 +190,7 @@ function longestPlaceNeedPx(
 }
 
 /**
- * The table width the full set of eight columns needs: the marker, the fixed
+ * The table width the full set of seven columns needs: the marker, the fixed
  * columns, Name's minimum and the longest place of the rows.
  */
 export function fullSetNeedPx(
@@ -219,7 +213,7 @@ export function inventoryCondenseStep(
 }
 
 /**
- * All eight columns, in the order of the design; the table drops two of them
+ * All seven columns, in the order of the design; the table drops two of them
  * when its own width is under what `inventoryCondenseStep` says. `entries` are
  * the rows to be shown: Place is as wide as the longest of them needs.
  */
@@ -236,16 +230,7 @@ export function inventoryColumns(
     width: placeWidth(need, false),
     narrow: { width: placeWidth(need, true) },
   };
-  return [
-    c.state,
-    c.name,
-    c.spec,
-    c.material,
-    c.quantity,
-    c.min,
-    place,
-    c.code,
-  ];
+  return [c.name, c.spec, c.material, c.quantity, c.min, place, c.code];
 }
 
 /**
@@ -291,8 +276,8 @@ function PlaceChip({ entry }: { entry: InventoryEntry }) {
 const dash = <span className="type-spec text-muted">–</span>;
 
 /**
- * The desktop table, in the order of the design: state, name, spec, material,
- * quantity, minimum, place, code. The row is one link (its name, stretched
+ * The desktop table, in the order of the design: name, spec, material,
+ * quantity (with the state), minimum, place, code. The row is one link (its name, stretched
  * over the row) that opens the detail panel.
  */
 export function InventoryTable({
@@ -310,15 +295,6 @@ export function InventoryTable({
     id: entry.id,
     selected: selected !== null && selected === entry.code,
     cells: {
-      state: (
-        <StatusCell
-          quantity={entry.quantity}
-          min={entry.minQty}
-          state={entry.state}
-          compact
-          condenseBelow={condenseBelow}
-        />
-      ),
       name: <RowLink href={hrefFor(entry)}>{entry.name}</RowLink>,
       spec: entry.spec ? (
         <span className="type-spec block truncate text-muted">
@@ -333,11 +309,17 @@ export function InventoryTable({
         dash
       ),
       quantity: (
-        <StockCell
-          quantity={entry.quantity}
-          min={entry.minQty}
-          state={entry.state}
-        />
+        // The stock as one reading: glyph, number and, when low or out, the
+        // short chip that says so in words (the minimum is the next column).
+        <span className="flex items-center gap-2">
+          <StockCell
+            quantity={entry.quantity}
+            min={entry.minQty}
+            state={entry.state}
+          />
+          {entry.state === "low" && <Chip kind="low" />}
+          {entry.state === "out" && <Chip kind="out" />}
+        </span>
       ),
       min:
         entry.minQty === null ? dash : <Qty value={entry.minQty} size="sm" />,

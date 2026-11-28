@@ -4,7 +4,11 @@ import { cx } from "@/components/ui/cx";
 const SWATCH =
   "box-border flex size-6 flex-none items-center justify-center border border-wall";
 
-/** The key under a compartment map: one 24 px swatch per cell state, with its word. */
+/**
+ * The key under a compartment map: one 24 px swatch per cell state, with its
+ * word. A used cell names what it holds (size, name, quantity), so in stock
+ * needs no entry: Low and Out are the marks a cell adds to its words.
+ */
 export function CompartmentMapKey({ className }: { className?: string }) {
   return (
     <ul
@@ -17,12 +21,6 @@ export function CompartmentMapKey({ className }: { className?: string }) {
       <li className="flex items-center gap-2">
         <span className={cx(SWATCH, "bg-surface")} aria-hidden="true" />
         Empty
-      </li>
-      <li className="flex items-center gap-2">
-        <span className={cx(SWATCH, "bg-surface")} aria-hidden="true">
-          <StockGlyph state="ok" size={20} />
-        </span>
-        Occupied
       </li>
       <li className="flex items-center gap-2">
         <span

@@ -13,6 +13,7 @@ import { FieldFrame } from "@/components/ui/field";
 import type { PlaceOption } from "@/lib/place-options";
 import { KindIcon } from "./kind-icon";
 import { kindLabel } from "./model";
+import { PlaceName } from "./place-name";
 
 export type PlacePickerProps = {
   /** Form field name; the submitted value is the chosen place's id. */
@@ -61,7 +62,11 @@ export function matchPlaces(
       (place) =>
         place.kind !== "compartment" &&
         (place.code?.toUpperCase() === code ||
-          words.every((word) => place.path.toLowerCase().includes(word))),
+          words.every((word) =>
+            `${place.path} ${place.description ?? ""}`
+              .toLowerCase()
+              .includes(word),
+          )),
     )
     .slice(0, limit);
 }
@@ -311,7 +316,7 @@ export function PlacePicker({
                 className="m-0 flex list-none flex-col divide-y divide-line p-0"
               >
                 {found.map((place) => (
-                  <li key={place.id} className="m-0">
+                  <li key={place.id} className="m-0 flex">
                     <PickRow
                       place={place}
                       chosen={place.id === value}
@@ -438,7 +443,7 @@ export function WholeBoxLink({ onUse }: { onUse: () => void }) {
   );
 }
 
-function PickRow({
+export function PickRow({
   place,
   chosen,
   onChoose,
@@ -461,10 +466,11 @@ function PickRow({
     >
       <KindIcon kind={place.kind} size={20} className="text-muted" />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="type-body-strong truncate">
-          <span className="sr-only">{kindLabel(place.kind)} </span>
-          {place.name}
-        </span>
+        <PlaceName
+          kind={place.kind}
+          name={place.name}
+          description={place.description}
+        />
         {detail && detail !== place.name && (
           <span className="type-small truncate text-muted">{detail}</span>
         )}

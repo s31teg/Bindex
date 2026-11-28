@@ -13,6 +13,7 @@ import { PageBody, PageHeader } from "@/components/page-header";
 import {
   Button,
   Card,
+  ChoiceChips,
   EmptyState,
   FilterChips,
   Icon,
@@ -21,15 +22,19 @@ import {
 import { cx } from "@/components/ui/cx";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
-import type { StateCounts } from "@/server/services/items";
 import { ItemPanel, ItemPanelSkeleton } from "./item-panel";
 import {
-  type Filter,
   type InventoryQuery,
   inventoryHref,
   parseInventoryQuery,
 } from "./query";
-import { loadChipCounts, loadPlaceCounts, loadResults } from "./results";
+import {
+  loadChipCounts,
+  loadPlaceCounts,
+  loadResults,
+  loadSizeCounts,
+} from "./results";
+import { chipItems, noResultsFor, sizeItems } from "./view";
 
 export const metadata: Metadata = { title: "Inventory" };
 
@@ -77,20 +82,6 @@ function InventorySkeleton() {
   );
 }
 
-function chipItems(query: InventoryQuery, counts: StateCounts) {
-  const items: { value: Filter; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "parts", label: "Parts" },
-    { value: "tools", label: "Tools" },
-    { value: "low", label: `Low ${counts.low}` },
-    { value: "out", label: `Out ${counts.out}` },
-  ];
-  return items.map((item) => ({
-    ...item,
-    href: inventoryHref(query, { filter: item.value, pages: 1, item: null }),
-  }));
-}
-
 async function InventoryContent({
   searchParams,
 }: {
@@ -99,12 +90,13 @@ async function InventoryContent({
   await requireUserOrRedirect();
   const query = parseInventoryQuery(await searchParams);
   const db = getDb();
-  const [counts, results] = await Promise.all([
+  const [counts, results, sizes] = await Promise.all([
     loadChipCounts(db, query),
     loadResults(db, query),
+    loadSizeCounts(db, query),
   ]);
 
-  if (counts.all === 0 && !query.q && query.filter === "all") {
+  if (counts.all === 0 && !query.q && query.filter === "all" && !query.size) {
     return (
       <PageBody className="lg:max-w-3xl">
         <GettingStarted />
@@ -112,7 +104,8 @@ async function InventoryContent({
     );
   }
 
-  const searching = query.q !== "" || query.filter !== "all";
+  const searching =
+    query.q !== "" || query.filter !== "all" || query.size !== null;
   const closeHref = inventoryHref(query, { item: null });
   const placeCounts = await loadPlaceCounts(
     db,
@@ -155,10 +148,14 @@ async function InventoryContent({
               {query.filter !== "all" && (
                 <input type="hidden" name="filter" value={query.filter} />
               )}
+              {query.size && (
+                <input type="hidden" name="size" value={query.size} />
+              )}
               <LiveSearchField
                 label="Search inventory"
                 query={query.q}
                 filter={query.filter}
+                size={query.size}
                 enterKeyHint="search"
                 resultCount={`${results.total} ${results.total === 1 ? "result" : "results"}`}
               />
@@ -172,6 +169,13 @@ async function InventoryContent({
             value={query.filter}
             items={chipItems(query, counts)}
           />
+          {sizes.length > 0 && (
+            <ChoiceChips
+              label="Size"
+              value={query.size ?? "all"}
+              items={sizeItems(query, sizes)}
+            />
+          )}
 
           {entries.length === 0 ? (
             <NoResults query={query} />
@@ -251,21 +255,17 @@ function LoadMore({
 }
 
 function NoResults({ query }: { query: InventoryQuery }) {
-  const clear = query.q
-    ? inventoryHref(query, { q: "", pages: 1, item: null })
-    : inventoryHref(query, { filter: "all", pages: 1, item: null });
+  const empty = noResultsFor(query);
   return (
     <EmptyState
-      title={query.q ? `No results for “${query.q}”` : "Nothing here"}
+      title={empty.title}
       action={
-        <Button href={clear} variant="secondary">
-          {query.q ? "Clear search" : "Show everything"}
+        <Button href={empty.actionHref} variant="secondary">
+          {empty.actionLabel}
         </Button>
       }
     >
-      {query.q
-        ? "Check the spelling, or search by size, code or supplier code."
-        : "No item matches this filter."}
+      {empty.body}
     </EmptyState>
   );
 }

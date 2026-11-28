@@ -18,6 +18,7 @@ import { LabelPreview } from "@/components/label-preview";
 import { MovementList, MovementRow } from "@/components/movement-row";
 import { PhoneHeader } from "@/components/phone-header";
 import { EmptyPhoto, PhotoFrame } from "@/components/photo-frame";
+import { PlaceName } from "@/components/places/place-name";
 import {
   PrinterChip,
   PrinterStatusStrip,
@@ -257,7 +258,16 @@ function fillBox(
 
 /** Box 01, 6 x 4, as on the place screen: B2 selected, C3 low, E3-F4 merged. */
 const BOX_01 = fillBox(4, 6, [
-  { id: "a1", rowIdx: 0, colIdx: 0, state: "occupied" },
+  {
+    id: "a1",
+    rowIdx: 0,
+    colIdx: 0,
+    state: "occupied",
+    quantity: 500,
+    itemName: "Washer M3",
+    words: { size: "M3", name: "Washer" },
+    itemCount: 1,
+  },
   {
     id: "b1",
     rowIdx: 0,
@@ -265,8 +275,18 @@ const BOX_01 = fillBox(4, 6, [
     state: "occupied",
     quantity: 20,
     itemName: "Heat-set insert M2×3.5×4",
+    words: { size: "M2×3.5×4", name: "Heat-set insert" },
+    itemCount: 1,
   },
-  { id: "c1", rowIdx: 0, colIdx: 2, state: "occupied" },
+  {
+    id: "c1",
+    rowIdx: 0,
+    colIdx: 2,
+    state: "occupied",
+    itemName: "2 items: Hex nut M5, Washer M5",
+    words: { size: "M5", name: "Hex nut" },
+    itemCount: 2,
+  },
   {
     id: "d1",
     rowIdx: 0,
@@ -274,6 +294,8 @@ const BOX_01 = fillBox(4, 6, [
     state: "occupied",
     quantity: 210,
     itemName: "Hex nut M3",
+    words: { size: "M3", name: "Hex nut" },
+    itemCount: 1,
   },
   {
     id: "b2",
@@ -282,8 +304,29 @@ const BOX_01 = fillBox(4, 6, [
     state: "occupied",
     quantity: 132,
     itemName: "Heat-set insert M3×5×4",
+    words: { size: "M3×5×4", name: "Heat-set insert" },
+    itemCount: 1,
   },
-  { id: "c3", rowIdx: 2, colIdx: 2, state: "low", quantity: 8 },
+  {
+    id: "c3",
+    rowIdx: 2,
+    colIdx: 2,
+    state: "low",
+    quantity: 8,
+    itemName: "Socket cap screw M4×10",
+    words: { size: "M4×10", name: "Socket cap screw" },
+    itemCount: 1,
+  },
+  {
+    id: "a4",
+    rowIdx: 3,
+    colIdx: 0,
+    state: "occupied",
+    quantity: 3,
+    itemName: "Compression spring",
+    words: { size: null, name: "Compression spring" },
+    itemCount: 1,
+  },
   { id: "e3", rowIdx: 2, colIdx: 4, rowSpan: 2, colSpan: 2, state: "empty" },
 ]);
 
@@ -296,6 +339,8 @@ const BOX_02 = fillBox(3, 6, [
     state: "low",
     quantity: 6,
     itemName: "Socket cap screw M3×23",
+    words: { size: "M3×23", name: "Socket cap screw" },
+    itemCount: 1,
   },
   {
     id: "c2",
@@ -303,8 +348,19 @@ const BOX_02 = fillBox(3, 6, [
     colIdx: 2,
     state: "out",
     itemName: "Button head screw M3×12",
+    words: { size: "M3×12", name: "Button head screw" },
+    itemCount: 1,
   },
-  { id: "b3", rowIdx: 2, colIdx: 1, state: "occupied", quantity: 40 },
+  {
+    id: "b3",
+    rowIdx: 2,
+    colIdx: 1,
+    state: "occupied",
+    quantity: 40,
+    itemName: "Hex nut M4",
+    words: { size: "M4", name: "Hex nut" },
+    itemCount: 1,
+  },
 ]);
 
 /** A ten-column box: wider than a phone, so it scrolls inside its own frame. */
@@ -316,6 +372,8 @@ const WIDE_BOX = fillBox(3, 10, [
     state: "occupied",
     quantity: 210,
     itemName: "Hex nut M3",
+    words: { size: "M3", name: "Hex nut" },
+    itemCount: 1,
   },
   {
     id: "c1",
@@ -324,6 +382,8 @@ const WIDE_BOX = fillBox(3, 10, [
     state: "occupied",
     quantity: 38,
     itemName: "Disc magnet 6×3 mm",
+    words: { size: "6×3 mm", name: "Disc magnet" },
+    itemCount: 1,
   },
   {
     id: "e1",
@@ -332,6 +392,8 @@ const WIDE_BOX = fillBox(3, 10, [
     state: "low",
     quantity: 6,
     itemName: "Socket cap screw M3×23",
+    words: { size: "M3×23", name: "Socket cap screw" },
+    itemCount: 1,
   },
   {
     id: "g1",
@@ -339,6 +401,8 @@ const WIDE_BOX = fillBox(3, 10, [
     colIdx: 6,
     state: "out",
     itemName: "Button head screw M3×12",
+    words: { size: "M3×12", name: "Button head screw" },
+    itemCount: 1,
   },
   {
     id: "i2",
@@ -347,6 +411,8 @@ const WIDE_BOX = fillBox(3, 10, [
     state: "occupied",
     quantity: 132,
     itemName: "Heat-set insert M3×5×4",
+    words: { size: "M3×5×4", name: "Heat-set insert" },
+    itemCount: 1,
   },
   {
     id: "j1",
@@ -355,6 +421,8 @@ const WIDE_BOX = fillBox(3, 10, [
     state: "occupied",
     quantity: 6,
     itemName: "Ball bearing 608-2RS",
+    words: { size: "608-2RS", name: "Ball bearing" },
+    itemCount: 1,
   },
   { id: "b3", rowIdx: 2, colIdx: 1, rowSpan: 1, colSpan: 3, state: "empty" },
 ]);
@@ -368,9 +436,28 @@ const STATE_STRIP: MapCompartment[] = [
     state: "occupied",
     quantity: 38,
     itemName: "Disc magnet",
+    words: { size: null, name: "Disc magnet" },
+    itemCount: 1,
   },
-  { id: "s3", rowIdx: 0, colIdx: 2, state: "low", quantity: 8 },
-  { id: "s4", rowIdx: 0, colIdx: 3, state: "out" },
+  {
+    id: "s3",
+    rowIdx: 0,
+    colIdx: 2,
+    state: "low",
+    quantity: 8,
+    itemName: "Hex nut M3",
+    words: { size: "M3", name: "Hex nut" },
+    itemCount: 1,
+  },
+  {
+    id: "s4",
+    rowIdx: 0,
+    colIdx: 3,
+    state: "out",
+    itemName: "Washer M3",
+    words: { size: "M3", name: "Washer" },
+    itemCount: 1,
+  },
 ];
 
 export function PhoneComposites() {
@@ -602,6 +689,31 @@ export function PhoneComposites() {
           label="Box 01 compartments"
         />
         <CompartmentMapKey />
+      </Group>
+
+      <Group
+        title="Place name · with its description, dropping under the name when 6rem is not left"
+        className="block"
+      >
+        <ul className="m-0 flex list-none flex-col gap-3 p-0">
+          {[
+            ["Box 01", "Screws & Nuts"],
+            ["Drawer 2", "Hex & Torx"],
+            ["Organiser box for small parts", "Socket head cap screws"],
+            ["Bench", null],
+          ].map(([name, description]) => (
+            <li
+              key={name}
+              className="w-60 max-w-full rounded-md bg-surface p-2"
+            >
+              <PlaceName
+                kind="box"
+                name={name ?? ""}
+                description={description}
+              />
+            </li>
+          ))}
+        </ul>
       </Group>
 
       <Group title="Compartment map · Box 02, selected + low and selected + out">
@@ -1009,7 +1121,7 @@ export function WideComposites() {
       </Group>
 
       <Group
-        title="Wide compartment map · 12 columns fit at 1440 with 56 px cells (scrolls below that)"
+        title="Wide compartment map · 12 columns fit at 1440 with 64 px rows (scrolls below that)"
         className="block"
       >
         <SelectableMap
@@ -1023,6 +1135,8 @@ export function WideComposites() {
               state: "occupied",
               quantity: 210,
               itemName: "Hex nut M3",
+              words: { size: "M3", name: "Hex nut" },
+              itemCount: 1,
             },
             {
               id: "b2",
@@ -1031,9 +1145,28 @@ export function WideComposites() {
               state: "occupied",
               quantity: 132,
               itemName: "Heat-set insert M3×5×4",
+              words: { size: "M3×5×4", name: "Heat-set insert" },
+              itemCount: 1,
             },
-            { id: "e1", rowIdx: 0, colIdx: 4, state: "low", quantity: 6 },
-            { id: "g2", rowIdx: 1, colIdx: 6, state: "out" },
+            {
+              id: "e1",
+              rowIdx: 0,
+              colIdx: 4,
+              state: "low",
+              quantity: 6,
+              itemName: "Socket cap screw M3×23",
+              words: { size: "M3×23", name: "Socket cap screw" },
+              itemCount: 1,
+            },
+            {
+              id: "g2",
+              rowIdx: 1,
+              colIdx: 6,
+              state: "out",
+              itemName: "Button head screw M3×12",
+              words: { size: "M3×12", name: "Button head screw" },
+              itemCount: 1,
+            },
             {
               id: "k1",
               rowIdx: 0,

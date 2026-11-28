@@ -20,6 +20,7 @@ Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes
 - **Prints 35 x 15 mm labels** with a QR code, the spec and the name, on a **Zebra ZD420d**. The label layouts are stored in the printer, so a print job is only the text. Without a printer, print the label from the browser. A label shows a quantity only when the part is kept in a bag.
 - **Scan a label with the phone** and the item opens. The scanner outlines every code it sees. The square in the middle decides: one label in it is taken by itself, several labels are never guessed (you tap the one you want), and a code outside the square is only taken when you tap its outline. It has three modes, Look up, Take out and Count, and remembers the one you used last.
 - **Search as you type** by name, size, short code or product code.
+- **Filter by size.** Under the tabs on Inventory, a row of size chips (M2, M2.5, M3, M4 ...) made from what you have, with how many of each; it works together with the tabs and the search.
 - **Take out, add, move and undo** from the item page, from the scanner or from a box.
 - **Stock check:** count a box or a drawer, review what Finish will change, and finish. A count is kept on top of any stock movements recorded after it.
 - **Low-stock and reorder list:** what is low or out, with pack sizes, how many packs to buy and the store links.

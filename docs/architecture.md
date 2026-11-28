@@ -123,7 +123,7 @@ Signed-in screens. The phone has five tabs (Inventory, Places, Scan, Check, More
 | Path | Screen |
 |---|---|
 | `/` | Redirects to `/inventory` |
-| `/inventory` | Search as you type and filter the parts and tools. On desktop a table with a detail panel (`?item=`). Add item starts at the top bar or the header's + |
+| `/inventory` | Search as you type and filter the parts and tools by tab (`?filter=`) and by size (`?size=M3`, one metric thread at a time; the size chips are made from what is in the inventory). On desktop a table with a detail panel (`?item=`). Add item starts at the top bar or the header's + |
 | `/inventory/new` | Add an item by hand |
 | `/add`, `/add/[id]` | Add from a packaging photo: take photos, read, check, choose the place, save (and print). `?place=<code or id>` says where the new item will live: the draft starts with it, and Back goes to the place's page |
 | `/i/[code]` | An item: stock, quick take-out and add, move, undo, reorder block, label |
@@ -165,7 +165,7 @@ Quantities change only through **stock movements**, an append-only ledger:
 
 **Stock state is the item's, not the place's.** An item is `out` at a total of 0, `low` at or below its minimum and `ok` otherwise (`stockState` in `src/lib/stock-state.ts`), and the total is the quantity in every place. A screen about one place shows the quantity held there (`qty`) but judges the item on its total (`totalQty`): `getBoxGrid` and `getContents` return both and a `state` taken from the total, and the counts of `getTree` (`lowOrOutCount`, `outCount`) count items low or out on their total, not on the part held inside the subtree. So a compartment with 0 of a part that is in stock elsewhere shows 0 and no OUT.
 
-Every item and location has a six-character **short code** (Crockford base32, no I, L, O or U), allocated in the transaction that creates it. The code is the identifier in URLs and in the label's QR code. A **spec** such as `M3 x 8` is stored in display form (`M3×8`) by `formatSpec` in `src/lib/spec.ts` whoever writes it; searches compare the normalised `spec_norm`.
+Every item and location has a six-character **short code** (Crockford base32, no I, L, O or U), allocated in the transaction that creates it. The code is the identifier in URLs and in the label's QR code. A **spec** such as `M3 x 8` is stored in display form (`M3×8`) by `formatSpec` in `src/lib/spec.ts` whoever writes it; searches compare the normalised `spec_norm`. The **size** the Inventory size filter offers is the metric thread a spec starts with (`M3` for `M3×8`, `M30` is never `M3`): `threadSize` and `THREAD_SIZE_PATTERN` in the same file state the rule, `searchItems` takes `size` and applies it in SQL on `spec_norm`, and `countsBySize` gives the sizes with their counts from the same query, so the list, its total, the chips and Load more agree. The REST API and the MCP tools do not take `size` yet.
 
 | Table | Purpose |
 |---|---|

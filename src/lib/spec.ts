@@ -55,3 +55,33 @@ export function formatSpec(spec: string): string {
 export function looseSpecKey(spec: string): string {
   return normaliseSpec(spec).replace(/[-/]/g, "");
 }
+
+/**
+ * The metric thread a size starts with, as the Inventory size filter shows it:
+ * "M3", "M3×8" and "M3×5×4" give "M3", "m2.5 x 10" gives "M2.5", "M30" gives
+ * "M30" (never "M3"). Anything else ("10mm × 33m", "608-2RS", "NEMA 17",
+ * "GT2 6mm", "#6-32", "1/4-20", "M", "M300") and no size give null. The same
+ * rule as THREAD_SIZE_PATTERN on items.spec_norm in the database.
+ */
+export function threadSize(spec: string | null | undefined): string | null {
+  const key = normaliseSpec(spec);
+  if (!key) return null;
+  const match = /^m(\d{1,2}(?:\.\d+)?)(?![\d.])/.exec(key);
+  const value = match?.[1] ? Number(match[1]) : 0;
+  return value > 0 ? `M${value}` : null;
+}
+
+/**
+ * The pattern behind `threadSize` for PostgreSQL's substring(... from ...),
+ * on the normalised spec: its one capturing group is the number.
+ */
+export const THREAD_SIZE_PATTERN = "^m([0-9]{1,2}(?:[.][0-9]+)?)(?:$|[^0-9.])";
+
+/** A size from the address ("M3", "m3", "3", "M2.50"), as `threadSize` writes it; null when it is not one. */
+export function parseThreadSize(
+  value: string | null | undefined,
+): string | null {
+  const match = /^m?(\d{1,2}(?:\.\d+)?)$/i.exec(value?.trim() ?? "");
+  const number = match?.[1] ? Number(match[1]) : 0;
+  return number > 0 ? `M${number}` : null;
+}
