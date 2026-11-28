@@ -112,7 +112,7 @@ src/
 drizzle/                 SQL migrations and snapshots
 scripts/                 migrate.ts and cli.ts (bundled to dist/ by npm run build:scripts), backup.sh
 design/                  tokens, recipes, screens, label spec, brand files
-e2e/                     Playwright suite
+e2e/                     Playwright suite; 80-readme-pictures.spec.ts makes the pictures in docs/screenshots, only when README_PICTURES=1 (see CONTRIBUTING.md)
 test/                    shared test helpers, fake printer, repository-wide tests
 public/                  icons, logo files, the scanner's .wasm
 docs/                    this directory

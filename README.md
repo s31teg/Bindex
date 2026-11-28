@@ -8,7 +8,7 @@
 Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes, tools in cabinets and drawers, and thermal QR labels that open the item when you scan them.
 
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="Three phone screens of Bindex: the inventory list with a search for m3, the page of one item, and an organiser box with its map of compartments" width="100%">
+  <img src="docs/screenshots/hero.png" alt="Three phone screens of Bindex: the inventory list with a search for m3, size chips and a small drawn picture of each part; the page of one item, led by the picture of a heat-set insert; and an organiser box with its map of compartments, each used one showing its size and quantity" width="100%">
 </p>
 
 ## What it does
@@ -34,6 +34,13 @@ Bambu Lab and MakerWorld are trademarks of their owners. Bindex is not affiliate
 
 Bindex's owner keeps parts in organiser boxes. The repository also holds a small web page that makes a printable **scoop insert** for one bin of such a box: a block that sits at the front of the bin, with a pocket on top for a 35 x 15 mm label and, behind it, a curved scoop so small parts can be slid up the curve with a finger. You type the inside size of your bin and the size of your label, the page shows the insert in 3D, and you download it as **STL** or **3MF** for your slicer. It prints flat on its base with no supports.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/insert-preview-dark.png">
+    <img src="docs/screenshots/insert-preview.png" alt="The generator's 3D preview of the scoop insert at its default size: a block with a label pocket on top and a curved scoop behind it, inside the thin outline of its bin, with zoom buttons, four view buttons (front three-quarter, back three-quarter, top and side) and a switch for the outline" width="560">
+  </picture>
+</p>
+
 - **Where.** Once GitHub Pages is switched on for the repository, the page is at <https://s31teg.github.io/Bindex/insert/>. The files are in the [`site/`](site/) folder, and [docs/site.md](docs/site.md) says how it is laid out, published and run on your own machine.
 - **It runs in your browser.** Plain JavaScript and WebGL, no server, no account, no tracking, no library and no request to any other site. The address of the page holds your values, so a link reproduces an insert.
 - **What was checked.** At the default dimensions the generated shape matches the original design's volume, surface area, centre of mass and bounding box, and the surface lies within a few hundredths of a millimetre of a reference mesh of it. Hundreds of combinations of values, from each field's lowest to its highest, each gave a closed solid with every face pointing outward and a volume that agrees with a second calculation written from the description of the shape; more than a hundred of them were also searched for faces that pass through each other, and none had any; both file writers are read back by the tests. A combination that would fold the shape over itself, leave no flat base, leave the label pocket without a wall or make the insert deeper than the bin is refused with a sentence that says which value to change. Testing cannot try every combination, so an odd accepted one could still make a poor shape.
@@ -43,25 +50,25 @@ Bindex's owner keeps parts in organiser boxes. The repository also holds a small
 
 <table>
   <tr>
-    <td align="center" valign="top"><img src="docs/screenshots/inventory-phone.png" width="240" alt="Inventory on a phone: a search for m3, the filter row All, Parts, Tools, Low and Out, and four rows that each show the name, material, spec, place and quantity, with an OUT or LOW badge where stock is short"><br><sub>Inventory</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/item-phone.png" width="240" alt="An item page on a phone: the name, spec and short code, the quantity with quick buttons and a field to set the count, the place with a Move button, and the Reorder and Print label buttons in the bar below"><br><sub>An item</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/item-label-phone.png" width="240" alt="The label section of an item page: a preview of the 35 x 15 mm label, the switch for printing the bag quantity, the number of copies, the Print in browser button, the recent movements, and the Reorder and Print label buttons in the bar"><br><sub>Its label</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/inventory-phone.png" width="240" alt="Inventory on a phone: a search for m3, the filter row All, Parts, Tools, Low and Out, the size chip M3 under it, and four rows that each show the part's picture, name, material, spec, place and quantity, with an OUT or LOW badge where stock is short"><br><sub>Inventory</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/item-phone.png" width="240" alt="An item page on a phone: the drawn picture of a heat-set insert beside its name, spec and short code, the quantity with quick buttons and a field to set the count, the place with a Move button, and the Reorder and Print label buttons in the bar below"><br><sub>An item</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/item-label-phone.png" width="240" alt="The label section of an item page: a preview of the 35 x 15 mm label, the switch for printing the bag quantity, the number of copies, the Print in browser button, the recent movements (used, received, counted), and the Reorder and Print label buttons in the bar"><br><sub>Its label</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/screenshots/box-phone.png" width="240" alt="An organiser box on a phone: its name, the map of its compartments with one selected, a key to the cell states, and the parts in the box listed below"><br><sub>An organiser box</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/scan-phone.png" width="240" alt="The scanner on a phone, in dark mode: a camera view of a label and a result sheet that says Found it, with the item, its quantity, quick buttons and Open item"><br><sub>Scanning a label</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/box-phone.png" width="240" alt="An organiser box on a phone: its name and description, the map of its compartments, each used one showing its size and quantity (and a picture where the size leaves room) and one selected, a key to the cell states, the parts in the box listed with their pictures, and the selected compartment with its buttons"><br><sub>An organiser box</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/scan-phone.png" width="240" alt="The scanner on a phone, in dark mode: a camera view of a label with its QR code inside the square and a result sheet that says Found it, with the item's picture and name, its quantity, quick buttons and Open item"><br><sub>Scanning a label</sub></td>
     <td align="center" valign="top"><img src="docs/screenshots/add-phone.png" width="240" alt="Adding a part from a packaging photo: the photo of the bag with a note that photos are not read on this server, and the fields to check, which are name, spec, material, kind and category"><br><sub>Adding from a photo</sub></td>
   </tr>
   <tr>
-    <td align="center" valign="top"><img src="docs/screenshots/check-phone.png" width="240" alt="A stock check on a phone: progress through a box, the current compartment with the expected quantity and a stepper for the counted quantity, and the map of counted compartments"><br><sub>Stock check</sub></td>
-    <td align="center" valign="top"><img src="docs/screenshots/cabinet-phone.png" width="240" alt="A tool cabinet on a phone: a list of its drawers, with the three tools in one drawer shown"><br><sub>A tool cabinet</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/check-phone.png" width="240" alt="A stock check on a phone: progress through a box, the current compartment with the part's picture, the expected quantity and a stepper for the counted quantity, and the map of counted compartments"><br><sub>Stock check</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/cabinet-phone.png" width="240" alt="A tool cabinet on a phone: a list of its drawers, each with its description, and the three tools in one drawer shown"><br><sub>A tool cabinet</sub></td>
     <td align="center" valign="top"><img src="docs/screenshots/item-phone-dark.png" width="240" alt="The same item page in the dark theme"><br><sub>Dark theme</sub></td>
   </tr>
 </table>
 
-<img src="docs/screenshots/inventory-desktop.png" alt="Inventory on a desktop: a table of four search results, with a detail panel for the selected part" width="100%">
+<img src="docs/screenshots/inventory-desktop.png" alt="Inventory on a desktop: a table of four search results with a picture of each part and the size chips above it, and a detail panel for the selected part" width="100%">
 
-<img src="docs/screenshots/place-desktop.png" alt="A place on a desktop: the tree of places on the left, and for the selected organiser box its compartment map, the selected compartment and the list of parts" width="100%">
+<img src="docs/screenshots/place-desktop.png" alt="A place on a desktop: the tree of places on the left, places with their description after the name where they have one, and for the selected organiser box its compartment map with the size and quantity of each used compartment and a picture where it fits, the selected compartment and the list of parts" width="100%">
 
 <img src="docs/screenshots/printer-desktop.png" alt="The printer settings on a desktop: the printer status, the table of printer facts (model, resolution, status, media, head) and the connection form with name, address and port" width="100%">
 

@@ -13,6 +13,8 @@ Files in this folder:
 | `icons/` | The 36 Lucide icons Bindex uses, with the Bindex stroke treatment. ISC licence in `icons/LICENSE-lucide.txt`. |
 | `boards/brand.html`, `boards/labels.html` | Boards for the brand marks and the printed labels. |
 
+The boards (`boards/components.html` in particular) show the recipes as they were before amendments 27, 29 and 30: the compartment-map key there still has an "Occupied" entry and the cells show the in-stock glyph, and there are no size chips and no pictures of parts. Where a board and the amendments differ, the amendments win.
+
 How to use the snippets: paste them inside a container that already sets `font-family:'Archivo',system-ui,sans-serif` and loads the two fonts:
 
 ```html

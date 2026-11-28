@@ -90,6 +90,17 @@ E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e npm run e2e
 
 **The database is wiped on every run, so its name must end in `_e2e`.** The suite refuses any other name. Specs are in `e2e/`, the phone project runs at an iPhone-sized 390 x 844 screen and the desktop project at 1440 x 900. A failure keeps a trace and a screenshot in `test-results/` and an HTML report in `playwright-report/`.
 
+### The pictures of the README
+
+The pictures in `docs/screenshots` (the screens, the labels and the preview of the insert generator) are made by one spec, `e2e/80-readme-pictures.spec.ts`, from the sample data of `design/screens.md`. It uses the same stack as the suite (the production build, the throw-away database, the fake printer, a clip played as the camera) and writes the files only when asked, so a normal `npm run e2e` never changes one:
+
+```sh
+npm run build
+E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e README_PICTURES=1 npx playwright test e2e/80-readme-pictures.spec.ts --project=phone
+```
+
+It wipes that database like the suite does, takes about a minute, and rewrites every file in `docs/screenshots`. Look at the pictures before you commit them. `README_PICTURES_ONLY=item-phone.png,hero.png` makes only those files, and `README_PICTURES_DIR=some/folder` writes somewhere else. **A change to a screen that the README shows renews its picture in the same change.** A test checks that the README uses exactly the names in `test/helpers/readme-pictures.ts` and that the spec's text names each of them, and the spec itself fails unless it writes every one of them. The run needs an empty database, so run it on its own: it stops with a message when it finds data.
+
 ### The live store test
 
 `src/server/services/store/live.test.ts` checks that the store has not changed its pages in a way that breaks the lookup. It is skipped unless you ask for it, because it talks to the real store (the default `storeHost`): it makes a small number of paced requests (one at a time, a pause before each, the sitemap and a few product pages, never more than twelve) and never runs in CI. Run it after you change `src/server/services/store/`, and now and then to see whether the store moved:

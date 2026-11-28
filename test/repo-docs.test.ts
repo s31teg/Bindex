@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { INSERT_PICTURES, README_PICTURES } from "./helpers/readme-pictures";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -84,6 +85,44 @@ describe("public repository files", () => {
     for (const name of files) {
       expect(everything.includes(name), `${name} is not referenced`).toBe(true);
     }
+  });
+
+  it("uses exactly the pictures that the generator in e2e/80-readme-pictures.spec.ts writes", () => {
+    const used = new Set(
+      [...read("README.md").matchAll(/docs\/screenshots\/([\w.-]+\.png)/g)].map(
+        (m) => m[1],
+      ),
+    );
+    expect(new Set(README_PICTURES).size, "a name twice in the list").toBe(
+      README_PICTURES.length,
+    );
+    expect([...used].sort()).toEqual([...README_PICTURES].sort());
+  });
+
+  it("has a generator that names every picture of the README", () => {
+    const spec = read("e2e/80-readme-pictures.spec.ts");
+    for (const name of README_PICTURES) {
+      expect(
+        spec.includes(`"${name}"`),
+        `${name} is not named in e2e/80-readme-pictures.spec.ts`,
+      ).toBe(true);
+    }
+  });
+
+  it("shows the insert preview with a <picture> that follows the reader's colour scheme", () => {
+    const [light, dark] = INSERT_PICTURES;
+    const readme = read("README.md");
+    const shown = new RegExp(
+      `<picture>\\s*<source media="\\(prefers-color-scheme: dark\\)" srcset="docs/screenshots/${dark}">\\s*<img src="docs/screenshots/${light}" alt="[^"]+"[^>]*>\\s*</picture>`,
+    );
+    expect(readme).toMatch(shown);
+    // In the insert section, after its first paragraph and before its first list.
+    const section =
+      /## A printable insert for organiser box bins\n([\s\S]*?)\n## /.exec(
+        readme,
+      )?.[1] as string;
+    expect(section.indexOf("<picture>")).toBeGreaterThan(0);
+    expect(section.indexOf("<picture>")).toBeLessThan(section.indexOf("\n- "));
   });
 
   it("links only to files and folders that exist, and to anchors that exist", () => {
