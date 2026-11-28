@@ -1,0 +1,214 @@
+import type { ReactNode } from "react";
+import {
+  formatMovementWhen,
+  MovementList,
+  MovementRow,
+} from "@/components/movement-row";
+import { PhotoFrame } from "@/components/photo-frame";
+import { ReorderBlock } from "@/components/reorder-block";
+import { Card } from "@/components/ui";
+import type { ItemKind, MovementReason } from "@/lib/domain";
+import { ReorderTarget } from "./reorder-anchor";
+import {
+  SupplierLinkSheet,
+  type SupplierLinkValues,
+} from "./supplier-link-sheet";
+
+/** A static neutral tag such as a material or category. Static: never a link or a button. */
+export function TagChip({ children }: { children: ReactNode }) {
+  return (
+    <span className="type-chip inline-flex h-6 items-center rounded-sm bg-surface-2 px-2 text-ink">
+      {children}
+    </span>
+  );
+}
+
+export type ItemHeroProps = {
+  name: string;
+  kind: ItemKind;
+  spec: string | null;
+  material: string | null;
+  category: string | null;
+  code: string | null;
+  photoId: string | null;
+  /** 96 px on the page, 72 px in the desktop panel. */
+  photoSize?: 72 | 96;
+  /** The panel's title already says the name. */
+  hideName?: boolean;
+  /** The panel's eyebrow already says the kind and the code. */
+  hideMeta?: boolean;
+  /**
+   * The name is a heading by default. Where the page's own h1 already says it
+   * (the item page), pass "p" so the page has one name heading, not two.
+   */
+  nameAs?: "h2" | "p";
+  /** Hide the name from 1024 px, where the page header's h1 shows it. */
+  nameOnPhoneOnly?: boolean;
+};
+
+/** The photo, the name, the spec large in the mono face, and the material and category chips. */
+export function ItemHero({
+  name,
+  kind,
+  spec,
+  material,
+  category,
+  code,
+  photoId,
+  photoSize = 96,
+  hideName = false,
+  hideMeta = false,
+  nameAs = "h2",
+  nameOnPhoneOnly = false,
+}: ItemHeroProps) {
+  const Name = nameAs;
+  const frame = (
+    <PhotoFrame
+      src={photoId ? `/media/${photoId}/thumb.webp` : null}
+      alt={photoId ? `Photo of ${name}` : "No photo yet"}
+      size={photoSize}
+    />
+  );
+  return (
+    <div className="flex items-start gap-4">
+      {photoId ? (
+        <a
+          href={`/media/${photoId}/full.jpg`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Open the full photo of ${name}`}
+          className="flex-none rounded-md"
+        >
+          {frame}
+        </a>
+      ) : (
+        frame
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {!hideName && (
+          <Name
+            // As a paragraph it only repeats the page's h1 (which the phone
+            // header cuts short): shown in full, but heard once.
+            aria-hidden={nameAs === "p" ? true : undefined}
+            className={`type-h2 m-0 [overflow-wrap:anywhere]${nameOnPhoneOnly ? " lg:hidden" : ""}`}
+          >
+            {name}
+          </Name>
+        )}
+        {spec && (
+          <p className="m-0 font-mono text-[20px] leading-7 font-semibold text-ink [overflow-wrap:anywhere] [font-stretch:75%] [font-variant-numeric:tabular-nums]">
+            {spec}
+          </p>
+        )}
+        {(material || category) && (
+          <div className="flex flex-wrap gap-2">
+            {material && <TagChip>{material}</TagChip>}
+            {category && <TagChip>{category}</TagChip>}
+          </div>
+        )}
+        {!hideMeta && (
+          <p className="type-code m-0 text-muted">
+            {kind === "part" ? "Part" : "Tool"}
+            {code ? ` · ${code}` : ""}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export type ItemReorderProps = {
+  itemId: string;
+  link: (SupplierLinkValues & { url: string }) | null;
+  minimum: number | null;
+  /** Low or out and nothing else primary on the screen: the store button becomes the primary. */
+  primary?: boolean;
+};
+
+/**
+ * The reorder block: the primary store link with "Open store page", and the
+ * button that adds or edits the link by hand.
+ */
+export function ItemReorder({
+  itemId,
+  link,
+  minimum,
+  primary = false,
+}: ItemReorderProps) {
+  if (!link) {
+    return (
+      <Card eyebrow="Reorder">
+        <ReorderTarget className="flex flex-col gap-3">
+          <p className="type-body m-0 text-muted">
+            No store link yet. Add one to reorder in a tap.
+          </p>
+          <SupplierLinkSheet itemId={itemId} variant="secondary" />
+        </ReorderTarget>
+      </Card>
+    );
+  }
+  return (
+    <ReorderTarget className="flex flex-col gap-1">
+      <ReorderBlock
+        supplier={link.supplier}
+        productName={link.productName}
+        code={link.productCode}
+        packSize={link.packQty}
+        minimum={minimum}
+        storeUrl={link.url}
+        primary={primary}
+      />
+      <SupplierLinkSheet itemId={itemId} link={link} />
+    </ReorderTarget>
+  );
+}
+
+export type MovementSummary = {
+  id: number;
+  reason: MovementReason;
+  delta: number;
+  createdAt: Date;
+  /** The quantity a count found, when it is a count. */
+  counted?: number;
+  /** A second line: the place, the note, or that it was undone. */
+  detail?: string;
+};
+
+/** The "Recent movements" card, with "Show all" when there are more than are shown. */
+export function ItemMovements({
+  movements,
+  showAllHref,
+  limit = 5,
+}: {
+  movements: MovementSummary[];
+  showAllHref: string;
+  limit?: number;
+}) {
+  if (movements.length === 0) {
+    return (
+      <Card eyebrow="Recent movements">
+        <p className="type-body m-0 text-muted">
+          Nothing has been counted or moved yet.
+        </p>
+      </Card>
+    );
+  }
+  const shown = movements.slice(0, limit);
+  return (
+    <MovementList
+      showAllHref={movements.length > limit ? showAllHref : undefined}
+    >
+      {shown.map((movement) => (
+        <MovementRow
+          key={movement.id}
+          reason={movement.reason}
+          delta={movement.delta}
+          counted={movement.reason === "count" ? movement.counted : undefined}
+          detail={movement.detail}
+          when={formatMovementWhen(movement.createdAt)}
+          dateTime={movement.createdAt.toISOString()}
+        />
+      ))}
+    </MovementList>
+  );
+}

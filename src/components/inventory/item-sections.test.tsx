@@ -1,0 +1,171 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { ToastProvider } from "@/components/ui";
+import { ItemHero, ItemMovements, ItemReorder, TagChip } from "./item-sections";
+
+const render = (node: React.ReactElement) => renderToStaticMarkup(node);
+
+describe("ItemHero", () => {
+  const base = {
+    name: "Heat-set insert",
+    kind: "part" as const,
+    spec: "M3×5×4",
+    material: "Brass",
+    category: "Inserts",
+    code: "7K2Q9X",
+    photoId: null,
+  };
+
+  it("shows the name, the spec in the mono face and the chips", () => {
+    const html = render(<ItemHero {...base} />);
+    expect(html).toContain("Heat-set insert");
+    expect(html).toMatch(/font-mono[^>]*>M3×5×4</);
+    expect(html).toContain(">Brass<");
+    expect(html).toContain(">Inserts<");
+    expect(html).toContain("Part · 7K2Q9X");
+  });
+
+  it("has a placeholder when there is no photo", () => {
+    const html = render(<ItemHero {...base} />);
+    expect(html).toContain("No photo yet");
+    expect(html).not.toContain("<img");
+  });
+
+  it("serves the thumbnail and links the full photo", () => {
+    const html = render(<ItemHero {...base} photoId="abc-123" />);
+    expect(html).toContain('src="/media/abc-123/thumb.webp"');
+    expect(html).toContain('href="/media/abc-123/full.jpg"');
+    expect(html).toContain('rel="noopener noreferrer"');
+  });
+
+  it("leaves out what the detail panel already says", () => {
+    const html = render(<ItemHero {...base} hideName hideMeta />);
+    expect(html).not.toContain("<h2");
+    expect(html).not.toContain("Part · 7K2Q9X");
+  });
+
+  it("leaves out empty chips", () => {
+    const html = render(
+      <ItemHero {...base} material={null} category={null} spec={null} />,
+    );
+    expect(html).not.toContain("type-chip");
+  });
+});
+
+describe("TagChip", () => {
+  it("is static text, not a link or a button", () => {
+    const html = render(<TagChip>Brass</TagChip>);
+    expect(html).not.toMatch(/<(a|button)/);
+  });
+});
+
+describe("ItemMovements", () => {
+  const movement = (
+    id: number,
+    delta: number,
+    reason: "consume" | "count",
+  ) => ({
+    id,
+    reason,
+    delta,
+    createdAt: new Date("2026-11-02T10:00:00"),
+    counted: reason === "count" ? 116 : undefined,
+  });
+
+  it("says so when nothing has happened", () => {
+    expect(render(<ItemMovements movements={[]} showAllHref="/x" />)).toContain(
+      "Nothing has been counted or moved yet.",
+    );
+  });
+
+  it("shows a count's quantity and a removal's sign", () => {
+    const html = render(
+      <ItemMovements
+        movements={[movement(2, -4, "consume"), movement(1, 4, "count")]}
+        showAllHref="/x"
+      />,
+    );
+    expect(html).toContain("−4");
+    expect(html).toContain(">116<");
+    expect(html).toContain("Counted");
+    expect(html).not.toContain("Show all");
+  });
+
+  it("offers Show all only when there are more than are shown", () => {
+    const many = Array.from({ length: 7 }, (_, i) =>
+      movement(i + 1, -1, "consume"),
+    );
+    const html = render(
+      <ItemMovements movements={many} showAllHref="/i/ABC/movements" />,
+    );
+    expect(html).toContain('href="/i/ABC/movements"');
+    expect(html.match(/<li/g)).toHaveLength(5);
+  });
+});
+
+describe("ItemReorder", () => {
+  const link = {
+    id: "l1",
+    supplier: "shop.example.net",
+    productName: null as string | null,
+    productCode: "AB012",
+    packQty: 100,
+    url: "https://shop.example.net/p/1",
+  };
+
+  const renderReorder = (values: typeof link) =>
+    render(
+      <ToastProvider>
+        <ItemReorder itemId="i1" link={values} minimum={20} />
+      </ToastProvider>,
+    );
+
+  it("leaves the Product row out when the link has no product name", () => {
+    const html = renderReorder(link);
+    expect(html).toContain("Supplier");
+    expect(html).toContain(">shop.example.net<");
+    expect(html).not.toContain(">Product</dt>");
+    expect(html).toContain("AB012");
+  });
+
+  it("shows the Product row when there is a product name", () => {
+    const html = renderReorder({ ...link, productName: "Brass insert M3" });
+    expect(html).toContain(">Product</dt>");
+    expect(html).toContain(">Brass insert M3</dd>");
+  });
+
+  it("puts the Find field first in the store-link form, above the five hand-typed fields", () => {
+    const html = renderReorder(link);
+    const find = html.indexOf("Product link, code or name");
+    expect(find).toBeGreaterThan(-1);
+    expect(html).toContain(
+      "Type the code printed on the bag (for example AB012), or paste the product page.",
+    );
+    expect(html).toMatch(/<button[^>]*>Find<\/button>/);
+    for (const label of [
+      "Store address",
+      "Product name",
+      "Product code",
+      "Pack size",
+      "Supplier",
+    ]) {
+      expect(html.indexOf(`>${label}</label>`)).toBeGreaterThan(find);
+    }
+  });
+
+  it("starts the form's fields from the saved link, and empty for a new one", () => {
+    const edit = renderReorder({ ...link, productName: "Brass insert M3" });
+    expect(edit).toContain('value="https://shop.example.net/p/1"');
+    expect(edit).toContain('value="Brass insert M3"');
+    expect(edit).toContain('value="100"');
+    expect(edit).toContain("Edit store link");
+    const add = render(
+      <ToastProvider>
+        <ItemReorder itemId="i1" link={null} minimum={null} />
+      </ToastProvider>,
+    );
+    expect(add).toContain("Add store link");
+    expect(add).toContain("Product link, code or name");
+    expect(add).not.toContain('value="https://');
+  });
+});

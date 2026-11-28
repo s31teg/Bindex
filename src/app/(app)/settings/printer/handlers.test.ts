@@ -1,0 +1,473 @@
+import { eq } from "drizzle-orm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
+import { printers } from "@/server/db/schema";
+import { UnavailableError } from "@/server/errors";
+import { setZebraTimeouts } from "@/server/printing/zebra-client";
+import { setSetting } from "@/server/services/settings";
+import { resetData, setupTestDb } from "../../../../../test/helpers/db";
+import { makePrinter } from "../../../../../test/helpers/factories";
+import {
+  type FakeZebra,
+  startFakeZebra,
+} from "../../../../../test/helpers/fake-zebra";
+import {
+  applyMediaHandler,
+  calibrateHandler,
+  cancelAllHandler,
+  createPrinterHandler,
+  deletePrinterHandler,
+  installOrVerifyHandler,
+  printGlyphTestHandler,
+  printTestLabelHandler,
+  refreshStatusHandler,
+  removeFormatsHandler,
+  saveConnectionHandler,
+  saveMediaHandler,
+  saveTuningHandler,
+  sendRawHandler,
+  setStoredFormatsHandler,
+  testConnectionHandler,
+} from "./handlers";
+import { loadPrinterPage } from "./load";
+import {
+  applyMediaSchema,
+  createPrinterSchema,
+  saveMediaSchema,
+  tuningSchema,
+} from "./schemas";
+
+const t = setupTestDb();
+const ctx = () => ({ db: t.db });
+
+let restore: () => void;
+beforeAll(() => {
+  restore = setZebraTimeouts({
+    connectMs: 500,
+    idleMs: 200,
+    hardMs: 600,
+    sendMs: 1000,
+    lingerMs: 30,
+  });
+});
+afterAll(() => restore());
+
+const fakes: FakeZebra[] = [];
+async function fake(options?: Parameters<typeof startFakeZebra>[0]) {
+  const zebra = await startFakeZebra(options);
+  fakes.push(zebra);
+  return zebra;
+}
+const printerFor = (
+  zebra: FakeZebra,
+  o: Partial<typeof printers.$inferInsert> = {},
+) => makePrinter(t.db, { port: zebra.port, name: "Workshop Zebra", ...o });
+
+beforeEach(async () => {
+  await resetData(t.db);
+  await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+});
+afterEach(async () => {
+  await Promise.all(fakes.splice(0).map((zebra) => zebra.close()));
+});
+
+describe("create and connection", () => {
+  it("adds the first printer and says where", async () => {
+    const data = createPrinterSchema.parse({
+      name: "Workshop Zebra",
+      host: "192.0.2.10",
+      port: 9100,
+    });
+    const result = await createPrinterHandler(data, ctx());
+    expect(result.note.text).toContain("192.0.2.10:9100");
+    const page = await loadPrinterPage(t.db);
+    expect(page.printer?.name).toBe("Workshop Zebra");
+    expect(page.formats).toHaveLength(7);
+    expect(page.formats.every((format) => format.state === "missing")).toBe(
+      true,
+    );
+  });
+
+  it("rejects a bad port in words", () => {
+    const parsed = createPrinterSchema.safeParse({
+      name: "x",
+      host: "192.0.2.10",
+      port: Number.NaN,
+    });
+    expect(parsed.success).toBe(false);
+  });
+
+  it("saves the connection", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await saveConnectionHandler(
+      { printerId: printer.id, name: "Bench", host: "192.0.2.11", port: 9100 },
+      ctx(),
+    );
+    expect(note.tone).toBe("ok");
+    expect(note.text).toContain("192.0.2.11:9100");
+  });
+
+  it("test connection shows model, resolution and response time, and never a firmware version", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await testConnectionHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("ok");
+    expect(note.text).toContain(`127.0.0.1:${zebra.port}`);
+    expect(note.facts?.map(([label]) => label)).toEqual([
+      "Model",
+      "Resolution",
+      "Response time",
+    ]);
+    expect(note.facts?.find(([l]) => l === "Resolution")?.[1]).toBe(
+      "203 dpi (8 dots/mm)",
+    );
+  });
+
+  it("a refused connection is a failure that names the address", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra);
+    const note = await testConnectionHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("fail");
+    expect(note.text).toContain("Not connected");
+    expect(note.text).toContain(`127.0.0.1:${zebra.port}`);
+  });
+
+  it("a printer that connects but says nothing is a failure", async () => {
+    const zebra = await fake({ state: { silent: ["~HI"] } });
+    const printer = await printerFor(zebra);
+    const note = await testConnectionHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("fail");
+    expect(note.text).toContain("did not say what it is");
+  });
+});
+
+describe("status", () => {
+  it("reports ready, and stores it for the chip", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const result = await refreshStatusHandler({ printerId: printer.id }, ctx());
+    expect(result.state.kind).toBe("ready");
+    const page = await loadPrinterPage(t.db);
+    expect(page.printer?.state.kind).toBe("ready");
+  });
+
+  it("silent on status with media out reads out of labels", async () => {
+    const zebra = await fake({ mode: "silent-on-status" });
+    const printer = await printerFor(zebra);
+    const result = await refreshStatusHandler({ printerId: printer.id }, ctx());
+    expect(result.state.kind).toBe("out-of-labels");
+  });
+
+  it("head open and paused are named", async () => {
+    const zebra = await fake();
+    zebra.state.errors.headOpen = true;
+    zebra.state.status.headOpen = true;
+    const printer = await printerFor(zebra);
+    expect(
+      (await refreshStatusHandler({ printerId: printer.id }, ctx())).state.kind,
+    ).toBe("head-open");
+    zebra.state.errors.headOpen = false;
+    zebra.state.status.headOpen = false;
+    zebra.state.errors.paused = true;
+    zebra.state.status.paused = true;
+    expect(
+      (await refreshStatusHandler({ printerId: printer.id }, ctx())).state.kind,
+    ).toBe("paused");
+  });
+
+  it("an unreachable printer is not answering", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra);
+    const result = await refreshStatusHandler({ printerId: printer.id }, ctx());
+    expect(result.state.kind).toBe("not-answering");
+  });
+});
+
+describe("media", () => {
+  const media = (printerId: string) => ({
+    printerId,
+    dpmm: 8 as const,
+    labelWidthMm: 35,
+    labelHeightMm: 15,
+    mediaTracking: "mark" as const,
+    darkness: 20,
+    speed: 3,
+  });
+
+  it("saves in Bindex without touching the printer", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await saveMediaHandler(
+      saveMediaSchema.parse(media(printer.id)),
+      ctx(),
+    );
+    expect(note.text).toContain("printer itself has not been changed");
+    expect(zebra.labelBlocks()).toHaveLength(0);
+    const [row] = await t.db
+      .select()
+      .from(printers)
+      .where(eq(printers.id, printer.id));
+    expect(row).toMatchObject({
+      mediaTracking: "mark",
+      darkness: 20,
+      speed: 3,
+    });
+  });
+
+  it("applies and saves in the printer when asked", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await applyMediaHandler(
+      applyMediaSchema.parse({ ...media(printer.id), persist: true }),
+      ctx(),
+    );
+    expect(note.text).toContain("saved them in the printer");
+    expect(zebra.jobs.some((job) => job.data.includes("^JUS"))).toBe(true);
+  });
+
+  it("says so when settings are not saved in the printer", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await applyMediaHandler(
+      applyMediaSchema.parse({ ...media(printer.id), persist: false }),
+      ctx(),
+    );
+    expect(note.text).toContain("until the printer is switched off");
+    expect(zebra.jobs.some((job) => job.data.includes("^JUS"))).toBe(false);
+  });
+
+  it("a refused apply is a thrown failure", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra);
+    await expect(
+      applyMediaHandler(
+        applyMediaSchema.parse({ ...media(printer.id), persist: true }),
+        ctx(),
+      ),
+    ).rejects.toBeInstanceOf(UnavailableError);
+  });
+});
+
+describe("stored formats", () => {
+  it("install then verify, and the list says installed", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const first = await installOrVerifyHandler(
+      { printerId: printer.id },
+      ctx(),
+    );
+    expect(first.tone).toBe("ok");
+    expect(first.text).toContain("Installed 7 formats");
+    expect(zebra.state.files.size).toBe(7);
+    const page = await loadPrinterPage(t.db);
+    expect(page.formats.every((format) => format.state === "installed")).toBe(
+      true,
+    );
+    const second = await installOrVerifyHandler(
+      { printerId: printer.id },
+      ctx(),
+    );
+    expect(second.text).toContain("All 7 stored formats are on the printer");
+  });
+
+  it("changing fine tuning makes the formats out of date, and the note says so", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await installOrVerifyHandler({ printerId: printer.id }, ctx());
+    const note = await saveTuningHandler(
+      tuningSchema.parse({
+        printerId: printer.id,
+        offsetX: 6,
+        offsetY: 0,
+        qrYNudge: 0,
+        qrMagnification: 3,
+        glyphWidthRatio: 0.56,
+        asciiFold: true,
+      }),
+      ctx(),
+    );
+    expect(note.details?.join(" ")).toContain("out of date");
+    const page = await loadPrinterPage(t.db);
+    expect(page.formats.every((format) => format.state === "outdated")).toBe(
+      true,
+    );
+    const fixed = await installOrVerifyHandler(
+      { printerId: printer.id },
+      ctx(),
+    );
+    expect(fixed.text).toContain("Installed 7 formats");
+  });
+
+  it("a printer that will not list its files is installed blind and reported as unconfirmed", async () => {
+    const zebra = await fake({ state: { silent: ["^HW"] } });
+    const printer = await printerFor(zebra);
+    const note = await installOrVerifyHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("warn");
+    expect(note.text).toContain("not confirmed");
+  });
+
+  it("a refused printer fails the install in words", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra);
+    const note = await installOrVerifyHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("fail");
+    expect(note.text).toContain(`127.0.0.1:${zebra.port}`);
+  });
+
+  it("a full flash fails and names the formats", async () => {
+    const zebra = await fake({ state: { flashFull: true } });
+    const printer = await printerFor(zebra);
+    const note = await installOrVerifyHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("fail");
+    expect(note.text).toContain("did not keep");
+  });
+
+  it("removes Bindex formats and leaves foreign files alone", async () => {
+    const zebra = await fake({ state: { files: { "E:BXFOREIGN.ZPL": "x" } } });
+    const printer = await printerFor(zebra);
+    await installOrVerifyHandler({ printerId: printer.id }, ctx());
+    const note = await removeFormatsHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("ok");
+    expect(note.text).toContain("Removed 7 Bindex formats");
+    expect(note.details?.join(" ")).toContain("BXFOREIGN");
+    expect([...zebra.state.files.keys()]).toEqual(["E:BXFOREIGN.ZPL"]);
+  });
+
+  it("the switch saves and explains", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await setStoredFormatsHandler(
+      { printerId: printer.id, useStoredFormats: false },
+      ctx(),
+    );
+    expect(note.text).toContain("Stored formats are off");
+    const page = await loadPrinterPage(t.db);
+    expect(page.printer?.useStoredFormats).toBe(false);
+  });
+});
+
+describe("test buttons", () => {
+  it("print test label sends a label and says the printer does not confirm", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("ok");
+    expect(note.text).toContain("does not confirm");
+    expect(zebra.labelBlocks().length).toBeGreaterThan(0);
+  });
+
+  it("print test label without a label address points at the setting", async () => {
+    await t.db.execute(`delete from app_settings` as never);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("fail");
+    expect(note.link?.href).toBe("/settings/labels");
+    expect(zebra.labelBlocks()).toHaveLength(0);
+  });
+
+  it("character test, calibrate and cancel send their commands", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    expect(
+      (await printGlyphTestHandler({ printerId: printer.id }, ctx())).tone,
+    ).toBe("ok");
+    expect(
+      (await calibrateHandler({ printerId: printer.id }, ctx())).text,
+    ).toContain("feeds");
+    expect(
+      (await cancelAllHandler({ printerId: printer.id }, ctx())).tone,
+    ).toBe("ok");
+    const sent = zebra.jobs.map((job) => job.data).join("");
+    expect(sent).toContain("~JC");
+    expect(sent).toContain("~JA");
+  });
+
+  it("a refused printer fails every test button by throwing", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra);
+    for (const handler of [
+      printGlyphTestHandler,
+      calibrateHandler,
+      cancelAllHandler,
+    ]) {
+      await expect(
+        handler({ printerId: printer.id }, ctx()),
+      ).rejects.toBeInstanceOf(UnavailableError);
+    }
+  });
+});
+
+describe("tuning validation", () => {
+  it("rejects values outside the printer's limits in words", () => {
+    const parsed = tuningSchema.safeParse({
+      printerId: "f08df3a1-99de-41a2-a818-c66d0f259c4e",
+      offsetX: 200,
+      offsetY: 0,
+      qrYNudge: 0,
+      qrMagnification: 3,
+      glyphWidthRatio: 0.56,
+      asciiFold: true,
+    });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues[0]?.message).toBe("The X offset is 0 to 80");
+    }
+  });
+
+  it("the ascii switch turns the fallback off", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await saveTuningHandler(
+      tuningSchema.parse({
+        printerId: printer.id,
+        offsetX: 0,
+        offsetY: 0,
+        qrYNudge: 0,
+        qrMagnification: 3,
+        glyphWidthRatio: 0.56,
+        asciiFold: false,
+      }),
+      ctx(),
+    );
+    expect((await loadPrinterPage(t.db)).printer?.asciiFold).toBe(false);
+  });
+});
+
+describe("advanced", () => {
+  it("raw ZPL shows the reply of a query", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const result = await sendRawHandler(
+      { printerId: printer.id, text: "~HI" },
+      ctx(),
+    );
+    expect(result.reply).toContain("ZD420");
+  });
+
+  it("raw ZPL to a silent printer warns that nothing came back", async () => {
+    const zebra = await fake({ state: { silent: ["~HI"] } });
+    const printer = await printerFor(zebra);
+    const result = await sendRawHandler(
+      { printerId: printer.id, text: "~HI" },
+      ctx(),
+    );
+    expect(result.tone).toBe("warn");
+  });
+
+  it("deletes the printer", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await deletePrinterHandler({ printerId: printer.id }, ctx());
+    expect(note.text).toContain("Deleted Workshop Zebra");
+    expect((await loadPrinterPage(t.db)).printer).toBeNull();
+  });
+});

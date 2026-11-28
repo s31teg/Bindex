@@ -1,0 +1,155 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { BottomSheet } from "./bottom-sheet";
+import { Dialog } from "./dialog";
+import { ACTION_BAR_HEIGHT, ToastProvider, ToastView, useToast } from "./toast";
+
+const render = (node: React.ReactElement) => renderToStaticMarkup(node);
+
+describe("Dialog", () => {
+  const html = render(
+    <Dialog
+      open={false}
+      onClose={() => {}}
+      title="Delete Heat-set insert?"
+      description="Removes the part and its history."
+      footer={<button type="button">Cancel</button>}
+    >
+      <p>body</p>
+    </Dialog>,
+  );
+
+  it("is a native dialog labelled by its title and described by its text", () => {
+    expect(html).toMatch(/^<dialog/);
+    const labelledBy = html.match(/aria-labelledby="([^"]+)"/)?.[1];
+    const describedBy = html.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(html).toContain(`id="${labelledBy}"`);
+    expect(html).toContain(`id="${describedBy}"`);
+    expect(html).toMatch(
+      /<h2[^>]*tabindex="-1"[^>]*>Delete Heat-set insert\?<\/h2>/,
+    );
+  });
+
+  it("is hidden until opened (the native dialog stays display:none)", () => {
+    expect(html).not.toMatch(/<dialog[^>]*\sopen[\s=>]/);
+    expect(html).toContain("open:flex");
+    expect(html).toContain("backdrop:bg-scrim");
+  });
+
+  it("is a centred, 440 px max panel with a radius-10 wall border", () => {
+    expect(html).toContain("max-w-110");
+    expect(html).toContain("rounded-lg");
+    expect(html).toContain("border-wall");
+    expect(html).toContain("Cancel");
+  });
+});
+
+describe("BottomSheet", () => {
+  const html = render(
+    <BottomSheet open={false} onClose={() => {}} title="Found it">
+      <p>body</p>
+    </BottomSheet>,
+  );
+
+  it("is a native dialog attached to the bottom, rounded on top, with a grabber", () => {
+    expect(html).toMatch(/^<dialog/);
+    expect(html).toContain("mt-auto");
+    expect(html).toContain("rounded-t-lg");
+    expect(html).toContain("h-1 w-9");
+    expect(html).toContain("open:animate-sheet-in");
+  });
+
+  it("has a Close button of 44 px and pads for the safe area", () => {
+    expect(html).toContain('aria-label="Close"');
+    expect(html).toContain("size-11");
+    expect(html).toContain("env(safe-area-inset-bottom)");
+  });
+});
+
+describe("Toast", () => {
+  it("ToastView success shows the message and an Undo action", () => {
+    const html = render(
+      <ToastView
+        message="Removed 5. 41 left."
+        action={{ label: "Undo", onAction: () => {} }}
+      />,
+    );
+    expect(html).toContain("Removed 5. 41 left.");
+    expect(html).toMatch(/<button[^>]*>Undo<\/button>/);
+    expect(html).toContain("bg-inverse");
+    expect(html).toContain("text-accent-on-inverse");
+  });
+
+  it("an error toast is inverse too (never red) and can be dismissed", () => {
+    const html = render(
+      <ToastView
+        kind="error"
+        message="Printer offline. Not printed."
+        action={{ label: "Retry", onAction: () => {} }}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(html).toContain("Printer offline. Not printed.");
+    expect(html).toContain("bg-inverse");
+    expect(html).not.toContain("danger");
+    expect(html).toContain('aria-label="Dismiss"');
+  });
+
+  it("the provider keeps polite and assertive live regions mounted", () => {
+    const html = render(
+      <ToastProvider>
+        <p>app</p>
+      </ToastProvider>,
+    );
+    expect(html).toContain("<p>app</p>");
+    expect(html).toMatch(/<output[^>]*aria-live="polite"/);
+    expect(html).toContain('role="alert"');
+  });
+
+  it("the provider takes its offset above the tab bar from bottomOffset, and a separate one from 1024 px", () => {
+    const html = render(
+      <ToastProvider
+        bottomOffset="calc(4rem + 1px + env(safe-area-inset-bottom))"
+        bottomOffsetLg="0px"
+      >
+        <p>app</p>
+      </ToastProvider>,
+    );
+    expect(html).toContain(
+      "--toast-bottom:calc(4rem + 1px + env(safe-area-inset-bottom))",
+    );
+    expect(html).toContain("--toast-bottom-lg:0px");
+    expect(html).toContain(
+      "pb-[calc(var(--toast-bottom)+var(--toast-extra)+8px)]",
+    );
+    expect(html).toContain("lg:pb-[calc(var(--toast-bottom-lg)+8px)]");
+  });
+
+  it("the desktop offset follows the phone one when not given", () => {
+    const html = render(
+      <ToastProvider bottomOffset="12px">
+        <p>app</p>
+      </ToastProvider>,
+    );
+    expect(html).toContain("--toast-bottom:12px");
+    expect(html).toContain("--toast-bottom-lg:12px");
+  });
+
+  it("clears a fixed ActionBar by the height it publishes, and nothing when there is none", () => {
+    const html = render(
+      <ToastProvider>
+        <p>app</p>
+      </ToastProvider>,
+    );
+    expect(html).toContain("--toast-extra:var(--action-bar-offset, 0px)");
+    expect(ACTION_BAR_HEIGHT).toBe("77px");
+  });
+
+  it("useToast outside a provider fails loudly", () => {
+    function Bad() {
+      useToast();
+      return null;
+    }
+    expect(() => render(<Bad />)).toThrow(/ToastProvider/);
+  });
+});

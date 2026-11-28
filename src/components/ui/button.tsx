@@ -1,0 +1,93 @@
+import type { LucideIcon } from "lucide-react";
+import type { ComponentPropsWithoutRef } from "react";
+import { cx } from "./cx";
+import { Icon } from "./icon";
+import { Pressable } from "./pressable";
+
+export type ButtonVariant =
+  | "primary"
+  | "secondary"
+  | "ghost"
+  | "danger"
+  | "danger-ghost";
+
+type ButtonOwnProps = {
+  /** One primary per screen. Danger only confirms a destructive action. */
+  variant?: ButtonVariant;
+  /** "md" is 44 px; "lg" is 52 px for action bars and sheets. */
+  size?: "md" | "lg";
+  /** A 20 px leading icon. */
+  icon?: LucideIcon;
+  /** Shows the progress word instead of the children and disables the button. */
+  busy?: boolean;
+  /** The progress word, for example "Printing…". Defaults to the children. */
+  busyLabel?: string;
+  /** Stretch to the container width. */
+  block?: boolean;
+};
+
+export type ButtonProps = ButtonOwnProps &
+  (
+    | ({ href: string; disabled?: boolean } & Omit<
+        ComponentPropsWithoutRef<"a">,
+        "href"
+      >)
+    | ({ href?: undefined } & ComponentPropsWithoutRef<"button">)
+  );
+
+const VARIANT: Record<ButtonVariant, string> = {
+  primary:
+    "border-accent bg-accent text-on-accent active:border-inverse active:bg-inverse active:text-on-inverse",
+  secondary: "border-wall bg-surface text-ink active:bg-surface-2",
+  ghost: "border-transparent bg-transparent text-ink active:bg-surface-2",
+  danger:
+    "border-danger-fill bg-danger-fill text-on-danger-fill active:border-inverse active:bg-inverse active:text-on-inverse",
+  "danger-ghost":
+    "border-transparent bg-transparent text-danger-text active:bg-surface-2",
+};
+
+const DISABLED =
+  "disabled:cursor-not-allowed disabled:border-surface-2 disabled:bg-surface-2 disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:border-surface-2 aria-disabled:bg-surface-2 aria-disabled:text-muted";
+
+/**
+ * Button in five variants and two heights. Renders a real <button>, or an
+ * <a> when given an href. `busy` and `disabled` both set the disabled state.
+ */
+export function Button(props: ButtonProps) {
+  const {
+    variant = "secondary",
+    size = "md",
+    icon,
+    busy = false,
+    busyLabel,
+    block = false,
+    className,
+    children,
+    ...rest
+  } = props;
+  const disabled = Boolean(rest.disabled) || busy;
+  const classes = cx(
+    "type-button inline-flex min-w-11 flex-none items-center justify-center gap-2 whitespace-nowrap rounded-md border",
+    size === "lg" ? "h-13 px-5" : "h-11 px-4",
+    VARIANT[variant],
+    DISABLED,
+    block && "w-full",
+    className,
+  );
+  const content = (
+    <>
+      {icon && <Icon icon={icon} size={20} />}
+      {busy && busyLabel ? busyLabel : children}
+    </>
+  );
+  return (
+    <Pressable
+      {...(rest as object)}
+      disabled={disabled}
+      aria-busy={busy || undefined}
+      className={classes}
+    >
+      {content}
+    </Pressable>
+  );
+}

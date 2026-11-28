@@ -1,0 +1,90 @@
+import type { Api } from "./test";
+
+/**
+ * Arranging data through the REST API with the signed-in session, for the
+ * specs whose subject is something other than creating it. Names are unique
+ * per call so specs never depend on what another spec left behind.
+ */
+
+let counter = 0;
+
+/** A short unique tag for names: letters and digits only. */
+export function tag(): string {
+  counter += 1;
+  const random = Math.random().toString(36).slice(2, 6);
+  return `${Date.now().toString(36).slice(-4)}${random}${counter}`;
+}
+
+type Place = { id: string; code: string | null; name: string };
+
+export async function createPlace(
+  api: Api,
+  input: { kind: string; name: string; parentId?: string | null },
+): Promise<Place> {
+  return api.post<Place>("/api/v1/locations", input);
+}
+
+export type BoxMade = {
+  box: Place;
+  compartments: (Place & { rowIdx: number; colIdx: number })[];
+};
+
+/** An organiser box with one compartment per cell. */
+export async function createBox(
+  api: Api,
+  input: { name: string; rows: number; cols: number; parentId?: string | null },
+): Promise<BoxMade> {
+  return api.post<BoxMade>("/api/v1/locations/boxes", input);
+}
+
+/** The compartment of a box named like "B2". */
+export function cell(box: BoxMade, name: string) {
+  const found = box.compartments.find((c) => c.name === name);
+  if (!found) throw new Error(`no compartment ${name} in ${box.box.name}`);
+  return found;
+}
+
+export type ItemMade = {
+  id: string;
+  code: string;
+  name: string;
+  spec: string | null;
+};
+
+export async function createItem(
+  api: Api,
+  input: {
+    kind?: "part" | "tool";
+    name: string;
+    spec?: string;
+    material?: string;
+    minQty?: number;
+    labelQty?: number;
+    placement?: { locationId: string; quantity: number };
+    supplier?: {
+      url: string;
+      supplier?: string;
+      productName?: string;
+      productCode?: string;
+      packQty?: number;
+    };
+  },
+): Promise<ItemMade> {
+  return api.post<ItemMade>("/api/v1/items", { kind: "part", ...input });
+}
+
+type PrinterRow = { id: string; name: string; host: string; port: number };
+
+/** The one printer, pointed at the fake and with the label formats installed. */
+export async function ensurePrinter(api: Api, port: number): Promise<void> {
+  const existing = await api.get<{ items: PrinterRow[] }>("/api/v1/printers");
+  let printer = existing.items[0];
+  if (!printer) {
+    printer = await api.post<PrinterRow>("/api/v1/printers", {
+      name: "Workshop Zebra",
+      host: "127.0.0.1",
+      port,
+    });
+  }
+  await api.post(`/api/v1/printers/${printer.id}/install-formats`, {});
+}

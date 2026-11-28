@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Bindex app icon. Opaque full-bleed square; mark on its 8-unit grid at 1 unit = 72 (576 px), offset (16, -34) from geometric centre for optical balance. -->
+  <rect width="1024" height="1024" fill="#FFFFFF"/>
+  <path fill="#0E0F12" d="M240 190H384V622H672V406H816V766H240Z"/>
+  <rect fill="#2F3CFF" x="456" y="406" width="144" height="144"/>
+</svg>

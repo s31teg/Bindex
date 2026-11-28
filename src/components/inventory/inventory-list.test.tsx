@@ -1,0 +1,442 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  CONDENSE_STEPS,
+  DENSE_FREE_COLUMN_MIN_PX,
+  tableMinWidth,
+} from "@/components/data-table";
+import {
+  fullSetNeedPx,
+  type InventoryEntry,
+  InventoryPhoneList,
+  InventoryTable,
+  inventoryColumns,
+  inventoryCondenseStep,
+  placeNeedPx,
+  tablePlace,
+} from "./inventory-list";
+
+const render = (node: React.ReactElement) => renderToStaticMarkup(node);
+
+const entry = (o: Partial<InventoryEntry> = {}): InventoryEntry => ({
+  id: "1",
+  code: "7K2Q9X",
+  kind: "part",
+  name: "Heat-set insert",
+  spec: "M3×5×4",
+  material: "Brass",
+  quantity: 132,
+  minQty: 20,
+  state: "ok",
+  locationPath: "Office / Shelf A / Box 01 / B2",
+  ...o,
+});
+
+describe("InventoryPhoneList", () => {
+  it("makes each row one link to the item page", () => {
+    const html = render(<InventoryPhoneList entries={[entry()]} />);
+    expect(html).toContain('href="/i/7K2Q9X"');
+    expect(html).toContain("Box 01 / B2");
+    expect(html).not.toContain("Office / Shelf A");
+  });
+
+  it("marks low and out in words, not colour alone", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[
+          entry({ id: "2", state: "low", quantity: 6, minQty: 10 }),
+          entry({ id: "3", state: "out", quantity: 0 }),
+        ]}
+      />,
+    );
+    expect(html).toContain("Low · min 10");
+    expect(html).toContain("Out");
+    expect(html).toContain('aria-label="Low stock"');
+    expect(html).toContain('aria-label="Out of stock"');
+  });
+
+  it("marks the selected row", () => {
+    const html = render(
+      <InventoryPhoneList entries={[entry()]} selected="7K2Q9X" />,
+    );
+    expect(html).toContain('aria-current="true"');
+  });
+
+  it("shows a tool's whole path", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[
+          entry({
+            kind: "tool",
+            spec: null,
+            locationPath: "Garage / Tool cabinet / Drawer 2",
+          }),
+        ]}
+      />,
+    );
+    // The drawer is its own uncut piece; the steps before it are what a narrow row cuts.
+    expect(html).toContain("Garage / Tool cabinet</span>");
+    expect(html).toMatch(/flex-none whitespace-nowrap">Drawer 2</);
+  });
+
+  it("an item in two places shows +1 next to the main one, not the total beside one place", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[
+          entry({
+            name: "Socket cap screw",
+            quantity: 35,
+            locationPath: "Office / Shelf A / Box 02 / C1",
+            placeCount: 2,
+          }),
+        ]}
+      />,
+    );
+    expect(html).toContain(">Box 02 / C1</span><span");
+    expect(html).toContain("> +1</span>");
+    expect(html).toContain(">35<");
+    const one = render(
+      <InventoryPhoneList entries={[entry({ placeCount: 1 })]} />,
+    );
+    expect(one).not.toContain("+1");
+  });
+
+  it("a tool in two places says so after its drawer", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[
+          entry({
+            kind: "tool",
+            spec: null,
+            locationPath: "Garage / Tool cabinet / Drawer 2",
+            placeCount: 3,
+          }),
+        ]}
+      />,
+    );
+    expect(html).toMatch(/Drawer 2\s*\+2</);
+  });
+});
+
+describe("InventoryTable places", () => {
+  it("the Place column says +1 and names the other places in its title", () => {
+    const html = render(
+      <InventoryTable
+        entries={[
+          entry({
+            locationPath: "Office / Shelf A / Box 02 / C1",
+            placeCount: 2,
+          }),
+        ]}
+        hrefFor={(e) => `/inventory?item=${e.code}`}
+      />,
+    );
+    expect(html).toContain("and 1 more place");
+    expect(html).toMatch(/>Box 02 \/ C1<\/span>/);
+    expect(html).toMatch(/>\+1<\/span>/);
+  });
+
+  it("keeps the +n outside the truncating text and the chip, so it is never cut", () => {
+    const html = render(
+      <InventoryTable
+        entries={[
+          entry({
+            locationPath: "Office / Shelf A / Box 02 / C1",
+            placeCount: 2,
+          }),
+        ]}
+        hrefFor={(e) => `/inventory?item=${e.code}`}
+      />,
+    );
+    const spans = [...html.matchAll(/<span([^>]*)>([^<]*)<\/span>/g)].map(
+      (m) => ({ attrs: m[1] ?? "", text: m[2] ?? "" }),
+    );
+    const place = spans.find((s) => s.text === "Box 02 / C1");
+    const more = spans.find((s) => s.text === "+1");
+    expect(place?.attrs).toMatch(/class="[^"]*\btruncate\b/);
+    expect(more).toBeDefined();
+    expect(more?.attrs).not.toMatch(/truncate|overflow-hidden|text-ellipsis/);
+    expect(more?.attrs).toMatch(/flex-none/);
+    // Nothing that wraps both clips either: the chip is not the truncating element.
+    const chip =
+      /<span class="([^"]*)"><span title="[^"]*" class="[^"]*truncate/.exec(
+        html,
+      );
+    expect(chip?.[1]).toBeDefined();
+    expect(chip?.[1]).not.toMatch(/truncate|overflow-hidden/);
+  });
+
+  it("an item in one place has no +n", () => {
+    const html = render(
+      <InventoryTable
+        entries={[entry({ placeCount: 1 })]}
+        hrefFor={(e) => `/inventory?item=${e.code}`}
+      />,
+    );
+    expect(html).not.toMatch(/>\+\d+</);
+  });
+});
+
+describe("InventoryTable", () => {
+  const table = (selected: string | null = null) =>
+    render(
+      <InventoryTable
+        entries={[
+          entry(),
+          entry({ id: "2", code: "AAAAAA", state: "out", quantity: 0 }),
+        ]}
+        selected={selected}
+        hrefFor={(e) => `/inventory?item=${e.code}`}
+      />,
+    );
+
+  it("has the columns of the design, in order", () => {
+    const html = table();
+    const heads = [...html.matchAll(/<th[^>]*scope="col"[^>]*>([^<]*)</g)]
+      .map((m) => m[1])
+      .filter(Boolean);
+    expect(heads).toEqual([
+      "State",
+      "Name",
+      "Spec",
+      "Material",
+      "Quantity",
+      "Minimum",
+      "Place",
+      "Code",
+    ]);
+  });
+
+  /**
+   * Name's width in a table `width` px wide, worked out from the CSS the
+   * columns carry: the fixed columns, and Place as the smaller of its content
+   * and what leaves Name its minimum.
+   */
+  const nameWidthAt = (
+    width: number,
+    narrow: boolean,
+    entries: Parameters<typeof inventoryColumns>[0] = [],
+  ) => {
+    const columns = inventoryColumns(entries).filter(
+      (c) => !(narrow && c.narrow?.hidden),
+    );
+    let fixed = 24;
+    let place = 0;
+    for (const c of columns) {
+      const w = (narrow && c.narrow?.width) || c.width;
+      if (!w) continue;
+      if (c.key === "place") {
+        const [need, rest] = /^min\((\d+)px, 100cqw - (\d+)px\)$/
+          .exec(w)
+          ?.slice(1)
+          .map(Number) as [number, number];
+        place = Math.min(need, width - rest);
+      } else fixed += Number.parseInt(w, 10);
+    }
+    return width - fixed - place;
+  };
+
+  /** What the place cell is given at a table width, in the set the table shows there. */
+  const placeAt = (
+    width: number,
+    entries: Parameters<typeof inventoryCondenseStep>[0],
+  ) => {
+    const narrow = width < inventoryCondenseStep(entries);
+    const w = inventoryColumns(entries).find((c) => c.key === "place");
+    const css = (narrow && w?.narrow?.width) || (w?.width as string);
+    const [need, rest] = /^min\((\d+)px, 100cqw - (\d+)px\)$/
+      .exec(css)
+      ?.slice(1)
+      .map(Number) as [number, number];
+    return { narrow, need, given: Math.min(need, width - rest) };
+  };
+
+  it("drops Material and Code in its condensed set, and never scrolls sideways from 1024 px", () => {
+    const columns = inventoryColumns();
+    expect(columns.filter((c) => c.narrow?.hidden).map((c) => c.key)).toEqual([
+      "material",
+      "code",
+    ]);
+    // The table's own minimum is under both of its widths, so the wrapper has
+    // nothing to scroll: the full set's minimum is under its first step, and
+    // about 720 px (a 1024 px window less the sidebar and gutters) holds the
+    // short one.
+    expect(
+      tableMinWidth(columns, DENSE_FREE_COLUMN_MIN_PX),
+    ).toBeLessThanOrEqual(CONDENSE_STEPS[0]);
+    expect(
+      tableMinWidth(columns, DENSE_FREE_COLUMN_MIN_PX, true),
+    ).toBeLessThanOrEqual(720);
+    // The short set keeps Name at 200 px or more all the way down to 720 px.
+    expect(nameWidthAt(720, true)).toBeGreaterThanOrEqual(
+      DENSE_FREE_COLUMN_MIN_PX,
+    );
+  });
+
+  const wallRack = entry({
+    locationPath: "Garage / Wall rack",
+    placeCount: 2,
+  });
+
+  it("sizes Place to its content: 'Garage / Wall rack +1' needs more than 'Drawer 2'", () => {
+    const need = placeNeedPx(wallRack);
+    // The chip is 164 px at 18 characters and "+1", with 16 px of cell padding.
+    expect(need).toBeGreaterThanOrEqual(180);
+    expect(need).toBeGreaterThan(
+      placeNeedPx(entry({ kind: "tool", locationPath: "Garage / Drawer 2" })),
+    );
+    // A longer "+n" needs more; no place needs nothing.
+    expect(placeNeedPx({ ...wallRack, placeCount: 12 })).toBeGreaterThan(need);
+    expect(placeNeedPx(entry({ locationPath: null }))).toBe(0);
+    // The column's width is that need, down to what leaves Name its minimum.
+    const place = inventoryColumns([wallRack]).find((c) => c.key === "place");
+    expect(place?.width).toBe(`min(${need}px, 100cqw - 722px)`);
+    expect(place?.narrow?.width).toBe(`min(${need}px, 100cqw - 524px)`);
+    // Rows with short places keep a floor, not a sliver.
+    const floor = inventoryColumns([
+      entry({ kind: "tool", locationPath: "Shed / A" }),
+    ]).find((c) => c.key === "place");
+    expect(floor?.width).toMatch(/^min\(88px, /);
+  });
+
+  it("gives the table's full set only the width that holds Name's minimum and the longest place", () => {
+    const need = placeNeedPx(wallRack);
+    expect(fullSetNeedPx([wallRack, entry()])).toBe(722 + need);
+    // A short place only needs the floor.
+    expect(
+      fullSetNeedPx([entry({ locationPath: "Shed / A", kind: "tool" })]),
+    ).toBe(722 + 88);
+    // The step is the smallest of the fixed ones that holds the need.
+    const step = inventoryCondenseStep([wallRack]);
+    expect(CONDENSE_STEPS).toContain(step);
+    expect(step).toBeGreaterThanOrEqual(722 + need);
+    expect(
+      CONDENSE_STEPS.filter((s) => s < step).every((s) => s < 722 + need),
+    ).toBe(true);
+    // A longer place moves the step up, never down.
+    expect(
+      inventoryCondenseStep([{ ...wallRack, placeCount: 12 }]),
+    ).toBeGreaterThanOrEqual(step);
+  });
+
+  it("gives up Material and Code before it cuts a place: 'Garage / Wall rack +1' at 890 px of table", () => {
+    // The case that was wrong: 1180 px of window, no panel, 890 px of table.
+    // Eight columns need 908 px for this place, so the table is condensed there.
+    expect(inventoryCondenseStep([wallRack])).toBeGreaterThan(890);
+    const at = placeAt(890, [wallRack]);
+    expect(at.narrow).toBe(true);
+    expect(at.given).toBe(at.need);
+    // At every width the table has from 1024 px up, with the panel or without,
+    // a place is given all it needs, in whichever set is shown.
+    for (const width of [734, 736, 890, 992, 1136, 1214, 1614]) {
+      const found = placeAt(width, [wallRack]);
+      expect(found.given, `${width} px`).toBe(found.need);
+      const name = nameWidthAt(width, found.narrow, [wallRack]);
+      expect(name, `${width} px`).toBeGreaterThanOrEqual(
+        DENSE_FREE_COLUMN_MIN_PX,
+      );
+    }
+    // Wide enough for all of it: all eight columns.
+    expect(placeAt(992, [wallRack]).narrow).toBe(false);
+    expect(placeAt(1614, [wallRack]).narrow).toBe(false);
+  });
+
+  it("cuts a place only when even the condensed set cannot hold it, and Name keeps its minimum", () => {
+    const long = entry({ locationPath: "X / ".repeat(1) + "Y".repeat(80) });
+    const need = placeNeedPx(long);
+    // 40% of the table is no longer a limit: a long place gets what the set leaves.
+    expect(placeAt(1136, [long]).given).toBe(
+      Math.min(need, 1136 - (placeAt(1136, [long]).narrow ? 524 : 722)),
+    );
+    // Name never falls under its minimum, at any table width the table has.
+    for (const width of [734, 800, 860, 990, 1134, 1214, 1614]) {
+      const found = placeAt(width, [long]);
+      expect(
+        nameWidthAt(width, found.narrow, [long]),
+        `${width} px`,
+      ).toBeGreaterThanOrEqual(DENSE_FREE_COLUMN_MIN_PX);
+    }
+  });
+
+  it("renders the table with Place's width as the container-width CSS, not a percentage", () => {
+    const html = render(
+      <InventoryTable
+        entries={[wallRack]}
+        hrefFor={(e) => `/inventory?item=${e.code}`}
+      />,
+    );
+    expect(html).toContain("--col-w:min(");
+    expect(html).toContain("100cqw");
+    expect(html).not.toContain("40cqw");
+    expect(html).not.toMatch(/--col-w:\d+%/);
+  });
+
+  it("condenses by its own width with or without the detail panel: a container query on the table, never the viewport", () => {
+    const step = inventoryCondenseStep([entry()]);
+    for (const html of [table("AAAAAA"), table()]) {
+      expect(html).toContain("@container");
+      expect(html).toContain(`@max-[${step}px]:hidden`);
+      expect(html).not.toMatch(/ lg:hidden| max-lg:/);
+      const hidden = (tag: string) =>
+        html.match(
+          new RegExp(`<${tag}[^>]*@max-\\[${step}px\\]:hidden`, "g"),
+        ) ?? [];
+      // Material and Code: each has a <col>, a <th> and, for the two rows, a <td>.
+      expect(hidden("col")).toHaveLength(2);
+      expect(hidden("th")).toHaveLength(2);
+      expect(hidden("td")).toHaveLength(4);
+      expect(html).toContain("Material");
+      expect(html).toContain("Code");
+    }
+    // The short chip is there for a low row once the container is narrow.
+    expect(
+      renderToStaticMarkup(
+        <InventoryTable
+          entries={[entry({ state: "low", quantity: 6, minQty: 10 })]}
+          hrefFor={() => "/x"}
+        />,
+      ),
+    ).toMatch(
+      new RegExp(
+        `Low · min 10[\\s\\S]*hidden @max-\\[${step}px\\]:inline[^>]*><span[^>]*>Low<`,
+      ),
+    );
+  });
+
+  it("the table and its LOW chip condense under the same width, which a long place moves up", () => {
+    const rows = [wallRack, entry({ state: "low", quantity: 6, minQty: 10 })];
+    const step = inventoryCondenseStep(rows);
+    expect(step).toBeGreaterThan(860);
+    const html = render(<InventoryTable entries={rows} hrefFor={() => "/x"} />);
+    expect(html).toContain(`@max-[${step}px]:hidden`);
+    expect(html).toContain(`hidden @max-[${step}px]:inline`);
+    expect(html).not.toContain("@max-[860px]");
+  });
+
+  it("shows a tool's place as its drawer and a part's as box and compartment", () => {
+    expect(tablePlace("Garage / Tool cabinet / Drawer 2", "tool")).toBe(
+      "Drawer 2",
+    );
+    expect(tablePlace("Office / Shelf A / Box 01 / B2", "part")).toBe(
+      "Box 01 / B2",
+    );
+    expect(tablePlace(null, "tool")).toBeNull();
+  });
+
+  it("makes the whole row one link, stretched from the name", () => {
+    const html = table();
+    expect(html).toContain("after:absolute");
+    expect(html.match(/<a /g)).toHaveLength(2);
+  });
+
+  it("links the name to the selection and selects the open item's row", () => {
+    const html = table("7K2Q9X");
+    expect(html).toContain('href="/inventory?item=7K2Q9X"');
+    expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(html).toContain("7K2Q9X");
+  });
+
+  it("shows the out chip in the state column", () => {
+    expect(table()).toContain("Out");
+  });
+});

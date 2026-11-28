@@ -1,0 +1,22 @@
+/** Size specifications used by both the unit test and the database agreement test. */
+export const SPEC_EXAMPLES: string[] = [
+  "M3 × 5 x 4",
+  "M3x5x4",
+  "m3×5×4",
+  "M3*5*4",
+  "M3 X 5 X 4",
+  "  M3  x  5  ",
+  "M2.5 x 6",
+  "Ø6 × 20 mm",
+  '10-32 x 1/2"',
+  "M3 × 5",
+  "M3\t×\n5",
+  "M3 × 5",
+  "M3 × 5",
+  "Torx T10",
+  "Hex 2.5",
+  "",
+  " ",
+  "XXX",
+  "3×3×3×3",
+];

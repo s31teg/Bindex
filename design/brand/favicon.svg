@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8">
+  <!-- Bindex favicon: the mark alone on its 8 x 8 unit grid (1 unit = 1), transparent background. Light-surface colours by default; switches to dark-surface colours when the browser prefers a dark scheme. The only Bindex SVG with a style block. -->
+  <style>@media (prefers-color-scheme: dark) { .bin { fill: #F1F1EE; } .part { fill: #7480FF; } }</style>
+  <path class="bin" fill="#0E0F12" d="M0 0H2V6H6V3H8V8H0Z"/>
+  <rect class="part" fill="#2F3CFF" x="3" y="3" width="2" height="2"/>
+</svg>

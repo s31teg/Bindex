@@ -1,0 +1,143 @@
+# Bindex: app + PostgreSQL, with optional backup and tunnel profiles.
+#
+#   cp .env.example .env        # set POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   docker compose --profile backup up -d
+#   docker compose --profile tunnel up -d
+#
+# The app keeps per-printer locks and login rate limits in memory, so it must
+# run as a single replica. Do not scale it.
+
+name: bindex
+
+x-node-healthcheck: &node-healthcheck
+  test:
+    - CMD
+    - node
+    - -e
+    - fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 20s
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bindex
+      POSTGRES_DB: bindex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required. Copy .env.example to .env and set it.}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bindex -d bindex"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+
+  # Uses the image that `app` builds. It never serves HTTP, so the image's
+  # HEALTHCHECK is switched off.
+  migrate:
+    image: bindex:latest
+    pull_policy: never
+    command: ["node", "dist/migrate.cjs"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      # The password stays out of the URL, so any character in it is safe.
+      # node-postgres reads PGPASSWORD when the URL has no password.
+      DATABASE_URL: postgres://bindex@db:5432/bindex
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      # How long the runner waits for the database; see .env.example.
+      DB_WAIT_SECONDS: ${DB_WAIT_SECONDS:-60}
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+  app:
+    build: .
+    image: bindex:latest
+    restart: unless-stopped
+    init: true
+    # BINDEX_PORT is "port" or "address:port". The default publishes the port on
+    # every interface, for use on a home network. Behind a reverse proxy on this
+    # host, or the tunnel profile, set BINDEX_PORT=127.0.0.1:3060 so the only
+    # way in is through the proxy (the tunnel needs no published port at all:
+    # cloudflared reaches app:3000 on the Compose network).
+    ports:
+      - "${BINDEX_PORT:-3060}:3000"
+    environment:
+      # The password stays out of the URL, so any character in it is safe.
+      # node-postgres reads PGPASSWORD when the URL has no password.
+      DATABASE_URL: postgres://bindex@db:5432/bindex
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      MEDIA_DIR: /data/media
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      BINDEX_VISION_MODEL: ${BINDEX_VISION_MODEL:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # 0 = reached directly: X-Forwarded-For is ignored. Set 1 only behind a
+      # proxy that appends to it, with the port bound to 127.0.0.1.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - media:/data/media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck: *node-healthcheck
+    security_opt:
+      - no-new-privileges:true
+
+  backup:
+    profiles: ["backup"]
+    image: postgres:17-alpine
+    restart: unless-stopped
+    # Without init the shell is PID 1 and ignores a stop signal while it sleeps.
+    # The postgres image's own stop signal is SIGINT, which the script does not
+    # act on, so ask for SIGTERM: a stop then ends the container at once.
+    init: true
+    stop_signal: SIGTERM
+    environment:
+      PGHOST: db
+      PGUSER: bindex
+      PGDATABASE: bindex
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/usr/local/bin/bindex-backup:ro
+      - media:/data/media:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    # Runs one backup at start-up, then one every night at 02:00 UTC; see
+    # scripts/backup.sh for what it writes and how it rotates.
+    entrypoint: ["/bin/sh", "/usr/local/bin/bindex-backup"]
+
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:2026.11.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      app:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  db-data:
+  media:

@@ -1,0 +1,190 @@
+"use client";
+
+import { Button } from "@/components/ui";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { InventoryRow } from "../inventory-row";
+import { RowList } from "../row-list";
+import { ScanResultPanel } from "../scan-result-sheet";
+import type { ScanItem, ScanLookup } from "./types";
+
+/** What the sheet says about the last quick amount. */
+export type SheetStatus = {
+  kind: "ok" | "error";
+  message: string;
+  /** Present for a change that can be taken back. */
+  undo?: () => void;
+};
+
+/** A result that needs the sheet (a place or a check line navigates instead). */
+export type SheetResult = Extract<
+  ScanLookup,
+  { kind: "item" | "matches" | "unknown-label" | "no-check" }
+>;
+
+export function isSheetResult(lookup: ScanLookup): lookup is SheetResult {
+  return (
+    lookup.kind === "item" ||
+    lookup.kind === "matches" ||
+    lookup.kind === "unknown-label" ||
+    lookup.kind === "no-check"
+  );
+}
+
+export type ScanSheetProps = {
+  result: SheetResult | null;
+  onClose: () => void;
+  onAmount: (item: ScanItem, amount: number) => void;
+  onStartCheck: (placeCode: string) => void;
+  status: SheetStatus | null;
+};
+
+/** The place as the chip shows it: "Box 01 / B2", plus how many other places hold some. */
+function placeText(item: ScanItem): string {
+  return item.otherPlaces > 0
+    ? `${item.location} +${item.otherPlaces}`
+    : item.location;
+}
+
+function titleFor(result: SheetResult | null): string {
+  switch (result?.kind) {
+    case "matches":
+      return "Not a Bindex label";
+    case "unknown-label":
+      return "Label not found";
+    case "no-check":
+      return "No stock check open";
+    default:
+      return "Found it";
+  }
+}
+
+/**
+ * The dark scan-result sheet. An item shows the shared result panel with quick
+ * amounts; a search for a shop barcode lists what matched; an unknown label and
+ * a Count scan with no open check say so in a sentence. Feedback for a quick
+ * amount sits inside the sheet, because a modal sheet covers the toasts.
+ */
+export function ScanSheet({
+  result,
+  onClose,
+  onAmount,
+  onStartCheck,
+  status,
+}: ScanSheetProps) {
+  return (
+    <BottomSheet
+      open={result !== null}
+      onClose={onClose}
+      title={titleFor(result)}
+    >
+      {result?.kind === "item" && (
+        <>
+          <ScanResultPanel
+            name={result.item.name}
+            spec={result.item.spec}
+            photo={{ src: result.item.photoSrc }}
+            quantity={result.item.quantity}
+            min={result.item.min}
+            state={result.item.state}
+            location={placeText(result.item)}
+            amounts={result.item.amounts}
+            onAmount={(amount) => onAmount(result.item, amount)}
+            openHref={result.item.href}
+            reorderHref="/reorder"
+          />
+          {status && (
+            <p
+              role={status.kind === "error" ? "alert" : "status"}
+              className="type-small m-0 flex min-h-11 items-center justify-between gap-3 text-ink"
+            >
+              <span className={status.kind === "error" ? "font-semibold" : ""}>
+                {status.message}
+              </span>
+              {status.undo && (
+                <Button variant="ghost" onClick={status.undo}>
+                  Undo
+                </Button>
+              )}
+            </p>
+          )}
+        </>
+      )}
+      {result?.kind === "matches" && (
+        <>
+          {result.items.length > 0 ? (
+            <>
+              <p className="type-body m-0 text-muted">
+                {result.total === 1
+                  ? "1 part matches"
+                  : `${result.total} parts match`}{" "}
+                <span className="type-code text-ink">{result.query}</span>
+              </p>
+              <RowList label="Matches">
+                {result.items.map((item) => (
+                  <InventoryRow
+                    key={item.id}
+                    href={item.href}
+                    name={item.name}
+                    kind={item.kind}
+                    spec={item.spec}
+                    location={item.location}
+                    quantity={item.quantity}
+                    min={item.min}
+                    state={item.state}
+                    photo={{ src: item.photoSrc }}
+                  />
+                ))}
+              </RowList>
+            </>
+          ) : (
+            <p className="type-body m-0 text-muted">
+              Nothing in the inventory matches{" "}
+              <span className="type-code text-ink">{result.query}</span>.
+            </p>
+          )}
+          <Button
+            href={`/inventory?q=${encodeURIComponent(result.query)}`}
+            size="lg"
+            block
+          >
+            Search the inventory
+          </Button>
+        </>
+      )}
+      {result?.kind === "unknown-label" && (
+        <>
+          <p className="type-body m-0 text-muted">
+            No part or place has the code{" "}
+            <span className="type-code text-ink">{result.code}</span>.
+          </p>
+          <Button size="lg" block onClick={onClose}>
+            Scan again
+          </Button>
+        </>
+      )}
+      {result?.kind === "no-check" && (
+        <>
+          <p className="type-body m-0 text-muted">
+            No open stock check covers {result.subject}.
+          </p>
+          {result.start ? (
+            <Button
+              size="lg"
+              block
+              variant="primary"
+              onClick={() => {
+                if (result.start) onStartCheck(result.start.code);
+              }}
+            >
+              Start a check for {result.start.name}
+            </Button>
+          ) : (
+            <Button size="lg" block onClick={onClose}>
+              Scan again
+            </Button>
+          )}
+        </>
+      )}
+    </BottomSheet>
+  );
+}

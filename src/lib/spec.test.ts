@@ -1,0 +1,106 @@
+import { describe, expect, it } from "vitest";
+import { SPEC_EXAMPLES } from "../../test/fixtures/spec-examples";
+import { formatSpec, looseSpecKey, normaliseSpec } from "./spec";
+
+describe("normaliseSpec", () => {
+  it("canonicalises the documented example", () => {
+    expect(normaliseSpec("M3 × 5 x 4")).toBe("m3x5x4");
+  });
+
+  it("treats ×, x, X and * as one sign and ignores spaces", () => {
+    const key = normaliseSpec("M3x5x4");
+    for (const variant of ["M3 × 5 × 4", "m3*5*4", "M3 X 5 X 4", " M3x5x4 "]) {
+      expect(normaliseSpec(variant)).toBe(key);
+    }
+  });
+
+  it("removes every kind of listed whitespace", () => {
+    expect(normaliseSpec("a b\tc\nd\re\ff\vg h i j")).toBe("abcdefghij");
+  });
+
+  it("keeps other characters", () => {
+    expect(normaliseSpec("Ø6 × 2.5 mm")).toBe("Ø6x2.5mm");
+  });
+
+  it("lower-cases ASCII letters only, so it cannot depend on a locale", () => {
+    expect(normaliseSpec("Ø6 × 20 MM")).toBe("Ø6x20mm");
+    expect(normaliseSpec("ÄÖÜ")).toBe("ÄÖÜ");
+    expect(normaliseSpec("İ")).toBe("İ");
+  });
+
+  it("passes null and undefined through as null", () => {
+    expect(normaliseSpec(null)).toBeNull();
+    expect(normaliseSpec(undefined)).toBeNull();
+    expect(normaliseSpec("")).toBe("");
+  });
+});
+
+describe("formatSpec", () => {
+  it("shows a true multiplication sign with no spaces", () => {
+    expect(formatSpec("M3 x 5 x 4")).toBe("M3×5×4");
+    expect(formatSpec("M3 × 5 × 4")).toBe("M3×5×4");
+    expect(formatSpec("M3*5*4")).toBe("M3×5×4");
+    expect(formatSpec("M3X5X4")).toBe("M3×5×4");
+    expect(formatSpec("  3.5 x 20 mm ")).toBe("3.5×20 mm");
+  });
+
+  it("leaves a letter x inside words alone", () => {
+    expect(formatSpec("Torx T10")).toBe("Torx T10");
+    expect(formatSpec("Hex 2.5")).toBe("Hex 2.5");
+    expect(formatSpec("M3 x 5 Torx")).toBe("M3×5 Torx");
+  });
+
+  it("is idempotent", () => {
+    expect(formatSpec(formatSpec("M3 x 5 x 4"))).toBe("M3×5×4");
+    expect(formatSpec(formatSpec("m3 x 5 x 4"))).toBe("M3×5×4");
+  });
+
+  it.each([
+    ["m3 x 5 x 4", "M3×5×4"],
+    ["m3x5x4", "M3×5×4"],
+    ["m12 x 1.5", "M12×1.5"],
+    ["  m4 × 10 ", "M4×10"],
+    ["3 × m3", "3×M3"],
+    ["m3 screw", "M3 screw"],
+    ["M3×5×4", "M3×5×4"],
+  ])("capitalises a metric thread: %s is %s", (typed, shown) => {
+    expect(formatSpec(typed)).toBe(shown);
+  });
+
+  it.each([
+    ["mm", "mm"],
+    ["ml", "ml"],
+    ["m", "m"],
+    ["6×3 mm", "6×3 mm"],
+    ["6 x 3 mm", "6×3 mm"],
+    ["5 m 3", "5 m 3"],
+    ["12m3", "12m3"],
+    ["m x", "m x"],
+    ["6.5mm", "6.5mm"],
+    ["metric 3", "metric 3"],
+    ["mount3", "mount3"],
+  ])("leaves what is not a thread alone: %s", (typed, shown) => {
+    expect(formatSpec(typed)).toBe(shown);
+  });
+
+  it("does not change the comparison key", () => {
+    expect(normaliseSpec(formatSpec("m3 x 5 x 4"))).toBe(
+      normaliseSpec("m3 x 5 x 4"),
+    );
+  });
+
+  it("formats to the same key as the original", () => {
+    for (const example of SPEC_EXAMPLES) {
+      expect(normaliseSpec(formatSpec(example))).toBe(normaliseSpec(example));
+    }
+  });
+});
+
+describe("looseSpecKey", () => {
+  it("ignores space, hyphen and slash", () => {
+    expect(looseSpecKey("608 2RS")).toBe("6082rs");
+    expect(looseSpecKey("608-2rs")).toBe("6082rs");
+    expect(looseSpecKey("608/2RS")).toBe("6082rs");
+    expect(looseSpecKey("M3 x 5")).toBe("m3x5");
+  });
+});

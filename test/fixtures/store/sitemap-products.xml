@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://uk.store.example.com/products/round-threaded-brass-heat-insert-nut</loc></url>
+  <url><loc>https://uk.store.example.com/products/brass-knurled-heat-insert-nut</loc></url>
+  <url><loc>https://uk.store.example.com/products/m3-socket-head-cap-machine-screws-shcs</loc></url>
+  <url><loc>https://uk.store.example.com/products/m3-button-head-cap-machine-screws-bhcs</loc></url>
+  <url><loc>https://uk.store.example.com/products/hex-nut</loc></url>
+  <url><loc>https://uk.store.example.com/products/compression-spring</loc></url>
+  <url><loc>https://uk.store.example.com/en-it/products/hex-nut</loc></url>
+  <url><loc>https://uk.store.example.com/products/plastic-deep-groove-ball-bearings?utm_source=feed</loc></url>
+  <url><loc>https://uk.store.example.com/collections/makers-supply</loc></url>
+  <url><loc><![CDATA[https://uk.store.example.com/products/round-magnet]]></loc></url>
+  <url><loc>https://evil.example.org/products/not-ours</loc></url>
+  <url><loc>http://uk.store.example.com/products/plain-http</loc></url>
+  <url><loc>https://uk.store.example.com:8443/products/odd-port</loc></url>
+  <url><loc>not a url</loc></url>
+  <url><loc>https://uk.store.example.com/products/Bad_Handle!</loc></url>
+</urlset>

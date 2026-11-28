@@ -1,0 +1,171 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, type check, test, build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: bindex
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: bindex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bindex -d bindex_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://bindex:ci-only-password@127.0.0.1:5432/bindex_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - name: Unit tests on the in-memory database (what a fresh clone runs)
+        # Without TEST_DATABASE_URL the database tests use PGlite, as
+        # `npm run check` does on a machine that has no PostgreSQL.
+        run: env -u TEST_DATABASE_URL npm test
+      # No DATABASE_URL here on purpose: the build must not need a database.
+      - run: npm run build
+      - name: The standalone server holds only what it runs
+        # A file path the bundler cannot follow makes it copy the whole project
+        # (source, tests, env files) into .next/standalone, and so into the image.
+        run: |
+          cd .next/standalone
+          unexpected=$(ls -A | grep -v -x -e .next -e node_modules -e package.json -e server.js || true)
+          if [ -n "$unexpected" ]; then
+            echo "Unexpected files in .next/standalone:" >&2
+            echo "$unexpected" >&2
+            exit 1
+          fi
+      - run: npm run build:scripts
+
+  e2e:
+    name: End-to-end tests (production build, PostgreSQL, fake printer)
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: bindex
+          POSTGRES_PASSWORD: ci-only-password
+          # The suite wipes this database, so its name must end in _e2e.
+          POSTGRES_DB: bindex_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bindex -d bindex_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      E2E_DATABASE_URL: postgres://bindex:ci-only-password@127.0.0.1:5432/bindex_e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # No DATABASE_URL here on purpose: the build must not need a database.
+      - run: npm run build
+      # The suite drives the Google Chrome channel, not a bundled Chromium.
+      - run: npx playwright install --with-deps chrome
+      - run: npm run e2e
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  docker:
+    name: Docker image and Compose smoke test
+    runs-on: ubuntu-latest
+    env:
+      # Throw-away value for the CI run only; nothing here is a real secret.
+      POSTGRES_PASSWORD: ci-smoke-test-password
+      BINDEX_PORT: "3060"
+    steps:
+      - uses: actions/checkout@v7
+      - name: The published port can be bound to loopback
+        # Behind a reverse proxy the app must not also be reachable around it:
+        # BINDEX_PORT accepts "address:port" as well as "port".
+        run: |
+          BINDEX_PORT=127.0.0.1:3060 docker compose config | grep -q 'host_ip: 127.0.0.1'
+      # Build the image exactly as `docker compose up --build` does.
+      - run: docker compose build
+      - name: Start the stack (database, migrations, app)
+        run: docker compose up -d
+      - name: Wait for the app container to become healthy
+        # Exercises the image's HEALTHCHECK, and through the app's dependency on
+        # `migrate`, dist/migrate.cjs and the copied drizzle/ folder.
+        run: |
+          for i in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q app)" 2>/dev/null || echo missing)
+            echo "app health: $status"
+            [ "$status" = "healthy" ] && exit 0
+            sleep 3
+          done
+          echo "app did not become healthy" >&2
+          exit 1
+      - name: Check migrate finished cleanly and /api/health answers
+        run: |
+          code=$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose ps -aq migrate)")
+          echo "migrate exit code: $code"
+          [ "$code" = "0" ]
+          body=$(curl --fail --silent --show-error http://127.0.0.1:3060/api/health)
+          echo "$body"
+          echo "$body" | grep -q '"db":"up"'
+      - name: Show container logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Tear down
+        if: always()
+        run: docker compose down --volumes
+
+  gitleaks:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    # gitleaks-action lists a pull request's commits through the API (and can
+    # comment on findings), which the workflow-level contents: read alone does
+    # not allow. Add `pull-requests: write` if PR comments are wanted.
+    #
+    # On a push, the action scans <first commit of the push>^..<last commit>.
+    # The very first push to an empty repository must therefore be a single
+    # commit: with several, the first is the root commit, which has no parent,
+    # and this job fails. Later pushes are not affected.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

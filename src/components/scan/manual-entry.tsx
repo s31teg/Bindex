@@ -1,0 +1,116 @@
+"use client";
+
+import { Camera } from "lucide-react";
+import { type FormEvent, useRef, useState } from "react";
+import { Button, TextField } from "@/components/ui";
+
+export type ManualEntryProps = {
+  /** Why the live camera is not in use, in one sentence. Left out when the camera works. */
+  reason?: string;
+  /** A retry for the camera, when trying again can help. */
+  onRetryCamera?: () => void;
+  /** A typed code or link. */
+  onSubmitText: (text: string) => void;
+  /** A photo of a label, chosen or taken. */
+  onPhoto: (file: File) => void;
+  busy?: boolean;
+  /** A problem with the last try, for example "No label found in that photo." */
+  message?: string | null;
+};
+
+/**
+ * What to do without the live camera: take a photo of the label (the file
+ * input's `capture` opens the camera app on a phone; on a desktop it is a file
+ * picker), or type the six-character code.
+ */
+export function ManualEntry({
+  reason,
+  onRetryCamera,
+  onSubmitText,
+  onPhoto,
+  busy = false,
+  message,
+}: ManualEntryProps) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [code, setCode] = useState("");
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = code.trim();
+    if (text) onSubmitText(text);
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {reason && (
+        <output className="type-body m-0 block text-ink">{reason}</output>
+      )}
+      <div className="flex flex-col gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) onPhoto(file);
+          }}
+        />
+        <Button
+          size="lg"
+          block
+          icon={Camera}
+          disabled={busy}
+          onClick={() => fileRef.current?.click()}
+        >
+          Take a photo of the label
+        </Button>
+        {onRetryCamera && (
+          <Button variant="ghost" block onClick={onRetryCamera}>
+            Try the camera again
+          </Button>
+        )}
+      </div>
+      <form onSubmit={submit} className="flex flex-col gap-3">
+        <TextField
+          label="Or type the code"
+          mono
+          name="code"
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          autoCapitalize="characters"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          maxLength={200}
+          placeholder="7K2Q9X"
+          help="Six characters, printed on the label."
+        />
+        <Button
+          type="submit"
+          size="lg"
+          variant="primary"
+          block
+          busy={busy}
+          busyLabel="Finding…"
+          disabled={code.trim() === ""}
+        >
+          Find
+        </Button>
+      </form>
+      {message && (
+        <p
+          className="type-small m-0 font-semibold text-danger-text"
+          role="alert"
+        >
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}

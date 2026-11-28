@@ -1,0 +1,24 @@
+# Keep the build context small and free of secrets.
+.env*
+!.env.example
+node_modules
+.next
+.git
+.github
+.data
+dist
+backups
+coverage
+design
+docs
+*.log
+.DS_Store
+Dockerfile
+.dockerignore
+compose.yaml
+# The end-to-end suite and its output are not part of the image.
+e2e
+playwright.config.ts
+test-results
+playwright-report
+*.tsbuildinfo

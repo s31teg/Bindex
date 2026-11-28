@@ -1,0 +1,227 @@
+# Architecture
+
+Bindex is one Next.js application backed by PostgreSQL. This page records how it is put together and why.
+
+## Services
+
+| Service | Image | Role |
+|---|---|---|
+| `app` | this repository (`node:26-slim`, Next.js standalone output) | Web UI, REST API (`/api/v1`), MCP endpoint (`/mcp`), label rendering, the ZPL printer driver and the hourly housekeeping timer. Published on host port 3060 (container port 3000) |
+| `db` | `postgres:17-alpine` | The only datastore |
+| `migrate` | same image as `app` | One-shot: `node dist/migrate.cjs` applies the SQL migrations, then exits. `app` starts only after it succeeds |
+| `backup` (profile `backup`) | `postgres:17-alpine` | Nightly `pg_dump` and an archive of the media volume |
+| `tunnel` (profile `tunnel`) | `cloudflare/cloudflared` | Optional public HTTPS hostname |
+
+Running it is covered in [deployment.md](deployment.md).
+
+### Front end and back end
+
+Both live in the one Next.js application, as two layers with a hard boundary:
+
+- **Front end**: `src/app/**` pages and `src/components/**`: React Server Components for reads, Client Components only where interaction needs them, server actions for writes.
+- **Back end**: `src/server/**`: every module imports `server-only`. Domain services own all database access and all side effects (files, printer sockets, outbound HTTP). Server actions, REST route handlers and MCP tools are thin adapters that validate input, authenticate, call a service and serialise the result.
+
+A separately deployed API service was considered and rejected: for one household it adds an internal HTTP hop, duplicated authentication, two images and a second owner of the printer socket, and buys nothing the module boundary does not already give. `src/server` is the seam along which it could be extracted.
+
+### Why there is no worker
+
+A worker earns its place when work must outlive the request that started it for minutes, run on a schedule that matters, or use enough CPU to starve the web process. Nothing here does:
+
+- **Printing** is a sub-second TCP write. A failed print is recorded and shown in a "waiting" tray with Retry; it never reprints by itself hours later when the printer is switched back on.
+- **Reading a packaging photo** with a vision model takes several seconds, so it runs detached from the request: the request returns at once, the result is written to the intake draft, and the screen polls. Locking the phone does not lose it. If the container restarts mid-read, the draft is marked interrupted and can be re-run.
+- **Housekeeping** (expired sessions, interrupted readings, abandoned drafts, orphaned files, stale print jobs, a stock-drift check) is idempotent. It runs from one in-process timer, a minute after start and then hourly, guarded by a Postgres advisory lock (`scripts/cli.ts housekeeping` runs it on demand).
+- **Backups** run in their own small container, so a wedged app is still backed up.
+
+The single container also keeps the per-printer lock and login rate limiting trivially correct. The app must therefore run as **one replica**.
+
+A worker becomes worthwhile if scheduled store price or stock checks, notifications, or long batch imports are added. Background tasks are plain functions in `src/server/jobs` taking `(db, payload)`, so moving them into a `worker` service started from the same image is a contained change.
+
+## Stack
+
+| Concern | Choice | Notes |
+|---|---|---|
+| Framework | Next.js 16 (App Router, `output: "standalone"`, Cache Components) | `proxy.ts` gates sessions |
+| Language, lint | TypeScript 5 on Node 26, Biome | |
+| Styling | Tailwind CSS 4, tokens in `src/app/globals.css` | Fonts are vendored and loaded with `next/font/local`, so image builds need no network font fetch |
+| Database | PostgreSQL 14 or newer (17 in Compose), Drizzle ORM, `pg` | SQL migrations in `drizzle/`, applied by `scripts/migrate.ts` |
+| Validation | zod 4 | One schema set for actions, REST and MCP |
+| Images | sharp | Auto-rotate, strip metadata (including GPS), thumbnails |
+| Barcodes | zxing-wasm (server), barcode-detector ponyfill (browser), self-hosted `.wasm` | No CDN at runtime |
+| QR rendering | qrcode | On-screen preview and browser print |
+| MCP | `@modelcontextprotocol/server` 2 (Streamable HTTP, stateless) | Bearer API tokens |
+| Vision (optional) | `@anthropic-ai/sdk` | Only when `ANTHROPIC_API_KEY` is set |
+| Auth | Node `crypto` only | argon2id (scrypt where Node lacks it), no auth library |
+| Tests | Vitest on PGlite, or on a real Postgres via `TEST_DATABASE_URL`; Playwright end-to-end suite (`e2e/`) | A fake Zebra TCP server (`test/helpers/fake-zebra.ts`) stands in for the printer |
+
+## Source layout
+
+```
+src/
+  proxy.ts               request gate: no session cookie, redirect to /login (public paths in lib/auth-paths.ts)
+  instrumentation.ts     runs server/boot.ts once per server process
+  app/
+    (auth)/              login, setup, sign-out
+    (app)/               the signed-in UI (routes below)
+    i/[code]/            what a label opens: an item page, with edit and movements (a place code redirects to its place page)
+    media/[photoId]/[variant]/   photo files, authenticated
+    api/health/          liveness
+    api/v1/              REST, one folder per resource
+    mcp/                 MCP endpoint
+    dev/ui/              component gallery; 404 in production
+    fonts/               vendored Archivo and Martian Mono with their licences
+  components/
+    ui/                  design-system components (buttons, fields, sheets, chips ...)
+    ...                  feature components: account, inventory, intake, places,
+                         printing, scan, stock-check, plus the shell (sidebar,
+                         tab bar, top bar)
+  server/                every file starts with import "server-only"
+    db/                  schema.ts, client (pool, transaction), types
+    auth/                passwords, sessions, API tokens, guards, rate limits, first-run setup, client address
+    services/            items, stock, locations, codes, suppliers, intake, media, vision,
+                         stock-checks, availability, settings, health, store/ (supplier adapter)
+    printing/            zpl.ts (ZPL builders), zebra-client.ts (TCP), zebra-parsers.ts,
+                         printers.ts (printer rows, status, formats), status.ts, jobs.ts (print jobs)
+    http/                the route() wrapper, strict zod parsing, views, CSV, errors for REST
+    mcp/                 server.ts, handler.ts (auth, origin, rate limit), tools/ (read, write, print)
+    jobs/                housekeeping.ts, scheduler.ts
+    actions.ts           runAction(): the server-action wrapper
+    env.ts, errors.ts, boot.ts
+  lib/                   shared with the browser: labels/ (templates, fitting, QR, SVG),
+                         spec, codes, grid, domain constants, stock state, URL cleaning
+drizzle/                 SQL migrations and snapshots
+scripts/                 migrate.ts and cli.ts (bundled to dist/ by npm run build:scripts), backup.sh
+design/                  tokens, recipes, screens, label spec, brand files
+e2e/                     Playwright suite
+test/                    shared test helpers, fake printer, repository-wide tests
+public/                  icons, logo files, the scanner's .wasm
+docs/                    this directory
+```
+
+## Routes and screens
+
+Signed-in screens. The phone has five tabs (Inventory, Places, Scan, Check, More); the desktop has a sidebar (Inventory, Places, Stock check, Labels, Reorder, Settings).
+
+| Path | Screen |
+|---|---|
+| `/` | Redirects to `/inventory` |
+| `/inventory` | Search as you type and filter the parts and tools. On desktop a table with a detail panel (`?item=`). Add item starts at the top bar or the header's + |
+| `/inventory/new` | Add an item by hand |
+| `/add`, `/add/[id]` | Add from a packaging photo: take photos, read, check, choose the place, save (and print). `?place=<code or id>` says where the new item will live: the draft starts with it, and Back goes to the place's page |
+| `/i/[code]` | An item: stock, quick take-out and add, move, undo, reorder block, label |
+| `/i/[code]/edit`, `/i/[code]/movements` | Edit it; its full stock history |
+| `/places`, `/places/[code]` | The place tree; a box with its compartment map, a cabinet with its drawers, or a plain place |
+| `/scan` | Live camera scanner with Look up, Take out and Count modes: every code in view is outlined, the square in the middle decides which one is taken by itself, and a tap on a marker takes that code. Without a secure (https) address a phone cannot open the live camera, so there is a photo of a label (several labels in it are listed to choose from) and a typed code |
+| `/check`, `/check/start`, `/check/[id]`, `/check/[id]/review` | Stock checks: list, start (refused with a pointer to the open check when it overlaps one), count, review what Finish will change (the stock now → the quantity Finish sets, with a muted "N taken out since you counted M" line when stock moved after the count) and finish |
+| `/labels`, `/labels/print` | The waiting tray and print history; the browser print page |
+| `/reorder` | What is low or out ("Low and out"), or every item with a store link ("All with a link"), with pack sizes, store links and a copyable list |
+| `/more` | The phone's overflow: Labels, Reorder, the settings sections (Printer, Label settings, API & MCP, Account), sign out |
+| `/settings/printer`, `/settings/labels`, `/settings/api`, `/settings/account` | Printer control panel; the public address and default copies; API tokens and the MCP connection; password and devices |
+| `/login`, `/setup` | Sign in; claim a fresh instance with the setup code |
+
+Public, or authenticating themselves:
+
+| Path | Notes |
+|---|---|
+| `/I/<code>` | What a label's QR code opens. Rewritten to `/i/<code>` (the code is upper case in the QR). Needs a session |
+| `/api/health` | Liveness, configuration and database state, no session |
+| `/mcp` | MCP over Streamable HTTP, `POST` only, bearer token |
+| `/api/v1/**` | REST, bearer token or session cookie. The resources are items, stock, availability, locations, codes, stock-checks, intakes, photos, supplier-links, labels, print-jobs, printers, settings, tokens and export. [api.md](api.md) lists every endpoint |
+| `/media/<photoId>/full.jpg`, `/thumb.webp` | Photo files. A session or a `read` token |
+| `/manifest.webmanifest`, icons | Web app manifest for "Add to Home Screen" |
+
+Every screen is also a designed page in `design/screens.md`. [mcp.md](mcp.md) lists the MCP tools and [cli.md](cli.md) the admin command-line tool.
+
+## Data model
+
+One adjacency tree of **locations** covers organiser boxes and garage furniture alike. A box has a grid (`grid_rows`, `grid_cols`) and its compartments are child locations carrying `row_idx`, `col_idx` and optional spans for merged cells; a cabinet has drawers; anything can nest.
+
+**Items** are either consumable `part`s or individual `tool`s. Where an item lives and how many are there is a **stock** row per `(item, location)`. A row with quantity 0 means "this is its home, and it is empty".
+
+Quantities change only through **stock movements**, an append-only ledger:
+
+- an `AFTER INSERT` trigger adds each movement's `delta` to the matching stock row in the same transaction;
+- `stock.qty >= 0` is a check constraint, so an overdraw aborts the movement;
+- `UPDATE` and `DELETE` on the ledger raise, so corrections are new rows;
+- a `stock_drift` view lists any row whose quantity differs from the sum of its movements. Tests assert it is empty and housekeeping logs it.
+
+**Stock state is the item's, not the place's.** An item is `out` at a total of 0, `low` at or below its minimum and `ok` otherwise (`stockState` in `src/lib/stock-state.ts`), and the total is the quantity in every place. A screen about one place shows the quantity held there (`qty`) but judges the item on its total (`totalQty`): `getBoxGrid` and `getContents` return both and a `state` taken from the total, and the counts of `getTree` (`lowOrOutCount`, `outCount`) count items low or out on their total, not on the part held inside the subtree. So a compartment with 0 of a part that is in stock elsewhere shows 0 and no OUT.
+
+Every item and location has a six-character **short code** (Crockford base32, no I, L, O or U), allocated in the transaction that creates it. The code is the identifier in URLs and in the label's QR code. A **spec** such as `M3 x 8` is stored in display form (`M3×8`) by `formatSpec` in `src/lib/spec.ts` whoever writes it; searches compare the normalised `spec_norm`.
+
+| Table | Purpose |
+|---|---|
+| `users`, `sessions`, `api_tokens` | The owner account, browser sessions, and scoped tokens for REST and MCP |
+| `locations` | The place tree, including box grids and compartments |
+| `items` | Parts and tools: name, spec (stored in display form, `M3×8`), generated `spec_norm` and `search` columns, material, category, brand, tags, unit, minimum quantity, bag quantity (`label_qty`) |
+| `supplier_links` | Where to reorder: supplier, product name, product code, pack size, price, cleaned URL |
+| `stock`, `stock_movements` | Quantity on hand per location, and the ledger behind it |
+| `stock_checks`, `stock_check_lines` | Stock-check sessions: each line keeps the quantity expected when the check started (a snapshot) and the count. The review shows the stock now and the quantity Finish will set, which is the count plus the movements recorded after the line was counted; "Matches" counts the stock as it is now, not the snapshot |
+| `photos`, `intakes` | Stored images, and "add from a packaging photo" drafts |
+| `public_codes` | Short code to item or location |
+| `printers`, `printer_formats`, `label_print_jobs` | Printer settings, formats installed on each printer, print history and the waiting tray |
+| `store_products` | The product index: one row per product page of the supplier's sitemap (handle, address, host), with the page's title and, once a lookup has seen it, the product code the page carries. A trigram index on the handle makes matching a name to a page one query |
+| `app_settings` | Non-secret settings: the public base URL, the store host, the hashed first-run setup code |
+
+## Flows
+
+**A request.** `proxy.ts` redirects a request with no plausible session cookie to `/login` (REST and MCP answer 401 themselves). A page or action then validates the session against the database (`requireUserOrRedirect`, `requireUser`); a route handler calls `authenticateRequest` with the scope it needs, which accepts a bearer token or a session cookie plus a same-origin check. The adapter validates input with zod, calls a service with the database and the actor (`user:<id>` or `token:<id>`), and serialises the result. Services throw the typed errors in `src/server/errors.ts`, which adapters map to HTTP statuses, action results or MCP tool errors.
+
+**A stock change.** Take out, add, set a count, move and undo are all services in `services/stock.ts`. Each runs in one transaction, inserts `stock_movements` rows (a move is two legs sharing a `transfer_id`; an undo is the reversing rows), and the trigger updates `stock`. A client-supplied idempotency key is stored on the movement, so a repeat writes nothing. A stock check (`services/stock-checks.ts`) snapshots the expected quantities, records counts on its own lines without touching stock, and on commit writes one `count` movement per counted line whose stock is not already right. A count describes the place when it was made, so the quantity a commit sets is the counted number plus the movements recorded after that line was counted (`commitQty`, which the review shows beforehand). Two open checks cannot cover the same stock: a place that contains, or sits inside, an open check's scope is refused.
+
+**The parts-list check.** `services/availability.ts` (`checkAvailability`, used by `POST /availability` and the MCP tool `check_availability` alike, so both give the same line) resolves each line to one item by `itemId`, then `productCode`, then a product code written in the query, then an exact spec, then a text search; its principle is that a line which is not sure is `ambiguous` or `missing`, never `ok` or `short`. Sizes are hard evidence and words are strict. A query's sizes are read as dimension groups (`6×3 mm`, `M3×5×4`, `1/4-20×1`): the first dimension is the part's size, a unit belongs to every dimension of its group and must be the item's, `#6` is a gauge that only `#6-32` or `6-32` carries, and a line that hits an item only on a later dimension is `other_dimension`. Every describing word of the query must be a whole word of the item's name, material, category, brand, tags or the letters of its spec (singular and plural and `heat-set` and `heatset` are one word; no substrings, no typos; neutral words such as `pcs` and `of` are ignored, and `a`, `x` and the number words only where they are function words); a word that does not fit makes the line `different_description`, with the item as a candidate (one letter off ranks first). Several items that fit equally are `several_matches` unless the whole query is the short code or the product code of one of them; an item that search did not rank is a tie. A bare integer up to 99 that opens a line is a count, with two exceptions: when it is a later dimension or the thread pitch of the one item the line resolves to, the line is ambiguous, and an item that writes another number of its own before the word that follows is not an answer (`12 point socket` is not the `6 point` socket). A product code in the query resolves the line only when the rest of the line fits the coded item. [api.md](api.md#post-availability-read) has the rules and every reason in full, and `availability-corpus.test.ts` (a fixture of about three thousand lines against several small inventories) pins them.
+
+**Adding from a photo.** `/add` creates an **intake** draft (the `createDraft` action takes an optional `locationId`: when `/add` or the "Put something here" sheet was opened from a place, the draft starts with that place as its `locationId`; a place that does not exist or is archived is left out, and so is one inside an archived place). Photos go to `POST /api/v1/photos` (a route handler, outside the proxy matcher so the upload is not buffered); `services/media.ts` re-orients, strips metadata, makes a full and a thumbnail image and decodes any barcodes (zxing-wasm). Starting a reading marks the draft `running` and returns. In the background the service reads the packaging with the vision model when `ANTHROPIC_API_KEY` is set (`services/vision.ts`), matches a store product through the supplier adapter (`services/store/`, below), and writes what it found into the draft where the draft is still empty. Every code the photos offer is tried, not only the reading's: the reading's product code, a code inside the printed product name, and a code in a decoded barcode, each in canonical form; a barcode that is a store link (up to three) is looked up first. The reading's prompt tells the model to join a product name that wraps over two printed lines, and to report the code from the end of the name when it is printed twice (`Model: B-AB012` and `... - AB012`). The name the draft is given is the bag's own words: `nameFromProductLine` (`src/lib/product-code.ts`) takes the size, the pack count, the product code and what joins them out of the printed product line, keeps the printed words and their case, and when what is left is longer than the part label's name line holds (`partNameBudget`, taken from the label template and the default glyph ratio) leaves out the material first and then keeps the last whole words that fit. `suggestionsFrom` suggests that name for the reading's `productName`, or for the matched variant's name when nothing was read, and the reading's own short name only when the line leaves no name; the size is the reading's, else the one in the line (`specFromProductLine`: a size, or a designation such as a bearing's `608ZZ`). Suggestions fill empty fields only. The screen polls the draft. A reading found `running` after three minutes is reported as interrupted. The owner checks the fields, chooses a place and commits: `commitIntake` creates the item, its stock and movement, supplier link and photos in one transaction. A person can also add an item by hand (`/inventory/new`), which uses the same `createItem`. Without a key or a network the draft is plain manual entry, except that the owner can type the code printed on the bag (once the draft has a Name, or when the store index has met that code before), the printed line, its name or a product link into the Supplier card's **Find** field (the `lookUpProduct` action, and `POST /api/v1/intakes/{id}/lookup`), and the same typed lookup is in the item page's store-link form (`findStoreLinkAction`, which only fills the form: nothing is saved until Save). The by-hand and edit forms have it too, in their Store link card (`findStoreTextAction` in the item page's actions file: the typed text plus the form's current, unsaved name and spec as hints, the same answer as `findStoreLinkAction`, nothing saved). A `choose` answer carries `pages`, the number of store pages it came from, so the screen can say "These store products fit" for several pages and "The page lists several variants" for one. A photo that is refused because the same photo is already held answers `409` with `details.itemId` (an item holds it) or `details.intakeId` (a live draft does); the client links to the item first.
+
+**The store lookup.** `services/store/` is the supplier adapter, and the one place that talks to the store. What differs from one store to the next lives in `adapter.ts` (the sitemap, what a product handle is, which variant is a bundle); the rest works through it. Every request goes through `safeFetch` (https only, the store host and its siblings, size and time limits; [SECURITY.md](../SECURITY.md) has the rules).
+
+1. *The product index.* The handles of every product come from the store's sitemap (the store's own search is client-rendered and disallowed in its `robots.txt`) and are kept in `store_products`. The index is refreshed when a lookup finds it empty or older than a week, shares one fetch between concurrent lookups, and after a failure is not tried again for five minutes. A failed refresh never fails the lookup: it carries on with the index it has.
+2. *Candidates.* A part's name is turned into a handle-like slug, without its pack size and its product code. A handle is scored by the mean of whole-string trigram similarity and strict word similarity (so the short handle `hex-nut` fits `m3-carbon-steel-hex-nut`), the better of the name with and without its size words, plus a small bonus when the handle names the part's thread as a whole word (`m3` does not match `m2-5`). The part's threads are read from the printed name, else from the spec, and a handle writes `M2.5` as `m2-5` and `M1.6` as `m1-6` (a handle such as `m2-m3-...` names two threads). A handle that names another thread as a whole word and not the part's ranks below every handle that names the part's thread or none; M6 is not found on the M2, M3 and M5 pages. A name that is only sizes, a pack size and a code has no words to rank by, so it ranks by the thread alone: handles that name it score 0.5 and the others 0. A handle whose page was earlier confirmed to carry one of the codes scores 1 and stays first. The best three are fetched, or up to six when a code is known and none of the first three carries it, stopping at the first page that does. With a code known, once the best three pages lack it, the pages that name the part's thread are tried before the rest, within the same budget of six. Only the first three are ever offered as choices.
+3. *Canonical codes.* A product code is compared in a canonical form (`src/lib/product-code.ts`, and its SQL twin in `code-sql.ts`): upper case, with a leading single letter and a hyphen dropped when a shop code follows, so the bag's `B-AB012` is the store's `AB012`. The same form is used for the index, the variants of a page and an item's supplier links in the availability check. *Reading a code out of a name* (`src/lib/product-code.ts`): a code is two or three capitals and a number, and it must close the name or follow a separator. A hyphen glued to the code counts as a separator only after whitespace, a closing bracket or a pack token (`M3 Aluminum Rod End Ball Joint (12PCS)-PJ001` gives `PJ001`, `Foo 10PCS-AB012` gives `AB012`); a hyphen glued to a word or a size (`GT2-AB012`, `M3-AB012`) is refused, and so is `DIN912 M3x10`.
+4. *Choosing the variant* (`chooseVariant`, in this order): the variant id in a pasted address; the variant that carries one of the codes (a code that contradicts the page is not overridden by a size); with no code, the one variant whose title names the part's size, narrowed by the pack size, or whose title holds a designation such as a bearing's `6202ZZ` whole; a page with a single variant, unless a size was given and the title names a different one. When two pages fit by size, the owner chooses. A proposal carries the variant's own image, falling back to the product's. *The order of choices:* when the answer is `choose`, pages that have a variant whose title names the wanted spec (compared normalised) come before pages that have none, and on each page the variants that name it come first, then the rest, each in page order. Nothing else is sorted.
+5. *The bundle rule.* The store ends a page's variant list with "Add All To Cart - <code>", one variant that puts every size in the basket. The adapter marks it as a bundle and the page parser drops it, so it is never offered. *The name rule:* a variant title stands alone as the product name only when it begins with the product name and either contains the product name again or is a full printed name. A full printed name has a describing word (three letters or more, letters only, not `PCS`) plus a code with a size or a pack size, or a size with a pack size (`M2.5x5x0.5 Stainless Steel Flat Washer (100PCS) - AC001`). A title that is only a designation, a size, a pack size and a code keeps `<product name> - <variant title>` (`Steel Deep Groove Ball Bearings - 6202ZZ (2PCS) - EA039`), and `Add All To Cart - ZH083` is still never offered.
+6. *Typed lookup* (`find.ts`, `findStoreProduct`). Typed text is an address (looked up as a pasted link), a code, a printed line or a plain name. It is read against the draft's name, spec and pack size: a code alone takes its name from the draft, a size or pack size in the text beats the draft's. The text itself is never sent to the store; it is matched against the local index, and only product pages are fetched. A code with no name to search by is `name_needed`, unless the index already knows a page that carries it. The answer is a `ProductMatch` like a reading's: `matched`, `choose` or `none` with a reason (`name_needed`, `no_candidates`, `index_empty`, `store_unreachable`, `no_data`).
+
+`src/server/services/store/live.test.ts` is an opt-in test against the real store, for noticing that the store changed its pages (see [CONTRIBUTING.md](../CONTRIBUTING.md#the-live-store-test)).
+
+**Scanning.** The scan screen (`src/components/scan`) reads the camera on the main thread with the same decoder as before (zxing-wasm through the `barcode-detector` ponyfill, loaded from this app; the Content-Security-Policy allows WebAssembly and no worker). Every reading cuts the largest centred square of the video, scales it to at most 960 px and asks the decoder for every code with its corner points. The rest is pure, tested arithmetic, kept out of the component: `geometry.ts` maps a point from the decoded frame to the video to the screen (the video is drawn `object-fit: cover`, so the picture is scaled by the larger ratio and the overflow is cut evenly) and decides what is in the square; `sighting.ts` sorts one reading (a code is *in the square* when the centre of its outline is inside the square as drawn; a Bindex label counts before any other kind of code; exactly one candidate is the target) and holds the two-readings rule; `markers.ts` keeps each code's marker for half a second after it was last read, sizes its tap target (at least 44 x 44 px) and writes the caption; `pace.ts` sets the pause between readings from how long the last one took (at least a third of it, and at most about eight readings a second). The square is the only thing that takes a code by itself: one code in it, agreed by two readings in a row, goes through the same `handleText` as ever (Look up, Take out and Count are unchanged, with the repeat filter and the pause while a sheet is open). Several codes in the square take nothing; a tap on any marker takes that code. A photo (`decodePhoto`) is decided by `photo-choice.ts`: one Bindex label is taken; several different ones are listed in a sheet with the name the ordinary lookup gives them (`nameCodes`, one lookup per code, at most twelve, changing nothing), because the photo already holds what the person wants, so one tap is cheaper than a retake that may not help.
+
+**A print.** A "Print label" action, `POST /api/v1/labels/print` or the `print_label` tool calls `printLabels` in `printing/jobs.ts` with targets and an actor.
+
+1. `labelDataFor` reads the item or place, allocates its short code if it has none, requires the public base URL, and builds the label text (`lib/labels/data.ts`) and the QR payload.
+2. `fitLabel` (`lib/labels/fit.ts`) picks the size tier and shortens lines, using the printer's text-width ratio and ASCII-fold setting.
+3. With stored formats on, `ensureFormats` checks that the formats the batch needs are on the printer and current, reading its directory at most every ten minutes, and installs missing or out-of-date ones. If the printer will not say what it holds, the batch is printed as whole labels.
+4. Each label becomes a `label_print_jobs` row holding its exact ZPL, in status `pending` (`buildRecallJob` for a stored format, `buildInlineJob` for a whole label).
+5. The batch goes to the printer in one write through `zebra-client.ts`, one conversation at a time per printer address. A clean write marks the rows `sent`; any failure marks them `failed` with a message that names the address.
+6. Nothing retries. A failed or stale `pending` job waits in the tray until `retryJob`, `retryPending` or `cancelJob`. A retry claims the row first, so two retries cannot send it twice. Housekeeping cancels jobs waiting for more than seven days. A label printed from the browser is recorded as `browser`.
+
+Printer actions of the control panel (`testConnection`, `getStatus`, `installFormats`, `verifyFormats`, `removeFormats`, `applyMedia`, `calibrate`, `printTestLabel`, `printGlyphTest`, `sendRaw`) are in `printing/printers.ts` and need the `admin` scope, or a session. [printing.md](printing.md) describes what each sends.
+
+## Labels
+
+A label template is a list of elements positioned in printer dots. The same model produces:
+
+- **inline ZPL**: the whole label in one job;
+- a **stored format**: `^DF` saved to the printer's flash (`E:`) once, then recalled with `^XF` and `^FN` field data, so a print job is only the text and the QR payload;
+- an **SVG preview** and a **browser print** page at the true size, for use without a Zebra.
+
+There are three templates (part, place, tool) at 35 x 15 mm, defined in `src/lib/labels/templates.ts` for 8 dots/mm and scaled for 12 dots/mm. Part and place have three size tiers for their first line and tool has one, so seven formats are stored on a printer: `BXP1A` to `BXP1C`, `BXL1A` to `BXL1C` and `BXT1A`. The format name carries a layout version digit. A label states a quantity only when `items.label_qty` is set.
+
+ZPL does not shrink text to fit, so fitting happens in software: each text element has a ladder of font heights and the first that fits is used. Because a stored format fixes its font sizes, each template is installed in a few size tiers.
+
+The QR code holds the public base URL (the setting in Settings > Label settings when set, otherwise `PUBLIC_BASE_URL`) in upper case followed by `/I/<code>`. Upper case lets the code use QR's alphanumeric mode, which keeps a typical URL at version 2 (25 × 25 modules). At 3 dots per module on a 203 dpi printer that is 9.4 mm square, leaving a proper quiet zone on a 15 mm label.
+
+Because the URL is printed on physical labels, the public base URL should be settled before printing in bulk. Text is folded to upper-case ASCII by default (`M3×5×4` prints as `M3x5x4`) until the printer's glyph test shows it can print the symbols; see [printing.md](printing.md).
+
+## Security model
+
+- Bindex is designed for a home network. Put it behind HTTPS before exposing it further; live camera scanning in the browser also requires HTTPS on a phone (a browser gives the camera only to a secure page; `localhost` counts as one). Without it the Scan tab's photo of a label and its typed code work over plain HTTP. [SECURITY.md](../SECURITY.md) has the full model and what is not protected against.
+- First run: the app logs a one-time setup code. `/setup` requires it, so nobody else on the network can claim a fresh instance.
+- Passwords are hashed with a memory-hard function from Node's `crypto` (argon2id, or scrypt where Node lacks it). Session and API tokens are random; only their SHA-256 is stored.
+- Session cookies are `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS. Mutating REST requests authenticated by cookie must be same-origin (the API checks `Origin` or `Sec-Fetch-Site` itself); the pages' server actions rely on the `SameSite=Lax` cookie and on Next.js's own check, which compares `Origin` with the host when the header is present.
+- Sign-in is limited per user name, and per address only behind a proxy counted by `TRUSTED_PROXY_HOPS` (default 0: `X-Forwarded-For` is ignored). A browser that has signed in before carries a signed `bindex_device` cookie and is held to its own limit, so guessing the user name cannot lock the owner's own browsers out.
+- A production build sends a Content-Security-Policy (`next.config.ts`): same-origin sources, with `'unsafe-inline'` for the framework's inline scripts and styles and `'wasm-unsafe-eval'` for the scanner's decoder.
+- API tokens carry scopes (`read`, `write`, `print`, `admin`) and authenticate REST and MCP only, never the UI.
+- A label's short code is not a secret and grants nothing: `/I/<code>` requires a session.
+- Uploaded photos have their metadata stripped and are served only to signed-in users.
+- Outbound requests for supplier pages go only to an allow-list of hosts, with size and time limits.
+- No secret is stored in the repository, the image or the database. Configuration comes from the environment; see `.env.example`.

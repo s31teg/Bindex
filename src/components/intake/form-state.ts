@@ -1,0 +1,164 @@
+import type { DraftSnapshot, ItemKind } from "./snapshot";
+
+/** The fields the owner edits, as the form holds them (text stays text until it is saved). */
+export type FormState = {
+  kind: ItemKind;
+  name: string;
+  spec: string;
+  material: string;
+  category: string;
+  quantity: number;
+  /** Digits as typed; "" means no minimum. */
+  minQty: string;
+  /** The quantity printed on the label; null when the part is not kept in a bag. */
+  labelQty: number | null;
+  locationId: string;
+};
+
+export type FieldKey = keyof FormState;
+
+/** What goes to the draft: the same fields as the service's patch, in its shapes. */
+export type DraftFields = {
+  kind?: ItemKind;
+  name?: string | null;
+  spec?: string | null;
+  material?: string | null;
+  category?: string | null;
+  quantity?: number | null;
+  minQty?: number | null;
+  labelQty?: number | null;
+  locationId?: string | null;
+};
+
+export function formFromDraft(draft: DraftSnapshot): FormState {
+  return {
+    kind: draft.kind,
+    name: draft.name ?? "",
+    spec: draft.spec ?? "",
+    material: draft.material ?? "",
+    category: draft.category ?? "",
+    quantity: draft.quantity ?? 0,
+    minQty: draft.minQty === null ? "" : String(draft.minQty),
+    labelQty: draft.labelQty,
+    locationId: draft.locationId ?? "",
+  };
+}
+
+/**
+ * Takes what the server now holds (a reading filled the draft in) for every
+ * field the owner has not touched in this visit. Fields they have touched
+ * stay as typed. The label quantity is never taken: whether a part is bagged
+ * is the owner's call, whatever pack size the reading found.
+ */
+export function followServer(
+  form: FormState,
+  draft: DraftSnapshot,
+  touched: ReadonlySet<FieldKey>,
+): FormState {
+  const server = formFromDraft(draft);
+  const next = { ...form };
+  const assign = <K extends FieldKey>(key: K, value: FormState[K]) => {
+    next[key] = value;
+  };
+  for (const key of [
+    "kind",
+    "name",
+    "spec",
+    "material",
+    "category",
+    "minQty",
+    "locationId",
+  ] as const) {
+    if (touched.has(key)) continue;
+    assign(key, server[key]);
+  }
+  if (!touched.has("quantity") && draft.quantity !== null) {
+    next.quantity = draft.quantity;
+  }
+  return next;
+}
+
+/** Digits to a number: "" is no minimum, anything else must be a whole number. */
+export function parseMinimum(
+  text: string,
+): { value: number | null } | { error: string } {
+  const trimmed = text.trim();
+  if (trimmed === "") return { value: null };
+  if (!/^\d{1,9}$/.test(trimmed)) {
+    return { error: "Enter a whole number, like 20." };
+  }
+  return { value: Number(trimmed) };
+}
+
+/** The draft's fields for a set of changed form fields. */
+export function fieldsFor(
+  form: FormState,
+  keys: Iterable<FieldKey>,
+): DraftFields {
+  const out: DraftFields = {};
+  for (const key of keys) {
+    switch (key) {
+      case "kind":
+        out.kind = form.kind;
+        if (form.kind === "tool") out.labelQty = null;
+        break;
+      case "minQty": {
+        const parsed = parseMinimum(form.minQty);
+        if ("value" in parsed) out.minQty = parsed.value;
+        break;
+      }
+      case "quantity":
+        out.quantity = form.quantity;
+        break;
+      case "labelQty":
+        out.labelQty = form.labelQty;
+        break;
+      case "locationId":
+        out.locationId = form.locationId === "" ? null : form.locationId;
+        break;
+      default:
+        out[key] = form[key].trim() === "" ? null : form[key];
+    }
+  }
+  return out;
+}
+
+/** Every field, for the save. */
+export function allFields(form: FormState): DraftFields {
+  return fieldsFor(form, [
+    "kind",
+    "name",
+    "spec",
+    "material",
+    "category",
+    "quantity",
+    "minQty",
+    "labelQty",
+    "locationId",
+  ]);
+}
+
+export type FormErrors = Partial<
+  Record<"name" | "locationId" | "minQty" | "quantity", string>
+>;
+
+/** What stops a save, in words that say what to do. */
+export function validateForm(form: FormState): FormErrors {
+  const errors: FormErrors = {};
+  if (form.name.trim() === "") errors.name = "Enter a name.";
+  if (form.locationId === "") errors.locationId = "Choose where it lives.";
+  const minimum = parseMinimum(form.minQty);
+  if ("error" in minimum) errors.minQty = minimum.error;
+  return errors;
+}
+
+/** The first field with an error, in page order. */
+export const ERROR_ORDER = ["name", "minQty", "locationId"] as const;
+
+/**
+ * The quantity a label would state for a bagged part: what is in the bag
+ * now, or nothing (a label of "0 pcs" says nothing useful).
+ */
+export function bagQuantity(quantity: number): number | null {
+  return quantity > 0 ? quantity : null;
+}

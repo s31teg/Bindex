@@ -1,0 +1,78 @@
+{
+  "name": "bindex",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted workshop inventory for parts, tools and QR labels, with a REST and MCP API.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/s31teg/Bindex.git"
+  },
+  "homepage": "https://github.com/s31teg/Bindex#readme",
+  "bugs": {
+    "url": "https://github.com/s31teg/Bindex/issues"
+  },
+  "keywords": [
+    "inventory",
+    "workshop",
+    "self-hosted",
+    "nextjs",
+    "postgresql",
+    "zpl",
+    "zebra",
+    "qr-code",
+    "label-printing",
+    "mcp",
+    "3d-printing"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "biome check",
+    "format": "biome format --write",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "check": "npm run lint && npm run typecheck && npm run test",
+    "db:generate": "node --conditions=react-server node_modules/drizzle-kit/bin.cjs generate",
+    "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
+    "build:scripts": "esbuild scripts/migrate.ts --bundle --platform=node --target=node26 --format=cjs --external:pg-native --outfile=dist/migrate.cjs && esbuild scripts/cli.ts --bundle --platform=node --target=node26 --format=cjs --conditions=react-server --external:pg-native --external:sharp --external:zxing-wasm --outfile=dist/cli.cjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "1.14.0",
+    "@modelcontextprotocol/server": "2.4.0",
+    "barcode-detector": "3.2.5",
+    "drizzle-orm": "0.45.4",
+    "lucide-react": "1.82.0",
+    "next": "16.4.6",
+    "pg": "8.23.1",
+    "qrcode": "1.5.4",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "server-only": "0.0.1",
+    "sharp": "0.35.5",
+    "zod": "4.6.7",
+    "zxing-wasm": "3.1.8"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.4.2",
+    "@electric-sql/pglite": "0.6.0",
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/node": "24.19.4",
+    "@types/pg": "8.23.1",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "drizzle-kit": "0.31.11",
+    "esbuild": "0.28.2",
+    "tailwindcss": "4.3.3",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

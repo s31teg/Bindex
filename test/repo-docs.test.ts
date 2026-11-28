@@ -1,0 +1,1193 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const read = (path: string) => readFileSync(join(root, path), "utf8");
+
+const markdownPages = [
+  "README.md",
+  "CONTRIBUTING.md",
+  "SECURITY.md",
+  ...readdirSync(join(root, "docs"))
+    .filter((f) => f.endsWith(".md"))
+    .map((f) => `docs/${f}`),
+  ...readdirSync(join(root, "design"))
+    .filter((f) => f.endsWith(".md"))
+    .map((f) => `design/${f}`),
+];
+
+/** The anchors GitHub gives the headings of a Markdown file. */
+function anchorsOf(page: string): Set<string> {
+  const anchors = new Set<string>();
+  let fenced = false;
+  for (const line of read(page).split("\n")) {
+    if (line.startsWith("```")) fenced = !fenced;
+    const heading = fenced ? null : /^#{1,6}\s+(.*?)\s*#*\s*$/.exec(line);
+    if (!heading) continue;
+    anchors.add(
+      (heading[1] as string)
+        .replace(/`/g, "")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s-]/gu, "")
+        .trim()
+        .replace(/\s/g, "-"),
+    );
+  }
+  return anchors;
+}
+
+describe("public repository files", () => {
+  it("ships the Lucide licence beside the icons copied from Lucide", () => {
+    const icons = readdirSync(join(root, "design/icons"));
+    expect(icons.filter((f) => f.endsWith(".svg")).length).toBeGreaterThan(0);
+    const licence = read("design/icons/LICENSE-lucide.txt");
+    expect(licence).toContain("ISC License");
+    expect(licence).toContain("Permission to use, copy, modify");
+    expect(read("README.md")).toContain("design/icons/LICENSE-lucide.txt");
+  });
+
+  it("keeps the owner's private agent notes out of the committed CLAUDE.md", () => {
+    expect(read("CLAUDE.md")).not.toMatch(/sub-agent/i);
+    expect(read(".gitignore")).toContain("/CLAUDE.local.md");
+  });
+
+  it("documents every variable of .env.example in the README", () => {
+    const names = [
+      ...read(".env.example").matchAll(/^#? ?([A-Z][A-Z0-9_]+)=/gm),
+    ].map((m) => m[1]);
+    expect(names.length).toBeGreaterThan(5);
+    const readme = read("README.md");
+    for (const name of names) {
+      expect(readme.includes(`\`${name}\``), `${name} missing`).toBe(true);
+    }
+  });
+
+  it("uses only screenshots that exist, and leaves none unused", () => {
+    const readme = read("README.md");
+    const used = [...readme.matchAll(/docs\/screenshots\/([\w.-]+\.png)/g)].map(
+      (m) => m[1],
+    );
+    const files = readdirSync(join(root, "docs/screenshots")).filter((f) =>
+      f.endsWith(".png"),
+    );
+    const everything = [
+      readme,
+      ...readdirSync(join(root, "docs"))
+        .filter((f) => f.endsWith(".md"))
+        .map((f) => read(`docs/${f}`)),
+    ].join("\n");
+    for (const name of used) {
+      expect(files, name).toContain(name);
+    }
+    for (const name of files) {
+      expect(everything.includes(name), `${name} is not referenced`).toBe(true);
+    }
+  });
+
+  it("links only to files and folders that exist, and to anchors that exist", () => {
+    for (const page of markdownPages) {
+      const text = read(page);
+      const links = [...text.matchAll(/\]\(([^)\s]*)\)/g)]
+        .map((m) => m[1] as string)
+        .filter((l) => !/^[a-z]+:/i.test(l));
+      for (const link of links) {
+        const [file, anchor] = link.split("#") as [string, string | undefined];
+        const target = file === "" ? page : join(dirname(page), file);
+        expect(existsSync(join(root, target)), `${page} -> ${link}`).toBe(true);
+        if (anchor && target.endsWith(".md")) {
+          expect(
+            anchorsOf(target).has(anchor),
+            `${page} -> ${link}: no such heading`,
+          ).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("points every image and icon of the README at a file that exists", () => {
+    const sources = [
+      ...read("README.md").matchAll(/(?:src|srcset)="([^"\s]+)"/g),
+    ].map((m) => m[1] as string);
+    expect(sources.length).toBeGreaterThan(5);
+    for (const source of sources) {
+      expect(existsSync(join(root, source)), source).toBe(true);
+    }
+  });
+});
+
+describe("the documents agree with the code", () => {
+  const clientIp = read("src/server/auth/client-ip.ts");
+  const login = read("src/server/auth/login.ts");
+  const constant = (source: string, name: string) => {
+    const match = new RegExp(`export const ${name} = (\\d+)`).exec(source);
+    expect(match, `${name} not found`).not.toBeNull();
+    return Number(match?.[1]);
+  };
+
+  it("gives TRUSTED_PROXY_HOPS the default the code and Compose have", () => {
+    const fallback = constant(clientIp, "DEFAULT_TRUSTED_PROXY_HOPS");
+    const row = read("README.md")
+      .split("\n")
+      .find((line) => line.startsWith("| `TRUSTED_PROXY_HOPS` |"));
+    expect(row).toBeDefined();
+    expect(row?.trim().endsWith(`| \`${fallback}\` |`)).toBe(true);
+    expect(read("compose.yaml")).toContain(
+      `TRUSTED_PROXY_HOPS: \${TRUSTED_PROXY_HOPS:-${fallback}}`,
+    );
+    const deployment = read("docs/deployment.md");
+    expect(deployment).toMatch(
+      new RegExp(`directly \\(the default\\)[^|]*\\| \`${fallback}\` \\|`),
+    );
+    // A single proxy is only safe with the port bound to loopback.
+    expect(deployment).toContain("BINDEX_PORT=127.0.0.1:3060");
+    expect(read("README.md")).toContain("BINDEX_PORT=127.0.0.1:3060");
+  });
+
+  it("says in SECURITY.md what sign-in limits the code has", () => {
+    const security = read("SECURITY.md");
+    const burst = constant(login, "LOGIN_USER_BURST_LIMIT");
+    const hourly = constant(login, "LOGIN_USER_LIMIT");
+    const pair = constant(login, "LOGIN_PAIR_LIMIT");
+    const ip = constant(login, "LOGIN_IP_LIMIT");
+    const known = constant(login, "LOGIN_KNOWN_DEVICE_LIMIT");
+    expect(security).toContain(
+      `${burst} failures a minute and ${hourly} an hour`,
+    );
+    expect(security).toContain(
+      `${pair} failures per address and user name, and ${ip} per address`,
+    );
+    expect(security).toContain(`${known} failures in 15 minutes`);
+    expect(security).toContain("bindex_device");
+    expect(security).not.toContain("Wait, or restart the app");
+  });
+
+  it("describes the Content-Security-Policy and how to report", () => {
+    const security = read("SECURITY.md");
+    expect(security).toContain("Content-Security-Policy");
+    expect(security).toContain("'unsafe-inline'");
+    expect(security).toContain("'wasm-unsafe-eval'");
+    expect(security).toContain("iOS 16");
+    expect(security).toContain("Report a vulnerability");
+    expect(security).toContain(
+      "open an issue that says only that you have a security report",
+    );
+  });
+
+  it("lists DB_WAIT_SECONDS as passed on by Compose", () => {
+    expect(read("compose.yaml")).toContain(
+      `DB_WAIT_SECONDS: \${DB_WAIT_SECONDS:-60}`,
+    );
+    expect(read("README.md")).toMatch(
+      /\| `DB_WAIT_SECONDS` \|[^\n]*migrate` service in Compose/,
+    );
+  });
+
+  it("names the tool label's third line as the code builds it", () => {
+    expect(read("src/server/printing/jobs.ts")).toContain(
+      "item.spec ?? item.brand ?? item.category",
+    );
+    expect(read("docs/printing.md")).toContain(
+      "The spec, else the brand, else the category",
+    );
+    expect(read("design/label-spec.json")).toContain(
+      "the spec, else the brand, else the category",
+    );
+  });
+
+  it("uses the names the app has, and none it dropped", () => {
+    const dropped = [
+      "the count replaces",
+      "Print drawer label",
+      "Compose does not pass",
+      "Settings > Labels",
+      "Step 2 of 3",
+      "DRAWER 2",
+      "Print glyph test",
+      "Refresh status",
+      "Reinstall",
+      "7 formats installed",
+      "Cancel everything queued",
+      "Everything with a store link",
+    ];
+    for (const page of markdownPages) {
+      // Amendment 19 of the design spec records the old names on purpose.
+      const text = read(page)
+        .split("\n")
+        .filter((line) => !line.startsWith("19. **Names the app now uses.**"))
+        .join("\n");
+      for (const phrase of dropped) {
+        expect(text.includes(phrase), `${page} still says "${phrase}"`).toBe(
+          false,
+        );
+      }
+    }
+    expect(read("design/screens.md")).toContain("Label settings");
+    expect(read("design/design-spec.md")).toContain("Names the app now uses");
+  });
+
+  it("says where a label is printed from, in the words the buttons have", () => {
+    const readme = read("README.md");
+    expect(readme).toContain(
+      "On an organiser box, select a compartment and press Print label under the part in it: it prints that part's label, and Print box label prints the box's own. On any other place, press Print place label.",
+    );
+    // The README's words are the buttons' words.
+    const actions = read("src/components/places/place-actions.tsx");
+    expect(actions).toContain('label: "Print box label"');
+    expect(actions).toContain('label: "Print place label"');
+    expect(read("src/components/places/item-label-sheet.tsx")).toContain(
+      "Print label",
+    );
+    expect(read("src/components/places/item-label-logic.ts")).toContain(
+      '"Part label"',
+    );
+    expect(read("src/components/places/item-label-logic.ts")).toContain(
+      '"Tool label"',
+    );
+    for (const page of ["docs/printing.md", "design/screens.md"]) {
+      const text = read(page);
+      expect(text, page).toContain("Print box label");
+      expect(text, page).toContain("Part label");
+    }
+    expect(read("design/screens.md")).toContain("Print place label");
+    expect(read("docs/printing.md")).toContain("Print place label");
+    expect(read("design/design-spec.md")).toContain(
+      "Print a part's label from its compartment; the place label says what it prints.",
+    );
+  });
+
+  it("documents the stock-check fields and the print warnings", () => {
+    const api = read("docs/api.md");
+    for (const word of ["movedSinceCount", "commitQty", "scopeLocationId"]) {
+      expect(api).toContain(word);
+    }
+    expect(read("src/server/services/stock-checks.ts")).toContain(
+      "commitQty: ",
+    );
+    expect(api).toContain('"warnings": []');
+    expect(read("docs/mcp.md")).toContain("`locations` array");
+  });
+
+  it("names the printer controls and the reorder labels the app has", () => {
+    const printerDir = "src/app/(app)/settings/printer";
+    const printerSource = readdirSync(join(root, printerDir))
+      .filter((f) => f.endsWith(".tsx") && !f.includes(".test."))
+      .map((f) => read(`${printerDir}/${f}`))
+      .join("\n");
+    const screens = read("design/screens.md");
+    // The app has no "method" control: tracking is Gap, Black mark or Continuous.
+    expect(screens).not.toContain("Direct thermal");
+    for (const name of [
+      "Print character test",
+      "Cancel queued labels",
+      "Install or verify",
+      "Remove Bindex formats",
+      "Apply to printer",
+      "Test connection",
+      "Offsets and fine tuning",
+    ]) {
+      expect(printerSource, `${name} is not in the printer screen`).toContain(
+        name,
+      );
+      expect(screens, `${name} is not in screens.md`).toContain(name);
+    }
+    const modes = read("src/app/(app)/reorder/modes.ts");
+    const spec = read("design/design-spec.md");
+    for (const label of ["Low and out", "All with a link"]) {
+      expect(modes).toContain(`label: "${label}"`);
+      expect(spec).toContain(`"${label}"`);
+      expect(screens).toContain(`"${label}"`);
+    }
+  });
+
+  it("starts the tunnel only after its settings are in .env", () => {
+    const deployment = read("docs/deployment.md");
+    const start = deployment.indexOf("## The tunnel profile");
+    const section = deployment.slice(
+      start,
+      deployment.indexOf("\n## ", start + 1),
+    );
+    const up = section.indexOf("docker compose --profile tunnel up -d");
+    expect(up).toBeGreaterThan(0);
+    for (const setting of [
+      "TUNNEL_TOKEN=",
+      "PUBLIC_BASE_URL=",
+      "TRUSTED_PROXY_HOPS=1",
+      "BINDEX_PORT=127.0.0.1:3060",
+    ]) {
+      const at = section.indexOf(setting);
+      expect(at, `${setting} is not in the tunnel steps`).toBeGreaterThan(-1);
+      expect(at, `${setting} comes after the up command`).toBeLessThan(up);
+    }
+    expect(section).toContain("docker compose --profile tunnel up -d` again");
+  });
+
+  it("quotes the messages the services and the print preview really give", () => {
+    const api = read("docs/api.md");
+    const locations = read("src/server/services/locations.ts");
+    for (const sentence of [
+      "Move the stock out first, then archive it.",
+      "It is already archived, so it stays out of the way.",
+      "Archive it instead.",
+    ]) {
+      expect(locations, sentence).toContain(sentence);
+      expect(api, sentence).toContain(sentence);
+    }
+    expect(locations).toContain("Or archive it instead.");
+    expect(api).toContain(
+      "Move the item assigned to it to another place first",
+    );
+    expect(locations).toContain("another place first, then it can be deleted");
+    // The label warning names the two controls of the printer screen.
+    const fit = read("src/lib/labels/fit.ts");
+    for (const name of [
+      "Print character test",
+      "This printer prints × ° Ø correctly",
+    ]) {
+      expect(fit).toContain(`“${name}”`);
+      expect(api).toContain(`“${name}”`);
+    }
+  });
+
+  it("describes availability and stock-check counting as the services do", () => {
+    const api = read("docs/api.md");
+    const mcp = read("docs/mcp.md");
+    expect(read("src/server/services/availability.ts")).toContain(
+      "status: resolution.kind",
+    );
+    // A missing line carries the nearest items, which are not matches.
+    expect(api).toContain("**are not matches**");
+    expect(api).toContain("`itemId` is a UUID or the short code");
+    expect(mcp).toContain("nothing in the inventory has that size");
+    expect(read("src/server/mcp/tools/read.ts")).toContain(
+      "nothing in the inventory has that size",
+    );
+    // matches: true counts the stock now, never the snapshot.
+    expect(api).toContain("It is **not** the snapshot");
+    expect(read("src/server/services/stock-checks.ts")).toContain(
+      "It is not the snapshot",
+    );
+    // The check's paths are full paths, and the summary always has the result fields.
+    expect(api).not.toContain('"scopePath": "Box 01"');
+    expect(api).toContain("`totalRemoved`; the last three are always there");
+    expect(read("docs/architecture.md")).not.toContain(
+      "expected versus counted",
+    );
+  });
+
+  it("documents the store lookup: the typed query, every none reason and the live test", () => {
+    const api = read("docs/api.md");
+    const lookup = read("src/server/services/store/lookup.ts");
+    const route = read("src/app/api/v1/intakes/[id]/lookup/route.ts");
+    expect(route).toContain("query: z.string()");
+    expect(api).toContain(`-d '{"query": "AB012"}'`);
+    for (const reason of [
+      "no_data",
+      "no_candidates",
+      "index_empty",
+      "store_unreachable",
+      "name_needed",
+    ]) {
+      expect(lookup, reason).toContain(`"${reason}"`);
+      expect(api, reason).toContain(`\`${reason}\``);
+    }
+    const live = read("src/server/services/store/live.test.ts");
+    expect(live).toContain("BINDEX_LIVE_STORE_TEST");
+    expect(read("CONTRIBUTING.md")).toContain(
+      "BINDEX_LIVE_STORE_TEST=1 npx vitest run src/server/services/store/live.test.ts",
+    );
+    expect(read("README.md")).toContain("CONTRIBUTING.md#the-live-store-test");
+    // The typed text is matched locally and never sent to the store.
+    expect(read("SECURITY.md")).toContain("never sent to the store");
+    expect(read("src/server/services/store/adapter.ts")).toContain(
+      "add all to cart",
+    );
+    expect(read("docs/architecture.md")).toContain("Add All To Cart");
+  });
+
+  it("lists every reason an availability line can carry, in the REST and MCP documents", () => {
+    const source = read("src/server/services/availability.ts");
+    const block = /REASON_KINDS = \[([^\]]*)\]/.exec(source)?.[1] ?? "";
+    const kinds = [...block.matchAll(/"([a-z_]+)"/g)].map(
+      (m) => m[1] as string,
+    );
+    expect(kinds.length).toBeGreaterThan(5);
+    const api = read("docs/api.md");
+    const mcp = read("docs/mcp.md");
+    for (const kind of kinds) {
+      expect(api, kind).toContain(`\`${kind}\``);
+      expect(mcp, kind).toContain(`\`${kind}\``);
+    }
+    expect(api).toContain("requestedItemId");
+    expect(mcp).toContain("requestedItemId");
+  });
+
+  it("describes the strict word rule, the dimensions and the MCP texts, and no longer the old half rule", () => {
+    const api = read("docs/api.md");
+    const mcp = read("docs/mcp.md");
+    const source = read("src/server/services/availability.ts");
+    const tool = read("src/server/mcp/tools/read.ts");
+    for (const [name, text] of [
+      ["docs/api.md", api],
+      ["docs/mcp.md", mcp],
+    ] as const) {
+      expect(text, name).toContain("`other_dimension`");
+      expect(text, name).not.toMatch(/more than half|fewer than half/i);
+      expect(text, name).not.toContain("words are soft");
+      expect(text, name).not.toContain("Words are soft");
+      // The neutral function words the code ignores are all listed.
+      for (const word of [
+        "in",
+        "to",
+        "or",
+        "by",
+        "on",
+        "at",
+        "no",
+        "pc",
+        "ea",
+      ]) {
+        expect(source, word).toContain(`"${word}",`);
+        expect(text, `${name} ${word}`).toContain(`\`${word}\``);
+      }
+      // "a", "an", "x", the number words and pack, bag and pair are neutral
+      // only where they are function words: the code has no blanket entry
+      // for them, and the document says where they are neutral.
+      const neutral = source
+        .slice(
+          source.indexOf("const NEUTRAL_WORDS"),
+          source.indexOf("]);", source.indexOf("const NEUTRAL_WORDS")),
+        )
+        .replace(/\/\/.*$/gm, "");
+      for (const word of ["a", "an", "x", "one", "pack", "bag", "pair"]) {
+        expect(neutral, word).not.toContain(`"${word}",`);
+        expect(text, `${name} ${word}`).toContain(`\`${word}\``);
+      }
+      expect(text, name).toContain("`X-axis belt`");
+      expect(text, name).toContain("`USB A cable`");
+      expect(text, name).toContain('`2.5" drill bit`');
+      expect(text, name).toContain("`.5 mm shim`");
+      expect(text, name).toContain("`10 uF capacitor`");
+    }
+    expect(api).toContain("Words are strict");
+    expect(api).toContain("**Dimensions.**");
+    expect(api).toContain(
+      "`size` is `null` except for `other_dimension`, `size_not_carried` and `size_not_found`",
+    );
+    // The two hints the tool gives for an unknown id and an unknown code are the documented ones.
+    for (const hint of [
+      "Check the itemId (or short code), or describe the part in a query instead",
+      "Check the product code, or describe the part in a query instead",
+    ]) {
+      expect(tool, hint).toContain(hint);
+      expect(mcp, hint).toContain(hint);
+    }
+    expect(mcp).toContain("A line comes back `ambiguous` in four cases");
+    expect(tool).toContain("later dimension (a thickness or a length)");
+    expect(mcp).toContain("later dimension (a thickness or a length)");
+    // The grid answer names its own box and each item's place.
+    expect(read("src/server/services/locations.ts")).toContain(
+      "locationId: stock.locationId,",
+    );
+    expect(api).toMatch(/"grid": \{\n\s+"id": /);
+    expect(api).toContain("`locationId`");
+  });
+
+  it("states the count rule (a x N after a number is a dimension) and the typographic marks, with examples the code reads that way", async () => {
+    const { prepareQuery } = await import("@/server/services/availability");
+    const api = read("docs/api.md");
+    const mcp = read("docs/mcp.md");
+    for (const [name, text] of [
+      ["docs/api.md", api],
+      ["docs/mcp.md", mcp],
+    ] as const) {
+      expect(text, name).toContain("(R7)");
+      expect(text, name).toContain("(R8)");
+      // Two examples of each: a size group and a count; the curly quote and the signs.
+      expect(text, name).toContain("`8mm x 3`");
+      expect(text, name).toContain("`M3 washers x4`");
+      expect(text, name).toContain("`1/4-20 x 1” bolt`");
+      expect(text, name).toContain("`M3×12`, `M3*12` and `M3X12`");
+      expect(text, name).toContain("**Known limits**");
+      for (const limit of [
+        "`4x 6x3 magnet`",
+        "`2x 608 bearings`",
+        "`200 heat inserts M3`",
+        "`Nema17`",
+        "`20T`",
+        "`M2,5`",
+        "`0.5`",
+      ]) {
+        expect(text, `${name} ${limit}`).toContain(limit);
+      }
+      // 608ZZ as one word works now (R11): it is no longer a limit.
+      expect(text, name).not.toContain("`608ZZ` written as one word");
+    }
+    // The documented examples are what the code does.
+    expect(prepareQuery("8mm x 3 o-ring")).toBe("8 x 3 mm o-ring");
+    expect(prepareQuery("M3 washers x4")).toBe("M3 washers");
+    expect(prepareQuery("1/4-20 x 1” bolt")).toBe('1/4-20 x 1" bolt');
+    expect(prepareQuery("M3*12")).toBe(prepareQuery("M3X12"));
+    // size for size_not_found is the normalised form, as the documents say.
+    expect(api).toContain("`M3x8` gives `M3×8`");
+    expect(mcp).toContain("`M3x8` gives `M3×8`");
+    // The missing text prints "<n> in stock", never a hard-coded unit.
+    const tool = read("src/server/mcp/tools/read.ts");
+    expect(tool).toContain("c.quantity} in stock [itemId");
+    expect(tool).not.toContain("pcs [itemId");
+    expect(mcp).toContain("1 in stock [itemId ...]");
+    expect(mcp).not.toContain("pcs [itemId");
+  });
+
+  it("states the everyday rules R9 to R13 and the two amendments, with examples the code reads that way", async () => {
+    const { namedSizes, prepareQuery } = await import(
+      "@/server/services/availability"
+    );
+    const api = read("docs/api.md");
+    const mcp = read("docs/mcp.md");
+    for (const [name, text] of [
+      ["docs/api.md", api],
+      ["docs/mcp.md", mcp],
+    ] as const) {
+      for (const rule of ["R9", "R10", "R11", "R12", "R13"]) {
+        expect(text, `${name} ${rule}`).toContain(`(${rule})`);
+      }
+      // Two examples of each rule.
+      for (const example of [
+        "`4010 fan 24V`",
+        "`100 M3 washers`",
+        "`12 V relay`",
+        "`hinge 2`",
+        "`608 bearing`",
+        "`MG996 servo`",
+        "`linear rail 250`",
+        "`MGN9x250 linear rail`",
+        "`6 ft x 2 USB cable`",
+        "`USB cable 6 ft`",
+        "`6x3mm x 3 magnet`",
+        "`8x300 mm x 8 rod`",
+        "`stand-off`",
+        "`4 off`",
+      ]) {
+        expect(text, `${name} ${example}`).toContain(example);
+      }
+    }
+    // The sentence that said units are never words, and the one that said
+    // 608ZZ is read as one size, are gone from both.
+    for (const text of [api, mcp]) {
+      expect(text).not.toContain("Units (`mm`");
+      expect(text).not.toContain("is read as one size, not as `608-ZZ`");
+    }
+    expect(api).toContain("`1/4×2 in`");
+    expect(api).not.toContain("`1/4 by 2 inch`");
+    expect(api).toContain(
+      "assumes a `Hex bolt` `M6×20` in stock, which the demo data does not hold",
+    );
+    // The documented examples are what the code does.
+    expect(namedSizes("4010 fan 24V")).toEqual(["4010", "24v"]);
+    expect(namedSizes("100 M3 washers")).toEqual(["m3"]);
+    expect(namedSizes("12 V relay")).toEqual(namedSizes("12V relay"));
+    expect(namedSizes("hinge 2")).toEqual(["2"]);
+    expect(prepareQuery("608ZZ bearing")).toBe(prepareQuery("608-ZZ bearing"));
+    expect(prepareQuery("MG996R servo")).toBe("MG996-R servo");
+    expect(prepareQuery("6' x 2 USB cable")).toBe(
+      prepareQuery("6 ft x 2 USB cable"),
+    );
+    expect(prepareQuery("USB cable x 2")).toBe("USB cable");
+    expect(prepareQuery("6x3mm x 3 magnet")).toBe("6x3 x 3 mm magnet");
+    expect(prepareQuery("8x300 mm x 8 rod")).toBe("8x300 x 8 mm rod");
+    expect(prepareQuery("M3 stand-off")).toBe("M3 stand-off");
+    expect(prepareQuery("M3 washer 4 off")).toBe("M3 washer");
+    // The tool tells Claude about units, in the words the code carries.
+    expect(read("src/server/mcp/tools/read.ts")).toContain(
+      "A number and its unit are one size ('12 V', '100 uF', '2 m')",
+    );
+  });
+
+  it("states the rules R14 to R23 and the new units, with examples the code reads that way", async () => {
+    const { namedSizes, prepareQuery } = await import(
+      "@/server/services/availability"
+    );
+    const api = read("docs/api.md");
+    const mcp = read("docs/mcp.md");
+    for (const [name, text] of [
+      ["docs/api.md", api],
+      ["docs/mcp.md", mcp],
+    ] as const) {
+      for (const rule of [
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R20",
+        "R21",
+        "R22",
+        "R23",
+      ]) {
+        expect(text, `${name} ${rule}`).toMatch(new RegExp(`\\b${rule}\\b`));
+      }
+      // Two examples of each rule, and of the new units.
+      for (const example of [
+        "`12 point socket`",
+        "`4 jaw chuck`",
+        "`50mm duct tape`",
+        "`duct tape 50mm x 25m`",
+        "`hose clamp 12-22 mm`",
+        "`DC motor 6-12 V`",
+        "`2 XT60 connectors`",
+        "`2 X1C nozzles`",
+        "`5x20 in-line fuse holder`",
+        "`inline fuse holder 5x20mm`",
+        "`1/4 fender washer`",
+        "`1/2 BSP adaptor`",
+        "`3/8-16 x 2 bolt`",
+        '`3/8-16 x 2" x 2 bolt`',
+        "`8mm o-ring`",
+        "`o-ring 2mm`",
+        "`60 grit sanding disc`",
+        "`5 min epoxy`",
+        "`16 GB SD card`",
+        "`2.4GHz receiver`",
+        "`24 bit ADC`",
+        "`1/4-20 tap`",
+        "`3/8-16 x 2 x 2 bolt`",
+        "`8mm LED`",
+        "`2 XL gloves`",
+        "`X1 nozzle`",
+        "`3flute`",
+        "`22 AWG wire`",
+        "`2 X-axis belts`",
+      ]) {
+        expect(text, `${name} ${example}`).toContain(example);
+      }
+      // The limits that hold.
+      for (const limit of [
+        "`300 lumen torch`",
+        "`End mill HSS 4 flute coated`",
+        "`Dowel pin 3`",
+        "`hose clamp 12-22`",
+        "`400 wet and dry paper`",
+        "`10-32 NF`",
+      ]) {
+        expect(text, `${name} ${limit}`).toContain(limit);
+      }
+    }
+    expect(api).toContain("`duct tape 25m x 50mm`");
+    expect(api).toContain("`AB12CD`");
+    // The documented examples are what the code does.
+    // Units: a number and its unit are one size, whatever the spelling.
+    expect(namedSizes("60 grit sanding disc")).toEqual(["60grit"]);
+    expect(namedSizes("80grit sanding disc")).toEqual(
+      namedSizes("80-grit sanding disc"),
+    );
+    expect(namedSizes("80 grit sanding disc")).toEqual(["80grit"]);
+    expect(namedSizes("30 minute epoxy")).toEqual(namedSizes("30 min epoxy"));
+    expect(namedSizes("5 min epoxy")).toEqual(["5min"]);
+    expect(namedSizes("5 L masonry paint")).toEqual(
+      namedSizes("masonry paint 5l"),
+    );
+    expect(namedSizes("10 litre masonry paint")).toEqual(["10l"]);
+    expect(namedSizes("16 GB SD card")).toEqual(["16gb"]);
+    expect(namedSizes("24 tpi hacksaw blade")).toEqual(["24tpi"]);
+    expect(namedSizes("2.4GHz receiver")).toEqual(
+      namedSizes("2.4 GHz receiver"),
+    );
+    expect(namedSizes("grit paper")).toEqual([]);
+    // R14: the count opens the line and is no size.
+    expect(namedSizes("12 point socket")).toEqual([]);
+    expect(namedSizes("4 jaw chuck")).toEqual([]);
+    // R15: each dimension keeps its unit.
+    expect(prepareQuery("19 mm×20 m tape")).toBe("19mm x 20m tape");
+    expect(namedSizes("duct tape 50mm x 25m")).toEqual(["50mm", "25m"]);
+    expect(namedSizes("50mm duct tape")).toEqual(["50mm"]);
+    // R16: a range is one size, and 608 - 8 mm is none.
+    expect(namedSizes("hose clamp 12-22 mm")).toEqual(["12-22mm"]);
+    expect(namedSizes("12-22mm hose clamp")).toEqual(["12-22mm"]);
+    expect(namedSizes("DC motor 6-12 V")).toEqual(["6-12v"]);
+    expect(namedSizes("6-12V DC motor")).toEqual(["6-12v"]);
+    expect(namedSizes("Bearing 608 - 8 mm bore")).toEqual(["608", "8mm"]);
+    expect(namedSizes("#10-24 machine screw")).toEqual(["10-24"]);
+    // R17: an X in front of letters and digits is a letter.
+    expect(namedSizes("2 XT60 connectors")).toEqual(["xt60"]);
+    expect(namedSizes("2 X1C nozzles")).toEqual(["x1c"]);
+    expect(prepareQuery("2 x XT60 connector")).toBe("XT60 connector");
+    expect(prepareQuery("2x XT60 connector")).toBe("XT60 connector");
+    expect(prepareQuery("4x M3 washer")).toBe("M3 washer");
+    // R18: in-line is one word.
+    expect(prepareQuery("in-line fuse holder")).toBe("inline fuse holder");
+    expect(prepareQuery("in line fuse holder")).toBe("inline fuse holder");
+    expect(prepareQuery("5x20 in-line fuse holder")).toBe(
+      "5x20 inline fuse holder",
+    );
+    // R21: one more dimension after a length with a unit.
+    expect(namedSizes('3/8-16 x 2" x 2 bolt')).toEqual(["3/8-16x2x2"]);
+    expect(namedSizes('3/8-16 x 2" bolt')).toEqual(["3/8-16x2"]);
+    expect(namedSizes("3/8-16 x 2 x 2 bolt")).toEqual(["3/8-16x2x2"]);
+    // An X glued to letters is a letter, a glued X1 before a word is a name.
+    expect(prepareQuery("2 XL gloves")).toBe("2 XL gloves");
+    expect(prepareQuery("2 X-axis belts")).toBe("2 X-axis belts");
+    expect(prepareQuery("X1 nozzle")).toBe("X1 nozzle");
+    expect(prepareQuery("P1S nozzle x1")).toBe("P1S nozzle");
+    // A number glued to a word is the number and the word, a unit is left whole.
+    expect(prepareQuery("3flute end mill")).toBe("3-flute end mill");
+    expect(prepareQuery("5inch pipe")).toBe("5inch pipe");
+    // The tool tells Claude the count may be a size.
+    expect(read("src/server/mcp/tools/read.ts")).toContain(
+      "A number that opens a line in front of a word may be a size of the part",
+    );
+  });
+
+  it("lists the known limits as cautious ones and ones that resolve, and states the last rules as the code has them", async () => {
+    const { namedSizes, prepareQuery } = await import(
+      "@/server/services/availability"
+    );
+    const resolves =
+      "the line resolves, to an item the writer may not have meant";
+    for (const [name, text, after] of [
+      ["docs/api.md", read("docs/api.md"), "| `status` | Meaning |"],
+      ["docs/mcp.md", read("docs/mcp.md"), "Every line has `requestedItemId`"],
+    ] as const) {
+      const start = text.indexOf("**Known limits**");
+      const middle = text.indexOf(resolves, start);
+      const end = text.indexOf(after, middle);
+      expect(start, name).toBeGreaterThan(0);
+      expect(middle, name).toBeGreaterThan(start);
+      expect(end, name).toBeGreaterThan(middle);
+      const cautious = text.slice(start, middle);
+      const resolving = text.slice(middle, end);
+      // A line that resolves is never listed under "comes back cautious".
+      for (const limit of [
+        "`4x 6x3 magnet`",
+        "`200 heat inserts M3`",
+        "`Nema17`",
+        "`mm²`",
+        "°C`",
+        "`M2,5 pan head screw`",
+        "`Dowel pin 3`",
+        "`hose clamp 12-22`",
+        "`400 wet and dry paper`",
+        "`10-32 NF`",
+      ]) {
+        expect(cautious, `${name} cautious ${limit}`).toContain(limit);
+      }
+      for (const limit of [
+        "`60 sanding disc`",
+        "`300 lumen torch`",
+        "`End mill HSS 4 flute coated`",
+        "`8mm LED`",
+        "`5x20 glass fuse`",
+      ]) {
+        expect(resolving, `${name} resolves ${limit}`).toContain(limit);
+        expect(cautious, `${name} cautious ${limit}`).not.toContain(limit);
+      }
+      // Two numbers before two words, an a that ends the line, a comma.
+      expect(text, name).toContain("`2 gang 1 way light switch`");
+      expect(text, name).toContain("`USB cable type A`");
+      expect(text, name).not.toContain("also when they end it");
+      // The documents state the rules, not how they changed.
+      expect(text, name).not.toMatch(/\bamends\b/);
+    }
+    // What the code reads: a comma between digits gives two sizes, and a
+    // count after a comma is gone before the sizes are read.
+    expect(namedSizes("M2,5 pan head screw")).toEqual(["m2", "5"]);
+    expect(prepareQuery("hex nut M3,4 pcs")).not.toMatch(/\d,\d/);
+    expect(read("src/server/mcp/tools/read.ts")).toContain(
+      "Write a decimal with a point ('M2.5')",
+    );
+  });
+
+  it("keeps the design and README facts of the lookup, refusal and table changes", () => {
+    const spec = read("design/design-spec.md");
+    const screens = read("design/screens.md");
+    const readme = read("README.md");
+    expect(spec).toContain("22. **Supplier link, refused photo,");
+    for (const text of [spec, screens]) {
+      expect(text).toContain("Open store page");
+      expect(text).toContain("Open that item");
+      expect(text).toContain("These store products fit. Choose yours.");
+      expect(text).toContain(
+        "M3x5x4 Round Threaded Brass Heat-Insert Nut (20PCS) - AB012",
+      );
+      expect(text).not.toContain("at most 40% of the table");
+    }
+    expect(read("src/components/intake/store-find.ts")).toContain(
+      "These store products fit. Choose yours.",
+    );
+    expect(read("src/components/intake/refusal.ts")).toContain(
+      '"Open that item"',
+    );
+    expect(readme).toContain(
+      "type the part's name in Name, then press Add link on the Supplier card and type the code printed on the bag",
+    );
+    expect(readme).toContain("117 look-ups of 31 products matched 77");
+  });
+
+  it("records the item total, the full paths and the archive sentence as the services give them", () => {
+    const locations = read("src/server/services/locations.ts");
+    const api = read("docs/api.md");
+    expect(locations).toContain(". Move the stock out first.`");
+    expect(api).toContain(
+      'Cannot archive "<name>": <reasons>. Move the stock out first.',
+    );
+    expect(locations).toContain("totalQty: number;");
+    expect(api).toContain("`totalQty`");
+    expect(api).not.toContain('"pathText": "Box 01 / A1"');
+  });
+
+  it("names the onScrim token where the design files and the CSS agree", () => {
+    const tokens = JSON.parse(read("design/tokens.json")) as {
+      color: Record<"light" | "dark", Record<string, string>>;
+    };
+    for (const theme of ["light", "dark"] as const) {
+      expect(tokens.color[theme]?.onScrim, theme).toBe("#F1F1EE");
+    }
+    expect(read("src/app/globals.css")).toContain("--on-scrim: #f1f1ee;");
+    const spec = read("design/design-spec.md");
+    expect(spec).toContain("| `onScrim` |");
+    expect(spec).toContain("**Find field, item total, row wrap");
+  });
+
+  it("says in the README that Add item differs on a phone and a desktop", () => {
+    const readme = read("README.md");
+    expect(readme).toContain("On a desktop");
+    expect(readme).toContain("is a separate button on the Inventory page");
+    expect(read("src/components/top-bar.tsx")).toContain(
+      'addHref = "/inventory/new"',
+    );
+    expect(read("src/components/inventory/add-menu.tsx")).toContain(
+      "From a packaging photo",
+    );
+  });
+
+  it("describes adding from a place and the name the packaging gives, as the screens and the code have them", () => {
+    const readme = read("README.md");
+    const screens = read("design/screens.md");
+    const spec = read("design/design-spec.md");
+    // The sheet and the add screens have the words the documents use.
+    const sheet = read("src/components/places/put-here.tsx");
+    for (const words of ["Take photo", "Add by hand", "Add a new item here"]) {
+      expect(sheet, words).toContain(words);
+      expect(screens, words).toContain(words);
+      expect(spec, words).toContain(words);
+    }
+    expect(read("src/app/(app)/inventory/new/page.tsx")).toContain(
+      "Add from a packaging photo instead",
+    );
+    expect(read("src/app/(app)/add/page.tsx")).toContain(
+      "The new item will live in ",
+    );
+    for (const text of [screens, spec]) {
+      expect(text).toContain("Add from a packaging photo instead");
+      expect(text).toContain("The new item will live in");
+    }
+    // The README says what the owner does, and what the name is.
+    expect(readme).toContain(
+      "Select an empty compartment of an organiser box, press Put something here and then Take photo",
+    );
+    expect(readme).toContain(
+      "the camera opens at once (on a desktop, the file chooser), and the draft starts with that compartment as its place",
+    );
+    expect(readme).toContain(
+      "/add?place=<code> says where the new item will live",
+    );
+    expect(readme).toContain("The name is the bag's own words");
+    expect(readme).toContain(
+      '"M4x10 BHCS Machine Screw (10PCS) - AA175" gives the name "BHCS Machine Screw" and the size M4x10',
+    );
+    expect(readme).toContain("the label reads M4x10, then BHCS MACHINE SCREW");
+    expect(readme).toContain("What you typed is never replaced.");
+    expect(readme).toContain("Without an Anthropic key nothing is read");
+    // The words are the code's: the vision prompt says the same, and the label flows a long name.
+    expect(read("src/server/services/vision.ts")).toContain(
+      '"M4x10 BHCS Machine Screw (10PCS) - AA175" gives "BHCS Machine Screw"',
+    );
+    expect(read("src/lib/product-code.ts")).toContain(
+      "export function nameFromProductLine",
+    );
+    expect(spec).toContain("25. **Put something here: Take photo,");
+    for (const page of ["docs/architecture.md", "docs/api.md"]) {
+      expect(read(page), page).toContain("bag's own words");
+    }
+    expect(read("docs/architecture.md")).toContain("`nameFromProductLine`");
+    expect(read("docs/printing.md")).toContain(
+      "the name continues on the third line at a word boundary",
+    );
+  });
+
+  it("describes the stock-check sentences (lines, not items) and the several-places rows as the screens give them", () => {
+    const screens = read("design/screens.md");
+    const spec = read("design/design-spec.md");
+    // A check counts lines: the sentences the screens show say so.
+    expect(screens).toContain("N lines will change.");
+    expect(screens).not.toContain("N items will change");
+    expect(screens).toContain("2 lines left to count.");
+    expect(read("src/components/stock-check/format.ts")).toContain(
+      "will change. Each change is written to the item's history.",
+    );
+    expect(read("src/components/stock-check/check-session.tsx")).toContain(
+      "left to count.",
+    );
+    // A part kept in several places lays each row out by the single-place rule.
+    expect(spec).toContain("A part kept in several places has one such row");
+    expect(screens).toContain("A part kept in several places repeats the row");
+    const stock = read("src/components/inventory/item-stock.tsx");
+    expect(stock).toContain(
+      'className="flex flex-wrap items-center gap-x-3 gap-y-1"',
+    );
+    expect(stock).toContain('className="min-w-0 max-w-full"');
+  });
+});
+
+describe("installing, backing up and restoring: what Compose and the documents say", () => {
+  const compose = read("compose.yaml");
+  const service = (name: string) => {
+    const start = compose.indexOf(`\n  ${name}:`);
+    const next = compose.indexOf("\n\n  ", start + 1);
+    return compose.slice(start, next === -1 ? undefined : next);
+  };
+  const deployment = read("docs/deployment.md");
+  const readme = read("README.md");
+  const envExample = read(".env.example");
+  const section = (text: string, heading: string) => {
+    const start = text.indexOf(`\n${heading}\n`);
+    expect(start, heading).toBeGreaterThan(-1);
+    const next = text.indexOf("\n## ", start + 1);
+    return text.slice(start, next === -1 ? undefined : next);
+  };
+
+  it("keeps the password out of the database URL, for migrate and app", () => {
+    // A password with @ : / # ? would be read as part of the URL.
+    expect(compose).not.toMatch(/postgres:\/\/bindex:/);
+    for (const name of ["migrate", "app"]) {
+      const text = service(name);
+      expect(text, name).toContain(
+        "DATABASE_URL: postgres://bindex@db:5432/bindex",
+      );
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a Compose variable
+      expect(text, name).toContain("PGPASSWORD: ${POSTGRES_PASSWORD}");
+    }
+  });
+
+  it("builds only when the image is missing or --build is given", () => {
+    expect(compose).not.toMatch(/pull_policy:\s*build/);
+    expect(service("migrate")).toContain("pull_policy: never");
+    expect(section(deployment, "## Updating")).toContain(
+      "A plain `docker compose up -d` never rebuilds",
+    );
+  });
+
+  it("lets the backup service stop at once", () => {
+    const backup = service("backup");
+    expect(backup).toContain("init: true");
+    // The postgres image's stop signal is SIGINT, which its shell ignores.
+    expect(backup).toContain("stop_signal: SIGTERM");
+  });
+
+  it("keeps type-check build info out of the image build context", () => {
+    expect(read(".dockerignore").split("\n")).toContain("*.tsbuildinfo");
+  });
+
+  it("gives one rule for the database password in all four places", () => {
+    const places = {
+      ".env.example": envExample,
+      "README Quick start": section(readme, "## Quick start"),
+      "README Configuration": section(readme, "## Configuration"),
+      "deployment First start": section(deployment, "## First start"),
+    };
+    for (const [name, text] of Object.entries(places)) {
+      expect(text, name).toContain("openssl rand -hex 24");
+      expect(text, name).toMatch(/single quote/i);
+      expect(text, name).toContain("p@ss/w:rd#1");
+      // The old rule, which was a workaround for the URL.
+      expect(text, name).not.toMatch(/URL-safe|letters and digits only/i);
+      expect(text, name).not.toMatch(/embedded in a connection URL/i);
+    }
+    expect(section(readme, "## Configuration")).toContain("`PGPASSWORD`");
+  });
+
+  it("tells the owner that PostgreSQL keeps its first password, with the three ways out", () => {
+    const first = section(deployment, "## First start");
+    expect(first).toContain("only when it first creates");
+    expect(first).toContain("put the original password back");
+    expect(first).toContain(
+      `docker compose exec db psql -U bindex -c "ALTER USER bindex PASSWORD '...'"`,
+    );
+    expect(first).toContain("docker compose down -v");
+    expect(section(readme, "## Quick start")).toContain(
+      "PostgreSQL keeps the password it was first started with",
+    );
+    // The migrate message says the same, in the same words.
+    const core = read("scripts/migrate-core.ts");
+    expect(core).toContain("keeps the password it was first");
+    expect(core).toContain("docker compose down -v");
+  });
+
+  it("quotes in Updating the lines migrate really logs", () => {
+    const updating = section(deployment, "## Updating");
+    const core = read("scripts/migrate-core.ts");
+    expect(updating).toContain("applied 1 migration(s)");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: source text
+    expect(core).toContain("`applied ${applied} migration(s)`");
+    expect(updating).toContain("nothing to apply: the database is up to date");
+    expect(core).toContain('"nothing to apply: the database is up to date"');
+  });
+
+  it("restores the photos with an image the stack already uses", () => {
+    const restoring = section(deployment, "## Restoring");
+    expect(restoring).toContain("postgres:17-alpine \\\n     tar -xzf");
+    expect(restoring).not.toMatch(/\salpine \\/);
+  });
+
+  it("moves to another machine with both volumes made by Compose", () => {
+    const moving = section(deployment, "## Moving to another machine");
+    expect(moving).toContain("docker compose up --no-start --build");
+    expect(moving).toContain("docker compose up -d --wait db");
+    expect(moving).not.toContain("docker compose up -d db");
+  });
+
+  it("says who owns the backups, and that they stay private", () => {
+    const backups = section(deployment, "## Backups");
+    expect(backups).toContain("mode 600");
+    expect(backups).toContain("belong to root");
+    expect(backups).toContain("mkdir -m 700 backups");
+    expect(backups).toContain("sudo chown");
+    expect(section(readme, "## Backups and updating")).toContain("mode 600");
+  });
+
+  it("says that a new setup code replaces the one before it", () => {
+    const cli = read("docs/cli.md");
+    expect(cli).toContain("A new code replaces the one before it.");
+    expect(cli).toContain("It replaces any earlier code.");
+    expect(cli).toContain("the last one is current");
+    expect(section(deployment, "## First start")).toContain(
+      "A new code replaces the one before it",
+    );
+    expect(section(readme, "## Quick start")).toContain(
+      "A new code replaces the one before it",
+    );
+  });
+});
+
+describe("what the first Docker run changed: printer addresses, health and who made a change", () => {
+  const printing = read("docs/printing.md");
+  const api = read("docs/api.md");
+  const security = read("SECURITY.md");
+  const mcp = read("docs/mcp.md");
+  const deployment = read("docs/deployment.md");
+
+  it("tells a Docker user which printer address to enter", () => {
+    expect(printing).toContain("127.0.0.1");
+    expect(printing).toContain("the Bindex container itself");
+    expect(printing).toContain("the Bindex image has no ping");
+    // The message for this machine's own address says the same thing.
+    expect(read("src/server/printing/zebra-client.ts")).toContain(
+      "is this machine itself",
+    );
+  });
+
+  it("explains a refused connection as a wrong port or address, in the message and the guide", () => {
+    const client = read("src/server/printing/zebra-client.ts");
+    expect(client).toContain("check the port (a Zebra listens on 9100)");
+    expect(client).not.toContain("check that it is switched on");
+    expect(printing).toContain("nothing listens on that port");
+  });
+
+  it("names the three answers of the health check", () => {
+    for (const word of ["`ok`", "`degraded`", "`misconfigured`"]) {
+      expect(api).toContain(word);
+    }
+    expect(deployment).toContain('"status":"misconfigured"');
+    expect(read("src/server/services/health.ts")).toContain('"misconfigured"');
+  });
+
+  it("points an error page at the app's log", () => {
+    expect(read("src/components/status/error-screen.tsx")).toContain(
+      "docker compose logs app",
+    );
+  });
+
+  it("says where the maker of a stock change is shown, and where not", () => {
+    expect(security).toContain("do not show who made a movement");
+    expect(mcp).toContain("do not show who made a movement");
+  });
+
+  it("says what protects a page's server action", () => {
+    expect(security).toContain("SameSite=Lax");
+    expect(read("docs/architecture.md")).toContain(
+      "the pages' server actions rely on the `SameSite=Lax` cookie",
+    );
+  });
+
+  it("names the setup-code command in the start-up box", () => {
+    expect(read("src/server/auth/setup.ts")).toContain(
+      "or run the setup-code command",
+    );
+  });
+});
+
+describe("the scanner: what the documents say is what the code does", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+  const readme = read("README.md");
+  const deployment = read("docs/deployment.md");
+
+  it("records the square, the markers and the photo chooser in the design documents", () => {
+    expect(spec).toMatch(/^24\. \*\*The scanner outlines every code/m);
+    for (const page of [spec, screens]) {
+      expect(page).toContain("Which label?");
+      expect(page).toContain("square");
+      expect(page).toContain("marker");
+    }
+  });
+
+  it("quotes the captions the scanner really shows", () => {
+    const markers = read("src/components/scan/markers.ts");
+    // The sentences are built in captionFor; the documents give them with example values.
+    expect(markers).toContain(
+      "in the square. Move closer so that one is in the square, or tap the one you want.",
+    );
+    expect(markers).toContain(
+      "is outside the square. Move it into the square, or tap it.",
+    );
+    for (const page of [spec, screens]) {
+      expect(page).toContain(
+        "in the square. Move closer so that one is in the square, or tap the one you want.",
+      );
+      expect(page).toContain(
+        "is outside the square. Move it into the square, or tap it.",
+      );
+    }
+  });
+
+  it("says a phone needs https for the live camera, and what works without it", () => {
+    expect(readme).toContain("Live camera scanning needs HTTPS");
+    expect(readme).toContain("type the six-character code");
+    expect(readme).toContain("it never guesses which one you meant");
+    expect(deployment).toMatch(/live camera needs an? https/i);
+  });
+
+  it("keeps the scanner's pure parts pure and its decoder on this page", () => {
+    for (const file of [
+      "geometry.ts",
+      "sighting.ts",
+      "markers.ts",
+      "pace.ts",
+      "photo-choice.ts",
+    ]) {
+      const source = read(`src/components/scan/${file}`);
+      expect(source, file).not.toMatch(/\b(document|window|navigator)\./);
+      expect(source, file).not.toContain("@/server");
+    }
+    const decode = read("src/components/scan/decode.ts");
+    expect(decode).not.toContain("new Worker");
+    expect(decode).not.toMatch(/https?:\/\//);
+  });
+
+  it("uses Index Blue for one marker only: the one that will be taken", () => {
+    const overlay = read("src/components/scan/scan-overlay.tsx");
+    expect(overlay.match(/stroke-accent/g) ?? []).toHaveLength(1);
+  });
+});

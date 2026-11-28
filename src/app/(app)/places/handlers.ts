@@ -1,0 +1,281 @@
+import "server-only";
+import { z } from "zod";
+import { PLACE_KINDS, toMapCompartments } from "@/components/places/model";
+import type { ActionContext } from "@/server/actions";
+import { searchItems } from "@/server/services/items";
+import {
+  archiveLocation,
+  createBox,
+  createLocation,
+  deleteLocation,
+  getBoxGrid,
+  mergeCompartments,
+  moveLocation,
+  resizeBox,
+  splitCompartment,
+  unarchiveLocation,
+  updateLocation,
+} from "@/server/services/locations";
+import {
+  adjustStock,
+  assignLocation,
+  undoMovement,
+} from "@/server/services/stock";
+
+/**
+ * The work behind the places server actions: zod schemas and handlers of the
+ * form (data, context) -> plain result. The actions in actions.ts wrap them in
+ * runAction; tests call them with a test database. Nothing here checks the
+ * session or refreshes a page.
+ */
+
+const id = z.string().min(1).max(100);
+const name = z.string().max(500);
+const parentId = id.nullish();
+
+type Made = { id: string; code: string | null; name: string };
+const made = (row: Made): Made => ({
+  id: row.id,
+  code: row.code,
+  name: row.name,
+});
+
+// --- Create ---------------------------------------------------------------------
+
+export const createPlaceSchema = z.object({
+  kind: z.enum(PLACE_KINDS),
+  name,
+  parentId,
+});
+
+export async function createPlaceHandler(
+  data: z.output<typeof createPlaceSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  return made(
+    await createLocation(db, {
+      kind: data.kind,
+      name: data.name,
+      parentId: data.parentId ?? null,
+    }),
+  );
+}
+
+export const createBoxSchema = z.object({
+  name,
+  parentId,
+  rows: z.number().int(),
+  cols: z.number().int(),
+});
+
+export async function createBoxHandler(
+  data: z.output<typeof createBoxSchema>,
+  { db }: ActionContext,
+): Promise<Made & { compartments: number }> {
+  const { box, compartments } = await createBox(db, {
+    name: data.name,
+    parentId: data.parentId ?? null,
+    rows: data.rows,
+    cols: data.cols,
+  });
+  return { ...made(box), compartments: compartments.length };
+}
+
+// --- Edit a place ------------------------------------------------------------------
+
+export const updatePlaceSchema = z.object({
+  id,
+  name: name.optional(),
+  /** An empty string clears the notes. */
+  notes: z.string().max(5000).optional(),
+});
+
+export async function updatePlaceHandler(
+  data: z.output<typeof updatePlaceSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  return made(
+    await updateLocation(db, data.id, {
+      ...(data.name === undefined ? {} : { name: data.name }),
+      ...(data.notes === undefined ? {} : { notes: data.notes }),
+    }),
+  );
+}
+
+export const movePlaceSchema = z.object({ id, parentId });
+
+export async function movePlaceHandler(
+  data: z.output<typeof movePlaceSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  return made(await moveLocation(db, data.id, data.parentId ?? null));
+}
+
+export const placeIdSchema = z.object({ id });
+
+export async function archivePlaceHandler(
+  data: z.output<typeof placeIdSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  return made(await archiveLocation(db, data.id));
+}
+
+export async function unarchivePlaceHandler(
+  data: z.output<typeof placeIdSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  return made(await unarchiveLocation(db, data.id));
+}
+
+export async function deletePlaceHandler(
+  data: z.output<typeof placeIdSchema>,
+  { db }: ActionContext,
+): Promise<{ deleted: number }> {
+  return deleteLocation(db, data.id);
+}
+
+// --- Edit a box -----------------------------------------------------------------------
+
+export const resizeBoxSchema = z.object({
+  id,
+  rows: z.number().int(),
+  cols: z.number().int(),
+});
+
+export async function resizeBoxHandler(
+  data: z.output<typeof resizeBoxSchema>,
+  { db }: ActionContext,
+): Promise<{ added: number; removed: number }> {
+  const result = await resizeBox(db, data.id, {
+    rows: data.rows,
+    cols: data.cols,
+  });
+  return { added: result.added.length, removed: result.removed.length };
+}
+
+export const mergeSchema = z.object({
+  boxId: id,
+  rowIdx: z.number().int(),
+  colIdx: z.number().int(),
+  rowSpan: z.number().int(),
+  colSpan: z.number().int(),
+});
+
+export async function mergeHandler(
+  data: z.output<typeof mergeSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  const { boxId, ...rect } = data;
+  return made(await mergeCompartments(db, boxId, rect));
+}
+
+export const splitSchema = z.object({ compartmentId: id });
+
+export async function splitHandler(
+  data: z.output<typeof splitSchema>,
+  { db }: ActionContext,
+): Promise<{ cells: number }> {
+  const cells = await splitCompartment(db, data.compartmentId);
+  return { cells: cells.length };
+}
+
+// --- A compartment's stock ------------------------------------------------------------------
+
+export const takeOutSchema = z.object({
+  itemId: id,
+  locationId: id,
+  amount: z.number().int().min(1).max(1_000_000),
+});
+
+export async function takeOutHandler(
+  data: z.output<typeof takeOutSchema>,
+  { db, actor }: ActionContext,
+): Promise<{ movementId: number; quantity: number }> {
+  const result = await adjustStock(
+    db,
+    {
+      itemId: data.itemId,
+      locationId: data.locationId,
+      delta: -data.amount,
+      reason: "consume",
+    },
+    actor,
+  );
+  return { movementId: result.movement.id, quantity: result.quantity };
+}
+
+export const undoSchema = z.object({ movementId: z.number().int().min(1) });
+
+export async function undoHandler(
+  data: z.output<typeof undoSchema>,
+  { db, actor }: ActionContext,
+): Promise<{ undone: number }> {
+  const result = await undoMovement(db, data.movementId, actor);
+  return { undone: result.undone.length };
+}
+
+export const searchItemsSchema = z.object({ query: z.string().max(200) });
+
+export type FoundItem = {
+  id: string;
+  code: string | null;
+  name: string;
+  spec: string | null;
+  material: string | null;
+  quantity: number;
+  /** Where most of it is kept now, or null when it has no home yet. */
+  homePath: string | null;
+};
+
+export async function searchItemsHandler(
+  data: z.output<typeof searchItemsSchema>,
+  { db }: ActionContext,
+): Promise<FoundItem[]> {
+  if (data.query.trim().length === 0) return [];
+  const { items } = await searchItems(db, { query: data.query, limit: 8 });
+  return items.map((item) => ({
+    id: item.id,
+    code: item.code,
+    name: item.name,
+    spec: item.spec,
+    material: item.material,
+    quantity: item.quantity,
+    homePath: item.locationPath,
+  }));
+}
+
+export const assignHomeSchema = z.object({ itemId: id, locationId: id });
+
+export async function assignHomeHandler(
+  data: z.output<typeof assignHomeSchema>,
+  { db }: ActionContext,
+): Promise<{ created: boolean; quantity: number }> {
+  const placement = await assignLocation(db, data.itemId, data.locationId);
+  return { created: placement.created, quantity: placement.quantity };
+}
+
+// --- The picker's map -----------------------------------------------------------------------------
+
+export const boxMapSchema = z.object({ boxId: id });
+
+export async function boxMapHandler(
+  data: z.output<typeof boxMapSchema>,
+  { db }: ActionContext,
+) {
+  const grid = await getBoxGrid(db, data.boxId);
+  return {
+    rows: grid.rows,
+    cols: grid.cols,
+    compartments: toMapCompartments(
+      grid.compartments.map((c) => ({
+        ...c,
+        items: c.items.map((item) => ({
+          ...item,
+          unit: "",
+          kind: "part" as const,
+          href: "",
+        })),
+      })),
+    ),
+  };
+}

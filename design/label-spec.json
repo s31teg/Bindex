@@ -1,0 +1,184 @@
+{
+  "note": "Bindex label layouts in printer dots at 8 dots/mm (203 dpi). Multiply every dot value by 1.5 for 12 dots/mm (300 dpi); QR magnification becomes 4 (a 25-module symbol is 100 dots, leaving a four-module quiet zone on both sides) and the mark becomes 32 dots. Text sizes are ZPL ^A0N,h,w (cell height, cell width). Character budgets assume an average glyph advance of 0.60 x w, which is deliberately conservative until calibrated on the real printer.",
+  "dpmm": 8,
+  "width": 280,
+  "height": 120,
+  "safeMargin": 8,
+  "qr": {
+    "x": 12,
+    "y": 22,
+    "version": 2,
+    "modules": 25,
+    "magnification": 3,
+    "sizeDots": 75,
+    "ecc": "M",
+    "mode": "alphanumeric",
+    "quietZoneModules": 4,
+    "payload": "<PUBLIC_BASE_URL upper-cased>/I/<CODE>"
+  },
+  "mark": {
+    "x": 248,
+    "y": 88,
+    "sizeDots": 24,
+    "dotsPerUnit": 3,
+    "optional": true
+  },
+  "textColumn": {
+    "x": 100,
+    "right": 272,
+    "width": 172
+  },
+  "templates": {
+    "part": {
+      "description": "A consumable part: spec is the hero line.",
+      "fields": [
+        {
+          "id": "spec",
+          "fn": 2,
+          "x": 100,
+          "example": "M3×5×4",
+          "tiers": [
+            {
+              "tier": "A",
+              "y": 6,
+              "h": 44,
+              "w": 40,
+              "maxChars": 7
+            },
+            {
+              "tier": "B",
+              "y": 6,
+              "h": 44,
+              "w": 28,
+              "maxChars": 10
+            },
+            {
+              "tier": "C",
+              "y": 12,
+              "h": 34,
+              "w": 22,
+              "maxChars": 13
+            }
+          ]
+        },
+        {
+          "id": "name",
+          "fn": 3,
+          "x": 100,
+          "y": 52,
+          "h": 22,
+          "w": 16,
+          "maxChars": 17,
+          "example": "HEAT-SET INSERT"
+        },
+        {
+          "id": "meta",
+          "fn": 4,
+          "x": 100,
+          "y": 84,
+          "h": 22,
+          "w": 17,
+          "maxChars": 13,
+          "example": "BRASS",
+          "note": "Material only by default. The quantity is appended ONLY when the item is flagged as kept in a bag (items.label_qty is set); parts loose in a compartment or bin carry no quantity. Stops short of the mark.",
+          "exampleBagged": "BRASS  20 PCS"
+        }
+      ]
+    },
+    "place": {
+      "description": "A box, drawer, shelf or cabinet: its name is the hero line.",
+      "fields": [
+        {
+          "id": "name",
+          "fn": 2,
+          "x": 100,
+          "example": "BOX 03",
+          "tiers": [
+            {
+              "tier": "A",
+              "y": 6,
+              "h": 44,
+              "w": 40,
+              "maxChars": 7
+            },
+            {
+              "tier": "B",
+              "y": 6,
+              "h": 44,
+              "w": 28,
+              "maxChars": 10
+            },
+            {
+              "tier": "C",
+              "y": 12,
+              "h": 34,
+              "w": 22,
+              "maxChars": 13
+            }
+          ]
+        },
+        {
+          "id": "path",
+          "fn": 3,
+          "x": 100,
+          "y": 52,
+          "h": 22,
+          "w": 16,
+          "maxChars": 17,
+          "example": "OFFICE / SHELF A"
+        },
+        {
+          "id": "meta",
+          "fn": 4,
+          "x": 100,
+          "y": 84,
+          "h": 22,
+          "w": 17,
+          "maxChars": 13,
+          "example": "ORGANISER 6×4"
+        }
+      ]
+    },
+    "tool": {
+      "description": "An individual tool: the name takes two lines. The third line (meta) is the spec, else the brand, else the category.",
+      "fields": [
+        {
+          "id": "name1",
+          "fn": 2,
+          "x": 100,
+          "y": 8,
+          "h": 32,
+          "w": 24,
+          "maxChars": 11,
+          "example": "2.5 MM HEX"
+        },
+        {
+          "id": "name2",
+          "fn": 3,
+          "x": 100,
+          "y": 42,
+          "h": 32,
+          "w": 24,
+          "maxChars": 11,
+          "example": "DRIVER"
+        },
+        {
+          "id": "meta",
+          "fn": 4,
+          "x": 100,
+          "y": 84,
+          "h": 22,
+          "w": 17,
+          "maxChars": 13,
+          "example": "HEX DRIVERS"
+        }
+      ]
+    }
+  },
+  "storedFormats": {
+    "drive": "E:",
+    "naming": "BX<P|L|T><layout version digit><tier letter>, e.g. BXP1A.ZPL",
+    "fields": "FN1 = QR payload (sent as MM,A<payload>), FN2..FN4 = text lines"
+  },
+  "quantityRule": "A label states a quantity only for bagged parts. Default: no quantity."
+}

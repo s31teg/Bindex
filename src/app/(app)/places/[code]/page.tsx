@@ -1,0 +1,69 @@
+import type { Metadata, Route } from "next";
+import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
+import { PageBody, PageHeader } from "@/components/page-header";
+import { Skeleton } from "@/components/ui";
+import { requireUserOrRedirect } from "@/server/auth/guards";
+import { getDb } from "@/server/db/client";
+import { getLocation } from "@/server/services/locations";
+import { BoxView } from "../_box-view";
+import { PlainPlaceView } from "../_plain-view";
+
+export const metadata: Metadata = { title: "Places" };
+
+type Props = {
+  params: Promise<{ code: string }>;
+  searchParams: Promise<{ cell?: string | string[] }>;
+};
+
+export default function Page({ params, searchParams }: Props) {
+  return (
+    <Suspense fallback={<PlaceSkeleton />}>
+      <PlaceContent params={params} searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+function PlaceSkeleton() {
+  return (
+    <>
+      <PageHeader title="Places" back={{ href: "/places", label: "Places" }} />
+      <PageBody>
+        <Skeleton className="h-72 w-full" />
+        <Skeleton className="h-24 w-full" />
+      </PageBody>
+    </>
+  );
+}
+
+/**
+ * /places/<code>: a place by its short code. A compartment's code goes to its
+ * box with that cell selected; a box shows its map; everything else lists
+ * what is inside and what is kept there.
+ */
+async function PlaceContent({ params, searchParams }: Props) {
+  await requireUserOrRedirect();
+  const { code } = await params;
+  const { cell } = await searchParams;
+  const db = getDb();
+  const place = await getLocation(db, decodeURIComponent(code));
+  if (!place) notFound();
+
+  if (place.kind === "compartment") {
+    const box = place.parentId ? await getLocation(db, place.parentId) : null;
+    if (!box) notFound();
+    redirect(
+      `/places/${box.code ?? box.id}?cell=${encodeURIComponent(place.code ?? place.id)}` as Route,
+    );
+  }
+
+  if (place.kind === "box" && place.gridRows !== null) {
+    return (
+      <BoxView
+        place={place}
+        cell={Array.isArray(cell) ? (cell[0] ?? null) : (cell ?? null)}
+      />
+    );
+  }
+  return <PlainPlaceView place={place} />;
+}

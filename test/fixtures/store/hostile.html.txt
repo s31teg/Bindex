@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<title>Hostile &lt;img src=x onerror=alert(1)&gt; page</title>
+<link rel="canonical" href="https://evil.example.org/products/steal">
+<meta property="og:image" content="javascript:alert(1)">
+<script type="application/ld+json">{ this is not json </script>
+<script type="application/ld+json">
+{"@type": "ProductGroup", "name": "Nested <script>alert(1)<\/script><b>bold<\/b> name‮ reversed",
+ "__proto__": {"polluted": true},
+ "image": "javascript:alert(1)",
+ "hasVariant": [
+   {"@type": "Product", "sku": "41000000000010", "name": "Variant <img src=x onerror=alert(1)> (5PCS) - ZZ100\u0000\u0007",
+    "offers": {"url": "https://evil.example.org/products/steal?id=41000000000010", "price": "-5", "priceCurrency": "gbp"}},
+   {"@type": "Product", "name": "Second (10PCS) - ZZ101", "sku": "ZZ101",
+    "offers": {"url": "javascript:alert(1)", "price": "1e9", "priceCurrency": "GBPX"}},
+   "just a string",
+   null,
+   {"@type": "Product", "offers": {"price": "3.00"}}
+ ]}
+</script>
+<script type="application/ld+json">{"@type": "Product", "name": "ignored because a group came first", "offers": {"price": "1.00"}}</script>
+</head>
+<body>
+<script type="application/ld+json">

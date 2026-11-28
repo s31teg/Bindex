@@ -1,0 +1,145 @@
+import { Chip, Qty, StockGlyph } from "@/components/ui";
+import { cx } from "@/components/ui/cx";
+import { Pressable } from "@/components/ui/pressable";
+import { type StockState, stockState } from "@/lib/stock-state";
+import { PhotoFrame } from "./photo-frame";
+import { RowMarker } from "./row-list";
+
+export type InventoryRowProps = {
+  /** The item's page. The whole row is this one link. */
+  href: string;
+  name: string;
+  kind: "part" | "tool";
+  /** Spec in the mono face, for example "M3×5×4". Parts only. */
+  spec?: string | null;
+  material?: string | null;
+  /**
+   * Where it lives. A part shows it as a location chip in its canonical form
+   * ("Box 01 / B2"); a tool shows its path as a muted line.
+   */
+  location?: string | null;
+  /** How many other places hold it too: "Box 01 / B2 +1". */
+  morePlaces?: number;
+  quantity: number;
+  /** The minimum; with `quantity` it decides low and out. */
+  min?: number | null;
+  /** Overrides the state worked out from quantity and minimum. */
+  state?: StockState;
+  /** The current or selected row: tint, 8 px marker and aria-current. */
+  selected?: boolean;
+  /** Shows the 48 px photo frame; give the image URL or null for the placeholder. */
+  photo?: { src: string | null } | null;
+  className?: string;
+};
+
+/**
+ * A tool's path on one line: the drawer or shelf it is in (the last step) stays
+ * whole, and the steps before it are what gets cut. The text a screen reader
+ * hears is the whole path.
+ */
+function ToolPlace({ path, morePlaces }: { path: string; morePlaces: number }) {
+  const steps = path.split(" / ").filter(Boolean);
+  const last = steps.pop() ?? "";
+  const more = morePlaces > 0 ? ` +${morePlaces}` : "";
+  return (
+    <span className="type-small flex min-w-0 text-muted">
+      {steps.length > 0 && (
+        <span className="min-w-0 truncate">{steps.join(" / ")}</span>
+      )}
+      {steps.length > 0 && (
+        <span className="flex-none whitespace-pre"> / </span>
+      )}
+      <span className="flex-none whitespace-nowrap">
+        {last}
+        {more}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * One inventory row, at least 80 px tall: a single link with the stock-state
+ * glyph and quantity at the right, the LOW or OUT chip under them (that column
+ * never shrinks), the name and a second line in the middle. The name is one
+ * line: the material after it ("Heat-set insert · Brass") is cut first. The
+ * second line wraps instead of overlapping the column at the right: the spec is
+ * never cut, and on a narrow row the place chip drops under it and, if it is
+ * still too wide, truncates its text (its "+1" never). A tool's path keeps its
+ * drawer whole. An item in several places shows "+1" after its main one. Chips
+ * inside are static, never links.
+ * Render it inside RowList as an `li`.
+ */
+export function InventoryRow({
+  href,
+  name,
+  kind,
+  spec,
+  material,
+  location,
+  morePlaces = 0,
+  quantity,
+  min,
+  state,
+  selected = false,
+  photo,
+  className,
+}: InventoryRowProps) {
+  const current = state ?? stockState(quantity, min);
+  return (
+    <li className="m-0 flex">
+      <Pressable
+        href={href}
+        aria-current={selected ? "true" : undefined}
+        className={cx(
+          "relative box-border flex min-h-20 min-w-0 flex-1 items-center gap-3 px-4 py-3 text-ink no-underline focus-visible:outline-offset-[-2px] active:bg-surface-2",
+          selected ? "bg-accent-quiet" : "bg-surface",
+          className,
+        )}
+      >
+        {selected && <RowMarker />}
+        {photo && (
+          <PhotoFrame src={photo.src} alt="" size={48} className="flex-none" />
+        )}
+        <span className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <span className="type-body-strong max-w-full min-w-0 flex-none truncate">
+              {name}
+            </span>
+            {kind === "part" && material && (
+              <span className="type-small min-w-0 truncate text-muted">
+                · {material}
+              </span>
+            )}
+          </span>
+          {kind === "part" ? (
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {spec && (
+                <span className="type-spec max-w-full text-muted [overflow-wrap:anywhere]">
+                  {spec}
+                </span>
+              )}
+              {location && (
+                <Chip kind="location" className="max-w-full">
+                  <span className="min-w-0 truncate">{location}</span>
+                  {morePlaces > 0 && (
+                    <span className="flex-none whitespace-pre">{` +${morePlaces}`}</span>
+                  )}
+                </Chip>
+              )}
+            </span>
+          ) : (
+            <ToolPlace path={location ?? ""} morePlaces={morePlaces} />
+          )}
+        </span>
+        <span className="flex flex-none flex-col items-end gap-1 self-stretch">
+          <span className="flex items-center gap-2">
+            <StockGlyph state={current} size={20} />
+            <Qty value={quantity} minChars={3} />
+          </span>
+          {current === "low" && <Chip kind="low" min={min ?? undefined} />}
+          {current === "out" && <Chip kind="out" />}
+        </span>
+      </Pressable>
+    </li>
+  );
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Bindex maskable icon (Android). Opaque white field; mark on its 8-unit grid at 1 unit = 64 (512 px), geometrically centred at x/y 256-768 so every corner lies inside the central safe circle (diameter 80 % = 819.2, radius 409.6; farthest corner 362.0 from centre, leaving a 47 px margin). -->
+  <rect width="1024" height="1024" fill="#FFFFFF"/>
+  <path fill="#0E0F12" d="M256 256H384V640H640V448H768V768H256Z"/>
+  <rect fill="#2F3CFF" x="448" y="448" width="128" height="128"/>
+</svg>

@@ -1,0 +1,327 @@
+import { describe, expect, it } from "vitest";
+import { emptyForm } from "@/components/inventory/form-defaults";
+import { type FormValues, readForm } from "@/components/inventory/form-state";
+import { runAction } from "@/server/actions";
+import { getItem } from "@/server/services/items";
+import { setupTestDb } from "../../../../test/helpers/db";
+import { makeLocation } from "../../../../test/helpers/factories";
+import {
+  createItemHandler,
+  itemFormSchema,
+  updateItemHandler,
+} from "./item-form";
+
+const t = setupTestDb();
+let places = 0;
+
+const user = { id: "11111111-1111-4111-8111-111111111111", username: "owner" };
+const signedIn = () => ({ requireUser: async () => user, getDb: () => t.db });
+const place = () =>
+  makeLocation(t.db, { name: `Box ${++places}`, kind: "box" });
+
+const form = (over: Partial<FormValues> = {}): FormValues => ({
+  ...emptyForm("part"),
+  name: "Heat-set insert",
+  ...over,
+});
+const save = (values: FormValues, handler = createItemHandler) =>
+  runAction(itemFormSchema, values, handler, signedIn());
+
+describe("itemFormSchema", () => {
+  it("reads empty text as nothing and numbers as numbers", () => {
+    const data = itemFormSchema.parse(
+      form({
+        spec: " M3×5×4 ",
+        material: "",
+        minQty: "20",
+        quantity: "5",
+        locationId: "5d328c92-88bb-416d-9a55-84637d251381",
+      }),
+    );
+    expect(data).toMatchObject({
+      spec: "M3×5×4",
+      material: null,
+      minQty: 20,
+      quantity: 5,
+      bagged: false,
+    });
+  });
+
+  it("writes a typed x between digits as the multiplication sign", () => {
+    for (const [typed, saved] of [
+      ["M5x1", "M5×1"],
+      ["M5X1", "M5×1"],
+      ["M3 x 8", "M3×8"],
+      ["M3*5*4", "M3×5×4"],
+      ["6x3 mm", "6×3 mm"],
+      ["Torx T10", "Torx T10"],
+    ] as const) {
+      expect(itemFormSchema.parse(form({ spec: typed })).spec).toBe(saved);
+    }
+  });
+
+  it("asks for a name", async () => {
+    const result = await save(form({ name: "  " }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: { fields: { name: "Enter a name." } },
+    });
+  });
+
+  it("says what to type for a number that is not whole", async () => {
+    const result = await save(form({ minQty: "abc", packQty: "0" }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        fields: {
+          minQty: "Enter a whole number, like 20.",
+          packQty: "Enter a whole number above 0, like 20.",
+        },
+      },
+    });
+  });
+
+  it("needs a label quantity when it is in a bag", async () => {
+    const result = await save(form({ bagged: "on", labelQty: "" }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        fields: { labelQty: "Enter how many are in the bag, like 20." },
+      },
+    });
+  });
+
+  it("needs a place for a starting quantity", async () => {
+    const result = await save(form({ quantity: "5" }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        fields: {
+          locationId: "Choose where it lives to start with a quantity.",
+        },
+      },
+    });
+  });
+
+  it("needs the store address when other store fields are filled", async () => {
+    const result = await save(form({ productCode: "AB012" }));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        fields: { supplierUrl: expect.stringContaining("store address") },
+      },
+    });
+  });
+
+  it("reads the form data a browser posts", () => {
+    const data = new FormData();
+    data.set("kind", "tool");
+    data.set("name", "Flush cutters");
+    const parsed = itemFormSchema.parse(readForm(data));
+    expect(parsed).toMatchObject({ kind: "tool", name: "Flush cutters" });
+  });
+});
+
+describe("createItemHandler", () => {
+  it("creates a part with its place, starting quantity, bag and store link", async () => {
+    const box = await place();
+    const result = await save(
+      form({
+        spec: "M3×5×4",
+        material: "Brass",
+        minQty: "20",
+        locationId: box.id,
+        quantity: "132",
+        bagged: "on",
+        labelQty: "20",
+        supplierUrl: "https://store.example.com/p/ab012",
+        productName: "Round Threaded Brass Heat-Insert Nut",
+        productCode: "AB012",
+        packQty: "20",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const item = await getItem(t.db, result.data.id);
+    expect(item).toMatchObject({
+      kind: "part",
+      spec: "M3×5×4",
+      minQty: 20,
+      labelQty: 20,
+      quantity: 132,
+    });
+    expect(item.code).toMatch(/^[0-9A-Z]{6}$/);
+    expect(item.stock[0]?.locationId).toBe(box.id);
+    expect(item.supplierLinks[0]).toMatchObject({
+      productCode: "AB012",
+      packQty: 20,
+      isPrimary: true,
+    });
+  });
+
+  it("creates a tool with no minimum and no bag, even if the form carried them", async () => {
+    const box = await place();
+    const result = await save(
+      form({
+        kind: "tool",
+        name: "Flush cutters",
+        minQty: "5",
+        bagged: "on",
+        labelQty: "3",
+        locationId: box.id,
+        quantity: "1",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(await getItem(t.db, result.data.id)).toMatchObject({
+      kind: "tool",
+      minQty: null,
+      labelQty: null,
+      quantity: 1,
+    });
+  });
+
+  it("creates an item with no place at all", async () => {
+    const result = await save(form());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect((await getItem(t.db, result.data.id)).stock).toEqual([]);
+  });
+
+  it("starts empty in a place when the quantity is 0", async () => {
+    const box = await place();
+    const result = await save(form({ locationId: box.id }));
+    if (!result.ok) throw new Error("save failed");
+    const item = await getItem(t.db, result.data.id);
+    expect(item.stock).toMatchObject([{ locationId: box.id, quantity: 0 }]);
+  });
+
+  it("answers a bad store address as an error and creates nothing", async () => {
+    const before = await t.db.$count(
+      (await import("@/server/db/schema")).items,
+    );
+    const result = await save(form({ supplierUrl: "ftp://x.example.com/a" }));
+    expect(result.ok).toBe(false);
+    expect(await t.db.$count((await import("@/server/db/schema")).items)).toBe(
+      before,
+    );
+  });
+});
+
+describe("updateItemHandler", () => {
+  async function created(over: Partial<FormValues> = {}) {
+    const result = await save(form(over));
+    if (!result.ok) throw new Error("save failed");
+    return result.data.id;
+  }
+
+  it("changes the fields and clears the ones emptied", async () => {
+    const id = await created({ spec: "M3", material: "Brass", minQty: "5" });
+    const result = await save(
+      form({
+        itemId: id,
+        name: "Renamed",
+        spec: "",
+        material: "Steel",
+        minQty: "",
+      }),
+      updateItemHandler,
+    );
+    expect(result.ok).toBe(true);
+    expect(await getItem(t.db, id)).toMatchObject({
+      name: "Renamed",
+      spec: null,
+      material: "Steel",
+      minQty: null,
+    });
+  });
+
+  it("saves a spec typed with a letter x as the multiplication sign", async () => {
+    const id = await created({ spec: "M3" });
+    await save(form({ itemId: id, spec: "M5x1" }), updateItemHandler);
+    expect((await getItem(t.db, id)).spec).toBe("M5×1");
+  });
+
+  it("turns the bag on and off", async () => {
+    const id = await created();
+    await save(
+      form({ itemId: id, bagged: "on", labelQty: "20" }),
+      updateItemHandler,
+    );
+    expect((await getItem(t.db, id)).labelQty).toBe(20);
+    await save(form({ itemId: id }), updateItemHandler);
+    expect((await getItem(t.db, id)).labelQty).toBeNull();
+  });
+
+  it("moves the whole stock when the single place changes", async () => {
+    const from = await place();
+    const to = await place();
+    const id = await created({ locationId: from.id, quantity: "9" });
+    await save(form({ itemId: id, locationId: to.id }), updateItemHandler);
+    const item = await getItem(t.db, id);
+    expect(item.stock).toMatchObject([{ locationId: to.id, quantity: 9 }]);
+  });
+
+  it("gives an item without a place its first one", async () => {
+    const box = await place();
+    const id = await created();
+    await save(form({ itemId: id, locationId: box.id }), updateItemHandler);
+    expect((await getItem(t.db, id)).stock).toMatchObject([
+      { locationId: box.id, quantity: 0 },
+    ]);
+  });
+
+  it("leaves an item that lives in several places where it is", async () => {
+    const a = await place();
+    const b = await place();
+    const c = await place();
+    const id = await created({ locationId: a.id, quantity: "5" });
+    const { moveStock } = await import("@/server/services/stock");
+    await moveStock(
+      t.db,
+      { itemId: id, fromLocationId: a.id, toLocationId: b.id, quantity: 2 },
+      "user:test",
+    );
+    await save(form({ itemId: id, locationId: c.id }), updateItemHandler);
+    expect((await getItem(t.db, id)).stock).toHaveLength(2);
+  });
+
+  it("adds a store link, then edits the primary one", async () => {
+    const id = await created();
+    await save(
+      form({
+        itemId: id,
+        supplierUrl: "https://store.example.com/p/a",
+        productCode: "AB1",
+      }),
+      updateItemHandler,
+    );
+    await save(
+      form({
+        itemId: id,
+        supplierUrl: "https://store.example.com/p/b",
+        productCode: "AB2",
+        packQty: "10",
+      }),
+      updateItemHandler,
+    );
+    const links = (await getItem(t.db, id)).supplierLinks;
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ productCode: "AB2", packQty: 10 });
+  });
+
+  it("keeps the link when the store fields are left empty", async () => {
+    const id = await created({ supplierUrl: "https://store.example.com/p/a" });
+    await save(form({ itemId: id, name: "Again" }), updateItemHandler);
+    expect((await getItem(t.db, id)).supplierLinks).toHaveLength(1);
+  });
+
+  it("reports an item that is gone", async () => {
+    const result = await save(
+      form({ itemId: "5d328c92-88bb-416d-9a55-84637d251381" }),
+      updateItemHandler,
+    );
+    expect(result).toMatchObject({ ok: false, error: { code: "not_found" } });
+  });
+});

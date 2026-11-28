@@ -1,0 +1,36 @@
+/*
+ * The scan screen is always dark, whatever the system scheme: while it is on
+ * the page, the root takes the dark colour variables, so the shell around it
+ * (tab bar, sidebar), the sheets and the toasts follow. The values are the dark
+ * block of globals.css; scan-dark.test.ts fails if they drift apart.
+ */
+:root:has([data-scan-screen]) {
+  color-scheme: dark;
+  --bg: #0e0f12;
+  --surface: #17181c;
+  --surface-2: #22242a;
+  --line: #3a3d45;
+  --wall: #8c9099;
+  --ink: #f1f1ee;
+  --muted: #a3a6ad;
+  --accent: #7480ff;
+  --on-accent: #0e0f12;
+  --accent-quiet: #262b5c;
+  --ok-glyph: #3dbe6e;
+  --warn-fill: #ffd23f;
+  --on-warn-fill: #0e0f12;
+  --danger-fill: #f0443a;
+  --on-danger-fill: #0e0f12;
+  --danger-text: #ff5a4f;
+  --focus: #7480ff;
+  --focus-halo: #0e0f12;
+  --inverse: #f1f1ee;
+  --on-inverse: #0e0f12;
+  --accent-on-inverse: #2f3cff;
+  --muted-on-inverse: #575a60;
+  --scrim: rgb(0 0 0 / 0.64);
+  --on-scrim: #f1f1ee;
+  --scanner-frame: #7480ff;
+  /* Label stock is white in both themes: a preview shows the printed label. */
+  --label-paper: #ffffff;
+}

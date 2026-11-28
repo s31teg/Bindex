@@ -1,0 +1,276 @@
+import { Suspense } from "react";
+import { DrawerOpenRow, DrawerRow } from "@/components/drawer-row";
+import { InventoryRow } from "@/components/inventory-row";
+import { LabelledSection } from "@/components/labelled-section";
+import { PageBody, PageHeader } from "@/components/page-header";
+import { AddBoxButton, AddPlaceButton } from "@/components/places/add-place";
+import {
+  holdingText,
+  itemHref,
+  kindLabel,
+  placeHref,
+  tileCode,
+} from "@/components/places/model";
+import {
+  PLACE_ACTIONS,
+  placeActionClass,
+} from "@/components/places/place-actions";
+import { PlaceEditor } from "@/components/places/place-edit";
+import { PrintLabelSheet } from "@/components/places/print-label-sheet";
+import { RowList } from "@/components/row-list";
+import {
+  Button,
+  Card,
+  EmptyState,
+  InverseBar,
+  Skeleton,
+} from "@/components/ui";
+import { getDb } from "@/server/db/client";
+import {
+  type ContentRow,
+  getContents,
+  getRemovalState,
+  type LocationDetail,
+  listChildren,
+} from "@/server/services/locations";
+import { LabelPanel } from "../_components/label-panel";
+import { containerOptions, loadTree } from "./_data";
+import { itemFacts } from "./_facts";
+import { barTitle, contentsText, firstLine, parentOf } from "./_view";
+
+/** A cabinet, drawer, shelf, room or other place (design/screens.md M6). */
+export async function PlainPlaceView({ place }: { place: LocationDetail }) {
+  const db = getDb();
+  const depth = place.path.length;
+  const [children, rows, tree, removal] = await Promise.all([
+    listChildren(db, place.id),
+    getContents(db, place.id, { recursive: true }),
+    loadTree(),
+    getRemovalState(db, place.id),
+  ]);
+  const facts = await itemFacts(
+    db,
+    rows.map((r) => r.itemId),
+  );
+  const withLinks = rows.map((row) => ({
+    row,
+    href: itemHref({
+      code: facts.get(row.itemId)?.code ?? null,
+      id: row.itemId,
+    }),
+  }));
+  const here = withLinks.filter(({ row }) => row.path.length === depth);
+  const inside = new Map<string, typeof withLinks>();
+  for (const entry of withLinks) {
+    const child = entry.row.path[depth];
+    if (!child) continue;
+    inside.set(child.id, [...(inside.get(child.id) ?? []), entry]);
+  }
+  const places = children.filter((c) => c.kind !== "compartment");
+  const relative = (row: ContentRow) =>
+    row.path
+      .slice(depth)
+      .map((step) => step.name)
+      .join(" / ");
+  const firstFilled = places.find(
+    (c) => c.kind !== "box" && (inside.get(c.id)?.length ?? 0) > 0,
+  )?.id;
+  const parent = parentOf(place);
+  const parentHref = parent ? placeHref(parent) : "/places";
+  const options = containerOptions(tree, place.id);
+  const addOptions = containerOptions(tree);
+  const code = place.code ?? place.id;
+  const checkHref = `/check/start?place=${encodeURIComponent(code)}`;
+  const nothing = places.length === 0 && here.length === 0;
+  const lines = place.notes?.split("\n") ?? [];
+
+  return (
+    <>
+      <PageHeader
+        title={place.name}
+        subtitle={firstLine(place.notes) ?? kindLabel(place.kind)}
+        back={{ href: parentHref, label: parent?.name ?? "Places" }}
+      />
+      <PageBody className="lg:max-w-4xl lg:gap-6">
+        {place.archivedAt && (
+          <Card>
+            <p className="type-body-strong m-0">Archived</p>
+            <p className="type-body m-0 text-muted">
+              It is hidden from the place list. Open Edit to bring it back.
+            </p>
+          </Card>
+        )}
+        <InverseBar>{barTitle(place)}</InverseBar>
+        {lines.length > 1 && (
+          <p className="type-body m-0 whitespace-pre-line text-muted">
+            {place.notes}
+          </p>
+        )}
+
+        {places.length > 0 && (
+          <LabelledSection heading={`Inside ${place.name}`}>
+            <RowList>
+              {places.map((child) => {
+                const group = inside.get(child.id) ?? [];
+                const summary = contentsText(group.map((g) => g.row));
+                const note = firstLine(child.notes);
+                const text = note ? `${note} · ${summary}` : summary;
+                const treeNode = findNode(tree, child.id);
+                const href = placeHref(child);
+                if (child.kind === "box" || group.length === 0) {
+                  return (
+                    <DrawerRow
+                      key={child.id}
+                      code={tileCode(child.kind, child.name)}
+                      kind={kindLabel(child.kind)}
+                      name={child.name}
+                      summary={
+                        child.kind === "box" && treeNode
+                          ? `${note ? `${note} · ` : ""}${holdingText({
+                              itemCount: treeNode.itemCount,
+                              lowCount:
+                                treeNode.lowOrOutCount - treeNode.outCount,
+                              outCount: treeNode.outCount,
+                            })}`
+                          : text
+                      }
+                      href={href}
+                    />
+                  );
+                }
+                return (
+                  <DrawerRow
+                    key={child.id}
+                    code={tileCode(child.kind, child.name)}
+                    kind={kindLabel(child.kind)}
+                    name={child.name}
+                    summary={text}
+                    defaultOpen={child.id === firstFilled}
+                  >
+                    <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
+                      {group.map(({ row, href: itemLink }) => (
+                        <InventoryRow
+                          key={`${row.itemId}-${row.locationId}`}
+                          href={itemLink}
+                          name={row.name}
+                          kind={row.kind}
+                          spec={row.spec}
+                          location={relative(row)}
+                          quantity={row.qty}
+                          min={row.minQty}
+                          state={row.state}
+                        />
+                      ))}
+                      <DrawerOpenRow href={href} name={child.name} />
+                    </ul>
+                  </DrawerRow>
+                );
+              })}
+            </RowList>
+          </LabelledSection>
+        )}
+
+        {here.length > 0 && (
+          <LabelledSection heading="Kept here">
+            <RowList>
+              {here.map(({ row, href }) => (
+                <InventoryRow
+                  key={`${row.itemId}-${row.locationId}`}
+                  href={href}
+                  name={row.name}
+                  kind={row.kind}
+                  spec={row.spec}
+                  location={place.name}
+                  quantity={row.qty}
+                  min={row.minQty}
+                  state={row.state}
+                />
+              ))}
+            </RowList>
+          </LabelledSection>
+        )}
+
+        {nothing && (
+          <EmptyState title="Nothing here yet">
+            Add a part or a tool to this place, or add a place inside it.
+          </EmptyState>
+        )}
+
+        <PlaceEditor
+          actions={
+            <>
+              <Button
+                href={`/inventory/new?kind=part&place=${encodeURIComponent(code)}`}
+                icon={PLACE_ACTIONS["add-part"].icon}
+                className={placeActionClass("add-part")}
+              >
+                {PLACE_ACTIONS["add-part"].label}
+              </Button>
+              <Button
+                href={`/inventory/new?kind=tool&place=${encodeURIComponent(code)}`}
+                icon={PLACE_ACTIONS["add-tool"].icon}
+                className={placeActionClass("add-tool")}
+              >
+                {PLACE_ACTIONS["add-tool"].label}
+              </Button>
+              <AddPlaceButton
+                options={addOptions}
+                parentId={place.id}
+                label={PLACE_ACTIONS["add-place"].label}
+                icon="map-pin"
+                className={placeActionClass("add-place")}
+              />
+              {place.kind !== "drawer" && (
+                <AddBoxButton
+                  options={addOptions}
+                  parentId={place.id}
+                  label={PLACE_ACTIONS["add-box"].label}
+                  icon="layout-grid"
+                  className={placeActionClass("add-box")}
+                />
+              )}
+              <Button
+                href={checkHref}
+                icon={PLACE_ACTIONS.check.icon}
+                className={placeActionClass("check")}
+              >
+                {PLACE_ACTIONS.check.label}
+              </Button>
+              <PrintLabelSheet
+                label={PLACE_ACTIONS.print.label}
+                title="Place label"
+                className={placeActionClass("print")}
+              >
+                <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+                  <LabelPanel target={{ locationId: place.id }} primary />
+                </Suspense>
+              </PrintLabelSheet>
+            </>
+          }
+          place={{
+            id: place.id,
+            name: place.name,
+            notes: place.notes,
+            parentId: place.parentId,
+            archived: Boolean(place.archivedAt),
+            removal,
+            afterDeleteHref: parentHref,
+          }}
+          moveOptions={options}
+        />
+      </PageBody>
+    </>
+  );
+}
+
+function findNode<T extends { id: string; children: T[] }>(
+  nodes: readonly T[],
+  id: string,
+): T | undefined {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    const found = findNode(node.children, id);
+    if (found) return found;
+  }
+  return undefined;
+}

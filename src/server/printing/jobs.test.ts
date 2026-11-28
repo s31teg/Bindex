@@ -1,0 +1,1807 @@
+import net from "node:net";
+import { eq } from "drizzle-orm";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  buildLabelUrl,
+  fitLabel,
+  PART_TEMPLATE,
+  partLabel,
+} from "@/lib/labels";
+import {
+  appSettings,
+  items,
+  labelPrintJobs,
+  printerFormats,
+  printers,
+} from "@/server/db/schema";
+import { ConflictError, NotFoundError, ValidationError } from "@/server/errors";
+import { getCodeFor } from "@/server/services/codes";
+import { setSetting } from "@/server/services/settings";
+import { resetData, setupTestDb } from "../../../test/helpers/db";
+import {
+  makeItem,
+  makeLocation,
+  makePrinter,
+} from "../../../test/helpers/factories";
+import {
+  type FakeZebra,
+  startFakeZebra,
+} from "../../../test/helpers/fake-zebra";
+import {
+  cancelJob,
+  FORMAT_VERIFY_INTERVAL_MS,
+  labelDataFor,
+  listJobs,
+  pendingCount,
+  previewFor,
+  printLabels,
+  recordBrowserPrint,
+  retryJob,
+  retryPending,
+} from "./jobs";
+import { installFormats, updatePrinter } from "./printers";
+import { describeStatus, offlineStatus } from "./status";
+import { setZebraTimeouts, withPrinterLock } from "./zebra-client";
+
+const t = setupTestDb();
+const BASE = "https://bindex.example.com";
+const ACTOR = "user:test";
+
+let restoreTimeouts: () => void;
+beforeAll(() => {
+  restoreTimeouts = setZebraTimeouts({
+    connectMs: 500,
+    idleMs: 200,
+    hardMs: 600,
+    sendMs: 1000,
+    lingerMs: 60,
+  });
+});
+afterAll(() => restoreTimeouts());
+
+const fakes: FakeZebra[] = [];
+async function fake(options?: Parameters<typeof startFakeZebra>[0]) {
+  const zebra = await startFakeZebra(options);
+  fakes.push(zebra);
+  return zebra;
+}
+async function printerFor(
+  zebra: FakeZebra,
+  overrides: Partial<typeof printers.$inferInsert> = {},
+) {
+  return makePrinter(t.db, { port: zebra.port, ...overrides });
+}
+beforeEach(async () => {
+  await resetData(t.db);
+  await setSetting(t.db, "publicBaseUrl", BASE);
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await Promise.all(fakes.splice(0).map((zebra) => zebra.close()));
+});
+
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected a rejection");
+}
+
+const insert = (overrides: Partial<typeof items.$inferInsert> = {}) =>
+  makeItem(t.db, {
+    kind: "part",
+    name: "Heat-set insert",
+    spec: "M3×5×4",
+    material: "Brass",
+    ...overrides,
+  });
+
+/** The connections that carried labels (a ^PQ), as the printer saw them. */
+const labelWrites = (zebra: FakeZebra) =>
+  zebra.jobs.filter((job) => job.commands.some((c) => c.includes("^PQ")));
+
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+
+describe("labelDataFor", () => {
+  it("a bagged part: spec, name, material and the quantity from label_qty", async () => {
+    const item = await insert({ labelQty: 20 });
+    const data = await labelDataFor(t.db, { itemId: item.id });
+    expect(data.kind).toBe("part");
+    expect(data.template.kind).toBe("part");
+    expect(data.template.dpmm).toBe(8);
+    expect(data.text.lines).toEqual([
+      "M3×5×4",
+      "HEAT-SET INSERT",
+      "BRASS  20 PCS",
+    ]);
+    expect(data.title).toBe("Heat-set insert");
+    expect(data.itemId).toBe(item.id);
+    expect(data.locationId).toBeNull();
+  });
+
+  it("an unbagged part states no quantity", async () => {
+    const item = await insert({ labelQty: null });
+    const data = await labelDataFor(t.db, { itemId: item.id });
+    expect(data.text.lines).toEqual(["M3×5×4", "HEAT-SET INSERT", "BRASS"]);
+  });
+
+  it("a part with no spec promotes its name", async () => {
+    const item = await insert({ spec: null, material: null });
+    const data = await labelDataFor(t.db, { itemId: item.id });
+    expect(data.text.lines).toEqual(["HEAT-SET INSERT", "", ""]);
+  });
+
+  it("a tool uses the tool template, the name wrapped on two lines", async () => {
+    const tool = await makeItem(t.db, {
+      kind: "tool",
+      name: "Needle nose pliers",
+      brand: "Knipex",
+    });
+    const data = await labelDataFor(t.db, { itemId: tool.id });
+    expect(data.kind).toBe("tool");
+    expect(data.template.kind).toBe("tool");
+    expect(data.text.lines).toEqual(["NEEDLE NOSE", "PLIERS", "KNIPEX"]);
+  });
+
+  it("a tool's third line is its spec, so two sizes do not print alike", async () => {
+    const small = await makeItem(t.db, {
+      kind: "tool",
+      name: "Digital caliper",
+      spec: "150 mm",
+      brand: "Mitutoyo",
+    });
+    const large = await makeItem(t.db, {
+      kind: "tool",
+      name: "Digital caliper",
+      spec: "300 mm",
+      category: "Measuring",
+    });
+    expect((await labelDataFor(t.db, { itemId: small.id })).text.lines).toEqual(
+      ["DIGITAL", "CALIPER", "150 MM"],
+    );
+    expect((await labelDataFor(t.db, { itemId: large.id })).text.lines).toEqual(
+      ["DIGITAL", "CALIPER", "300 MM"],
+    );
+  });
+
+  it("a box shows its grid as columns × rows (6 columns, 4 rows: 6×4), and the tail of its path", async () => {
+    const room = await makeLocation(t.db, { kind: "room", name: "Workshop" });
+    const cabinet = await makeLocation(t.db, {
+      kind: "cabinet",
+      name: "Cabinet 1",
+      parentId: room.id,
+    });
+    const box = await makeLocation(t.db, {
+      kind: "box",
+      name: "Organiser 03",
+      parentId: cabinet.id,
+      gridRows: 4,
+      gridCols: 6,
+    });
+    const data = await labelDataFor(t.db, { locationId: box.id });
+    expect(data.kind).toBe("place");
+    expect(data.template.kind).toBe("place");
+    expect(data.text.lines).toEqual([
+      "ORGANISER 03",
+      "WORKSHOP / CABINET 1",
+      "ORGANISER 6×4",
+    ]);
+    expect(data.locationId).toBe(box.id);
+    expect(data.itemId).toBeNull();
+  });
+
+  it("keeps the nearest parents when the path is long, and says what other places are", async () => {
+    const a = await makeLocation(t.db, { kind: "room", name: "Garage annexe" });
+    const b = await makeLocation(t.db, {
+      kind: "cabinet",
+      name: "Steel cabinet",
+      parentId: a.id,
+    });
+    const drawer = await makeLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+      parentId: b.id,
+    });
+    const data = await labelDataFor(t.db, { locationId: drawer.id });
+    expect(data.text.lines).toEqual(["DRAWER 2", "STEEL CABINET", "DRAWER"]);
+    const bare = await makeLocation(t.db, { kind: "room", name: "Loft" });
+    expect(
+      (await labelDataFor(t.db, { locationId: bare.id })).text.lines,
+    ).toEqual(["LOFT", "", "ROOM"]);
+  });
+
+  it("the QR carries the base URL in upper case and the item's short code", async () => {
+    const item = await insert();
+    const data = await labelDataFor(t.db, { itemId: item.id });
+    const code = await getCodeFor(t.db, { itemId: item.id });
+    expect(code).toMatch(/^[0-9A-HJKMNP-TV-Z]{6}$/);
+    expect(data.code).toBe(code);
+    expect(data.qrPayload).toBe(`HTTPS://BINDEX.EXAMPLE.COM/I/${code}`);
+    // Asking again gives the same code.
+    expect((await labelDataFor(t.db, { itemId: item.id })).code).toBe(code);
+  });
+
+  it("uses the place's existing code", async () => {
+    const box = await makeLocation(t.db, { kind: "box" });
+    const first = await labelDataFor(t.db, { locationId: box.id });
+    expect(first.code).toBe(await getCodeFor(t.db, { locationId: box.id }));
+  });
+
+  it("throws NotFoundError for an unknown or malformed id", async () => {
+    const missing = "6f1c1d1e-0000-4000-8000-000000000000";
+    expect(
+      await rejection(labelDataFor(t.db, { itemId: missing })),
+    ).toBeInstanceOf(NotFoundError);
+    expect(
+      await rejection(labelDataFor(t.db, { locationId: missing })),
+    ).toBeInstanceOf(NotFoundError);
+    expect(
+      await rejection(labelDataFor(t.db, { itemId: "nope" })),
+    ).toBeInstanceOf(NotFoundError);
+  });
+
+  it("without a base URL, tells the owner to set the address in Settings", async () => {
+    await t.db.execute(
+      (await import("drizzle-orm")).sql`delete from app_settings`,
+    );
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("PUBLIC_BASE_URL", "");
+    const item = await insert();
+    const error = await rejection(labelDataFor(t.db, { itemId: item.id }));
+    expect(error).toBeInstanceOf(ValidationError);
+    expect((error as Error).message).toContain("Settings");
+    const box = await makeLocation(t.db, { kind: "box" });
+    expect(
+      await rejection(labelDataFor(t.db, { locationId: box.id })),
+    ).toBeInstanceOf(ValidationError);
+  });
+});
+
+describe("previewFor", () => {
+  it("returns the SVG, the template and the fitted lines", async () => {
+    const item = await insert({ labelQty: 20 });
+    const preview = await previewFor(t.db, { itemId: item.id });
+    expect(preview.template).toBe("part");
+    expect(preview.lines).toEqual([
+      "M3x5x4",
+      "HEAT-SET INSERT",
+      "BRASS  20 PCS",
+    ]);
+    expect(preview.warnings).toEqual([]);
+    expect(preview.svg).toContain('viewBox="0 0 280 120"');
+    expect(preview.svg).toContain('data-field="qr"');
+    expect(preview.svg).toContain("HEAT-SET INSERT");
+    expect(preview).toMatchObject({ dpmm: 8, widthMm: 35, heightMm: 15 });
+  });
+
+  it("uses the printer's resolution", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { dpmm: 12 });
+    const item = await insert();
+    const preview = await previewFor(
+      t.db,
+      { itemId: item.id },
+      { printerId: printer.id },
+    );
+    expect(preview.svg).toContain('viewBox="0 0 420 180"');
+    expect(preview.dpmm).toBe(12);
+    // The default printer is used when no id is given.
+    const viaDefault = await previewFor(t.db, { itemId: item.id });
+    expect(viaDefault.dpmm).toBe(12);
+  });
+
+  it("warns about a shortened line", async () => {
+    const item = await insert({
+      name: "Extremely long descriptive name that cannot fit on a tiny label",
+    });
+    const preview = await previewFor(t.db, { itemId: item.id });
+    expect(
+      preview.warnings.some((w) => w.startsWith("Line 2 is too long")),
+    ).toBe(true);
+  });
+
+  it("warns about a QR that needs the smaller symbol, and about one that cannot be made", async () => {
+    const item = await insert();
+    await setSetting(
+      t.db,
+      "publicBaseUrl",
+      "https://bindex-workshop.example.com",
+    );
+    const v3 = await previewFor(t.db, { itemId: item.id });
+    expect(v3.warnings.join(" ")).toContain("printed smaller");
+    expect(v3.svg).toContain("<svg");
+
+    await setSetting(
+      t.db,
+      "publicBaseUrl",
+      "https://a-very-long-hostname-for-bindex-in-the-workshop-network.example.com",
+    );
+    const long = await previewFor(t.db, { itemId: item.id });
+    expect(long.svg).toBe("");
+    expect(long.warnings.join(" ")).toContain("at most 61");
+
+    await setSetting(t.db, "publicBaseUrl", "http://bindex_x.example.com");
+    const bad = await previewFor(t.db, { itemId: item.id });
+    expect(bad.svg).toBe("");
+    expect(bad.warnings.join(" ")).toContain("cannot carry");
+  });
+
+  it("matches the shared fitting for the same text", async () => {
+    const item = await insert({ labelQty: 20 });
+    const preview = await previewFor(t.db, { itemId: item.id });
+    const code = await getCodeFor(t.db, { itemId: item.id });
+    const direct = fitLabel({
+      template: PART_TEMPLATE,
+      text: partLabel({
+        spec: "M3×5×4",
+        name: "Heat-set insert",
+        material: "Brass",
+        labelQty: 20,
+      }),
+      qrPayload: buildLabelUrl(BASE, code ?? ""),
+    });
+    expect(preview.lines).toEqual(direct.lines);
+    expect(preview.tier).toBe(direct.tier);
+  });
+});
+
+describe("a name the ASCII fold would erase", () => {
+  it("is warned about in the preview and in the print result", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert({ name: "برغي سداسي", spec: "M3×8" });
+    const preview = await previewFor(t.db, { itemId: item.id });
+    expect(preview.lines[1]?.trim()).toBe("");
+    expect(preview.warnings).toHaveLength(1);
+    expect(preview.warnings[0]).toContain("Line 2");
+    expect(preview.warnings[0]).toContain("no printable characters");
+    expect(preview.warnings[0]).toContain("“Print character test”");
+    expect(preview.warnings[0]).toContain(
+      "“This printer prints × ° Ø correctly”",
+    );
+    expect(preview.warnings[0]).toContain("“Print character test”");
+    expect(preview.warnings[0]).toContain(
+      "“This printer prints × ° Ø correctly”",
+    );
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.status).toBe("sent");
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("no printable characters");
+    // An ordinary label has none.
+    const fine = await insert({ name: "Washer", spec: "M3" });
+    expect((await previewFor(t.db, { itemId: fine.id })).warnings).toEqual([]);
+    expect(
+      (
+        await printLabels(t.db, {
+          targets: [{ itemId: fine.id }],
+          actor: ACTOR,
+        })
+      ).warnings,
+    ).toEqual([]);
+  });
+});
+
+describe("printLabels, inline", () => {
+  it("sends the whole label, records the exact ZPL and marks the job sent", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert({ labelQty: 20 });
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 3 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(result.printerId).toBe(printer.id);
+    expect(result.jobs).toHaveLength(1);
+    const [job] = result.jobs;
+    expect(job).toMatchObject({
+      printerId: printer.id,
+      template: "part",
+      itemId: item.id,
+      locationId: null,
+      copies: 3,
+      status: "sent",
+      error: null,
+      attempts: 1,
+      requestedBy: ACTOR,
+    });
+    expect(job?.sentAt).toBeInstanceOf(Date);
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs[0]?.data).toBe(job?.zpl);
+    expect(job?.zpl).toContain("^BQN,2,3");
+    expect(job?.zpl).toContain("^PQ3");
+    expect(job?.zpl).toContain("HTTPS://BINDEX.EXAMPLE.COM/I/");
+    expect(job?.zpl).toContain("HEAT-SET INSERT");
+    expect(job?.zpl).not.toContain("^XF");
+    expect(zebra.jobs.flatMap((j) => j.commands)).not.toContain("~HI");
+  });
+
+  it("uses the default printer when none is named, and a named one otherwise", async () => {
+    const one = await fake();
+    const two = await fake();
+    await printerFor(one, { useStoredFormats: false, isDefault: true });
+    const second = await printerFor(two, { useStoredFormats: false });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(labelWrites(one)).toHaveLength(1);
+    expect(labelWrites(two)).toHaveLength(0);
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      printerId: second.id,
+      actor: ACTOR,
+    });
+    expect(labelWrites(two)).toHaveLength(1);
+  });
+
+  it("copies default to 1", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.copies).toBe(1);
+    expect(result.jobs[0]?.zpl).toContain("^PQ1");
+  });
+
+  it("sends a batch as one write, one row per target, places and tools included", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const part = await insert({ labelQty: 20 });
+    const tool = await makeItem(t.db, { kind: "tool", name: "Calipers" });
+    const box = await makeLocation(t.db, {
+      kind: "box",
+      name: "Organiser 03",
+      gridRows: 6,
+      gridCols: 4,
+    });
+    const result = await printLabels(t.db, {
+      targets: [
+        { itemId: part.id, copies: 1 },
+        { itemId: tool.id, copies: 2 },
+        { locationId: box.id, copies: 1 },
+      ],
+      actor: ACTOR,
+    });
+    expect(result.jobs.map((job) => [job.template, job.status])).toEqual([
+      ["part", "sent"],
+      ["tool", "sent"],
+      ["place", "sent"],
+    ]);
+    expect(result.jobs[2]?.locationId).toBe(box.id);
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs[0]?.data).toBe(
+      result.jobs.map((job) => job.zpl).join(""),
+    );
+    expect(zebra.jobs[0]?.commands).toHaveLength(3);
+  });
+
+  it("two concurrent batches never interleave", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const a = await insert({ name: "Alpha" });
+    const b = await insert({ name: "Bravo" });
+    const [first, second] = await Promise.all([
+      printLabels(t.db, {
+        targets: Array.from({ length: 20 }, () => ({
+          itemId: a.id,
+          copies: 1,
+        })),
+        actor: ACTOR,
+      }),
+      printLabels(t.db, {
+        targets: Array.from({ length: 20 }, () => ({
+          itemId: b.id,
+          copies: 1,
+        })),
+        actor: ACTOR,
+      }),
+    ]);
+    expect(zebra.jobs).toHaveLength(2);
+    const wrote = zebra.jobs.map((job) => job.data).sort();
+    expect(wrote).toEqual(
+      [
+        first.jobs.map((job) => job.zpl).join(""),
+        second.jobs.map((job) => job.zpl).join(""),
+      ].sort(),
+    );
+    const [early, late] = zebra.jobs;
+    expect(early?.closedSeq ?? Number.POSITIVE_INFINITY).toBeLessThan(
+      late?.openedSeq ?? 0,
+    );
+  });
+
+  it("honours the printer's offsets, label size and fitting settings", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, {
+      useStoredFormats: false,
+      offsetX: 6,
+      offsetY: 2,
+      qrYNudge: -3,
+      labelWidthMm: "40",
+    });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.zpl).toContain("^LH6,2");
+    expect(result.jobs[0]?.zpl).toContain("^PW320");
+  });
+
+  it("a 12 dots/mm printer prints at its own resolution", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false, dpmm: 12 });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.zpl).toContain("^PW420");
+    expect(result.jobs[0]?.zpl).toContain("^LL180");
+    // The default module size column (3) does not force a small QR here.
+    expect(result.jobs[0]?.zpl).toContain("^BQN,2,4");
+  });
+});
+
+describe("printLabels, failures", () => {
+  it("records a failed job with the message when the printer is off, and does not throw", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]).toMatchObject({
+      status: "failed",
+      attempts: 1,
+      printerId: printer.id,
+      sentAt: null,
+    });
+    expect(result.jobs[0]?.error).toContain(
+      `Printer at 127.0.0.1:${zebra.port}`,
+    );
+    expect(result.jobs[0]?.zpl).toContain("^XA");
+  });
+
+  it("never retries by itself: a dropped connection is one attempt, one write", async () => {
+    const zebra = await fake({ mode: "drop-mid-write" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.status).toBe("failed");
+    expect(result.jobs[0]?.attempts).toBe(1);
+    expect(result.jobs[0]?.error).toContain("dropped the connection");
+    // Give any (forbidden) retry time to show up.
+    await new Promise((done) => setTimeout(done, 300));
+    expect(zebra.jobs).toHaveLength(1);
+    expect(await pendingCount(t.db)).toBe(1);
+  });
+
+  it("a label whose QR cannot be encoded fails alone and nothing is sent", async () => {
+    await setSetting(t.db, "publicBaseUrl", "http://bindex_x.example.com");
+    const zebra = await fake();
+    await printerFor(zebra);
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("none");
+    expect(result.jobs[0]).toMatchObject({
+      status: "failed",
+      zpl: null,
+      attempts: 0,
+    });
+    expect(result.jobs[0]?.error).toContain("QR");
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("throws before recording anything for an unknown target, no printer, or no base URL", async () => {
+    const item = await insert();
+    // No printer yet.
+    const noPrinter = await rejection(
+      printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      }),
+    );
+    expect(noPrinter).toBeInstanceOf(ValidationError);
+    expect((noPrinter as Error).message).toContain("No printer");
+
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    expect(
+      await rejection(
+        printLabels(t.db, {
+          targets: [
+            { itemId: item.id, copies: 1 },
+            { itemId: "6f1c1d1e-0000-4000-8000-000000000000", copies: 1 },
+          ],
+          actor: ACTOR,
+        }),
+      ),
+    ).toBeInstanceOf(NotFoundError);
+
+    await t.db.execute(
+      (await import("drizzle-orm")).sql`delete from app_settings`,
+    );
+    vi.stubEnv("DATABASE_URL", "");
+    vi.stubEnv("PUBLIC_BASE_URL", "");
+    const noBase = await rejection(
+      printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      }),
+    );
+    expect(noBase).toBeInstanceOf(ValidationError);
+    expect((noBase as Error).message).toContain("Settings");
+
+    expect(await t.db.select().from(labelPrintJobs)).toHaveLength(0);
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("validates the request", async () => {
+    const zebra = await fake();
+    await printerFor(zebra);
+    const item = await insert();
+    for (const bad of [
+      { targets: [], actor: ACTOR },
+      { targets: [{ itemId: item.id, copies: 0 }], actor: ACTOR },
+      { targets: [{ itemId: item.id, copies: 101 }], actor: ACTOR },
+      { targets: [{ itemId: item.id, copies: 1.5 }], actor: ACTOR },
+      { targets: [{ itemId: "x", copies: 1 }], actor: ACTOR },
+      { targets: [{ itemId: item.id, copies: 1 }], actor: "" },
+      { targets: [{ copies: 1 }], actor: ACTOR },
+    ]) {
+      expect(await rejection(printLabels(t.db, bad as never))).toBeInstanceOf(
+        ValidationError,
+      );
+    }
+    expect(zebra.jobs).toHaveLength(0);
+  });
+});
+
+describe("printLabels, stored formats", () => {
+  it("installs what is missing, then recalls: one write, rows hold the exact ZPL", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const part = await insert({ labelQty: 20 });
+    const tool = await makeItem(t.db, { kind: "tool", name: "Calipers" });
+    const result = await printLabels(t.db, {
+      targets: [
+        { itemId: part.id, copies: 2 },
+        { itemId: tool.id, copies: 1 },
+      ],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("stored");
+    expect(result.jobs.map((job) => job.status)).toEqual(["sent", "sent"]);
+    for (const job of result.jobs) {
+      expect(job.zpl).toContain("^XFE:BX");
+      expect(job.zpl).toContain("^FN1");
+      expect(job.zpl).not.toContain("^BQ");
+    }
+    // Only the formats this batch needed were installed.
+    expect([...zebra.state.files.keys()].sort()).toEqual([
+      "E:BXP1A.ZPL",
+      "E:BXT1A.ZPL",
+    ]);
+    const recorded = await t.db
+      .select()
+      .from(printerFormats)
+      .where(eq(printerFormats.printerId, printer.id));
+    expect(recorded.map((row) => row.formatName).sort()).toEqual([
+      "BXP1A",
+      "BXT1A",
+    ]);
+    // The label write is a single connection holding both recalls.
+    const writes = labelWrites(zebra);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.data).toBe(result.jobs.map((job) => job.zpl).join(""));
+    // The format is installed before the labels are sent.
+    const order = zebra.jobs.map((job) => job.id);
+    const installAt = zebra.jobs.findIndex((job) => job.data.includes("^DFE:"));
+    expect(installAt).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf(writes[0]?.id ?? 0)).toBeGreaterThan(installAt);
+  });
+
+  it("trusts a recent verification: no directory query, no install", async () => {
+    const zebra = await fake();
+    await printerFor(zebra);
+    const part = await insert();
+    const target = { targets: [{ itemId: part.id, copies: 1 }], actor: ACTOR };
+    await printLabels(t.db, target);
+    zebra.clearJobs();
+    const again = await printLabels(t.db, target);
+    expect(again.mode).toBe("stored");
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs[0]?.commands.some((c) => c.includes("^HW"))).toBe(false);
+    expect(zebra.jobs[0]?.data).not.toContain("^DF");
+  });
+
+  it("re-verifies against the printer once the last check is over ten minutes old", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const part = await insert();
+    const target = { targets: [{ itemId: part.id, copies: 1 }], actor: ACTOR };
+    await printLabels(t.db, target);
+
+    // Nine minutes old: still trusted.
+    await t.db
+      .update(printerFormats)
+      .set({ verifiedAt: minutesAgo(9) })
+      .where(eq(printerFormats.printerId, printer.id));
+    zebra.clearJobs();
+    await printLabels(t.db, target);
+    expect(zebra.jobs.some((job) => job.data.includes("^HW"))).toBe(false);
+
+    // Eleven minutes old: the directory is read, nothing is reinstalled, the time is refreshed.
+    expect(FORMAT_VERIFY_INTERVAL_MS).toBe(600_000);
+    await t.db
+      .update(printerFormats)
+      .set({ verifiedAt: minutesAgo(11) })
+      .where(eq(printerFormats.printerId, printer.id));
+    zebra.clearJobs();
+    const result = await printLabels(t.db, target);
+    expect(result.mode).toBe("stored");
+    expect(zebra.jobs.some((job) => job.data.includes("^HW"))).toBe(true);
+    expect(zebra.jobs.some((job) => job.data.includes("^DFE:"))).toBe(false);
+    const [row] = await t.db
+      .select()
+      .from(printerFormats)
+      .where(eq(printerFormats.printerId, printer.id));
+    expect(Date.now() - (row?.verifiedAt?.getTime() ?? 0)).toBeLessThan(5000);
+  });
+
+  it("installs again when the format has gone missing from the printer", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const part = await insert();
+    const target = { targets: [{ itemId: part.id, copies: 1 }], actor: ACTOR };
+    await printLabels(t.db, target);
+    zebra.state.files.clear(); // the printer was reset
+    await t.db
+      .update(printerFormats)
+      .set({ verifiedAt: minutesAgo(11) })
+      .where(eq(printerFormats.printerId, printer.id));
+    zebra.clearJobs();
+    const result = await printLabels(t.db, target);
+    expect(result.mode).toBe("stored");
+    expect(result.jobs[0]?.status).toBe("sent");
+    expect(zebra.state.files.has("E:BXP1A.ZPL")).toBe(true);
+    expect(zebra.jobs.some((job) => job.data.includes("^DFE:BXP1A.ZPL"))).toBe(
+      true,
+    );
+  });
+
+  it("installs again when the layout changed (a stale copy)", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const part = await insert();
+    const target = { targets: [{ itemId: part.id, copies: 1 }], actor: ACTOR };
+    await printLabels(t.db, target);
+    expect(zebra.state.files.get("E:BXP1A.ZPL")).toContain("^LH0,0");
+    await updatePrinter(t.db, printer.id, { offsetX: 5 });
+    zebra.clearJobs();
+    const result = await printLabels(t.db, target);
+    expect(result.mode).toBe("stored");
+    expect(zebra.state.files.get("E:BXP1A.ZPL")).toContain("^LH5,0");
+  });
+
+  it("prints inline for this batch when the directory query is not answered", async () => {
+    const zebra = await fake({ state: { silent: ["^HW"] } });
+    const printer = await printerFor(zebra);
+    const part = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(result.jobs[0]).toMatchObject({ status: "sent" });
+    expect(result.jobs[0]?.zpl).toContain("^BQN");
+    expect(result.jobs[0]?.zpl).not.toContain("^XF");
+    expect(zebra.state.files.size).toBe(0);
+    expect(
+      await t.db
+        .select()
+        .from(printerFormats)
+        .where(eq(printerFormats.printerId, printer.id)),
+    ).toEqual([]);
+  });
+
+  it("prints inline when the install does not take", async () => {
+    const zebra = await fake({ state: { flashFull: true } });
+    await printerFor(zebra);
+    const part = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(result.jobs[0]?.status).toBe("sent");
+  });
+
+  it("a QR that needs the larger symbol is printed inline even with stored formats on", async () => {
+    await setSetting(
+      t.db,
+      "publicBaseUrl",
+      "https://bindex-workshop.example.com",
+    );
+    const zebra = await fake();
+    await printerFor(zebra);
+    const part = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(result.jobs[0]?.status).toBe("sent");
+    expect(result.jobs[0]?.zpl).toContain("^BQN");
+  });
+
+  it("an installed format works for a printer that stored them earlier (installFormats first)", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await installFormats(t.db, printer.id);
+    zebra.clearJobs();
+    const part = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("stored");
+    expect(zebra.jobs).toHaveLength(1);
+  });
+
+  it("with stored formats off, never talks to the directory", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const part = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: part.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(zebra.jobs.some((job) => job.data.includes("^HW"))).toBe(false);
+  });
+});
+
+describe("retryJob", () => {
+  it("resends a failed job once the printer is back, as a second attempt", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 2 }],
+      actor: ACTOR,
+    });
+    const id = failed.jobs[0]?.id ?? 0;
+    expect(failed.jobs[0]?.status).toBe("failed");
+    await zebra.setMode("online");
+    const retried = await retryJob(t.db, id);
+    expect(retried.jobs).toHaveLength(1);
+    expect(retried.jobs[0]).toMatchObject({
+      id,
+      status: "sent",
+      error: null,
+      attempts: 2,
+      copies: 2,
+    });
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs[0]?.data).toBe(retried.jobs[0]?.zpl);
+    expect(await t.db.select().from(labelPrintJobs)).toHaveLength(1);
+  });
+
+  it("fails again, with the new message, when the printer is still off", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const retried = await retryJob(t.db, failed.jobs[0]?.id ?? 0);
+    expect(retried.jobs[0]).toMatchObject({ status: "failed", attempts: 2 });
+  });
+
+  it("rebuilds from the item's current data", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert({ name: "Old name" });
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    await t.db
+      .update(items)
+      .set({ name: "New name" })
+      .where(eq(items.id, item.id));
+    await zebra.setMode("online");
+    const retried = await retryJob(t.db, failed.jobs[0]?.id ?? 0);
+    expect(retried.jobs[0]?.zpl).toContain("NEW NAME");
+    expect(retried.jobs[0]?.zpl).not.toContain("OLD NAME");
+  });
+
+  it("builds a job that failed to build once the problem is fixed", async () => {
+    await setSetting(t.db, "publicBaseUrl", "http://bindex_x.example.com");
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(failed.jobs[0]?.zpl).toBeNull();
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    const retried = await retryJob(t.db, failed.jobs[0]?.id ?? 0);
+    expect(retried.jobs[0]).toMatchObject({ status: "sent", error: null });
+    expect(retried.jobs[0]?.zpl).toContain("^BQN");
+  });
+
+  it("resends the recorded inline label when the item has been deleted", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const recorded = failed.jobs[0]?.zpl;
+    await t.db.delete(items).where(eq(items.id, item.id));
+    await zebra.setMode("online");
+    const retried = await retryJob(t.db, failed.jobs[0]?.id ?? 0);
+    expect(retried.jobs[0]?.status).toBe("sent");
+    expect(retried.jobs[0]?.itemId).toBeNull();
+    expect(zebra.jobs[0]?.data).toBe(recorded);
+  });
+
+  it("a stored-format label whose item is gone cannot be resent", async () => {
+    const zebra = await fake();
+    await printerFor(zebra);
+    const item = await insert();
+    const sent = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const id = sent.jobs[0]?.id ?? 0;
+    await t.db
+      .update(labelPrintJobs)
+      .set({ status: "failed", error: "earlier failure" })
+      .where(eq(labelPrintJobs.id, id));
+    await t.db.delete(items).where(eq(items.id, item.id));
+    zebra.clearJobs();
+    const retried = await retryJob(t.db, id);
+    expect(retried.jobs[0]?.status).toBe("failed");
+    expect(retried.jobs[0]?.error).toContain("no longer exists");
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("refuses to resend a job that was sent, cancelled or printed from the browser", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const sent = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const browser = await recordBrowserPrint(t.db, {
+      target: { itemId: item.id },
+      actor: ACTOR,
+    });
+    const cancelled = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    await t.db
+      .update(labelPrintJobs)
+      .set({ status: "cancelled" })
+      .where(eq(labelPrintJobs.id, cancelled.jobs[0]?.id ?? 0));
+    zebra.clearJobs();
+    for (const id of [
+      sent.jobs[0]?.id ?? 0,
+      browser.id,
+      cancelled.jobs[0]?.id ?? 0,
+    ]) {
+      expect(await rejection(retryJob(t.db, id))).toBeInstanceOf(ConflictError);
+    }
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("throws NotFoundError for an unknown job", async () => {
+    expect(await rejection(retryJob(t.db, 999_999))).toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe("retryPending", () => {
+  it("retries every failed or waiting job for the printer, oldest first, in one write", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const other = await fake();
+    const otherPrinter = await printerFor(other, { useStoredFormats: false });
+    const [a, b, c] = [
+      await insert({ name: "Alpha" }),
+      await insert({ name: "Bravo" }),
+      await insert({ name: "Charlie" }),
+    ];
+    for (const item of [a, b, c]) {
+      await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+    }
+    // A waiting job that is older than all of them but has the highest id.
+    const waiting = await insert({ name: "Delta" });
+    const [pendingRow] = await t.db
+      .insert(labelPrintJobs)
+      .values({
+        printerId: printer.id,
+        template: "part",
+        itemId: waiting.id,
+        copies: 1,
+        zpl: null,
+        status: "pending",
+        createdAt: minutesAgo(60),
+      })
+      .returning();
+    // Jobs that must be left alone: another printer's failure, a cancelled and a sent job.
+    const elsewhere = await printLabels(t.db, {
+      targets: [{ itemId: a.id, copies: 1 }],
+      printerId: otherPrinter.id,
+      actor: ACTOR,
+    });
+    await other.setMode("refuse");
+    const elsewhereFailed = await printLabels(t.db, {
+      targets: [{ itemId: a.id, copies: 1 }],
+      printerId: otherPrinter.id,
+      actor: ACTOR,
+    });
+    expect(elsewhere.jobs[0]?.status).toBe("sent");
+    expect(elsewhereFailed.jobs[0]?.status).toBe("failed");
+
+    expect(await pendingCount(t.db, { printerId: printer.id })).toBe(4);
+    await zebra.setMode("online");
+    const result = await retryPending(t.db, { printerId: printer.id });
+    expect(result.jobs).toHaveLength(4);
+    expect(result.jobs.every((job) => job.status === "sent")).toBe(true);
+    expect(zebra.jobs).toHaveLength(1);
+    const names = [
+      ...(zebra.jobs[0]?.data.matchAll(/\^FD([A-Z-]+)\^FS/g) ?? []),
+    ]
+      .map((m) => m[1])
+      .filter((text) =>
+        ["DELTA", "ALPHA", "BRAVO", "CHARLIE"].includes(text ?? ""),
+      );
+    expect(names).toEqual(["DELTA", "ALPHA", "BRAVO", "CHARLIE"]);
+    expect(pendingRow?.id).toBeDefined();
+    // The other printer's failure is untouched.
+    const [stillFailed] = await t.db
+      .select()
+      .from(labelPrintJobs)
+      .where(eq(labelPrintJobs.id, elsewhereFailed.jobs[0]?.id ?? 0));
+    expect(stillFailed?.status).toBe("failed");
+    expect(await pendingCount(t.db, { printerId: printer.id })).toBe(0);
+    expect(await pendingCount(t.db)).toBe(1);
+  });
+
+  it("does nothing when nothing is waiting", async () => {
+    const zebra = await fake();
+    await printerFor(zebra);
+    const result = await retryPending(t.db);
+    expect(result).toMatchObject({ jobs: [], mode: "none" });
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("uses the default printer when none is named", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    await zebra.setMode("online");
+    const result = await retryPending(t.db);
+    expect(result.jobs.map((job) => job.status)).toEqual(["sent"]);
+  });
+});
+
+describe("a batch that is still being sent", () => {
+  /** Holds the printer's lock so a batch sits between "recorded" and "written". */
+  function holdPrinter(zebra: FakeZebra) {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const held = withPrinterLock(
+      { host: "127.0.0.1", port: zebra.port },
+      () => gate,
+    );
+    return { release, held };
+  }
+  async function waitForPending(count: number) {
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const rows = await t.db
+        .select()
+        .from(labelPrintJobs)
+        .where(eq(labelPrintJobs.status, "pending"));
+      if (rows.length >= count) return rows;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("the batch never reached pending");
+  }
+
+  it("is not sent a second time by retryPending or retryJob", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const { release, held } = holdPrinter(zebra);
+    const first = printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const [row] = await waitForPending(1);
+
+    const retried = await retryPending(t.db);
+    expect(retried.jobs).toEqual([]);
+    expect(await rejection(retryJob(t.db, row?.id ?? 0))).toBeInstanceOf(
+      ConflictError,
+    );
+
+    release();
+    await held;
+    const result = await first;
+    expect(result.jobs.map((job) => job.status)).toEqual(["sent"]);
+    expect(labelWrites(zebra)).toHaveLength(1);
+    expect(zebra.jobs[0]?.data.match(/\^XA/g)).toHaveLength(1);
+  });
+
+  it("two simultaneous retries of a failed job send it once", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    await zebra.setMode("online");
+    const results = await Promise.all([
+      retryPending(t.db),
+      retryPending(t.db),
+      retryPending(t.db),
+    ]);
+    expect(results.map((r) => r.jobs.length).sort()).toEqual([0, 0, 1]);
+    expect(labelWrites(zebra)).toHaveLength(1);
+  });
+
+  it("is retried only once its pending stamp has gone stale", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const make = (sentAt: Date) =>
+      t.db
+        .insert(labelPrintJobs)
+        .values({
+          printerId: printer.id,
+          template: "part",
+          itemId: item.id,
+          copies: 1,
+          zpl: null,
+          status: "pending",
+          createdAt: minutesAgo(30),
+          sentAt,
+        })
+        .returning();
+    const [fresh] = await make(new Date());
+    expect(await retryPending(t.db)).toMatchObject({ jobs: [] });
+    expect(zebra.jobs).toHaveLength(0);
+
+    const [abandoned] = await make(minutesAgo(5));
+    const result = await retryPending(t.db);
+    expect(result.jobs.map((job) => job.id)).toEqual([abandoned?.id]);
+    expect(labelWrites(zebra)).toHaveLength(1);
+    const [still] = await t.db
+      .select()
+      .from(labelPrintJobs)
+      .where(eq(labelPrintJobs.id, fresh?.id ?? 0));
+    expect(still?.status).toBe("pending");
+  });
+
+  it("is put back in the tray when the retry cannot be prepared", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const first = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const id = first.jobs[0]?.id ?? 0;
+    // With no public address the label cannot be rebuilt, after the claim.
+    await t.db.delete(appSettings);
+    expect(await rejection(retryJob(t.db, id))).toBeInstanceOf(ValidationError);
+    const [row] = await t.db
+      .select()
+      .from(labelPrintJobs)
+      .where(eq(labelPrintJobs.id, id));
+    expect(row?.status).toBe("failed");
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    await zebra.setMode("online");
+    const result = await retryJob(t.db, id);
+    expect(result.jobs[0]?.status).toBe("sent");
+  });
+});
+
+describe("database errors after the write", () => {
+  /** A database whose updates fail when `fails(table, values)` says so. */
+  const failing = (
+    fails: (values: Record<string, unknown>) => boolean,
+    only: unknown,
+  ) =>
+    new Proxy(t.db, {
+      get(target, property, receiver) {
+        if (property !== "update")
+          return Reflect.get(target, property, receiver);
+        return (table: unknown) => {
+          const builder = target.update(table as typeof printers);
+          if (table !== only) return builder;
+          return new Proxy(builder, {
+            get(inner, name, innerReceiver) {
+              if (name !== "set")
+                return Reflect.get(inner, name, innerReceiver);
+              return (values: Record<string, unknown>) => {
+                if (fails(values)) throw new Error("connection blip");
+                return inner.set(values as never);
+              };
+            },
+          });
+        };
+      },
+    });
+
+  it("a failed lastSeenAt update does not mark printed labels as failed", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const db = failing((values) => "lastSeenAt" in values, printers);
+    const result = await printLabels(db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs.map((job) => job.status)).toEqual(["sent"]);
+    expect(labelWrites(zebra)).toHaveLength(1);
+    expect(await pendingCount(t.db, { printerId: printer.id })).toBe(0);
+  });
+
+  it("a failed 'sent' update leaves the rows pending, never failed", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const db = failing((values) => values.status === "sent", labelPrintJobs);
+    await expect(
+      printLabels(db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      }),
+    ).rejects.toThrow("connection blip");
+    expect(labelWrites(zebra)).toHaveLength(1);
+    const rows = await t.db.select().from(labelPrintJobs);
+    expect(rows.map((row) => row.status)).toEqual(["pending"]);
+  });
+});
+
+describe("cancelJob, listJobs, pendingCount, recordBrowserPrint", () => {
+  it("cancels a failed job, which then leaves the tray", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const id = failed.jobs[0]?.id ?? 0;
+    expect(await pendingCount(t.db)).toBe(1);
+    expect((await cancelJob(t.db, id)).status).toBe("cancelled");
+    expect(await pendingCount(t.db)).toBe(0);
+    await zebra.setMode("online");
+    expect((await retryPending(t.db)).jobs).toEqual([]);
+    expect(zebra.jobs).toHaveLength(0);
+    // Cancelling twice, or cancelling a sent job, is a conflict.
+    expect(await rejection(cancelJob(t.db, id))).toBeInstanceOf(ConflictError);
+    const sent = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(
+      await rejection(cancelJob(t.db, sent.jobs[0]?.id ?? 0)),
+    ).toBeInstanceOf(ConflictError);
+    expect(await rejection(cancelJob(t.db, 999_999))).toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it("records a browser print without a printer or ZPL", async () => {
+    const item = await insert();
+    const box = await makeLocation(t.db, { kind: "box" });
+    const forItem = await recordBrowserPrint(t.db, {
+      target: { itemId: item.id },
+      copies: 4,
+      actor: ACTOR,
+    });
+    const forBox = await recordBrowserPrint(t.db, {
+      target: { locationId: box.id },
+      actor: ACTOR,
+    });
+    expect(forItem).toMatchObject({
+      status: "browser",
+      printerId: null,
+      zpl: null,
+      template: "part",
+      itemId: item.id,
+      copies: 4,
+      requestedBy: ACTOR,
+    });
+    expect(forItem.sentAt).toBeInstanceOf(Date);
+    expect(forBox).toMatchObject({
+      template: "place",
+      locationId: box.id,
+      copies: 1,
+    });
+    expect(await pendingCount(t.db)).toBe(0);
+    expect(
+      await rejection(
+        recordBrowserPrint(t.db, {
+          target: { itemId: item.id },
+          copies: 0,
+          actor: ACTOR,
+        }),
+      ),
+    ).toBeInstanceOf(ValidationError);
+  });
+
+  it("lists newest first with names, filters by status and pages with a cursor", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert({ name: "Widget" });
+    const box = await makeLocation(t.db, { kind: "box", name: "Organiser 1" });
+    for (let index = 0; index < 3; index++) {
+      await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+    }
+    await printLabels(t.db, {
+      targets: [{ locationId: box.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    await recordBrowserPrint(t.db, {
+      target: { itemId: item.id },
+      actor: ACTOR,
+    });
+    await zebra.setMode("refuse");
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+
+    const all = await listJobs(t.db, { limit: 100 });
+    expect(all.jobs).toHaveLength(6);
+    expect(all.nextCursor).toBeNull();
+    const ids = all.jobs.map((job) => job.id);
+    expect([...ids].sort((x, y) => y - x)).toEqual(ids);
+    expect(all.jobs[0]).toMatchObject({
+      status: "failed",
+      itemName: "Widget",
+      printerName: printer.name,
+    });
+    expect(all.jobs[1]).toMatchObject({ status: "browser", printerName: null });
+    expect(all.jobs[2]).toMatchObject({
+      locationName: "Organiser 1",
+      itemName: null,
+    });
+
+    expect((await listJobs(t.db, { status: "sent" })).jobs).toHaveLength(4);
+    expect(
+      (await listJobs(t.db, { status: ["failed", "browser"] })).jobs.map(
+        (j) => j.status,
+      ),
+    ).toEqual(["failed", "browser"]);
+
+    const pageOne = await listJobs(t.db, { limit: 4 });
+    expect(pageOne.jobs).toHaveLength(4);
+    expect(pageOne.nextCursor).toBe(pageOne.jobs[3]?.id);
+    const pageTwo = await listJobs(t.db, {
+      limit: 4,
+      cursor: pageOne.nextCursor,
+    });
+    expect(pageTwo.jobs.map((j) => j.id)).toEqual(ids.slice(4));
+    expect(pageTwo.nextCursor).toBeNull();
+  });
+
+  it("counts failed and waiting jobs, optionally for one printer", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    expect(await pendingCount(t.db)).toBe(0);
+    await printLabels(t.db, {
+      targets: [
+        { itemId: item.id, copies: 1 },
+        { itemId: item.id, copies: 1 },
+      ],
+      actor: ACTOR,
+    });
+    expect(await pendingCount(t.db)).toBe(2);
+    expect(await pendingCount(t.db, { printerId: printer.id })).toBe(2);
+    expect(
+      await pendingCount(t.db, {
+        printerId: "6f1c1d1e-0000-4000-8000-000000000000",
+      }),
+    ).toBe(0);
+  });
+});
+
+describe("the printer record", () => {
+  it("a successful print stamps last_seen_at", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const [row] = await t.db
+      .select()
+      .from(printers)
+      .where(eq(printers.id, printer.id));
+    expect(row?.lastSeenAt).toBeInstanceOf(Date);
+  });
+});
+
+/** Counts connection attempts to any address, and lets them through. */
+const countConnections = () => vi.spyOn(net, "createConnection");
+
+/** Makes every connection hang, as when nobody answers at the address. */
+const hangConnections = () =>
+  vi.spyOn(net, "createConnection").mockImplementation((() => {
+    return new net.Socket();
+  }) as unknown as typeof net.createConnection);
+
+const storedStatus = async (printerId: string) => {
+  const [row] = await t.db
+    .select({ lastStatus: printers.lastStatus })
+    .from(printers)
+    .where(eq(printers.id, printerId));
+  return row?.lastStatus as {
+    state: string;
+    reachable: boolean;
+    summary: string;
+    checkedAt: string;
+  } | null;
+};
+
+describe("a printer that cannot be reached, with stored formats not yet verified", () => {
+  it("refused: one connection attempt, the job fails once with the printer's message, and a later retry prints once", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra);
+    const item = await insert();
+    const spy = countConnections();
+    try {
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.jobs[0]).toMatchObject({
+        status: "failed",
+        attempts: 1,
+        sentAt: null,
+      });
+      expect(result.jobs[0]?.error).toContain(
+        `Printer at 127.0.0.1:${zebra.port} refused the connection`,
+      );
+      expect(await pendingCount(t.db, { printerId: printer.id })).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    // The printer comes back: the retry installs the formats and prints once.
+    await zebra.setMode("online");
+    const retried = await retryPending(t.db, { printerId: printer.id });
+    expect(retried.jobs.map((job) => job.status)).toEqual(["sent"]);
+    expect(labelWrites(zebra)).toHaveLength(1);
+    expect(zebra.labelBlocks().filter((b) => b.includes("^PQ"))).toHaveLength(
+      1,
+    );
+    expect(await pendingCount(t.db)).toBe(0);
+  });
+
+  it("never answered: one attempt and one wait, not two", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const item = await insert();
+    const spy = hangConnections();
+    let elapsed = 0;
+    try {
+      const started = Date.now();
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      elapsed = Date.now() - started;
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.jobs[0]).toMatchObject({ status: "failed", attempts: 1 });
+      expect(result.jobs[0]?.error).toBe(
+        `Printer at 127.0.0.1:${zebra.port} did not answer. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address (for example 192.168.1.50)`,
+      );
+    } finally {
+      spy.mockRestore();
+    }
+    // The connect limit is 500 ms in these tests; a second wait would make it 1 s.
+    expect(elapsed).toBeLessThan(900);
+    expect(zebra.jobs).toHaveLength(0);
+    const retried = await retryPending(t.db, { printerId: printer.id });
+    expect(retried.jobs.map((job) => job.status)).toEqual(["sent"]);
+    expect(labelWrites(zebra)).toHaveLength(1);
+  });
+
+  it("the same with formats verified long ago: one attempt", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await installFormats(t.db, printer.id);
+    await t.db
+      .update(printerFormats)
+      .set({ verifiedAt: minutesAgo(30) })
+      .where(eq(printerFormats.printerId, printer.id));
+    await zebra.setMode("refuse");
+    const item = await insert();
+    const spy = countConnections();
+    try {
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.jobs[0]?.status).toBe("failed");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a batch of several labels fails together on the one attempt", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    await printerFor(zebra);
+    const first = await insert();
+    const second = await insert({ name: "Washer", spec: "M4" });
+    const spy = countConnections();
+    try {
+      const result = await printLabels(t.db, {
+        targets: [
+          { itemId: first.id, copies: 1 },
+          { itemId: second.id, copies: 2 },
+        ],
+        actor: ACTOR,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.jobs.map((job) => job.status)).toEqual([
+        "failed",
+        "failed",
+      ]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a printer that connects but will not list its files still gets whole labels", async () => {
+    const zebra = await fake({ state: { silent: ["^HW"] } });
+    await printerFor(zebra);
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(result.jobs[0]?.status).toBe("sent");
+  });
+});
+
+describe("the stored printer status after a send", () => {
+  const readyStatus = () =>
+    describeStatus({
+      hs: null,
+      hqes: null,
+      silentOnStatus: false,
+      dpmm: 8,
+      now: new Date(Date.now() - 4 * 60_000),
+    });
+
+  it("a send that could not connect stores the offline status with the job's message", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, {
+      useStoredFormats: false,
+      lastStatus: { ...readyStatus(), summary: "Ready" },
+    });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    const status = await storedStatus(printer.id);
+    expect(status).toMatchObject({
+      state: "offline",
+      reachable: false,
+      summary: result.jobs[0]?.error,
+    });
+    expect(Date.now() - Date.parse(status?.checkedAt ?? "")).toBeLessThan(
+      60_000,
+    );
+  });
+
+  it("the same when the formats could not be checked because the connection failed", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { lastStatus: readyStatus() });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(await storedStatus(printer.id)).toMatchObject({
+      state: "offline",
+      reachable: false,
+    });
+  });
+
+  it("a connection dropped mid-write does not say the printer is offline", async () => {
+    const zebra = await fake({ mode: "drop-mid-write" });
+    const ready = readyStatus();
+    const printer = await printerFor(zebra, {
+      useStoredFormats: false,
+      lastStatus: ready,
+    });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.status).toBe("failed");
+    expect(await storedStatus(printer.id)).toMatchObject({
+      state: "ready",
+      checkedAt: ready.checkedAt,
+    });
+  });
+
+  it("a send that works while the stored status says not answering clears it, without a status query", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, {
+      useStoredFormats: false,
+      lastStatus: offlineStatus(
+        `Printer at 127.0.0.1:${zebra.port} did not answer`,
+        new Date(Date.now() - 4 * 60_000),
+      ),
+    });
+    const item = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.status).toBe("sent");
+    // Stored as "not checked", never as Ready: a clean write does not prove it.
+    expect(await storedStatus(printer.id)).toBeNull();
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs.flatMap((job) => job.commands)).not.toContain("~HS");
+  });
+
+  it("a send that works leaves a stored problem alone, such as a head left open", async () => {
+    const zebra = await fake();
+    const open = {
+      ...readyStatus(),
+      state: "attention" as const,
+      summary: "The print head is open. Close it firmly.",
+      problems: [
+        {
+          code: "head-open",
+          message: "The print head is open. Close it firmly.",
+        },
+      ],
+    };
+    const printer = await printerFor(zebra, {
+      useStoredFormats: false,
+      lastStatus: open,
+    });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(await storedStatus(printer.id)).toMatchObject({
+      state: "attention",
+      checkedAt: open.checkedAt,
+    });
+  });
+
+  it("a retry that works clears the offline status the failed send stored", async () => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect((await storedStatus(printer.id))?.state).toBe("offline");
+    await zebra.setMode("online");
+    const retried = await retryJob(t.db, failed.jobs[0]?.id ?? 0);
+    expect(retried.jobs[0]?.status).toBe("sent");
+    expect(await storedStatus(printer.id)).toBeNull();
+  });
+
+  it("an ordinary successful send makes no status query and leaves the stored status alone", async () => {
+    const zebra = await fake();
+    const ready = readyStatus();
+    const printer = await printerFor(zebra, {
+      useStoredFormats: false,
+      lastStatus: ready,
+    });
+    const item = await insert();
+    await printLabels(t.db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs.flatMap((job) => job.commands)).not.toContain("~HS");
+    expect(await storedStatus(printer.id)).toMatchObject({
+      checkedAt: ready.checkedAt,
+    });
+  });
+
+  it("clearing the status that fails never changes how the print is reported", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, {
+      useStoredFormats: false,
+      lastStatus: offlineStatus("Printer at 127.0.0.1:1 did not answer"),
+    });
+    const item = await insert();
+    const db = new Proxy(t.db, {
+      get(target, property, receiver) {
+        if (property !== "update")
+          return Reflect.get(target, property, receiver);
+        return (table: unknown) => {
+          if (table === printers) {
+            return {
+              set: (values: Record<string, unknown>) => {
+                if ("lastStatus" in values) throw new Error("connection blip");
+                return target.update(table as typeof printers).set(values);
+              },
+            };
+          }
+          return target.update(table as typeof labelPrintJobs);
+        };
+      },
+    }) as typeof t.db;
+    const result = await printLabels(db, {
+      targets: [{ itemId: item.id, copies: 1 }],
+      actor: ACTOR,
+    });
+    expect(result.jobs[0]?.status).toBe("sent");
+    expect((await storedStatus(printer.id))?.state).toBe("offline");
+  });
+});

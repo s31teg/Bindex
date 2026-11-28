@@ -1,0 +1,114 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { type ActionResult, runAction } from "@/server/actions";
+import {
+  applyMediaHandler,
+  calibrateHandler,
+  cancelAllHandler,
+  createPrinterHandler,
+  deletePrinterHandler,
+  installOrVerifyHandler,
+  printGlyphTestHandler,
+  printTestLabelHandler,
+  refreshStatusHandler,
+  removeFormatsHandler,
+  saveConnectionHandler,
+  saveMediaHandler,
+  saveTuningHandler,
+  sendRawHandler,
+  setStoredFormatsHandler,
+  testConnectionHandler,
+} from "./handlers";
+import {
+  applyMediaSchema,
+  createPrinterSchema,
+  printerIdSchema,
+  saveConnectionSchema,
+  saveMediaSchema,
+  sendRawSchema,
+  storedFormatsSwitchSchema,
+  tuningSchema,
+} from "./schemas";
+
+/** Server actions of /settings/printer. Each is runAction(schema, input, handler); a change refreshes the page. */
+
+function changed<T>(result: ActionResult<T>): ActionResult<T> {
+  if (result.ok) refresh();
+  return result;
+}
+
+export async function createPrinterAction(input: unknown) {
+  return changed(
+    await runAction(createPrinterSchema, input, createPrinterHandler),
+  );
+}
+
+export async function saveConnectionAction(input: unknown) {
+  return changed(
+    await runAction(saveConnectionSchema, input, saveConnectionHandler),
+  );
+}
+
+export async function testConnectionAction(input: unknown) {
+  return changed(
+    await runAction(printerIdSchema, input, testConnectionHandler),
+  );
+}
+
+/** Polled every 10 seconds: it stores the status but does not refresh the page. */
+export async function refreshStatusAction(input: unknown) {
+  return runAction(printerIdSchema, input, refreshStatusHandler);
+}
+
+export async function saveMediaAction(input: unknown) {
+  return changed(await runAction(saveMediaSchema, input, saveMediaHandler));
+}
+
+export async function applyMediaAction(input: unknown) {
+  return changed(await runAction(applyMediaSchema, input, applyMediaHandler));
+}
+
+export async function setStoredFormatsAction(input: unknown) {
+  return changed(
+    await runAction(storedFormatsSwitchSchema, input, setStoredFormatsHandler),
+  );
+}
+
+export async function installOrVerifyAction(input: unknown) {
+  return changed(
+    await runAction(printerIdSchema, input, installOrVerifyHandler),
+  );
+}
+
+export async function removeFormatsAction(input: unknown) {
+  return changed(await runAction(printerIdSchema, input, removeFormatsHandler));
+}
+
+export async function printTestLabelAction(input: unknown) {
+  return runAction(printerIdSchema, input, printTestLabelHandler);
+}
+
+export async function printGlyphTestAction(input: unknown) {
+  return runAction(printerIdSchema, input, printGlyphTestHandler);
+}
+
+export async function calibrateAction(input: unknown) {
+  return runAction(printerIdSchema, input, calibrateHandler);
+}
+
+export async function cancelAllAction(input: unknown) {
+  return runAction(printerIdSchema, input, cancelAllHandler);
+}
+
+export async function saveTuningAction(input: unknown) {
+  return changed(await runAction(tuningSchema, input, saveTuningHandler));
+}
+
+export async function sendRawAction(input: unknown) {
+  return runAction(sendRawSchema, input, sendRawHandler);
+}
+
+export async function deletePrinterAction(input: unknown) {
+  return changed(await runAction(printerIdSchema, input, deletePrinterHandler));
+}

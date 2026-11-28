@@ -1,0 +1,169 @@
+import {
+  test as base,
+  type Cookie,
+  expect,
+  type Page,
+  type Response,
+} from "@playwright/test";
+import { e2eEnv, OWNER_USERNAME } from "./env";
+
+/**
+ * The `test` every spec imports. It adds:
+ *
+ * - `baseURL`: the app global setup started (its port is only known then);
+ * - `app`: a helper that visits pages, signs in, and fails the test on a
+ *   console error, an uncaught page error or a sideways overflow of the
+ *   document. Every page visit in a spec goes through `app.visit`.
+ */
+
+export { expect };
+
+export type VisitOptions = {
+  /** The status the page is expected to answer with (default: any below 400). */
+  status?: number;
+};
+
+export type App = {
+  page: Page;
+  /** Opens a path on the app, waits for it to load, then runs `check`. */
+  visit(path: string, options?: VisitOptions): Promise<Response | null>;
+  /** Waits until React has hydrated the current document, so a click is not lost. */
+  hydrated(): Promise<void>;
+  /** Fails when the page logged a console error or threw, or overflows sideways. */
+  check(): Promise<void>;
+  /** Signs the owner in through the sign-in form (the first call), then reuses the session. */
+  signIn(next?: string): Promise<void>;
+  /** Console errors that are expected from now on (for example a deliberate 401). */
+  allowConsoleError(pattern: RegExp): void;
+  /** Same-origin JSON request with the signed-in session, for arranging data. */
+  api: Api;
+};
+
+export type Api = {
+  get<T = unknown>(path: string): Promise<T>;
+  post<T = unknown>(path: string, body?: unknown): Promise<T>;
+};
+
+let cachedSession: Cookie[] | undefined;
+
+function createApp(page: Page, baseURL: string): App {
+  const problems: string[] = [];
+  const allowed: RegExp[] = [];
+
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const text = message.text();
+    if (allowed.some((pattern) => pattern.test(text))) return;
+    problems.push(`console error on ${page.url()}: ${text}`);
+  });
+  page.on("pageerror", (error) => {
+    problems.push(`uncaught page error on ${page.url()}: ${error.message}`);
+  });
+
+  const app: App = {
+    page,
+    allowConsoleError(pattern) {
+      allowed.push(pattern);
+    },
+    async check() {
+      const overflow = await page
+        .evaluate(() => {
+          const root = document.documentElement;
+          const body = document.body;
+          const width = Math.max(root.scrollWidth, body ? body.scrollWidth : 0);
+          return { width, viewport: root.clientWidth };
+        })
+        .catch(() => null);
+      if (overflow && overflow.width > overflow.viewport + 1) {
+        problems.push(
+          `the document overflows sideways on ${page.url()}: ${overflow.width}px wide in a ${overflow.viewport}px viewport`,
+        );
+      }
+      const found = problems.splice(0);
+      if (found.length > 0) throw new Error(found.join("\n"));
+    },
+    async hydrated() {
+      await page.waitForFunction(() =>
+        Object.keys(document).some((key) => key.startsWith("__reactContainer")),
+      );
+    },
+    async visit(path, options = {}) {
+      const response = await page.goto(path, { waitUntil: "load" });
+      await app.hydrated();
+      if (response) {
+        const status = response.status();
+        if (options.status !== undefined) {
+          expect(status, `status of ${path}`).toBe(options.status);
+        } else {
+          expect(status, `status of ${path}`).toBeLessThan(400);
+        }
+      }
+      await app.check();
+      return response;
+    },
+    async signIn(next = "/inventory") {
+      if (cachedSession) {
+        await page.context().addCookies(cachedSession);
+        await app.visit(next);
+        return;
+      }
+      await app.visit(`/login?next=${encodeURIComponent(next)}`);
+      const password = e2eEnv("E2E_OWNER_PASSWORD");
+      // While no account exists /login sends the visitor on to /setup.
+      await page
+        .getByRole("heading", { name: /^(Sign in|Set up Bindex)$/ })
+        .waitFor();
+      if (new URL(page.url()).pathname === "/setup") {
+        // A spec run on its own, before the first-run spec has made the account.
+        await page.getByLabel("Setup code").fill(e2eEnv("E2E_SETUP_CODE"));
+        await page.getByLabel("Username").fill(OWNER_USERNAME);
+        await page.getByLabel("Password", { exact: true }).fill(password);
+        await page.getByLabel("Confirm password").fill(password);
+        await page.getByRole("button", { name: "Create account" }).click();
+        await page.waitForURL((url) => url.pathname !== "/setup");
+        cachedSession = await page.context().cookies();
+        await app.visit(next);
+        return;
+      }
+      await page.getByLabel("Username").fill(OWNER_USERNAME);
+      await page.getByLabel("Password").fill(password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+      cachedSession = await page.context().cookies();
+      await app.check();
+    },
+    api: {
+      async get(path) {
+        const response = await page.request.get(path);
+        expect(response.ok(), `GET ${path}: ${response.status()}`).toBe(true);
+        return response.json();
+      },
+      async post(path, body) {
+        const response = await page.request.post(path, {
+          data: body ?? {},
+          headers: { origin: baseURL },
+        });
+        expect(
+          response.ok(),
+          `POST ${path}: ${response.status()} ${await response.text()}`,
+        ).toBe(true);
+        return response.json();
+      },
+    },
+  };
+  return app;
+}
+
+export const test = base.extend<{ app: App }>({
+  baseURL: async ({ browser: _browser }, use) => {
+    await use(e2eEnv("E2E_APP_URL"));
+  },
+  app: async ({ page, baseURL }, use, testInfo) => {
+    const app = createApp(page, baseURL as string);
+    await use(app);
+    // A test that already failed reports its own reason.
+    if (testInfo.status === "passed" || testInfo.status === undefined) {
+      await app.check();
+    }
+  },
+});

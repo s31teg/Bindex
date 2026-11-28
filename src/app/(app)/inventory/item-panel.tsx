@@ -1,0 +1,94 @@
+import { ArrowUpRight } from "lucide-react";
+import { Suspense } from "react";
+import { LabelPanel } from "@/app/(app)/_components/label-panel";
+import {
+  loadItemPage,
+  packSizeOf,
+  resolveTarget,
+} from "@/app/i/[code]/item-data";
+import { DetailPanel } from "@/components/detail-panel";
+import { ItemHero, ItemReorder } from "@/components/inventory/item-sections";
+import { ItemStock } from "@/components/inventory/item-stock";
+import { Button, Skeleton } from "@/components/ui";
+import { getDb } from "@/server/db/client";
+
+/** The desktop detail panel's placeholder while the item loads. */
+export function ItemPanelSkeleton({ closeHref }: { closeHref: string }) {
+  return (
+    <DetailPanel title="Loading" closeHref={closeHref}>
+      <div className="flex gap-4">
+        <Skeleton className="size-[72px] flex-none" />
+        <Skeleton className="h-16 flex-1" />
+      </div>
+      <Skeleton className="h-13 w-full" />
+      <Skeleton className="h-28 w-full" />
+    </DetailPanel>
+  );
+}
+
+/**
+ * The selected row's details beside the table: photo, name and spec, the
+ * quantity with quick amounts, where it lives, the reorder block and the label.
+ */
+export async function ItemPanel({
+  code,
+  closeHref,
+}: {
+  code: string;
+  closeHref: string;
+}) {
+  const db = getDb();
+  const target = await resolveTarget(db, code);
+  if (target?.type !== "item") {
+    return (
+      <DetailPanel title="Not found" closeHref={closeHref}>
+        <p className="type-body m-0 text-muted">
+          Nothing has the code {code}. It may have been deleted.
+        </p>
+      </DetailPanel>
+    );
+  }
+  const { item, places, destinations, link } = await loadItemPage(
+    db,
+    target.itemId,
+  );
+  const address = item.code ?? item.id;
+  return (
+    <DetailPanel
+      eyebrow={`${item.kind === "part" ? "Part" : "Tool"}${item.code ? ` · ${item.code}` : ""}`}
+      title={item.name}
+      closeHref={closeHref}
+    >
+      <ItemHero
+        name={item.name}
+        kind={item.kind}
+        spec={item.spec}
+        material={item.material}
+        category={item.category}
+        code={null}
+        photoId={item.photos[0] ?? item.primaryPhotoId}
+        photoSize={72}
+        hideName
+        hideMeta
+      />
+      <ItemStock
+        itemId={item.id}
+        kind={item.kind}
+        unit={item.unit}
+        minQty={item.minQty}
+        packQty={packSizeOf(link)}
+        places={places}
+        destinations={destinations}
+        editHref={`/i/${address}/edit`}
+        variant="panel"
+      />
+      <ItemReorder itemId={item.id} link={link} minimum={item.minQty} />
+      <Suspense fallback={<Skeleton className="h-64 w-full" />}>
+        <LabelPanel target={{ itemId: item.id }} />
+      </Suspense>
+      <Button href={`/i/${address}`} variant="ghost" icon={ArrowUpRight} block>
+        Open the item page
+      </Button>
+    </DetailPanel>
+  );
+}

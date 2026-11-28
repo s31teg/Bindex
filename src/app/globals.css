@@ -1,0 +1,394 @@
+@import "tailwindcss";
+
+/* tokens:start */
+/*
+ * Bindex "Dot Matrix" design tokens. Source of truth: design/tokens.json.
+ * Order: 1. colour variables (light, then dark)  2. @theme mapping for
+ * Tailwind  3. base layer  4. type-role utilities.
+ * The app follows the system colour scheme; there is no theme toggle.
+ */
+
+/* 1. Colour variables -------------------------------------------------- */
+:root {
+  --bg: #ededed;
+  --surface: #ffffff;
+  --surface-2: #e2e2e2;
+  --line: #c8c9cc;
+  --wall: #0e0f12;
+  --ink: #0e0f12;
+  --muted: #575a60;
+  --accent: #2f3cff;
+  --on-accent: #ffffff;
+  --accent-quiet: #e6e8ff;
+  --ok-glyph: #15904a;
+  --warn-fill: #f2b200;
+  --on-warn-fill: #0e0f12;
+  --danger-fill: #9a1019;
+  --on-danger-fill: #ffffff;
+  --danger-text: #9a1019;
+  --focus: #2f3cff;
+  --focus-halo: #ffffff;
+  --inverse: #0e0f12;
+  --on-inverse: #ffffff;
+  --accent-on-inverse: #7480ff;
+  --muted-on-inverse: #a3a6ad;
+  --scrim: rgb(14 15 18 / 0.48);
+  --on-scrim: #f1f1ee;
+  --scanner-frame: #7480ff;
+  /* Printed paper is white in both themes: the label preview never follows the scheme. */
+  --label-paper: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e0f12;
+    --surface: #17181c;
+    --surface-2: #22242a;
+    --line: #3a3d45;
+    --wall: #8c9099;
+    --ink: #f1f1ee;
+    --muted: #a3a6ad;
+    --accent: #7480ff;
+    --on-accent: #0e0f12;
+    --accent-quiet: #262b5c;
+    --ok-glyph: #3dbe6e;
+    --warn-fill: #ffd23f;
+    --on-warn-fill: #0e0f12;
+    --danger-fill: #f0443a;
+    --on-danger-fill: #0e0f12;
+    --danger-text: #ff5a4f;
+    --focus: #7480ff;
+    --focus-halo: #0e0f12;
+    --inverse: #f1f1ee;
+    --on-inverse: #0e0f12;
+    --accent-on-inverse: #2f3cff;
+    --muted-on-inverse: #575a60;
+    --scrim: rgb(0 0 0 / 0.64);
+    --on-scrim: #f1f1ee;
+    --scanner-frame: #7480ff;
+    /* Label stock is white in both themes: a preview shows the printed label. */
+    --label-paper: #ffffff;
+  }
+}
+
+/* 2. Tailwind theme mapping -------------------------------------------- */
+@theme inline {
+  /* Only the tokens below exist: bg-white, text-gray-500 and the like do not compile. */
+  --color-*: initial;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-wall: var(--wall);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-quiet: var(--accent-quiet);
+  --color-ok-glyph: var(--ok-glyph);
+  --color-warn-fill: var(--warn-fill);
+  --color-on-warn-fill: var(--on-warn-fill);
+  --color-danger-fill: var(--danger-fill);
+  --color-on-danger-fill: var(--on-danger-fill);
+  --color-danger-text: var(--danger-text);
+  --color-focus: var(--focus);
+  --color-focus-halo: var(--focus-halo);
+  --color-inverse: var(--inverse);
+  --color-on-inverse: var(--on-inverse);
+  --color-accent-on-inverse: var(--accent-on-inverse);
+  --color-muted-on-inverse: var(--muted-on-inverse);
+  --color-scrim: var(--scrim);
+  --color-on-scrim: var(--on-scrim);
+  --color-scanner-frame: var(--scanner-frame);
+  --color-label-paper: var(--label-paper);
+
+  /* Radius: sm 2 (chips, knob), md 4 (buttons, fields), lg 10 (cards, sheets). */
+  --radius-*: initial;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 10px;
+}
+
+/*
+ * Fonts and motion are not inline: they are emitted as plain variables on
+ * :root, where the next/font variables (set on <html>) already exist, so the
+ * type utilities below can read var(--font-sans) and var(--font-mono).
+ */
+@theme {
+  --font-sans: var(--font-archivo), system-ui, sans-serif;
+  --font-mono: var(--font-martian-mono), ui-monospace, monospace;
+
+  /* Motion: 120 ms press, 200 ms toast, 280 ms sheet. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --animate-toast-in: bx-toast-in 200ms var(--ease-standard);
+  --animate-sheet-in: bx-sheet-in 280ms var(--ease-standard);
+  --animate-fade-in: bx-fade-in 200ms var(--ease-standard);
+
+  @keyframes bx-toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @keyframes bx-sheet-in {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes bx-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
+/* 3. Base layer -------------------------------------------------------- */
+@layer base {
+  :root {
+    color-scheme: light dark;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Placeholders use the muted token at full opacity (6.9:1 light, 7.3:1 dark). */
+  ::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+
+  /* Disabled controls keep opacity 1; components set explicit token colours. */
+  :disabled {
+    opacity: 1;
+  }
+
+  /* Code inside a pre takes the pre's font. */
+  pre code {
+    font: inherit;
+    letter-spacing: inherit;
+    font-stretch: inherit;
+  }
+
+  /* One focus ring everywhere: 2 px, offset 2, only for keyboard focus. */
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /*
+   * Compartment-map cells: a 3 px ring (offset 2) raised above the walls,
+   * because a ring drawn on the wall is invisible on a selected cell, plus a
+   * 7 px halo in focusHalo so it stays visible beside a selected, amber or
+   * dark-wall neighbour. The map's scroll box leaves 8 px of room on every
+   * side for both. Mark cells with data-map-cell.
+   */
+  [data-map-cell]:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 7px var(--focus-halo);
+    position: relative;
+    z-index: 1;
+  }
+
+  button,
+  [role="button"],
+  [role="switch"],
+  summary {
+    touch-action: manipulation;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after,
+    ::backdrop {
+      /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion reset must beat utility classes */
+      animation-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion reset must beat utility classes */
+      animation-iteration-count: 1 !important;
+      /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion reset must beat utility classes */
+      transition-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: the reduced-motion reset must beat utility classes */
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/*
+ * 4. Type roles (design/tokens.json "type"). One utility per role: family,
+ * size, line height, weight, width, tracking, case and figures. Martian Mono
+ * defaults to width 112.5%, so every mono role sets font-stretch itself
+ * (75% specs, codes, chips; 87.5% quantities) with tabular figures.
+ */
+@utility type-display {
+  font-family: var(--font-sans);
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 800;
+  font-stretch: 87.5%;
+  letter-spacing: -0.01em;
+}
+@utility type-h1 {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 32px;
+  font-weight: 800;
+  font-stretch: 87.5%;
+  letter-spacing: -0.005em;
+}
+@utility type-h2 {
+  font-family: var(--font-sans);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 700;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-h3 {
+  font-family: var(--font-sans);
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 600;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-body-strong {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-small {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-small-strong {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  font-stretch: 100%;
+  letter-spacing: 0.005em;
+}
+@utility type-caps-label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  font-stretch: 75%;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+@utility type-caps-title {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 800;
+  font-stretch: 75%;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+@utility type-spec {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  font-stretch: 75%;
+  letter-spacing: 0;
+}
+@utility type-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  font-stretch: 75%;
+  letter-spacing: 0;
+}
+@utility type-qty-sm {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 700;
+  font-stretch: 87.5%;
+  letter-spacing: 0;
+}
+@utility type-qty {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  line-height: 28px;
+  font-weight: 700;
+  font-stretch: 87.5%;
+  letter-spacing: -0.01em;
+}
+@utility type-qty-xl {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 48px;
+  line-height: 52px;
+  font-weight: 700;
+  font-stretch: 87.5%;
+  letter-spacing: -0.02em;
+}
+@utility type-button {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 600;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
+@utility type-tab {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  font-stretch: 87.5%;
+  letter-spacing: 0.01em;
+}
+@utility type-chip {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  font-stretch: 75%;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+/* tokens:end */
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}

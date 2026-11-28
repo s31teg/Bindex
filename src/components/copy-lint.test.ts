@@ -1,0 +1,63 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * One name for each thing, on every screen. This reads the UI's source and
+ * fails when a name that was retired comes back, so a new screen cannot call
+ * the same thing something else.
+ */
+const root = join(__dirname, "..");
+
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      return name === "server" || name === "dev" ? [] : sources(path);
+    }
+    return /\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name)
+      ? [path]
+      : [];
+  });
+}
+
+const files = sources(root).map((path) => ({
+  path: path.slice(root.length + 1),
+  text: readFileSync(path, "utf8"),
+}));
+
+/** [what, a pattern that must not appear in the UI's source]. */
+const RETIRED: [string, RegExp][] = [
+  ["the labels queue is Labels, not Print tray", /Print tray/],
+  [
+    "a place's label action is Print box label or Print place label, never named after another kind",
+    /Print (drawer|shelf|room|cabinet) label/,
+  ],
+  [
+    "the add form is Add item, not Add part",
+    /(title|label)[=:]\s*["{`]Add part["`}]/,
+  ],
+  [
+    "the label settings are Label settings, not a second Labels",
+    /title="Labels"[\s\S]{0,80}settings/,
+  ],
+];
+
+describe("one name for each thing", () => {
+  it("has files to read", () => {
+    expect(files.length).toBeGreaterThan(100);
+  });
+
+  it.each(RETIRED)("%s", (_what, pattern) => {
+    const found = files.filter((file) => pattern.test(file.text));
+    expect(found.map((file) => file.path)).toEqual([]);
+  });
+
+  it("the sidebar's Labels is the queue and the settings section is Label settings", () => {
+    const nav = files.find((file) => file.path === "components/nav-items.ts");
+    expect(nav?.text).toContain('label: "Labels", href: "/labels"');
+    expect(nav?.text).toContain(
+      'label: "Label settings", href: "/settings/labels"',
+    );
+  });
+});

@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { choosePhotoCode, MAX_PHOTO_CHOICES } from "./photo-choice";
+
+const LABEL_A = "HTTPS://BINDEX.EXAMPLE.COM/I/AAAAAA";
+const LABEL_B = "HTTPS://BINDEX.EXAMPLE.COM/I/BBBBBB";
+const EAN = "5901234123457";
+const EAN_2 = "4006381333931";
+
+describe("choosePhotoCode", () => {
+  it("finds nothing in a photo with no code", () => {
+    expect(choosePhotoCode([])).toEqual({ kind: "none" });
+    expect(choosePhotoCode(["  "])).toEqual({ kind: "none" });
+  });
+
+  it("takes the one label", () => {
+    expect(choosePhotoCode([LABEL_A])).toEqual({ kind: "one", value: LABEL_A });
+  });
+
+  it("counts the same label twice as one", () => {
+    expect(choosePhotoCode([LABEL_A, LABEL_A.toLowerCase(), "aaaaaa"])).toEqual(
+      {
+        kind: "one",
+        value: LABEL_A,
+      },
+    );
+  });
+
+  it("does not guess between different labels: it lists them", () => {
+    const choice = choosePhotoCode([LABEL_A, LABEL_B]);
+    expect(choice).toEqual({
+      kind: "several",
+      options: [
+        { key: "AAAAAA", value: LABEL_A, label: "AAAAAA" },
+        { key: "BBBBBB", value: LABEL_B, label: "BBBBBB" },
+      ],
+      more: 0,
+    });
+  });
+
+  it("puts a label before a product barcode", () => {
+    expect(choosePhotoCode([EAN, LABEL_A])).toEqual({
+      kind: "one",
+      value: LABEL_A,
+    });
+    const choice = choosePhotoCode([EAN, LABEL_A, LABEL_B]);
+    expect(
+      choice.kind === "several" && choice.options.map((o) => o.key),
+    ).toEqual(["AAAAAA", "BBBBBB"]);
+  });
+
+  it("takes a lone barcode, and lists several", () => {
+    expect(choosePhotoCode([EAN])).toEqual({ kind: "one", value: EAN });
+    const choice = choosePhotoCode([EAN, EAN_2]);
+    expect(choice.kind).toBe("several");
+    if (choice.kind === "several") {
+      expect(choice.options.map((o) => o.label)).toEqual([null, null]);
+    }
+  });
+
+  it("lists at most eight and says how many more there are", () => {
+    const labels = Array.from(
+      { length: 11 },
+      (_, index) =>
+        `https://bindex.example.com/I/AAAA${(index + 10).toString(32).toUpperCase().padStart(2, "0")}`,
+    );
+    const choice = choosePhotoCode(labels);
+    expect(choice.kind).toBe("several");
+    if (choice.kind === "several") {
+      expect(choice.options).toHaveLength(MAX_PHOTO_CHOICES);
+      expect(choice.more).toBe(3);
+    }
+  });
+});

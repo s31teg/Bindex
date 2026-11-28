@@ -1,0 +1,195 @@
+"use client";
+
+import { useState } from "react";
+import { ConfirmDialog } from "@/components/printing/confirm-dialog";
+import { ResultNote } from "@/components/printing/note";
+import type { PrinterView } from "@/components/printing/types";
+import {
+  toNullableNumber,
+  toNumber,
+  useBusyNote,
+} from "@/components/printing/use-busy-note";
+import {
+  Button,
+  Card,
+  Checkbox,
+  QuantityStepper,
+  SegmentedControl,
+  Select,
+  TextField,
+} from "@/components/ui";
+import { applyMediaAction, saveMediaAction } from "./actions";
+
+const TRACKING = [
+  { value: "gap", label: "Gap" },
+  { value: "mark", label: "Black mark" },
+  { value: "continuous", label: "Continuous" },
+] as const;
+
+/** Where the stepper starts when no darkness is saved. */
+const DEFAULT_DARKNESS = 15;
+
+const SPEEDS = [2, 3, 4, 5, 6] as const;
+
+/** The size in dots, for the line under the two size fields. */
+export function dotsLine(
+  widthMm: number,
+  heightMm: number,
+  dpmm: number,
+): string | null {
+  if (!Number.isFinite(widthMm) || !Number.isFinite(heightMm)) return null;
+  if (widthMm <= 0 || heightMm <= 0) return null;
+  const dots = (mm: number) => Math.round(mm * dpmm);
+  return `${dots(widthMm)} × ${dots(heightMm)} dots at ${dpmm} dots per millimetre`;
+}
+
+export function MediaSection({ printer }: { printer: PrinterView }) {
+  const [width, setWidth] = useState(String(printer.labelWidthMm));
+  const [height, setHeight] = useState(String(printer.labelHeightMm));
+  const [dpmm, setDpmm] = useState<8 | 12>(printer.dpmm);
+  const [tracking, setTracking] = useState<string>(printer.mediaTracking);
+  // The stepper starts at the saved darkness; with none saved the printer's own
+  // stays in charge until the owner moves it.
+  const [darkness, setDarkness] = useState(
+    printer.darkness ?? DEFAULT_DARKNESS,
+  );
+  const [darknessSet, setDarknessSet] = useState(printer.darkness !== null);
+  const [speed, setSpeed] = useState(
+    printer.speed === null ? "" : String(printer.speed),
+  );
+  const [confirming, setConfirming] = useState(false);
+  const [persist, setPersist] = useState(true);
+  const { busy, note, run } = useBusyNote();
+
+  const input = () => ({
+    printerId: printer.id,
+    dpmm,
+    labelWidthMm: toNumber(width),
+    labelHeightMm: toNumber(height),
+    mediaTracking: tracking,
+    darkness: darknessSet ? darkness : null,
+    speed: toNullableNumber(speed),
+  });
+
+  return (
+    <Card eyebrow="Media">
+      <div className="grid grid-cols-2 gap-3">
+        <TextField
+          label="Width (mm)"
+          mono
+          inputMode="decimal"
+          value={width}
+          onChange={(event) => setWidth(event.target.value)}
+        />
+        <TextField
+          label="Height (mm)"
+          mono
+          inputMode="decimal"
+          value={height}
+          onChange={(event) => setHeight(event.target.value)}
+        />
+      </div>
+      <p className="type-small text-muted">
+        {dotsLine(toNumber(width), toNumber(height), dpmm) ??
+          "Enter the label size in millimetres."}
+      </p>
+      <Select
+        label="Resolution"
+        value={String(dpmm)}
+        onChange={(event) => setDpmm(event.target.value === "12" ? 12 : 8)}
+        help={
+          printer.info
+            ? "Test connection sets this from what the printer reports."
+            : "Test connection reads this from the printer."
+        }
+      >
+        <option value="8">203 dpi (8 dots/mm)</option>
+        <option value="12">300 dpi (12 dots/mm)</option>
+      </Select>
+      <div className="flex flex-col gap-2">
+        <span className="type-small-strong">Label tracking</span>
+        <SegmentedControl
+          label="Label tracking"
+          items={TRACKING}
+          value={tracking}
+          onChange={setTracking}
+        />
+        <p className="type-caption text-muted">
+          Gap for die-cut labels, black mark for labels with a mark on the back,
+          continuous for a roll with no labels.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-2">
+          <span className="type-small-strong">Darkness</span>
+          <QuantityStepper
+            label="Darkness"
+            value={darkness}
+            max={30}
+            onChange={(next) => {
+              setDarkness(next);
+              setDarknessSet(true);
+            }}
+          />
+          <p className="type-caption text-muted">
+            {darknessSet
+              ? "0 to 30."
+              : "0 to 30. Not set: the printer uses its own."}
+          </p>
+        </div>
+        <Select
+          label="Speed"
+          value={speed}
+          onChange={(event) => setSpeed(event.target.value)}
+          help="Inches per second."
+        >
+          <option value="">Printer's own</option>
+          {SPEEDS.map((value) => (
+            <option key={value} value={value}>
+              {value} in/s
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          disabled={busy !== null && busy !== "save"}
+          busy={busy === "save"}
+          busyLabel="Saving…"
+          onClick={() => run("save", () => saveMediaAction(input()))}
+        >
+          Save
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={busy !== null && busy !== "apply"}
+          busy={busy === "apply"}
+          busyLabel="Applying…"
+          onClick={() => setConfirming(true)}
+        >
+          Apply to printer
+        </Button>
+      </div>
+      <ResultNote note={note} />
+      <ConfirmDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        title="Change the printer's settings?"
+        description="This sends the label size, tracking, darkness and speed to the printer and changes its own settings. Every label printed afterwards uses them, from Bindex or from anything else."
+        confirmLabel="Apply to printer"
+        onConfirm={() => {
+          setConfirming(false);
+          void run("apply", () => applyMediaAction({ ...input(), persist }));
+        }}
+      >
+        <Checkbox
+          checked={persist}
+          onChange={(event) => setPersist(event.target.checked)}
+        >
+          Save in the printer, so it keeps them when switched off
+        </Checkbox>
+      </ConfirmDialog>
+    </Card>
+  );
+}

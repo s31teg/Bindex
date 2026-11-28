@@ -1,0 +1,304 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { CompartmentMap } from "@/components/compartment-map";
+import { CompartmentMapKey } from "@/components/compartment-map-key";
+import { RowMarker } from "@/components/row-list";
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Qty,
+  StockGlyph,
+} from "@/components/ui";
+import { cx } from "@/components/ui/cx";
+import type { PlaceOption } from "@/lib/place-options";
+import { GridTools } from "./grid-tools";
+import { ItemLine } from "./item-line";
+import {
+  type BoxCompartment,
+  boxSummary,
+  type CompartmentItem,
+  findCompartment,
+  keepTogether,
+  toMapCompartments,
+} from "./model";
+import {
+  PLACE_ACTIONS,
+  PlaceActions,
+  PlaceEditButton,
+  placeActionClass,
+} from "./place-actions";
+import { type EditablePlace, PlaceEditPanel } from "./place-edit";
+import { PrintLabelSheet } from "./print-label-sheet";
+import { PutHere } from "./put-here";
+
+export type BoxScreenProps = {
+  box: EditablePlace & {
+    code: string | null;
+    rows: number;
+    cols: number;
+  };
+  compartments: BoxCompartment[];
+  /** Items stocked on the box itself, outside any compartment. */
+  loose: CompartmentItem[];
+  /** The `?cell=` value from the address: a compartment's code, name or id. */
+  initialCell: string | null;
+  moveOptions: readonly PlaceOption[];
+  /** /check/start?place=<code> */
+  checkHref: string;
+  /** The label block, rendered by the page under its own Suspense; shown in a sheet. */
+  labelSlot: ReactNode;
+};
+
+function newItemHref(code: string | null, id: string): string {
+  return `/inventory/new?place=${encodeURIComponent(code ?? id)}`;
+}
+
+/**
+ * What each compartment holds, one row per item: the spec (or the name when
+ * there is no spec), the quantity and its state in words. A row selects its
+ * compartment, like a cell does.
+ */
+function ContentsList({
+  compartments,
+  selectedId,
+  onSelect,
+}: {
+  compartments: readonly BoxCompartment[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const headingId = useId();
+  const filled = compartments.filter((c) => c.items.length > 0);
+  if (filled.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby={headingId}>
+      <h2 id={headingId} className="type-caps-label m-0 text-muted">
+        In the compartments
+      </h2>
+      <ul className="m-0 flex list-none flex-col divide-y divide-line overflow-hidden rounded-lg border border-wall bg-surface p-0">
+        {filled.flatMap((c) =>
+          c.items.map((item) => {
+            const current = c.id === selectedId;
+            return (
+              <li key={`${c.id}-${item.itemId}`} className="m-0 flex">
+                <button
+                  type="button"
+                  aria-pressed={current}
+                  onClick={() => onSelect(c.id)}
+                  className={cx(
+                    // The inventory row's layout, 72 px, with the compartment's code tile in front.
+                    "relative box-border flex min-h-18 min-w-0 flex-1 items-center gap-3 border-0 px-4 py-3 text-left text-ink focus-visible:outline-offset-[-2px] active:bg-surface-2",
+                    current ? "bg-accent-quiet" : "bg-surface",
+                  )}
+                >
+                  {current && <RowMarker />}
+                  <span className="type-caps-title box-border flex h-11 min-w-11 flex-none items-center justify-center whitespace-nowrap rounded-md border border-wall px-1 text-ink">
+                    <span className="sr-only">Compartment </span>
+                    {c.name}
+                  </span>
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="type-body-strong truncate">
+                      {item.name}
+                    </span>
+                    {item.spec && (
+                      <span className="type-spec truncate text-muted">
+                        {item.spec}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex flex-none flex-col items-end gap-1">
+                    <span className="flex items-center gap-2">
+                      <StockGlyph state={item.state} size={20} />
+                      <Qty value={item.qty} minChars={3} />
+                    </span>
+                    {item.state === "low" && (
+                      <Chip kind="low" min={item.minQty ?? undefined} />
+                    )}
+                    {item.state === "out" && <Chip kind="out" />}
+                  </span>
+                </button>
+              </li>
+            );
+          }),
+        )}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * An organiser box: the compartment map, the selected compartment (from
+ * `?cell=`, kept in the address as you tap), the summary line, the stock-check
+ * and label actions, and an edit mode for the box itself. Selecting a cell
+ * changes the address without a page load, so a link to it still works.
+ */
+export function BoxScreen({
+  box,
+  compartments,
+  loose,
+  initialCell,
+  moveOptions,
+  checkHref,
+  labelSlot,
+}: BoxScreenProps) {
+  const pathname = usePathname();
+  const [editing, setEditing] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    () => findCompartment(compartments, initialCell)?.id ?? null,
+  );
+
+  // A new address (a scanned compartment label, a link) selects its cell.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the address changes, not when stock changes under it
+  useEffect(() => {
+    setSelectedId(findCompartment(compartments, initialCell)?.id ?? null);
+  }, [initialCell]);
+
+  const mapCells = useMemo(
+    () => toMapCompartments(compartments),
+    [compartments],
+  );
+  const selected = compartments.find((c) => c.id === selectedId) ?? null;
+  const allItems = useMemo(
+    () => [...compartments.flatMap((c) => c.items), ...loose],
+    [compartments, loose],
+  );
+
+  function select(id: string) {
+    const next = id === selectedId ? null : id;
+    setSelectedId(next);
+    const cell = compartments.find((c) => c.id === next);
+    const url = cell
+      ? `${pathname}?cell=${encodeURIComponent(cell.code ?? cell.name)}`
+      : pathname;
+    window.history.replaceState(null, "", url);
+  }
+
+  const selectedName = selected ? keepTogether(selected.name) : null;
+
+  return (
+    <div className="flex flex-col gap-4 min-[90rem]:grid min-[90rem]:grid-cols-[minmax(0,1fr)_24rem] min-[90rem]:items-start">
+      <div className="flex min-w-0 flex-col gap-3">
+        {editing ? (
+          <GridTools
+            boxId={box.id}
+            boxName={box.name}
+            rows={box.rows}
+            cols={box.cols}
+            compartments={compartments}
+          />
+        ) : (
+          <>
+            <CompartmentMap
+              rows={box.rows}
+              cols={box.cols}
+              compartments={mapCells}
+              selectedId={selectedId}
+              onSelect={select}
+              label={`${box.name} compartments`}
+            />
+            <CompartmentMapKey />
+            <ContentsList
+              compartments={compartments}
+              selectedId={selectedId}
+              onSelect={select}
+            />
+          </>
+        )}
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-4">
+        {!editing && (
+          <Card
+            eyebrow={selected ? `Compartment ${selectedName}` : "Compartment"}
+            headingLevel={2}
+          >
+            {selected ? (
+              selected.items.length === 0 ? (
+                <p className="type-body m-0 text-muted">
+                  {selectedName} is empty.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4 divide-y divide-line [&>*:not(:first-child)]:pt-4">
+                  {selected.items.map((item) => (
+                    <ItemLine
+                      key={item.itemId}
+                      item={item}
+                      locationId={selected.id}
+                      placeName={`${box.name} / ${selectedName}`}
+                    />
+                  ))}
+                </div>
+              )
+            ) : (
+              <p className="type-body m-0 text-muted">
+                Tap a compartment to see what is in it.
+              </p>
+            )}
+            {selected && (
+              <PutHere
+                locationId={selected.id}
+                placeName={`${box.name} / ${selectedName}`}
+                placeCode={selected.code}
+                newItemHref={newItemHref(selected.code, selected.id)}
+              />
+            )}
+          </Card>
+        )}
+
+        {!editing && loose.length > 0 && (
+          <Card eyebrow="Kept in the box itself" headingLevel={2}>
+            <div className="flex flex-col gap-4 divide-y divide-line [&>*:not(:first-child)]:pt-4">
+              {loose.map((item) => (
+                <ItemLine
+                  key={item.itemId}
+                  item={item}
+                  locationId={box.id}
+                  placeName={box.name}
+                />
+              ))}
+            </div>
+          </Card>
+        )}
+
+        <p className="type-body-strong m-0" aria-live="polite">
+          {boxSummary(allItems)}
+        </p>
+
+        <PlaceActions>
+          <Button
+            href={checkHref}
+            icon={PLACE_ACTIONS.check.icon}
+            className={placeActionClass("check")}
+          >
+            {PLACE_ACTIONS.check.label}
+          </Button>
+          <PrintLabelSheet
+            label={PLACE_ACTIONS["print-box"].label}
+            title="Box label"
+            className={placeActionClass("print-box")}
+          >
+            {labelSlot}
+          </PrintLabelSheet>
+          <PlaceEditButton
+            open={editing}
+            onToggle={() => setEditing((e) => !e)}
+            noun="box"
+            pressed
+          />
+        </PlaceActions>
+
+        {editing && <PlaceEditPanel place={box} moveOptions={moveOptions} />}
+
+        {compartments.length === 0 && (
+          <EmptyState title="This box has no compartments">
+            Edit the box and resize the grid to add some.
+          </EmptyState>
+        )}
+      </div>
+    </div>
+  );
+}

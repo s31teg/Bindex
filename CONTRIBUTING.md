@@ -1,0 +1,139 @@
+# Contributing
+
+Thanks for looking. Bindex is a small, self-hosted project with one maintainer, and bug reports, fixes and ideas are welcome. This page says how to set it up, what must pass before a change is ready, and what a good change looks like.
+
+For anything bigger than a small fix, open an issue first and say what you want to do, so that we do not both build it.
+
+To report a security problem, see [SECURITY.md](SECURITY.md) and do not open a public issue.
+
+## Set up
+
+You need Node.js 26 or newer, npm, and (to run the app, not to run most tests) a PostgreSQL 14 or newer server. The tests run on an in-memory PostgreSQL (PGlite) and need no server.
+
+```sh
+git clone https://github.com/s31teg/Bindex.git
+cd Bindex
+npm ci
+cp .env.example .env.local
+```
+
+At the time of writing, `npm ci` reports four moderate advisories. All four come through `drizzle-kit`, the development tool that generates migrations, and the old esbuild inside it ([GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99), about esbuild's development server, which Bindex never starts). `npm audit --omit=dev` reports none, and the Docker image holds only the production output.
+
+Edit `.env.local`:
+
+```
+DATABASE_URL=postgres://bindex:your-password@127.0.0.1:5432/bindex
+MEDIA_DIR=./.data/media
+```
+
+Create the database, apply the migrations and start the app:
+
+```sh
+createdb bindex          # or any way you like to make an empty database
+npm run db:migrate
+npm run dev
+```
+
+Open <http://localhost:3000>. While there is no account the app prints a one-time setup code to the terminal; `/setup` asks for it. To fill an empty database with sample data and an account for trying things out:
+
+```sh
+npm run build:scripts
+printf '%s' 'a demo passphrase' | DATABASE_URL=postgres://... node dist/cli.cjs seed-demo --with-user demo
+```
+
+Use a throw-away database for that. See [docs/cli.md](docs/cli.md).
+
+`AGENTS.md` notes that this Next.js version differs from older ones. If you are about to use a Next.js API you have not used on this version (the request proxy, Cache Components, route handlers, server actions, `after`, instrumentation, fonts, metadata), read the matching guide in `node_modules/next/dist/docs/` first.
+
+## Checks that must pass
+
+```sh
+npm run check
+```
+
+This runs Biome (lint and format check), the type check (`next typegen && tsc --noEmit`) and the unit tests (Vitest). It must pass before a change is called done. `npm run format` fixes formatting.
+
+Two more things CI checks, which you should check as well:
+
+```sh
+npm run build          # with no DATABASE_URL set: the build must not need a database
+npm run build:scripts  # the bundled migration runner and CLI
+```
+
+### Database tests on a real PostgreSQL
+
+By default the database tests run on PGlite. With `TEST_DATABASE_URL` set they run on that server instead. Run the suite both ways when you touch SQL, migrations, locking or anything PostgreSQL-specific:
+
+```sh
+TEST_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_test npm run test
+```
+
+The suite creates and drops its own databases on that server from a migrated template, so give it a user that may create databases. CI runs the suite against a PostgreSQL service, so a difference between PGlite and PostgreSQL shows up there.
+
+### End-to-end tests
+
+The end-to-end suite drives the real production build in Google Chrome against a real PostgreSQL and a simulated Zebra printer. It does not build the app and does not download a browser. It uses the Chrome that is installed, and needs **Google Chrome** itself, not Chromium: the scanner test (`e2e/17-scan-camera.spec.ts`) starts it with a video file as a fake camera. Regenerating that clip (`node e2e/fixtures/make-scan-video.mjs`) also needs ffmpeg, but running the suite does not.
+
+```sh
+npm run build
+E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e npm run e2e
+```
+
+**The database is wiped on every run, so its name must end in `_e2e`.** The suite refuses any other name. Specs are in `e2e/`, the phone project runs at an iPhone-sized 390 x 844 screen and the desktop project at 1440 x 900. A failure keeps a trace and a screenshot in `test-results/` and an HTML report in `playwright-report/`.
+
+### The live store test
+
+`src/server/services/store/live.test.ts` checks that the store has not changed its pages in a way that breaks the lookup. It is skipped unless you ask for it, because it talks to the real store (the default `storeHost`): it makes a small number of paced requests (one at a time, a pause before each, the sitemap and a few product pages, never more than twelve) and never runs in CI. Run it after you change `src/server/services/store/`, and now and then to see whether the store moved:
+
+```sh
+BINDEX_LIVE_STORE_TEST=1 npx vitest run src/server/services/store/live.test.ts
+```
+
+It uses PGlite like the other database tests, so it needs no server (set `TEST_DATABASE_URL` to use a real one). Do not add a test that contacts a real web site to the normal suite: those use saved pages in `test/fixtures/store/` and a stand-in for the network.
+
+## How the code is layered
+
+[docs/architecture.md](docs/architecture.md) is the contract: the layout, the data model and the boundaries. Read it before a change that crosses a layer. [docs/migrations.md](docs/migrations.md) covers the schema's SQL helpers, triggers and rules. In short, and without repeating it:
+
+- Only services in `src/server/services` and `src/server/printing` touch the database. UI code never imports `src/server/db`.
+- Route handlers, server actions and MCP tools are thin adapters: validate with zod, authenticate, call a service, serialise.
+- Every file under `src/server` starts with `import "server-only";`. `src/lib` is shared with the browser and imports no Node built-ins and nothing from `@/server` (a test enforces it).
+- Quantities change only by inserting stock movements. Never write `stock` directly (except a zero-quantity "lives here" row), and never write the generated `spec_norm` and `search` columns.
+- Configuration comes from environment variables, documented in `.env.example`. A test keeps that file and `src/server/env.ts` in step.
+
+Dependencies are pinned. Do not add, remove or upgrade a package as part of a feature. If one is truly needed, say so in the issue or pull request.
+
+The design system is in `design/`: `tokens.json`, `design-spec.md`, `screens.md` and `label-spec.json`. Use the components in `src/components/ui` rather than restyling by hand. Interactive targets are at least 44 x 44 px and body text in inputs is 16 px.
+
+## The schema has one owner
+
+The database schema is `src/server/db/schema.ts` plus the numbered SQL files and journal in `drizzle/`. Two people who each generate "the next migration" get the same number and snapshots that name the same parent, and Git cannot merge that. So at any time **one person edits the schema**.
+
+- Do not edit `schema.ts` or run `npm run db:generate` as part of a feature unless you are that person. Ask for the change in an issue, or work against the schema as it is.
+- Land schema changes one after another. A second author rebases onto the first, deletes their generated migration and snapshot, and generates it again.
+- A migration that has been applied anywhere other than a throw-away database is never edited. Add a new one.
+
+To add a migration, as the schema's owner:
+
+1. Edit `src/server/db/schema.ts`.
+2. Run `npm run db:generate`. It writes the next numbered SQL file and a snapshot in `drizzle/`. Read the SQL.
+3. For behaviour the schema cannot express (a function, a trigger, a view), make a hand-written migration instead: `npm run db:generate -- --custom --name=<short_name>`, and separate its statements with `--> statement-breakpoint`.
+4. Run `npm run db:generate` again. It must say "No schema changes".
+5. Add or update a test. `test/migrations-journal.test.ts` fails when the journal, the SQL files and the snapshots disagree.
+6. Run the database tests on a real PostgreSQL too (see above), and run `npm run db:migrate` against a scratch database.
+
+## Tests
+
+Every new behaviour gets a test, next to the code as `*.test.ts` (or `.test.tsx` for rendering). Database tests call `setupTestDb()` from `test/helpers/db.ts`, which also asserts that the `stock_drift` view is empty after each test. `test/helpers/fake-zebra.ts` is a fake Zebra printer for anything that prints. A bug fix gets a test that fails without the fix.
+
+## Commits and pull requests
+
+- Keep a change focused: one idea per pull request, and no unrelated clean-up or reformatting along with it.
+- Write the commit message as you would explain it to the next person: a short subject in the imperative mood ("Fold label text to ASCII until the glyph test passes"), then, when it is not obvious, a few lines on why.
+- A pull request says what changed and why, and how you checked it. Include a screenshot of any screen you changed, phone width and desktop.
+- CI runs lint, the type check, the tests (against PostgreSQL), the build, the end-to-end suite, the Docker build with a Compose smoke test, and a secret scan. All must pass. The secret scan (gitleaks-action) scans the commits of a push, from the first commit of the push to the last, so the very first push to an empty repository must be a single commit: with several, the first is a root commit with no parent and the job fails. Later pushes are not affected.
+- Update the docs when behaviour changes: the README, `docs/` and, for a new variable, `.env.example`. Do not describe something the code does not do.
+- **The repository is public.** Never commit a secret, a real host name, an IP address, a token or any personal data. Examples and fixtures use placeholders: `bindex.example.com`, `store.example.com`, `192.0.2.10`. `.env` is git-ignored and must stay so.
+- Be kind in reviews and issues.
+
+By contributing you agree that your contribution is licensed under the project's [MIT licence](LICENSE).

@@ -1,0 +1,312 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/brand/lockup-dark.svg">
+    <img src="design/brand/lockup.svg" alt="Bindex" height="48">
+  </picture>
+</p>
+
+Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes, tools in cabinets and drawers, and thermal QR labels that open the item when you scan them.
+
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="Three phone screens of Bindex: the inventory list with a search for m3, the page of one item, and an organiser box with its map of compartments" width="100%">
+</p>
+
+## What it does
+
+- Keeps **small parts in organiser boxes**, with a map of the compartments (rows, columns, merged cells), so you can see what is where.
+- Keeps **tools in cabinets and drawers**, and anything can sit inside anything: a room, a shelf, a box.
+- **Adds a part from a photo of its packaging.** Photograph the bag. Bindex reads the name, size, pack size and product code, finds the store page, and keeps the **store link for reordering**. It is made for the bags from the Bambu Lab store, reached through MakerWorld. The name is the bag's own words, in their own case, without the size, the pack count and the product code: "M4x10 BHCS Machine Screw (10PCS) - AA175" gives the name "BHCS Machine Screw" and the size M4x10, so the label reads M4x10, then BHCS MACHINE SCREW. A name too long for the label's name line keeps its last whole words ("Heat-Insert Nut" for "Round Threaded Brass Heat-Insert Nut"). Without an Anthropic key nothing is read: type the part's name in Name, then press Add link on the Supplier card and type the code printed on the bag (or paste the printed line): Bindex finds the store product. When a barcode on the bag is a link to a store page, the store's own wording fills an empty name and size in the same way. What you typed is never replaced. You check everything before it is saved.
+- **Starts from a place.** Select an empty compartment of an organiser box, press Put something here and then Take photo: the camera opens at once (on a desktop, the file chooser), and the draft starts with that compartment as its place. Add by hand is beside it.
+- **Prints 35 x 15 mm labels** with a QR code, the spec and the name, on a **Zebra ZD420d**. The label layouts are stored in the printer, so a print job is only the text. Without a printer, print the label from the browser. A label shows a quantity only when the part is kept in a bag.
+- **Scan a label with the phone** and the item opens. The scanner outlines every code it sees. The square in the middle decides: one label in it is taken by itself, several labels are never guessed (you tap the one you want), and a code outside the square is only taken when you tap its outline. It has three modes, Look up, Take out and Count, and remembers the one you used last.
+- **Search as you type** by name, size, short code or product code.
+- **Take out, add, move and undo** from the item page, from the scanner or from a box.
+- **Stock check:** count a box or a drawer, review what Finish will change, and finish. A count is kept on top of any stock movements recorded after it.
+- **Low-stock and reorder list:** what is low or out, with pack sizes, how many packs to buy and the store links.
+- A **REST API and an MCP server**, so Claude can answer "what parts do I have?" and check a parts list against your stock.
+- **One Docker Compose stack:** the app, PostgreSQL and a one-shot migration job. There is no worker.
+
+Bambu Lab and MakerWorld are trademarks of their owners. Bindex is not affiliated with them.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/inventory-phone.png" width="240" alt="Inventory on a phone: a search for m3, the filter row All, Parts, Tools, Low and Out, and four rows that each show the name, material, spec, place and quantity, with an OUT or LOW badge where stock is short"><br><sub>Inventory</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/item-phone.png" width="240" alt="An item page on a phone: the name, spec and short code, the quantity with quick buttons and a field to set the count, the place with a Move button, and the Reorder and Print label buttons in the bar below"><br><sub>An item</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/item-label-phone.png" width="240" alt="The label section of an item page: a preview of the 35 x 15 mm label, the switch for printing the bag quantity, the number of copies, the Print in browser button, the recent movements, and the Reorder and Print label buttons in the bar"><br><sub>Its label</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/box-phone.png" width="240" alt="An organiser box on a phone: its name, the map of its compartments with one selected, a key to the cell states, and the parts in the box listed below"><br><sub>An organiser box</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/scan-phone.png" width="240" alt="The scanner on a phone, in dark mode: a camera view of a label and a result sheet that says Found it, with the item, its quantity, quick buttons and Open item"><br><sub>Scanning a label</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/add-phone.png" width="240" alt="Adding a part from a packaging photo: the photo of the bag with a note that photos are not read on this server, and the fields to check, which are name, spec, material, kind and category"><br><sub>Adding from a photo</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/check-phone.png" width="240" alt="A stock check on a phone: progress through a box, the current compartment with the expected quantity and a stepper for the counted quantity, and the map of counted compartments"><br><sub>Stock check</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/cabinet-phone.png" width="240" alt="A tool cabinet on a phone: a list of its drawers, with the three tools in one drawer shown"><br><sub>A tool cabinet</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/item-phone-dark.png" width="240" alt="The same item page in the dark theme"><br><sub>Dark theme</sub></td>
+  </tr>
+</table>
+
+<img src="docs/screenshots/inventory-desktop.png" alt="Inventory on a desktop: a table of four search results, with a detail panel for the selected part" width="100%">
+
+<img src="docs/screenshots/place-desktop.png" alt="A place on a desktop: the tree of places on the left, and for the selected organiser box its compartment map, the selected compartment and the list of parts" width="100%">
+
+<img src="docs/screenshots/printer-desktop.png" alt="The printer settings on a desktop: the printer status, the table of printer facts (model, resolution, status, media, head) and the connection form with name, address and port" width="100%">
+
+<img src="docs/screenshots/api-desktop.png" alt="API and MCP settings on a desktop: the token list with one token, the command that connects Claude Code, and the tools Claude can use" width="100%">
+
+<img src="docs/screenshots/labels.png" alt="Four 35 x 15 mm labels as Bindex draws them: a loose part, a bagged part with its quantity, a place (an organiser box), and a tool" width="100%">
+
+## Quick start
+
+You need Docker with Compose, on a machine that stays on.
+
+```sh
+git clone https://github.com/s31teg/Bindex.git
+cd Bindex
+cp .env.example .env
+```
+
+Edit `.env` and set `POSTGRES_PASSWORD`. `openssl rand -hex 24` makes an easy password: letters and digits need no quoting. A password of your own may use any characters except a single quote; put it in single quotes, as in `POSTGRES_PASSWORD='p@ss/w:rd#1'`. Compose refuses to start without it. Choose it before the first start: PostgreSQL keeps the password it was first started with, so changing it in `.env` later does not change the database's. [docs/deployment.md](docs/deployment.md#first-start) says what to do if the two differ.
+
+```sh
+docker compose up -d --build
+docker compose logs app
+```
+
+Open `http://localhost:3060`, or `http://<address of the machine>:3060` from another device. The port is `BINDEX_PORT`.
+
+The first time, there is no account. The app prints a one-time setup code to its log, in a box headed "BINDEX FIRST-RUN SETUP". Open `/setup`, enter the code, and choose a user name and a password (10 characters or more). That account is the owner. The code works once and expires after an hour; restart the app (or run `docker compose exec app node dist/cli.cjs setup-code`) for a new one. A new code replaces the one before it, so only the newest works: if the log shows several boxes, use the last one, unless you have run `setup-code` since.
+
+What runs:
+
+| Container | What it does |
+|---|---|
+| `db` | PostgreSQL 17. The only datastore. Not published outside the Compose network. |
+| `migrate` | Applies the database migrations, then exits. `app` starts only after it succeeds. |
+| `app` | The web app, the REST API, the MCP endpoint, label rendering, the printer driver and an hourly clean-up timer. |
+| `backup` | Optional (`--profile backup`): a nightly database dump and photo archive. |
+| `tunnel` | Optional (`--profile tunnel`): a Cloudflare tunnel, for a public HTTPS address. |
+
+There is deliberately **no worker**. Printing is a short TCP write, reading a photo runs inside the app, and the clean-up is a timer. A label that fails to print waits in a tray for you to retry it, and is never retried on a timer, because a retry could print it twice. Run exactly one `app` container. [docs/architecture.md](docs/architecture.md) explains why.
+
+[docs/deployment.md](docs/deployment.md) covers running it for real: HTTPS, a reverse proxy, backups, restoring and updating.
+
+## First steps in the app
+
+1. **Add a place.** Open Places and add a room, then an organiser box inside it (choose its number of columns and rows), or a cabinet with drawers.
+2. **Add an item.** On a phone, the plus button on Inventory opens a choice: "From a packaging photo" or "By hand". On a desktop, "Add item" in the top bar opens the form to fill in by hand, and "From a packaging photo" is a separate button on the Inventory page. For a photo, press Take photo or Choose photos, check what Bindex read, choose where it lives and how many there are, and press Save. "Print label after saving" is a switch on the same screen. To add something to a place you are looking at, select an empty compartment of a box, press Put something here and then Take photo: the new item's place is already chosen, and Back returns to the box. The add screens keep a place when they are opened from one: /add?place=<code> says where the new item will live, and "Add by hand instead" and "Add from a packaging photo instead" are links between the two ways that keep it.
+3. **Set the label address.** Open Settings > Label settings and enter the address the phone will use to reach Bindex, for example `https://bindex.example.com`. It is printed into every QR code, so settle it before you print many labels.
+4. **Set up the printer.** Open Settings > Printer, add the printer's address (a fixed IP address) and press Test connection. Then set the media, install the stored formats and press Print test label. [docs/printing.md](docs/printing.md) goes through it.
+5. **Print.** On an item, press Print label. On an organiser box, select a compartment and press Print label under the part in it: it prints that part's label, and Print box label prints the box's own. On any other place, press Print place label. Stick it on, and scan it with the phone.
+
+## Configuration
+
+Set these in `.env` (Compose reads it) or, for development, in `.env.local`. The file `.env.example` lists them with comments.
+
+| Variable | What it does | Default |
+|---|---|---|
+| `POSTGRES_PASSWORD` | Password for the bundled PostgreSQL. Required by Compose. `openssl rand -hex 24` is the easy choice. Any characters work except a single quote and a line break; put a password with anything but letters and digits in single quotes, as in `POSTGRES_PASSWORD='p@ss/w:rd#1'`. PostgreSQL reads it only when it first creates its volume, so choose it before the first start. | none |
+| `BINDEX_PORT` | Host port the app is published on, or `address:port`. Behind a reverse proxy on the same machine, use `127.0.0.1:3060` so the proxy is the only way in. | `3060` |
+| `TZ` | Time zone of the app container, for example `Europe/London`. | `UTC` |
+| `BACKUP_KEEP` | How many database dumps and photo archives the `backup` profile keeps. | `14` |
+| `TUNNEL_TOKEN` | Token for the `tunnel` profile (Cloudflare). Only needed with that profile. | none |
+| `DATABASE_URL` | PostgreSQL connection URL. Required when you run the app outside Compose; Compose sets it for you, without the password, which it passes in `PGPASSWORD`. A password in the URL must be percent-encoded if it contains `@ : / # ?`, or left out of the URL and set in `PGPASSWORD`. Any PostgreSQL 14 or newer works. | none |
+| `PUBLIC_BASE_URL` | Public origin of the app, without a trailing slash. It is encoded into label QR codes. A value saved in Settings > Label settings takes precedence. | none |
+| `MEDIA_DIR` | Directory for uploaded photos. In the container it is the `/data/media` volume. | `/data/media` |
+| `ANTHROPIC_API_KEY` | Turns on reading packaging photos. Without it, adding from a photo works and you type the fields yourself; typing the bag's code or name finds the store product. | none |
+| `BINDEX_VISION_MODEL` | The Claude model that reads the photo. Any model that accepts images and structured output works; a smaller one costs less per photo. | `claude-opus-5-5` |
+| `LOG_LEVEL` | `debug`, `info`, `warn` or `error`. | `info` |
+| `TRUSTED_PROXY_HOPS` | How many reverse proxies are in front of the app. It decides which entry of `X-Forwarded-For` is believed for sign-in throttling. `0` when the app is reached directly: the header is ignored. `1` only behind one proxy that appends to `X-Forwarded-For`, with the port bound to loopback (`BINDEX_PORT=127.0.0.1:3060`) so nothing reaches the app around the proxy; `2` for two proxies, and so on. | `0` |
+| `DB_WAIT_SECONDS` | How long the migration runner waits for the database before it gives up. It applies to `npm run db:migrate`, to `node dist/migrate.cjs`, and to the `migrate` service in Compose, which passes it on. | `60` |
+| `TEST_DATABASE_URL` | Runs the database tests on a real PostgreSQL instead of PGlite. Development only. | none |
+
+## Labels and the printer
+
+A label is 35 x 15 mm. On the left is a QR code. On the right are the spec in large letters, the name and the material. A bagged part adds its quantity to the last line, for example `BRASS  20 PCS`.
+
+**A quantity appears only for a part kept in a bag.** A bag holds a pack, so "20 pcs" stays true. A part loose in a compartment changes every time you take one out, so a number printed on it would soon be wrong. You set the bag quantity on the item or when you add it.
+
+**The QR code carries the public address of the app**, for example `HTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X`. The address is on the paper. Changing it later does not change labels already stuck on boxes. Settle it before you print many labels.
+
+**Stored formats.** The ZD420d can keep label layouts in its flash memory. Bindex installs seven (part, box and tool layouts in a few text sizes), so a print job is only the text and the QR address, and the layout lives in one place. Settings > Printer installs and verifies them, and a print installs any that are missing. If the printer will not say what it holds, Bindex sends the whole label instead.
+
+**Where a label is printed from.** An item's page prints its own label. On an organiser box, each compartment's card has a Print label button under every part in it, which opens the part's label (a tool's label for a tool): label each compartment with the part that is in it. Print box label prints the box's label, and any other place has Print place label.
+
+**Browser printing** is the fallback: "Print in browser" opens the label at its true size, to print on any printer that can print a 35 x 15 mm label.
+
+Labels use plain upper-case letters until the printer's character test shows that it can print `×`, `°` and `Ø`, so `M3×5×4` prints as `M3x5x4` by default.
+
+[docs/printing.md](docs/printing.md) has the printer set-up from the box to the first label, what each button sends, troubleshooting, and a hardware validation checklist.
+
+## Using it on an iPhone
+
+Open Bindex in Safari, press Share, then Add to Home Screen. It then opens full screen like an app.
+
+**Live camera scanning needs HTTPS.** A browser gives camera access only to a secure page, and Bindex itself speaks plain HTTP. Without HTTPS, everything else still works, and so does scanning:
+
+- Scan a label with the iPhone's own Camera app. The QR code is a link, and it opens the item.
+- In Bindex's Scan tab, take a photo of the label, or type the six-character code. If the photo shows several different labels, Bindex lists them (with the part's name) and you choose; it never guesses which one you meant.
+
+The live scanner also needs iOS 16 or later, because its decoder is WebAssembly that the page's security policy has to allow. On an older Safari, type the code or take a photo. With HTTPS the live scanner draws an outline on every code in view; keep one label in the square to have it taken by itself, or tap the outline of the one you want.
+
+To get HTTPS at home:
+
+- the **Cloudflare tunnel profile** in `compose.yaml`, which gives a public HTTPS address (set its four `.env` values first, then `docker compose --profile tunnel up -d`; the order matters, see [the tunnel steps](docs/deployment.md#the-tunnel-profile));
+- a **reverse proxy with a certificate** (Caddy is the shortest to set up) in front of port 3060;
+- a **tailnet**: Tailscale can serve the app over HTTPS inside your private network.
+
+Details and a Caddy example are in [docs/deployment.md](docs/deployment.md#public-address-and-https).
+
+## Claude
+
+Bindex has an MCP server at `/mcp`, so Claude can look things up and, when you ask, change them.
+
+1. In Bindex open Settings > API & MCP and create a token. Name it, and give it the scopes it needs: `read` to look things up, `write` to also record usage and add items, `print` to print labels. Start with `read`. Copy the token; it is shown once.
+2. **Claude Code:**
+
+   ```sh
+   claude mcp add --transport http bindex https://bindex.example.com/mcp \
+     --header "Authorization: Bearer <token>"
+   ```
+
+3. **Claude Desktop** reaches it through the `mcp-remote` bridge (needs Node.js). Add this to `claude_desktop_config.json` and restart:
+
+   ```json
+   {
+     "mcpServers": {
+       "bindex": {
+         "command": "npx",
+         "args": [
+           "mcp-remote",
+           "https://bindex.example.com/mcp",
+           "--header",
+           "Authorization:${BINDEX_AUTH}"
+         ],
+         "env": {
+           "BINDEX_AUTH": "Bearer <token>"
+         }
+       }
+     }
+   }
+   ```
+
+Use your own address in place of `https://bindex.example.com`. On a plain `http://` address in your home network, see [docs/mcp.md](docs/mcp.md).
+
+What Claude can do with it:
+
+| Tool | What it does | Scope |
+|---|---|---|
+| `search_parts` | Find parts and tools by words, size, short code or product code | `read` |
+| `get_item` | One item in full: places, quantities, supplier links, recent movements | `read` |
+| `list_locations` | Browse the tree of rooms, cabinets, drawers and boxes | `read` |
+| `get_location_contents` | What is in one place | `read` |
+| `check_availability` | Check a whole parts list against stock and say what to reorder | `read` |
+| `low_stock` | Items at or below their minimum | `read` |
+| `reorder_list` | What to buy, with store link, pack size and packs to order | `read` |
+| `adjust_stock` | Record usage, a delivery or a correction | `write` |
+| `move_stock` | Move a quantity between places | `write` |
+| `add_item` | Create a part or tool | `write` |
+| `print_label` | Print a label for an item or a place | `print` |
+
+Ask it things like "I need eight M3 x 8 screws and four M3 heat-set inserts. Do I have them, and what should I order?"
+
+**Claude on the web and in the phone app is not supported.** Those clients connect from Anthropic's cloud, so Bindex would have to be on the public internet over HTTPS, with OAuth sign-in. OAuth is not built. Use Claude Code or Claude Desktop on a computer that can reach Bindex.
+
+More: [docs/mcp.md](docs/mcp.md) for the MCP endpoint and [docs/api.md](docs/api.md) for the REST API.
+
+## Backups and updating
+
+Start the backup service with `docker compose --profile backup up -d`. It writes a database dump and a photo archive to `./backups` at start and every night at 02:00 UTC, and keeps the newest 14 of each (`BACKUP_KEEP`, `scripts/backup.sh`). The files are private to their owner (mode 600), because the dump holds password hashes. Copy that folder to another machine: a backup on the same disk is not a backup of the disk.
+
+To restore, stop the app, restore the dump with `pg_restore`, unpack the photo archive into the media volume and start the stack again. The steps are in [docs/deployment.md](docs/deployment.md#restoring).
+
+To update:
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+The `migrate` service applies any new database migrations before the new app starts, and its log (`docker compose logs migrate`) says `applied N migration(s)` or `nothing to apply: the database is up to date`. Only `--build` rebuilds the image; a plain `docker compose up -d` reuses the one you have. Take a backup first, because migrations only go forward.
+
+## Security
+
+- One owner account. Passwords are hashed with argon2id; session and API tokens are random and only their hashes are stored.
+- Sign in is rate limited (per user name, and per address behind a correctly configured proxy), and the first account needs a setup code from the server log, so nobody else on the network can claim a fresh instance.
+- API tokens have scopes (`read`, `write`, `print`, `admin`) and work only for the API and MCP, never the web pages.
+- Bindex speaks plain HTTP. Put HTTPS in front of it before using it beyond a trusted network.
+- A production build sends a Content-Security-Policy that limits where a page may load files from, and where it may connect, to the app itself ([SECURITY.md](SECURITY.md#content-security-policy)).
+- It sends nothing out unless you ask: photos to the Anthropic API when you set a key, and page requests to the store when you add or look up a store link (what you type is matched against a copy of the store's product list, never sent to the store).
+
+The model, and what is not protected against, are in [SECURITY.md](SECURITY.md). Report a vulnerability privately, as described there.
+
+## Development
+
+You need Node.js 26 or newer and npm. Running the app needs a PostgreSQL 14 or newer server; the tests do not.
+
+```sh
+npm ci
+cp .env.example .env.local     # set DATABASE_URL and MEDIA_DIR=./.data/media
+createdb bindex                # or any empty database that DATABASE_URL points at
+npm run db:migrate
+npm run dev
+```
+
+The dev server is on <http://localhost:3000>.
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Development server |
+| `npm run build`, `npm run start` | Production build and server. The build needs no database. |
+| `npm run check` | Biome, the type check and the unit tests. Must pass before a change is done. |
+| `npm run lint`, `npm run format` | Biome check, and format |
+| `npm run typecheck` | `next typegen` then `tsc --noEmit` |
+| `npm test` | The unit tests (Vitest) |
+| `npm run db:migrate` | Apply the migrations to `DATABASE_URL` |
+| `npm run db:generate` | Generate a migration from `src/server/db/schema.ts`. See CONTRIBUTING for who may. |
+| `npm run build:scripts` | Bundle the migration runner and the admin CLI into `dist/` |
+| `npm run e2e` | The end-to-end suite |
+
+**Unit tests** run on an in-memory PostgreSQL (PGlite) by default. With `TEST_DATABASE_URL` set, for example `postgres://bindex@127.0.0.1:5432/bindex_test`, the database tests run on that real server instead. CI runs them both ways; do the same when you change SQL.
+
+**End-to-end tests** drive the production build in Google Chrome, at phone and desktop sizes, against a real PostgreSQL and a simulated Zebra printer:
+
+```sh
+npm run build
+E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e npm run e2e
+```
+
+The database is wiped on every run, so its name must end in `_e2e`.
+
+The source tree, briefly:
+
+```
+src/app/          pages, server actions and route handlers (REST under api/v1, MCP under mcp)
+src/components/   UI components; ui/ is the design system
+src/server/       services, printing, auth, MCP tools: the only code that touches the database
+src/lib/          code shared with the browser: label layout, spec handling, short codes
+drizzle/          SQL migrations
+scripts/          migration runner, admin CLI, backup script
+design/           tokens, screens, label spec and brand files
+e2e/ test/        end-to-end suite; shared test helpers
+docs/             guides
+```
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before sending a change and [docs/architecture.md](docs/architecture.md) for how it is put together. The admin command-line tool (reset a password, run the clean-up, load demo data) is in [docs/cli.md](docs/cli.md).
+
+## Status
+
+Bindex is at version 0.1.0 and has been built and tested by its author on a development machine, in Docker and on one real printer. What has and has not been verified or built:
+
+- **The printing has had a first run on a real printer, not the full checklist.** The ZPL is tested against a simulated Zebra printer, and the ZPL for every label kind (the stored format and the recall of it), the test label and the character test was rendered with an independent ZPL renderer, with every QR code decoded. On 28 November 2026 a ZD420 (203 dpi, firmware V84.20.22Z) on the network was set up from Settings > Printer: Bindex read its model and status, installed the seven stored formats and read them back, and sent part, tool and place labels as recalls of those formats. Nobody has gone through the checklist in [docs/printing.md](docs/printing.md) step by step yet (the position on the label, whether the QR code needs a vertical nudge, which special characters the font can print), so treat the first labels on your own printer as a test. A ZD420d without the Ethernet or Wi-Fi option has USB only and cannot be reached by Bindex; print from the browser through the computer's Zebra driver instead.
+- **Reading packaging photos needs an Anthropic API key and has not been run against the live service.** It is tested with a stand-in, and so is the rule that the name keeps the bag's own words. Matching a product to the store has been run against the live Bambu Lab store with a real bag (AB012) and a sample of other products. Over the checks of 27 November 2026, 117 look-ups of 31 products matched 77 to the right variant and none to a wrong one. The rest asked the owner to choose from a list or found nothing. On 28 November 2026 a second real bag (AA175, M4x10 BHCS Machine Screw) was found by its code, by the code as its Model line prints it, and by its name. The store can change its pages at any time; [CONTRIBUTING.md](CONTRIBUTING.md#the-live-store-test) says how to re-run the check.
+- **iPhone Safari has not been tested.** The phone layout and behaviour were checked in desktop Chrome's phone emulation only. The scanner's outlines were checked against a video file played as the camera in Chrome (a landscape picture, at a phone-sized and a desktop-sized window); the mapping for the portrait picture a real phone gives is covered by unit tests only, and it is untested on a real camera.
+- **Docker has been run on one machine, and CI has not run yet.** On 28 November 2026 the image was built and the Compose stack run on Docker Desktop (linux/arm64): the first start and the setup code, sign-in, the admin tool, a photo upload with barcode reading, backups with rotation and a restore by the steps in [docs/deployment.md](docs/deployment.md), printing to a stand-in printer across the network, the REST API and the MCP endpoint. Not tried: a Linux host (what the documents say about who owns the backup files there is reasoned, not observed), linux/amd64, and the `tunnel` profile.
+- **One owner account, no multiple users.**
+- **No OAuth,** so Claude on the web and in the phone app cannot connect.
+
+## Licence
+
+[MIT](LICENSE). The bundled fonts, Archivo and Martian Mono, are under the SIL Open Font License; see `src/app/fonts/`. The icons in `design/icons/` come from Lucide and are under the ISC licence, with some derived from Feather under the MIT licence; the notices are in [design/icons/LICENSE-lucide.txt](design/icons/LICENSE-lucide.txt). The scanner's `public/wasm/zxing_reader.wasm` is the reader build of zxing-wasm (MIT, Ze-Zheng Wu) built from zxing-cpp (Apache-2.0); the notices are in [public/wasm/LICENSE](public/wasm/LICENSE).

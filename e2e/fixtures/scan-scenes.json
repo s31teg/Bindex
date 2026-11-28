@@ -1,0 +1,42 @@
+{
+  "note": "The scenes of the live-scanner specs (e2e/17, 27, 28, 29, 30). make-scan-video.mjs draws them; the specs read the same numbers. Positions are the centre of each code's symbol (the quiet zone not counted), in pixels of the clip. A clip is 1920 x 1080 (landscape, as a desktop webcam is): on the 390 px phone box it shows the middle 540 px of its width, on the 576 px desktop box the middle 1080 px, and the scanner square (200 css px) is 277 px of the clip on the phone and 375 px on the desktop.",
+  "frame": { "width": 1920, "height": 1080 },
+  "modules": 25,
+  "quietModules": 4,
+  "scale": 5,
+  "scenes": {
+    "two-inside": {
+      "file": "scan-two-inside.mjpeg",
+      "codes": [
+        { "code": "SCANB1", "cx": 860, "cy": 540 },
+        { "code": "SCANB2", "cx": 1060, "cy": 540 }
+      ]
+    },
+    "inside-outside": {
+      "file": "scan-inside-outside.mjpeg",
+      "codes": [
+        { "code": "SCANC1", "cx": 960, "cy": 540 },
+        { "code": "SCANC2", "cx": 960, "cy": 840 }
+      ]
+    },
+    "only-outside": {
+      "file": "scan-only-outside.mjpeg",
+      "codes": [{ "code": "SCAND1", "cx": 960, "cy": 840 }]
+    }
+  },
+  "photos": {
+    "two-labels": {
+      "file": "scan-photo-two.jpg",
+      "frame": { "width": 1600, "height": 1000 },
+      "codes": [
+        { "code": "SCANP1", "cx": 520, "cy": 500 },
+        { "code": "SCANP2", "cx": 1080, "cy": 500 }
+      ]
+    },
+    "one-label": {
+      "file": "scan-photo-one.jpg",
+      "frame": { "width": 1600, "height": 1000 },
+      "codes": [{ "code": "SCANP3", "cx": 800, "cy": 500 }]
+    }
+  }
+}

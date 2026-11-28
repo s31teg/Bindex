@@ -1,0 +1,1019 @@
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it } from "vitest";
+import { CODE_PATTERN } from "@/lib/codes";
+import { stockState } from "@/lib/stock-state";
+import { resetData, setupTestDb } from "../../../test/helpers/db";
+import {
+  makeItem,
+  makeLocation,
+  makeMovement,
+} from "../../../test/helpers/factories";
+import { items, photos, publicCodes, stock, supplierLinks } from "../db/schema";
+import { ConflictError, NotFoundError, ValidationError } from "../errors";
+import { allocateCode } from "./codes";
+import {
+  archiveItem,
+  countsByState,
+  createItem,
+  deleteItem,
+  findItem,
+  getItem,
+  getItemSummaries,
+  searchItems,
+  toTsQuery,
+  unarchiveItem,
+  updateItem,
+} from "./items";
+import { adjustStock } from "./stock";
+
+const t = setupTestDb();
+const actor = "user:test";
+
+beforeEach(async () => {
+  await resetData(t.db);
+});
+
+/** An item with a chosen short code, name and optional extras. */
+async function seed(
+  name: string,
+  extra: Partial<typeof items.$inferInsert> & {
+    code?: string;
+    qty?: number;
+    at?: string;
+    productCode?: string;
+  } = {},
+) {
+  const { code, qty, at, productCode, ...columns } = extra;
+  const item = await makeItem(t.db, { name, ...columns });
+  await allocateCode(t.db, { itemId: item.id }, code ? () => code : undefined);
+  if (at !== undefined) {
+    if (qty && qty > 0) await makeMovement(t.db, item.id, at, qty);
+    else await t.db.insert(stock).values({ itemId: item.id, locationId: at });
+  }
+  if (productCode) {
+    await t.db.insert(supplierLinks).values({
+      itemId: item.id,
+      url: "https://bindex.example.com/p",
+      productCode,
+      isPrimary: true,
+    });
+  }
+  return item;
+}
+
+describe("createItem", () => {
+  it("creates an item with a code, a stock row and an initial movement", async () => {
+    const box = await makeLocation(t.db, { name: "Box 01" });
+    const cell = await makeLocation(t.db, {
+      name: "B2",
+      kind: "compartment",
+      parentId: box.id,
+      rowIdx: 1,
+      colIdx: 1,
+    });
+    const item = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "  Heat-Insert Nut  ",
+        spec: "M3×5×4",
+        material: "brass",
+        category: "inserts",
+        tags: ["m3", "m3", "brass"],
+        minQty: 10,
+        labelQty: 20,
+        brand: "Bambu",
+        placement: { locationId: cell.id, quantity: 25 },
+        supplier: {
+          url: "https://bindex.example.com/p/x?id=7&utm_source=a",
+          productName: "Heat-Insert Nut (20PCS) - AB012",
+        },
+      },
+      actor,
+    );
+    expect(item.code).toMatch(CODE_PATTERN);
+    expect(item.name).toBe("Heat-Insert Nut");
+    expect(item.tags).toEqual(["m3", "brass"]);
+    expect(item.quantity).toBe(25);
+    expect(item.state).toBe("ok");
+    expect(item.stock).toEqual([
+      expect.objectContaining({
+        locationId: cell.id,
+        path: "Box 01 / B2",
+        quantity: 25,
+      }),
+    ]);
+    expect(item.recentMovements).toHaveLength(1);
+    expect(item.recentMovements[0]).toMatchObject({
+      reason: "initial",
+      delta: 25,
+      actor,
+      locationPath: "Box 01 / B2",
+    });
+    expect(item.supplierLinks).toHaveLength(1);
+    expect(item.supplierLinks[0]).toMatchObject({
+      isPrimary: true,
+      url: "https://bindex.example.com/p/x?id=7",
+      productCode: "AB012",
+      packQty: 20,
+      variantId: "7",
+    });
+  });
+
+  it("with quantity 0 creates an empty stock row and no movement", async () => {
+    const box = await makeLocation(t.db);
+    const item = await createItem(
+      t.db,
+      {
+        kind: "tool",
+        name: "Caliper",
+        placement: { locationId: box.id, quantity: 0 },
+      },
+      actor,
+    );
+    expect(item.quantity).toBe(0);
+    expect(item.state).toBe("out");
+    expect(item.stock).toHaveLength(1);
+    expect(item.recentMovements).toHaveLength(0);
+  });
+
+  it("is all-or-nothing: a bad supplier URL leaves no item behind", async () => {
+    const box = await makeLocation(t.db);
+    await expect(
+      createItem(
+        t.db,
+        {
+          kind: "part",
+          name: "Ghost",
+          placement: { locationId: box.id, quantity: 3 },
+          supplier: { url: "ftp://bindex.example.com/x" },
+        },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(await t.db.select().from(items)).toHaveLength(0);
+    expect(await t.db.select().from(publicCodes)).toHaveLength(0);
+  });
+
+  it("is all-or-nothing when the location does not exist", async () => {
+    await expect(
+      createItem(
+        t.db,
+        {
+          kind: "part",
+          name: "Ghost",
+          placement: {
+            locationId: "00000000-0000-4000-8000-000000000000",
+            quantity: 3,
+          },
+        },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(await t.db.select().from(items)).toHaveLength(0);
+  });
+
+  it("validates input and refuses a label quantity on a tool", async () => {
+    await expect(
+      createItem(t.db, { kind: "part", name: "   " }, actor),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      createItem(t.db, { kind: "tool", name: "Drill", labelQty: 5 }, actor),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      // @ts-expect-error deliberately invalid
+      createItem(t.db, { kind: "gadget", name: "x" }, actor),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("gives every item its own code", async () => {
+    const a = await createItem(t.db, { kind: "part", name: "A" }, actor);
+    const b = await createItem(t.db, { kind: "part", name: "B" }, actor);
+    expect(a.code).not.toBe(b.code);
+  });
+});
+
+describe("getItem", () => {
+  it("finds an item by id or by code, and reports what is missing", async () => {
+    const made = await createItem(
+      t.db,
+      { kind: "part", name: "Washer" },
+      actor,
+    );
+    expect((await getItem(t.db, made.id)).id).toBe(made.id);
+    expect((await getItem(t.db, made.code ?? "")).id).toBe(made.id);
+    expect(
+      (await getItem(t.db, ` ${(made.code ?? "").toLowerCase()} `)).id,
+    ).toBe(made.id);
+    await expect(
+      getItem(t.db, "00000000-0000-4000-8000-000000000000"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(getItem(t.db, "ZZZZZZ")).rejects.toBeInstanceOf(NotFoundError);
+    expect(await findItem(t.db, "nonsense")).toBeNull();
+  });
+
+  it("lists stock per place, supplier links primary first, photo ids and 10 movements", async () => {
+    const shelf = await makeLocation(t.db, { name: "Shelf", kind: "shelf" });
+    const box = await makeLocation(t.db, {
+      name: "Box 02",
+      parentId: shelf.id,
+    });
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 1",
+      kind: "drawer",
+    });
+    const boxCode = await allocateCode(t.db, { locationId: box.id });
+    const item = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "M4 nut",
+        minQty: 5,
+        placement: { locationId: box.id, quantity: 40 },
+      },
+      actor,
+    );
+    await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: drawer.id, delta: 3, reason: "receive" },
+      actor,
+    );
+    for (let i = 0; i < 12; i++) {
+      await adjustStock(
+        t.db,
+        { itemId: item.id, locationId: box.id, delta: -1, reason: "consume" },
+        actor,
+      );
+    }
+    const { addSupplierLink } = await import("./suppliers");
+    await addSupplierLink(t.db, item.id, {
+      url: "https://bindex.example.com/a",
+    });
+    const second = await addSupplierLink(t.db, item.id, {
+      url: "https://bindex.example.com/b",
+      isPrimary: true,
+    });
+    const [p1] = await t.db
+      .insert(photos)
+      .values({
+        sha256: "a".repeat(64),
+        storageKey: "k1",
+        thumbKey: "t1",
+        mime: "image/jpeg",
+        width: 1,
+        height: 1,
+        bytes: 1,
+        itemId: item.id,
+      })
+      .returning();
+    const [p2] = await t.db
+      .insert(photos)
+      .values({
+        sha256: "b".repeat(64),
+        storageKey: "k2",
+        thumbKey: "t2",
+        mime: "image/jpeg",
+        width: 1,
+        height: 1,
+        bytes: 1,
+        itemId: item.id,
+      })
+      .returning();
+    await t.db
+      .update(items)
+      .set({ primaryPhotoId: p2?.id })
+      .where(eq(items.id, item.id));
+
+    const got = await getItem(t.db, item.id);
+    expect(got.quantity).toBe(31);
+    expect(got.stock.map((s) => [s.path, s.quantity])).toEqual([
+      ["Shelf / Box 02", 28],
+      ["Drawer 1", 3],
+    ]);
+    expect(got.stock[0]?.code).toBe(boxCode);
+    expect(got.supplierLinks.map((l) => l.url)).toEqual([
+      "https://bindex.example.com/b",
+      "https://bindex.example.com/a",
+    ]);
+    expect(got.supplierLinks[0]?.id).toBe(second.id);
+    expect(got.photos).toEqual([p2?.id, p1?.id]);
+    expect(got.recentMovements).toHaveLength(10);
+    expect(got.recentMovements[0]?.id).toBeGreaterThan(
+      got.recentMovements[9]?.id ?? 0,
+    );
+  });
+
+  it("reports the state from total quantity and minimum", async () => {
+    const box = await makeLocation(t.db);
+    const item = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Low",
+        minQty: 5,
+        placement: { locationId: box.id, quantity: 5 },
+      },
+      actor,
+    );
+    expect(item.state).toBe("low");
+  });
+});
+
+describe("updateItem, archive, delete", () => {
+  it("changes only the fields given, and null clears one", async () => {
+    const item = await createItem(
+      t.db,
+      { kind: "part", name: "Old", spec: "M3x5", notes: "hello", minQty: 3 },
+      actor,
+    );
+    const updated = await updateItem(t.db, item.id, {
+      name: "New",
+      notes: null,
+      minQty: null,
+      spec: "M3 x 6",
+    });
+    expect(updated.name).toBe("New");
+    expect(updated.notes).toBeNull();
+    expect(updated.minQty).toBeNull();
+    expect(updated.spec).toBe("M3×6");
+    expect(updated.updatedAt.getTime()).toBeGreaterThanOrEqual(
+      item.updatedAt.getTime(),
+    );
+    const [raw] = await t.db.select().from(items).where(eq(items.id, item.id));
+    expect(raw?.specNorm).toBe("m3x6");
+    await expect(
+      updateItem(t.db, item.id, { name: "" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      updateItem(t.db, "00000000-0000-4000-8000-000000000000", { name: "x" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      updateItem(t.db, item.id, { kind: "tool", labelQty: 5 }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("stores a spec in its display form however it was typed", async () => {
+    const created = await createItem(
+      t.db,
+      { kind: "part", name: "Screw", spec: " m3 X 8 " },
+      actor,
+    );
+    expect(created.spec).toBe("M3×8");
+    const starred = await updateItem(t.db, created.id, { spec: "M4*10*1.5" });
+    expect(starred.spec).toBe("M4×10×1.5");
+    // A letter x that is not between figures is a letter.
+    const torx = await updateItem(t.db, created.id, { spec: "Torx T10" });
+    expect(torx.spec).toBe("Torx T10");
+    const cleared = await updateItem(t.db, created.id, { spec: "   " });
+    expect(cleared.spec).toBeNull();
+    const [raw] = await t.db
+      .select()
+      .from(items)
+      .where(eq(items.id, created.id));
+    expect(raw?.specNorm).toBeNull();
+  });
+
+  it("archives without touching the ledger, hides from search, and restores", async () => {
+    const box = await makeLocation(t.db);
+    const item = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Archivable",
+        placement: { locationId: box.id, quantity: 4 },
+      },
+      actor,
+    );
+    const archived = await archiveItem(t.db, item.id);
+    expect(archived.archivedAt).toBeInstanceOf(Date);
+    expect(archived.quantity).toBe(4);
+    const again = await archiveItem(t.db, item.id);
+    expect(again.archivedAt?.getTime()).toBe(archived.archivedAt?.getTime());
+    expect((await searchItems(t.db, {})).items).toHaveLength(0);
+    expect(
+      (await searchItems(t.db, { includeArchived: true })).items.map(
+        (i) => i.archived,
+      ),
+    ).toEqual([true]);
+    const restored = await unarchiveItem(t.db, item.id);
+    expect(restored.archivedAt).toBeNull();
+    expect((await searchItems(t.db, {})).items).toHaveLength(1);
+  });
+
+  it("deletes an item with no history, with its code and links", async () => {
+    const box = await makeLocation(t.db);
+    const item = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Mistake",
+        placement: { locationId: box.id, quantity: 0 },
+        supplier: { url: "https://bindex.example.com/x" },
+      },
+      actor,
+    );
+    await deleteItem(t.db, item.id);
+    expect(await findItem(t.db, item.id)).toBeNull();
+    expect(await t.db.select().from(publicCodes)).toHaveLength(0);
+    expect(await t.db.select().from(supplierLinks)).toHaveLength(0);
+    expect(await t.db.select().from(stock)).toHaveLength(0);
+  });
+
+  it("refuses to delete an item with ledger history", async () => {
+    const box = await makeLocation(t.db);
+    const item = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Used",
+        placement: { locationId: box.id, quantity: 2 },
+      },
+      actor,
+    );
+    await expect(deleteItem(t.db, item.id)).rejects.toBeInstanceOf(
+      ConflictError,
+    );
+    expect(await findItem(t.db, item.id)).not.toBeNull();
+    await expect(
+      deleteItem(t.db, "00000000-0000-4000-8000-000000000000"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("searchItems ranking", () => {
+  it("orders by name without a query", async () => {
+    await seed("banana");
+    await seed("Apple");
+    await seed("cherry");
+    const result = await searchItems(t.db, {});
+    expect(result.items.map((i) => i.name)).toEqual([
+      "Apple",
+      "banana",
+      "cherry",
+    ]);
+    expect(result.total).toBe(3);
+    expect(result.nextCursor).toBeNull();
+    expect(result.items.every((i) => i.match === null)).toBe(true);
+  });
+
+  it("applies the five rules in order, each with its own match label", async () => {
+    // Query "k3m7p2" hits item A by short code, B by supplier product code,
+    // E by normalised spec, C by full text and D only by trigram similarity.
+    const d = await seed("K3M7Q2");
+    const c = await seed("Zeta K3M7P2 widget");
+    const e = await seed("Spec holder", { spec: "K3M7P2" });
+    const b = await seed("Product code holder", { productCode: "k3m7p2" });
+    const a = await seed("Code holder", { code: "K3M7P2" });
+    await seed("Unrelated thing");
+
+    const result = await searchItems(t.db, { query: "k3m7p2" });
+    expect(result.items.map((i) => [i.id, i.match])).toEqual([
+      [a.id, "code"],
+      [b.id, "product_code"],
+      [e.id, "spec"],
+      [c.id, "text"],
+      [d.id, "similar"],
+    ]);
+    expect(result.total).toBe(5);
+  });
+
+  it("finds a spec typed in another form: m3 x 5 x 4 finds M3×5×4", async () => {
+    const insert = await seed("Heat insert", { spec: "M3×5×4" });
+    await seed("Heat insert long", { spec: "M3×5×6" });
+    for (const q of ["m3 x 5 x 4", "M3X5X4", "m3*5*4", "M3×5×4", "m3x5x4"]) {
+      const result = await searchItems(t.db, { query: q });
+      expect(result.items[0]?.id, q).toBe(insert.id);
+      expect(result.items[0]?.match, q).toBe("spec");
+    }
+  });
+
+  it("matches the last word as a prefix and all words together", async () => {
+    const nut = await seed("Heat-Insert Nut", { material: "brass" });
+    await seed("Hex Nut", { material: "steel" });
+    await seed("Heat sink");
+    const partial = await searchItems(t.db, { query: "heat ins" });
+    // Full-text matches come first; looser trigram matches may follow.
+    expect(partial.items[0]?.id).toBe(nut.id);
+    expect(partial.items[0]?.match).toBe("text");
+    expect(partial.items.slice(1).every((i) => i.match === "similar")).toBe(
+      true,
+    );
+    const byMaterial = await searchItems(t.db, { query: "brass nut" });
+    expect(byMaterial.items.map((i) => i.id)).toEqual([nut.id]);
+    const singlePrefix = await searchItems(t.db, { query: "hea" });
+    expect(singlePrefix.items.map((i) => i.name).sort()).toEqual([
+      "Heat sink",
+      "Heat-Insert Nut",
+    ]);
+  });
+
+  it("tolerates a typo by trigram similarity", async () => {
+    const washer = await seed("Washers");
+    await seed("Bolts");
+    const result = await searchItems(t.db, { query: "washr" });
+    expect(result.items.map((i) => i.id)).toEqual([washer.id]);
+    expect(result.items[0]?.match).toBe("similar");
+  });
+
+  it("ranks a closer typo above a looser one within the similarity rule", async () => {
+    const near = await seed("Washer");
+    const far = await seed("Wassail pot");
+    const result = await searchItems(t.db, { query: "washar" });
+    const ids = result.items.map((i) => i.id);
+    expect(ids[0]).toBe(near.id);
+    if (ids.includes(far.id)) expect(ids.indexOf(far.id)).toBeGreaterThan(0);
+  });
+
+  it("returns nothing when nothing matches", async () => {
+    await seed("Washers");
+    const result = await searchItems(t.db, { query: "qqqqqqqq" });
+    expect(result.items).toEqual([]);
+    expect(result.total).toBe(0);
+  });
+
+  it("is safe with punctuation and quotes in the query", async () => {
+    await seed("O'Brien clamp");
+    for (const q of ["'", "a & b", "!!", "(", "x:*", "\\", "%", "o'brien"]) {
+      await expect(searchItems(t.db, { query: q })).resolves.toBeDefined();
+    }
+    expect((await searchItems(t.db, { query: "o'brien" })).items).toHaveLength(
+      1,
+    );
+  });
+});
+
+describe("searchItems results", () => {
+  it("carries quantity, state, main location path, product code and photo", async () => {
+    const room = await makeLocation(t.db, { name: "Workshop", kind: "room" });
+    const big = await makeLocation(t.db, { name: "Box 01", parentId: room.id });
+    const small = await makeLocation(t.db, {
+      name: "Box 02",
+      parentId: room.id,
+    });
+    const item = await seed("Spread nut", {
+      minQty: 20,
+      productCode: "AB012",
+      at: small.id,
+      qty: 4,
+    });
+    await makeMovement(t.db, item.id, big.id, 9);
+    const [photo] = await t.db
+      .insert(photos)
+      .values({
+        sha256: "c".repeat(64),
+        storageKey: "k",
+        thumbKey: "t",
+        mime: "image/jpeg",
+        width: 1,
+        height: 1,
+        bytes: 1,
+        itemId: item.id,
+      })
+      .returning();
+    const lone = await seed("Lone", { at: small.id, qty: 0 });
+    const result = await searchItems(t.db, {});
+    const row = result.items.find((i) => i.id === item.id);
+    expect(row).toMatchObject({
+      quantity: 13,
+      state: "low",
+      locationId: big.id,
+      locationPath: "Workshop / Box 01",
+      productCode: "AB012",
+      primaryPhotoId: photo?.id,
+    });
+    const empty = result.items.find((i) => i.id === lone.id);
+    expect(empty).toMatchObject({
+      quantity: 0,
+      state: "out",
+      locationPath: "Workshop / Box 02",
+      productCode: null,
+      primaryPhotoId: null,
+    });
+  });
+
+  it("uses a single SQL statement per call", async () => {
+    const box = await makeLocation(t.db);
+    for (let i = 0; i < 5; i++) {
+      await seed(`Item ${i}`, { at: box.id, qty: i, productCode: `AB00${i}` });
+    }
+    let statements = 0;
+    const counting = new Proxy(t.db, {
+      get(target, prop, receiver) {
+        if (prop === "execute" || prop === "select" || prop === "transaction") {
+          statements += 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    await searchItems(counting, { query: "item", limit: 3 });
+    expect(statements).toBe(1);
+  });
+
+  it("getItemSummaries returns the same shape for chosen ids", async () => {
+    const a = await seed("Aa");
+    await seed("Bb");
+    const rows = await getItemSummaries(t.db, [a.id]);
+    expect(rows.map((r) => r.id)).toEqual([a.id]);
+    expect(await getItemSummaries(t.db, [])).toEqual([]);
+  });
+});
+
+describe("searchItems filters", () => {
+  it("filters by kind", async () => {
+    await seed("Screw", { kind: "part" });
+    await seed("Drill", { kind: "tool" });
+    expect(
+      (await searchItems(t.db, { kind: "tool" })).items.map((i) => i.name),
+    ).toEqual(["Drill"]);
+    expect((await searchItems(t.db, { kind: "part" })).total).toBe(1);
+  });
+
+  it("matches a location's whole subtree", async () => {
+    const root = await makeLocation(t.db, { name: "Root", kind: "room" });
+    const boxA = await makeLocation(t.db, { name: "Box A", parentId: root.id });
+    const a1 = await makeLocation(t.db, {
+      name: "A1",
+      kind: "compartment",
+      parentId: boxA.id,
+      rowIdx: 0,
+      colIdx: 0,
+    });
+    const deep = await makeLocation(t.db, {
+      name: "A1 inner",
+      parentId: a1.id,
+    });
+    const boxB = await makeLocation(t.db, { name: "Box B", parentId: root.id });
+    const inA1 = await seed("in A1", { at: a1.id, qty: 1 });
+    const inDeep = await seed("in deep", { at: deep.id, qty: 2 });
+    const inB = await seed("in B", { at: boxB.id, qty: 3 });
+    const emptyInA = await seed("empty in A", { at: boxA.id, qty: 0 });
+    const nowhere = await seed("nowhere");
+
+    const names = async (locationId: string) =>
+      (await searchItems(t.db, { locationId })).items.map((i) => i.name).sort();
+    expect(await names(boxA.id)).toEqual(["empty in A", "in A1", "in deep"]);
+    expect(await names(a1.id)).toEqual(["in A1", "in deep"]);
+    expect(await names(deep.id)).toEqual(["in deep"]);
+    expect(await names(boxB.id)).toEqual(["in B"]);
+    expect(await names(root.id)).toEqual([
+      "empty in A",
+      "in A1",
+      "in B",
+      "in deep",
+    ]);
+    const withQuery = await searchItems(t.db, {
+      locationId: boxA.id,
+      query: "in",
+    });
+    expect(withQuery.items.map((i) => i.id).sort()).toEqual(
+      [inA1.id, inDeep.id, emptyInA.id].sort(),
+    );
+    expect(
+      withQuery.items.some((i) => i.id === inB.id || i.id === nowhere.id),
+    ).toBe(false);
+  });
+
+  it("filters by state and agrees with stockState", async () => {
+    const box = await makeLocation(t.db);
+    const cases = [
+      { name: "out no min", qty: 0, min: null },
+      { name: "out with min", qty: 0, min: 5 },
+      { name: "low exactly", qty: 5, min: 5 },
+      { name: "low under", qty: 2, min: 5 },
+      { name: "ok above", qty: 6, min: 5 },
+      { name: "ok no min", qty: 1, min: null },
+      { name: "ok min zero", qty: 1, min: 0 },
+    ];
+    for (const c of cases) {
+      await seed(c.name, { at: box.id, qty: c.qty, minQty: c.min });
+    }
+    const unplaced = await seed("never placed", { minQty: 3 });
+    const names = async (state: "low" | "out" | "ok") =>
+      (await searchItems(t.db, { state })).items.map((i) => i.name).sort();
+    expect(await names("out")).toEqual(
+      ["never placed", "out no min", "out with min"].sort(),
+    );
+    expect(await names("low")).toEqual(["low exactly", "low under"]);
+    expect(await names("ok")).toEqual(["ok above", "ok min zero", "ok no min"]);
+    const all = await searchItems(t.db, {});
+    for (const row of all.items) {
+      expect(row.state).toBe(stockState(row.quantity, row.minQty));
+    }
+    expect(unplaced.id).toBeTruthy();
+    expect(await countsByState(t.db)).toEqual({
+      all: 8,
+      parts: 8,
+      tools: 0,
+      low: 2,
+      out: 3,
+    });
+  });
+
+  it("countsByState ignores archived items and splits kinds", async () => {
+    const box = await makeLocation(t.db);
+    await seed("a", { at: box.id, qty: 5 });
+    await seed("tool", { kind: "tool", at: box.id, qty: 1 });
+    const gone = await seed("gone", { at: box.id, qty: 0 });
+    await archiveItem(t.db, gone.id);
+    expect(await countsByState(t.db)).toEqual({
+      all: 2,
+      parts: 1,
+      tools: 1,
+      low: 0,
+      out: 0,
+    });
+  });
+});
+
+describe("searchItems pagination", () => {
+  it("pages without duplicates or gaps, in the same order as one big page", async () => {
+    for (let i = 0; i < 23; i++) {
+      await seed(`Washer ${String(i).padStart(2, "0")}`);
+    }
+    const everything = await searchItems(t.db, { limit: 100 });
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await searchItems(t.db, { limit: 5, cursor });
+      expect(page.total).toBe(23);
+      seen.push(...page.items.map((i) => i.id));
+      cursor = page.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor && pages < 20);
+    expect(pages).toBe(5);
+    expect(seen).toEqual(everything.items.map((i) => i.id));
+    expect(new Set(seen).size).toBe(23);
+  });
+
+  it("pages a ranked query across rules without duplicates", async () => {
+    const d = await seed("K3M7Q2");
+    const c1 = await seed("K3M7P2 alpha");
+    const c2 = await seed("K3M7P2 beta");
+    const c3 = await seed("K3M7P2 gamma");
+    const e = await seed("Spec holder", { spec: "K3M7P2" });
+    const a = await seed("Code holder", { code: "K3M7P2" });
+    const expected = [a.id, e.id, c1.id, c2.id, c3.id, d.id];
+    const full = await searchItems(t.db, { query: "k3m7p2", limit: 100 });
+    expect(full.items.map((i) => i.id)).toEqual(expected);
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 10; i++) {
+      const page = await searchItems(t.db, {
+        query: "k3m7p2",
+        limit: 2,
+        cursor,
+      });
+      seen.push(...page.items.map((p) => p.id));
+      expect(page.total).toBe(6);
+      cursor = page.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual(expected);
+  });
+
+  it("keeps working when rows are added between pages", async () => {
+    for (const n of ["a", "c", "e", "g"]) await seed(n);
+    const first = await searchItems(t.db, { limit: 2 });
+    await seed("b");
+    await seed("z");
+    const second = await searchItems(t.db, {
+      limit: 10,
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(first.items.map((i) => i.name)).toEqual(["a", "c"]);
+    expect(second.items.map((i) => i.name)).toEqual(["e", "g", "z"]);
+  });
+
+  it("clamps the limit, defaults to 30, and rejects bad cursors and limits", async () => {
+    for (let i = 0; i < 35; i++) await seed(`n${String(i).padStart(2, "0")}`);
+    expect((await searchItems(t.db, {})).items).toHaveLength(30);
+    expect((await searchItems(t.db, { limit: 1000 })).items).toHaveLength(35);
+    await expect(
+      searchItems(t.db, { cursor: "garbage" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(searchItems(t.db, { limit: 0 })).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    const last = await searchItems(t.db, { limit: 100 });
+    expect(last.nextCursor).toBeNull();
+  });
+
+  it("filters combine with the cursor", async () => {
+    const box = await makeLocation(t.db);
+    for (let i = 0; i < 6; i++) {
+      await seed(`low ${i}`, { at: box.id, qty: 1, minQty: 5 });
+      await seed(`fine ${i}`, { at: box.id, qty: 50, minQty: 5 });
+    }
+    const first = await searchItems(t.db, { state: "low", limit: 4 });
+    const second = await searchItems(t.db, {
+      state: "low",
+      limit: 4,
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(first.total).toBe(6);
+    expect(second.total).toBe(6);
+    expect([...first.items, ...second.items].map((i) => i.name)).toEqual([
+      "low 0",
+      "low 1",
+      "low 2",
+      "low 3",
+      "low 4",
+      "low 5",
+    ]);
+    expect(second.nextCursor).toBeNull();
+  });
+});
+
+describe("toTsQuery", () => {
+  it("makes every word required and the last a prefix", () => {
+    expect(toTsQuery("heat ins")).toBe("'heat' & 'ins':*");
+    expect(toTsQuery("  M3 x 5 ")).toBe("'m3' & 'x' & '5':*");
+    expect(toTsQuery("5.5mm")).toBe("'5.5mm':*");
+    expect(toTsQuery("o'brien")).toBe("'o' & 'brien':*");
+    expect(toTsQuery("!!!")).toBeNull();
+  });
+});
+
+describe("plural words and spec-like queries", () => {
+  it("turns a plural into its singular in the text query", () => {
+    expect(toTsQuery("M3 screws")).toBe("'m3' & 'screw':*");
+    expect(toTsQuery("screws m3")).toBe("('screws' | 'screw') & 'm3':*");
+    expect(toTsQuery("boxes")).toBe("'box':*");
+    expect(toTsQuery("batteries")).toBe("('battery':* | 'batterie':*)");
+    expect(toTsQuery("brass")).toBe("'brass':*");
+  });
+
+  it("finds every M3 screw for 'M3 screws' and no M4 one", async () => {
+    await seed("Socket cap screw", { spec: "M3×12" });
+    await seed("Socket cap screw", { spec: "m3×8" });
+    await seed("Grub screw", { spec: "M3" });
+    await seed("Button head screw", { spec: "m4×10" });
+    await seed("Washer", { spec: "M3" });
+    for (const q of ["M3 screws", "M3 screw"]) {
+      const result = await searchItems(t.db, { query: q });
+      const found = result.items.map((i) => `${i.name} ${i.spec}`).sort();
+      expect(found).toEqual([
+        "Grub screw M3",
+        "Socket cap screw M3×12",
+        "Socket cap screw m3×8",
+      ]);
+    }
+    // "screws" alone still finds all four.
+    expect((await searchItems(t.db, { query: "screws" })).items).toHaveLength(
+      4,
+    );
+  });
+
+  it("treats space, hyphen and slash in a spec alike", async () => {
+    await seed("Bearing", { spec: "608-2RS" });
+    await seed("Other bearing", { spec: "6000 2RS" });
+    for (const q of ["608 2rs", "608-2RS", "608/2rs", "608"]) {
+      const result = await searchItems(t.db, { query: q });
+      expect(result.items.map((i) => i.name)).toEqual(["Bearing"]);
+    }
+    const spaced = await searchItems(t.db, { query: "6000-2rs" });
+    expect(spaced.items.map((i) => i.name)).toEqual(["Other bearing"]);
+    expect(spaced.items[0]?.match).toBe("spec");
+  });
+});
+
+describe("names and specs are one clean line", () => {
+  it("strips control characters, bidi overrides and zero-width spaces", async () => {
+    const created = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Line\nbreak\ttab\u0007bell \u202Eabc\u200B",
+        spec: "\u200B",
+      },
+      actor,
+    );
+    const item = await getItem(t.db, created.id);
+    expect(item.name).toBe("Line break tab bell abc");
+    expect(item.spec).toBeNull();
+    const updated = await updateItem(t.db, created.id, {
+      name: "A\u0000B\u202E",
+      spec: "M3\u2066 x\n5",
+    });
+    expect(updated.name).toBe("A B");
+    expect(updated.spec).toBe("M3×5");
+    await expect(
+      createItem(t.db, { kind: "part", name: "\u200B\t " }, actor),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+});
+
+// --- Repairs ---------------------------------------------------------------------------
+
+describe("trigram search inside longer names", () => {
+  it("finds a one-letter typo in the second word of a multi-word name", async () => {
+    const insert = await seed("Heat-set insert");
+    await seed("Washers");
+    for (const q of ["insrt", "isert"]) {
+      const result = await searchItems(t.db, { query: q });
+      expect(
+        result.items.map((i) => i.id),
+        q,
+      ).toEqual([insert.id]);
+      expect(result.items[0]?.match, q).toBe("similar");
+    }
+  });
+
+  it("finds typos in other words of longer names", async () => {
+    const screw = await seed("Brass socket cap screw");
+    await seed("Rubber foot");
+    for (const q of ["brss", "scew", "sockt"]) {
+      const result = await searchItems(t.db, { query: q });
+      expect(
+        result.items.map((i) => i.id),
+        q,
+      ).toEqual([screw.id]);
+    }
+  });
+
+  it("still ignores names that merely share a letter or two", async () => {
+    await seed("Heat-set insert");
+    await seed("Rubber foot");
+    expect((await searchItems(t.db, { query: "zq" })).items).toEqual([]);
+    expect((await searchItems(t.db, { query: "xylophone" })).items).toEqual([]);
+  });
+
+  it("holds a query of several words to a closer match", async () => {
+    const nut = await seed("Heat-Insert Nut");
+    await seed("Hex Nut");
+    const result = await searchItems(t.db, { query: "heat insrt" });
+    expect(result.items.map((i) => i.id)).toEqual([nut.id]);
+  });
+});
+
+describe("ids that are not UUIDs", () => {
+  it("answers not found for update, archive, unarchive and delete", async () => {
+    await expect(updateItem(t.db, "zzz", { name: "x" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(archiveItem(t.db, "zzz")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(unarchiveItem(t.db, "zzz")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(deleteItem(t.db, "zzz")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("rejects a malformed location filter and ignores malformed summary ids", async () => {
+    await expect(
+      searchItems(t.db, { locationId: "zzz" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    const item = await seed("Real");
+    const found = await getItemSummaries(t.db, ["zzz", item.id]);
+    expect(found.map((i) => i.id)).toEqual([item.id]);
+    expect(await getItemSummaries(t.db, ["zzz"])).toEqual([]);
+  });
+
+  it("createItem with a placement in an unknown place is not found and writes nothing", async () => {
+    await expect(
+      createItem(
+        t.db,
+        {
+          kind: "part",
+          name: "Ghost",
+          placement: {
+            locationId: "11111111-1111-4111-8111-111111111111",
+            quantity: 0,
+          },
+        },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(await t.db.select().from(items)).toHaveLength(0);
+  });
+});
+
+describe("getItemSummaries is not limited to one page", () => {
+  it("returns every named item beyond 100", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 130; i++) {
+      ids.push((await seed(`Bulk item ${String(i).padStart(3, "0")}`)).id);
+    }
+    const found = await getItemSummaries(t.db, [...ids, ...ids.slice(0, 5)]);
+    expect(found).toHaveLength(130);
+    expect(new Set(found.map((f) => f.id))).toEqual(new Set(ids));
+  });
+});
+
+describe("archived items and large quantities", () => {
+  it("countsByState and searchItems survive totals beyond an int4", async () => {
+    const places = await Promise.all(
+      [1, 2, 3].map((n) => makeLocation(t.db, { name: `Bin ${n}` })),
+    );
+    const item = await seed("Huge");
+    for (const place of places) {
+      await makeMovement(t.db, item.id, place.id, 1_000_000_000);
+    }
+    const counts = await countsByState(t.db);
+    expect(counts).toMatchObject({ all: 1, out: 0 });
+    const found = await searchItems(t.db, { state: "ok" });
+    expect(found.items[0]?.quantity).toBe(3_000_000_000);
+  });
+});
