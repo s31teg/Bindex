@@ -6,6 +6,7 @@ All addresses here are placeholders. `bindex.example.com` stands for your own ho
 
 - [What runs](#what-runs)
 - [First start](#first-start)
+- [Deploying with Portainer](#deploying-with-portainer)
 - [Public address and HTTPS](#public-address-and-https)
 - [Behind a reverse proxy](#behind-a-reverse-proxy)
 - [The tunnel profile](#the-tunnel-profile)
@@ -18,7 +19,7 @@ All addresses here are placeholders. `bindex.example.com` stands for your own ho
 
 ## What runs
 
-`compose.yaml` defines these services, in one Compose project named `bindex`.
+`docker-compose.yml` defines these services, in one Compose project named `bindex`.
 
 | Service | Image | Runs | What it does |
 |---|---|---|---|
@@ -39,7 +40,7 @@ Volumes:
 | `db-data` | The PostgreSQL data directory | `/var/lib/postgresql/data` in `db` |
 | `media` | Uploaded photos (normalised, metadata stripped) | `/data/media` in `app`, read-only in `backup` |
 
-The backup profile also writes to `./backups`, a folder next to `compose.yaml` on the host.
+The backup profile also writes to `./backups`, a folder next to `docker-compose.yml` on the host.
 
 Ports: only `app` publishes one. It is host port 3060 on every interface by default; change it with `BINDEX_PORT` in `.env`, which may also be `address:port`. Behind a reverse proxy on the same machine bind it to the loopback address, `BINDEX_PORT=127.0.0.1:3060`, so that the proxy is the only way in. There is no TLS in the stack. If you want HTTPS you put something in front, see below.
 
@@ -48,9 +49,11 @@ Ports: only `app` publishes one. It is host port 3060 on every interface by defa
 ```sh
 cp .env.example .env
 # edit .env: set POSTGRES_PASSWORD (openssl rand -hex 24 makes a good one)
-docker compose up -d --build
+docker compose up -d
 docker compose logs app
 ```
+
+The first `up` builds the image, which takes a few minutes. On Portainer, see [Deploying with Portainer](#deploying-with-portainer) instead.
 
 Compose refuses to start while `POSTGRES_PASSWORD` is empty. `openssl rand -hex 24` makes an easy password: letters and digits need no quoting. A password of your own may use any characters except a single quote and a line break, because the password is kept out of the database connection URL (Compose passes it to the app in `PGPASSWORD`). Put it in single quotes in `.env`, which Compose takes exactly as typed:
 
@@ -60,7 +63,9 @@ POSTGRES_PASSWORD='p@ss/w:rd#1 $x'
 
 Without quotes, a `#` after a space starts a comment, `$` starts a variable and spaces at the ends are dropped.
 
-**Choose the password before the first start.** PostgreSQL reads `POSTGRES_PASSWORD` only when it first creates the `db-data` volume. Changing it in `.env` later does not change the database's password, and `migrate` then fails with `the password was refused`. There are three ways out: put the original password back in `.env`; change it in the database, with `docker compose exec db psql -U bindex -c "ALTER USER bindex PASSWORD '...'"` (a single quote in the new password is written twice) and then the same value in `.env`; or, on a new install with no data, remove the volume with `docker compose down -v` (this deletes the database) and start again.
+**Choose the password before the first start.** PostgreSQL reads `POSTGRES_PASSWORD` only when it first creates the `db-data` volume. Changing it in `.env` later does not change the database's password, and `migrate` then fails with `the password was refused`. There are three ways out: put the original password back in `.env`; change it in the database, with `docker compose exec db psql -U bindex -c '\password bindex'` and then put the same password in `.env`; or, on a new install with no data, remove the volume with `docker compose down -v` (this deletes the database) and start again.
+
+The `\password` command is typed in a terminal: `psql` asks for the new password twice and does not show it. Nothing is quoted, so every character of the password reaches the database as typed, and the password does not land in your shell history. The new password must still be one that `.env` can hold: no single quote and no line break.
 
 While no account exists, the app prints a one-time setup code to its log. Open `http://<machine address>:3060/setup`, enter the code, and create the owner account. The code works once and expires after an hour. Each start of the app prints a new code, and so does `docker compose exec app node dist/cli.cjs setup-code` (see [the CLI](cli.md#setup-code)). **A new code replaces the one before it**, so only the newest works. If the log shows several boxes, use the last; if you ran `setup-code` after that, use the code it printed. Setup works only while no account exists.
 
@@ -72,6 +77,41 @@ curl http://127.0.0.1:3060/api/health
 ```
 
 `/api/health` answers 200 with `"db":"up"` when the app can reach the database. When it cannot, it answers 503 with `"status":"degraded"` and `"db":"down"`, and the container shows as unhealthy. When a setting in `.env` is invalid (for example `PUBLIC_BASE_URL` is not an address) it answers 503 with `"status":"misconfigured"` and `"db":"unknown"`: the database was not tried, and `docker compose logs app` names the setting and what is wrong with it.
+
+## Deploying with Portainer
+
+This is how to run Bindex as a Portainer stack that Portainer builds from this repository. Two facts below come from Portainer's own stack form and from error messages seen when deploying Bindex; the rest is what the Compose file does. What nobody has tried yet is listed at the end of this section.
+
+**Create the stack.** Add a stack whose source is a Git repository, and fill in:
+
+| Field | Value |
+|---|---|
+| Repository URL | `https://github.com/s31teg/Bindex.git` |
+| Repository reference | `refs/heads/main` |
+| Compose path | `docker-compose.yml`, which is the file's name and what Portainer asks for by default |
+
+**Set the variables in the stack's form.** The repository has no `.env` (it is git-ignored and holds your secrets), so every value that is not a default goes in the form's environment variables:
+
+| Variable | When | What |
+|---|---|---|
+| `POSTGRES_PASSWORD` | Always. Required: the stack does not start without it. | The database password. Use `openssl rand -hex 24`: letters and digits only. The quoting rules in [First start](#first-start) are for a `.env` file; nobody has checked how Portainer's form passes a `$`, a quote or a space on. |
+| `BINDEX_PORT` | When port 3060 is taken on that host: Docker then refuses to start `app` with "port is already allocated". | A free host port, for example `3070`, or `address:port`. Behind a proxy on the same host use `127.0.0.1:3060`. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
+| `PUBLIC_BASE_URL` | Behind a tunnel or proxy, or whenever labels will carry a host name. | The final `https://` address, for example `https://bindex.example.com`. It is printed in every label's QR code, so settle it before printing in bulk. See [Public address and HTTPS](#public-address-and-https). |
+| `TRUSTED_PROXY_HOPS` | Behind a tunnel or proxy. | How many proxies sit in front of the app; the table in [Behind a reverse proxy](#behind-a-reverse-proxy) says which number. Leave it at `0` (unset) when the app is reached directly. Never `1` while the port is published to the network. |
+| `TZ` | Optional. | The time zone of the app container, for example `Europe/London`. The default is `UTC`. |
+| `ANTHROPIC_API_KEY` | Optional. | Lets Bindex read a packaging photo. Without it you type the fields yourself. |
+
+Leave the others out. The Compose file sets `DATABASE_URL`, `PGPASSWORD` (from `POSTGRES_PASSWORD`) and `MEDIA_DIR` itself. `BACKUP_KEEP`, `TUNNEL_TOKEN`, `DB_WAIT_SECONDS`, `LOG_LEVEL` and `BINDEX_VISION_MODEL` matter only for the profile or setting they belong to (see [`.env.example`](../.env.example)), and each has a default.
+
+**Deploy.** The first deploy builds the image on that host, from the repository's `Dockerfile`: it installs the packages and builds the app. That takes a few minutes and needs a good amount of free memory on the host. The Bindex image is built there, never pulled from a registry. When the stack is up, `migrate` has exited with code 0 and `app` is running.
+
+**Find the setup code.** While no account exists, the app prints a one-time setup code to its log, in a box headed "BINDEX FIRST-RUN SETUP". Read the log of the `app` container, then open `http://<address of the host>:3060/setup` (use your `BINDEX_PORT`) and enter the code. [First start](#first-start) says how long the code lasts and why only the newest works.
+
+**Update.** Migrations only go forward, so take a backup first (see [Backups](#backups); the `backup` profile has not been tried in Portainer, see the end of this section). Then use Portainer's "Pull and redeploy" for the stack. Portainer does not rebuild an image that already exists unless the Compose file says so: its own stack form says to include `pull_policy: build` in the Compose file to enable rebuilding an image that is already present on Docker standalone environments. The `app` service in `docker-compose.yml` says it, so a redeploy builds the new code, and `migrate` then applies any new migrations before the new `app` starts. When nothing in the repository changed, the build is answered from Docker's cache.
+
+**The printer.** The host that runs the stack must be able to reach the printer's address on TCP port 9100. Enter the printer's own network address in Bindex, not `127.0.0.1` (that is the container itself). See [printing](printing.md#set-up-the-printer).
+
+**Not tried.** Nobody has run this project's `backup` profile in Portainer. Its bind mounts are relative to the repository folder (`./backups` and `./scripts/backup.sh`), and a Portainer Git stack keeps that folder inside Portainer's own data, so expect it to need absolute paths, and a backup folder of your own outside Portainer's data. The `tunnel` profile has not been tried in Portainer either: it needs `TUNNEL_TOKEN`, `PUBLIC_BASE_URL`, `TRUSTED_PROXY_HOPS=1` and `BINDEX_PORT=127.0.0.1:3060` in the form, as in [the tunnel profile](#the-tunnel-profile). The `docker compose` commands in the other sections assume a shell in the folder that holds `docker-compose.yml`; for a Portainer stack nobody has worked out the equivalents (restoring, resetting a password, the command-line tool).
 
 ## Public address and HTTPS
 
@@ -131,7 +171,7 @@ The `tunnel` profile runs `cloudflared` beside the app and exposes it as a publi
    BINDEX_PORT=127.0.0.1:3060
    ```
 
-   `TRUSTED_PROXY_HOPS=1` is right because cloudflared appends the client's address to `X-Forwarded-For`. It is safe only together with `BINDEX_PORT=127.0.0.1:3060` (or with the published port removed from `compose.yaml`): `cloudflared` reaches `app:3000` on the Compose network and does not need the published port, but the `app` service publishes it on every interface by default, and anyone on your network could then reach the app directly with a forged header.
+   `TRUSTED_PROXY_HOPS=1` is right because cloudflared appends the client's address to `X-Forwarded-For`. It is safe only together with `BINDEX_PORT=127.0.0.1:3060` (or with the published port removed from `docker-compose.yml`): `cloudflared` reaches `app:3000` on the Compose network and does not need the published port, but the `app` service publishes it on every interface by default, and anyone on your network could then reach the app directly with a forged header.
 4. Start it: `docker compose --profile tunnel up -d`
 
 Compose reads `.env` when it creates a container, so a later change to `.env` does nothing until you run `docker compose --profile tunnel up -d` again, which recreates the containers whose settings changed.
@@ -161,11 +201,11 @@ docker compose --profile backup run --rm -e BACKUP_ONCE=1 backup
 
 **A backup on the same disk is not a backup of the disk.** Copy `./backups` somewhere else on a schedule: another machine, a NAS, an encrypted cloud folder. `scripts/backup.sh` is the script the service runs, if you would rather call it from your own tooling.
 
-The backups contain your inventory and your photos, and the database holds password hashes and hashed API tokens, so the script writes every file readable by its owner only (mode 600). The service runs as root, so on a Linux host the files belong to root; on Docker Desktop they belong to you. If `./backups` does not exist, Docker creates it, owned by root and open to everyone on some systems. Create it yourself first, with `mkdir -m 700 backups`, so that only you can list it. To read the files as yourself, to copy them to another machine or to restore from them, take them over on Linux with `sudo chown -R "$USER" backups`. They stay private whoever owns them: do not loosen their mode, and keep the copies somewhere only you can reach.
+The backups contain your inventory and your photos, and the database holds password hashes and hashed API tokens, so the script writes every file readable by its owner only (mode 600), and at the start of each run it sets mode 600 on the dumps and archives already in the folder, so files written before that rule are covered too. The service runs as root, so on a Linux host the files belong to root; on Docker Desktop they belong to you. If `./backups` does not exist, Docker creates it, owned by root and open to everyone on some systems. Create it yourself first, with `mkdir -m 700 backups`, so that only you can list it. To read the files as yourself, to copy them to another machine or to restore from them, take them over on Linux with `sudo chown -R "$USER" backups`. They stay private whoever owns them: do not loosen their mode, and keep the copies somewhere only you can reach.
 
 ## Restoring
 
-This replaces the current data with a backup. Do it on the machine that runs Bindex, in the folder with `compose.yaml`. Replace `<timestamp>` with the one in the file names you want.
+This replaces the current data with a backup. Do it on the machine that runs Bindex, in the folder with `docker-compose.yml`. Replace `<timestamp>` with the one in the file names you want.
 
 1. **Stop the app,** so nothing writes while you restore. Leave the database running.
 
@@ -192,7 +232,7 @@ This replaces the current data with a backup. Do it on the machine that runs Bin
 
    On a fresh volume this is all that is needed. On a volume that already holds photos it adds and overwrites, and leaves files the archive does not have. They are harmless: the housekeeping job removes files no row refers to.
 
-4. **Start everything.** The `migrate` service runs first and brings the database up to the current version if the backup was made by an older release.
+4. **Start everything.** `up` builds the image from the code in this folder (answered from the cache when nothing changed), then the `migrate` service runs and brings the database up to the current version if the backup was made by an older release.
 
    ```sh
    docker compose up -d
@@ -207,10 +247,10 @@ A backup made by a newer release than the code you are running cannot be restore
 
 ```sh
 git pull
-docker compose up -d --build
+docker compose up -d
 ```
 
-`--build` rebuilds the image from the code you pulled, runs `migrate` (it applies any new migrations and exits) and then starts the new `app`. A plain `docker compose up -d` never rebuilds: it reuses the image you have, and builds one only when there is none. Take a backup first (`docker compose --profile backup run --rm -e BACKUP_ONCE=1 backup`), because migrations only go forward, and the way back from a bad update is a restore. Afterwards:
+The `app` service says `pull_policy: build`, so `up` always builds the image from the code you pulled, with no `--build` needed. When nothing changed, the build is answered from Docker's cache and is quick. Then `migrate` runs (it applies any new migrations and exits) and the new `app` starts. The image `bindex:latest` is built on your machine and never pulled from a registry. Take a backup first (`docker compose --profile backup run --rm -e BACKUP_ONCE=1 backup`), because migrations only go forward, and the way back from a bad update is a restore. Afterwards:
 
 ```sh
 docker compose ps

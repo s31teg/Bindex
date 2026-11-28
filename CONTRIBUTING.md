@@ -70,6 +70,13 @@ TEST_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_test npm run test
 
 The suite creates and drops its own databases on that server from a migrated template, so give it a user that may create databases. CI runs the suite against a PostgreSQL service, so a difference between PGlite and PostgreSQL shows up there.
 
+Some tests run only against a real server and are skipped, with no message, when `TEST_DATABASE_URL` is not set. They are:
+
+- `scripts/migrate.test.ts`, the block "against a real server": the runner on a database that does not exist, on an empty migrations folder, the real entry point (`scripts/migrate.ts`) applying every migration to a new database and then reporting that there was nothing to apply, and the count of only the missing migrations after an older release. The counting and its two log lines (`applied N migration(s)` and `nothing to apply`) are also tested on the in-memory database, and so is the connection from a URL without a password (the password comes from `PGPASSWORD`, as Compose sets it up), so a fresh clone checks them too.
+- `src/server/db/spec-norm.test.ts`, "still agrees with normaliseSpec()" on a database with `LC_CTYPE 'C'`, which PGlite cannot create.
+
+Everything else in the database tests runs on both. `test/helpers/db.test.ts` asserts which of the two a run used. Two other switches, not `TEST_DATABASE_URL`, turn on the other skipped tests: `BINDEX_LIVE_STORE_TEST=1` (see below) and `BINDEX_BUILD_TEST=1`, which builds the app and checks the request gate in the production build (`src/proxy.build.test.ts`).
+
 ### End-to-end tests
 
 The end-to-end suite drives the real production build in Google Chrome against a real PostgreSQL and a simulated Zebra printer. It does not build the app and does not download a browser. It uses the Chrome that is installed, and needs **Google Chrome** itself, not Chromium: the scanner test (`e2e/17-scan-camera.spec.ts`) starts it with a video file as a fake camera. Regenerating that clip (`node e2e/fixtures/make-scan-video.mjs`) also needs ffmpeg, but running the suite does not.

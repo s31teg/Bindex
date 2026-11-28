@@ -68,12 +68,21 @@ export function proxy(request: NextRequest): NextResponse {
 
   forwarded.set(RETURN_TO_HEADER, `${pathname}${search}`);
   const response = NextResponse.next({ request: { headers: forwarded } });
-  response.cookies.set(
-    SESSION_COOKIE_NAME,
-    token,
-    sessionCookieOptions(secure),
-  );
+  if (!isServerAction(request)) {
+    response.cookies.set(
+      SESSION_COOKIE_NAME,
+      token,
+      sessionCookieOptions(secure),
+    );
+  }
   return response;
+}
+
+/** Next's own header on a server action call (NEXT_ACTION in next/dist/client/components/app-router-headers). */
+const NEXT_ACTION_HEADER = "next-action";
+
+function isServerAction(request: NextRequest): boolean {
+  return request.headers.has(NEXT_ACTION_HEADER);
 }
 
 function dropCookie(response: NextResponse, secure: boolean): void {

@@ -86,6 +86,40 @@ async function discardDraft(page: Page) {
   await expect(page).toHaveURL(/\/add(\?|$)/);
 }
 
+/**
+ * After Back from a draft the box page is the one the router kept: the sheet
+ * must be closed, and opened again its Take photo must be at rest, reading
+ * "Take photo", not "Starting a draft…" and not disabled or busy.
+ */
+async function expectSheetAtRest(page: Page) {
+  await expect(
+    page.getByRole("dialog", { name: /^Put something in / }),
+  ).toBeHidden();
+  await page.getByRole("button", { name: "Put something here" }).click();
+  const sheet = page.getByRole("dialog", { name: /^Put something in / });
+  await expect(sheet).toBeVisible();
+  const take = sheet.getByRole("button", { name: "Take photo" });
+  await expect(take).toBeVisible();
+  await expect(take).not.toHaveAttribute("aria-disabled", "true");
+  await expect(take).not.toHaveAttribute("aria-busy", "true");
+  await expect(sheet.getByText("Starting a draft")).toHaveCount(0);
+  // Add by hand is a live link again.
+  await expect(
+    sheet.getByRole("link", { name: "Add by hand" }),
+  ).toHaveAttribute("href", /\/inventory\/new\?place=/);
+}
+
+/** The second time round Take photo works: another draft opens, and is discarded. */
+async function takeSecondPhoto(page: Page, code: string) {
+  const sheet = page.getByRole("dialog", { name: /^Put something in / });
+  await takePhoto(page, sheet);
+  await expect(page).toHaveURL(new RegExp(`/add/${UUID}\\?place=${code}$`));
+  await expect(
+    page.getByRole("img", { name: "Packaging photo 1" }),
+  ).toBeVisible();
+  await discardDraft(page);
+}
+
 test("put something here: Take photo opens a draft with this compartment as its place, and Save puts the item there", async ({
   app,
   page,
@@ -128,7 +162,10 @@ test("put something here: Take photo opens a draft with this compartment as its 
   await expect(page).toHaveURL(/\/i\/[0-9A-Z]{6}$/);
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "Location" }).getByText("B2"),
+    // Exact: the box's name carries a random tag, which can contain these two characters.
+    page
+      .getByRole("navigation", { name: "Location" })
+      .getByText("B2", { exact: true }),
   ).toBeVisible();
   const contents = await app.api.get<{ items: { name: string }[] }>(
     `/api/v1/locations/${code}/contents`,
@@ -157,6 +194,8 @@ test("put something here: Back from the draft returns to the box, and the draft 
   await expect(
     page.getByRole("heading", { name: box.box.name, level: 1 }),
   ).toBeVisible();
+  await expectSheetAtRest(page);
+  await takeSecondPhoto(page, code);
 
   // The draft is in the list on /add, as any draft is.
   await app.visit("/add");
@@ -410,4 +449,89 @@ test("at 320 px every button of the sheet is at least 44 px tall, whole and on s
     await sheet.getByRole("button", { name: "Cancel" }).click();
     await expect(sheet).toBeHidden();
   }
+});
+
+test("put something here: the browser's Back from the draft leaves the sheet closed and Take photo at rest", async ({
+  app,
+  page,
+}) => {
+  const { box, code } = await arrange(app);
+  const sheet = await openSheet(app, box.box.code, "B2");
+  await takePhoto(page, sheet);
+  await expect(page).toHaveURL(new RegExp(`/add/${UUID}\\?place=${code}$`));
+  await app.hydrated();
+  await expect(
+    page.getByRole("img", { name: "Packaging photo 1" }),
+  ).toBeVisible();
+  const draftId = new URL(page.url()).pathname.split("/").pop();
+
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: box.box.name, level: 1 }),
+  ).toBeVisible();
+  await expectSheetAtRest(page);
+  // It stays at rest after Cancel and after choosing another compartment.
+  const open = page.getByRole("dialog", { name: /^Put something in / });
+  await open.getByRole("button", { name: "Cancel" }).click();
+  await expect(open).toBeHidden();
+  await page.getByRole("button", { name: "Put something here" }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: /^Put something in / })
+      .getByRole("button", { name: "Take photo" }),
+  ).not.toHaveAttribute("aria-busy", "true");
+  await page
+    .getByRole("dialog", { name: /^Put something in / })
+    .getByRole("button", { name: "Cancel" })
+    .click();
+
+  // Opened again, it still works a second time.
+  await page.getByRole("button", { name: "Put something here" }).click();
+  const again = page.getByRole("dialog", { name: /^Put something in / });
+  await expect(again.getByRole("button", { name: "Take photo" })).toBeVisible();
+  await takePhoto(page, again);
+  await expect(page).toHaveURL(new RegExp(`/add/${UUID}\\?place=${code}$`));
+  await discardDraft(page);
+
+  // Remove the first draft too, so none is left for the next spec.
+  await page.goto(`/add/${draftId}`);
+  await discardDraft(page);
+});
+
+test("put something here: one press of Take photo opens one file chooser and makes one draft", async ({
+  app,
+  page,
+}) => {
+  const { box, code } = await arrange(app);
+  const openDrafts = async () =>
+    (await app.api.get<{ items: { id: string }[] }>("/api/v1/intakes")).items;
+  const before = await openDrafts();
+
+  const sheet = await openSheet(app, box.box.code, "B2");
+  let choosers = 0;
+  page.on("filechooser", () => {
+    choosers += 1;
+  });
+  const chooser = page.waitForEvent("filechooser");
+  // Two quick presses, as on a desktop where the first chooser is slow to show.
+  await sheet.getByRole("button", { name: "Take photo" }).dblclick();
+  const first = await chooser;
+  await page.waitForTimeout(500);
+  expect(choosers).toBe(1);
+  await first.setFiles({
+    name: "bag.jpg",
+    mimeType: "image/jpeg",
+    buffer: await packagingPhoto(),
+  });
+  await expect(page).toHaveURL(new RegExp(`/add/${UUID}\\?place=${code}$`));
+  await app.hydrated();
+  const draftId = new URL(page.url()).pathname.split("/").pop();
+  await page.getByRole("link", { name: "Back" }).click();
+
+  // One new draft, not two (the specs run one at a time, so nothing else adds one).
+  const after = await openDrafts();
+  expect(after).toHaveLength(before.length + 1);
+  expect(after.map((draft) => draft.id)).toContain(draftId);
+  await page.goto(`/add/${draftId}`);
+  await discardDraft(page);
 });

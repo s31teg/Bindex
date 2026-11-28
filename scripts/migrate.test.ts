@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +16,10 @@ import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { withDatabase } from "../test/helpers/db";
 import {
+  applyAndCount,
   countAppliedMigrations,
   parseWaitSeconds,
   runMigrations,
@@ -113,9 +115,13 @@ describe("waitForDatabase", () => {
     );
     // The three ways out.
     expect(message).toContain("Put the original password back");
+    // psql asks for the new password itself, so nothing needs quoting. The old
+    // form put the password inside double quotes, where the shell changes $,
+    // backticks and backslashes.
     expect(message).toContain(
-      "docker compose exec db psql -U bindex -c \"ALTER USER bindex PASSWORD '...'\"",
+      "docker compose exec db psql -U bindex -c '\\password bindex'",
     );
+    expect(message).not.toContain("ALTER USER");
     expect(message).toContain("docker compose down -v");
     // The original reason from the server is still there.
     expect(message).toContain(
@@ -149,7 +155,7 @@ describe("waitForDatabase", () => {
       expect(message).toContain(
         'The host name in DATABASE_URL was read as "ss".',
       );
-      expect(message).toContain("(@ : / # ?)");
+      expect(message).toContain("(@ : / # ? % or a space)");
       expect(message).toContain("percent-encode it");
       expect(message).toContain("set PGPASSWORD");
     });
@@ -220,6 +226,139 @@ describe("countAppliedMigrations", () => {
       expect(await countAppliedMigrations(client)).toBe(JOURNAL_LENGTH);
     } finally {
       await client.close();
+    }
+  });
+});
+
+describe("applyAndCount, on the in-memory database", () => {
+  /** An older release: the same folder without its newest migration. */
+  function olderFolder(into: string): string {
+    const older = join(into, "older");
+    cpSync(MIGRATIONS, older, { recursive: true });
+    const journalPath = join(older, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    journal.entries.pop();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    return older;
+  }
+
+  it("says how many migrations were applied, then that there was nothing to apply", async () => {
+    const scratch = mkdtempSync(join(tmpdir(), "bindex-applied-"));
+    const client = new PGlite({ extensions: { pg_trgm } });
+    try {
+      const messages: string[] = [];
+      const log = (message: string) => messages.push(message);
+      const migrateFrom = (folder: string) => () =>
+        migratePglite(drizzlePglite(client), { migrationsFolder: folder });
+
+      // A new database: everything is applied.
+      expect(
+        await applyAndCount(client, migrateFrom(olderFolder(scratch)), log),
+      ).toBe("applied");
+      expect(messages).toEqual([`applied ${JOURNAL_LENGTH - 1} migration(s)`]);
+
+      // The update: only the missing one is counted.
+      messages.length = 0;
+      expect(await applyAndCount(client, migrateFrom(MIGRATIONS), log)).toBe(
+        "applied",
+      );
+      expect(messages).toEqual(["applied 1 migration(s)"]);
+
+      // Nothing new: no count, and the other line.
+      messages.length = 0;
+      expect(await applyAndCount(client, migrateFrom(MIGRATIONS), log)).toBe(
+        "nothing-to-apply",
+      );
+      expect(messages).toEqual([
+        "nothing to apply: the database is up to date",
+      ]);
+    } finally {
+      await client.close();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  it("counts every migration on a new database", async () => {
+    const client = new PGlite({ extensions: { pg_trgm } });
+    try {
+      const messages: string[] = [];
+      await applyAndCount(
+        client,
+        () =>
+          migratePglite(drizzlePglite(client), {
+            migrationsFolder: MIGRATIONS,
+          }),
+        (message) => messages.push(message),
+      );
+      expect(messages).toEqual([`applied ${JOURNAL_LENGTH} migration(s)`]);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+/**
+ * A stand-in for PostgreSQL that asks for a clear-text password, keeps what it
+ * is given, then refuses it with 28P01. It is enough to see what the driver
+ * sends, with no server installed.
+ */
+function passwordCatcher(): Promise<{
+  port: number;
+  password: () => string | null;
+  close: () => Promise<void>;
+}> {
+  const received: string[] = [];
+  const server: Server = createServer((socket) => {
+    socket.on("error", () => {});
+    let stage = 0;
+    socket.on("data", (chunk) => {
+      if (stage === 0) {
+        stage = 1;
+        // AuthenticationCleartextPassword.
+        socket.write(Buffer.from([0x52, 0, 0, 0, 8, 0, 0, 0, 3]));
+      } else if (stage === 1 && chunk[0] === 0x70) {
+        stage = 2;
+        received.push(chunk.subarray(5, chunk.length - 1).toString("utf8"));
+        const fields = Buffer.from(
+          "SFATAL\0VFATAL\0C28P01\0Mpassword authentication failed\0\0",
+        );
+        const header = Buffer.alloc(5);
+        header.write("E", 0);
+        header.writeInt32BE(fields.length + 4, 1);
+        socket.end(Buffer.concat([header, fields]));
+      }
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      resolve({
+        port: typeof address === "object" && address ? address.port : 0,
+        password: () => received[0] ?? null,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
+describe("a database URL without a password, as Compose sets it up", () => {
+  it("sends PGPASSWORD to the server exactly as typed", async () => {
+    const password = "p@ss/w:rd#1 $x";
+    const catcher = await passwordCatcher();
+    vi.stubEnv("PGPASSWORD", password);
+    try {
+      await expect(
+        runMigrations({
+          url: `postgres://bindex@127.0.0.1:${catcher.port}/bindex`,
+          folder: MIGRATIONS,
+          waitSeconds: 0,
+          log: quiet,
+        }),
+      ).rejects.toThrow(/the password was refused/);
+      expect(catcher.password()).toBe(password);
+    } finally {
+      vi.unstubAllEnvs();
+      await catcher.close();
     }
   });
 });
@@ -304,18 +443,48 @@ describe("runMigrations", () => {
       expect(await tableCount()).toBe(0);
     });
 
-    it("applies every migration, and again as a no-op", () => {
-      const first = runEntry({
-        DATABASE_URL: url,
-        MIGRATIONS_DIR: MIGRATIONS,
-        DB_WAIT_SECONDS: "5",
-      });
-      expect(first.status, first.stdout + first.stderr).toBe(0);
-      expect(first.stdout).toContain(`applied ${JOURNAL_LENGTH} migration(s)`);
-      expect(first.stdout).not.toContain("nothing to apply");
+    it("applies every migration to a new database", async () => {
+      const name3 = `${name}_new`;
+      const admin = new Client({ connectionString: serverUrl });
+      await admin.connect();
+      try {
+        await admin.query(`CREATE DATABASE "${name3}"`);
+      } finally {
+        await admin.end();
+      }
+      try {
+        const first = runEntry({
+          DATABASE_URL: withDatabase(serverUrl ?? "", name3),
+          MIGRATIONS_DIR: MIGRATIONS,
+          DB_WAIT_SECONDS: "5",
+        });
+        expect(first.status, first.stdout + first.stderr).toBe(0);
+        expect(first.stdout).toContain(
+          `applied ${JOURNAL_LENGTH} migration(s)`,
+        );
+        expect(first.stdout).not.toContain("nothing to apply");
+      } finally {
+        const cleanup = new Client({ connectionString: serverUrl });
+        await cleanup.connect();
+        try {
+          await cleanup.query(
+            `DROP DATABASE IF EXISTS "${name3}" WITH (FORCE)`,
+          );
+        } finally {
+          await cleanup.end();
+        }
+      }
     });
 
-    it("then reports that there was nothing to apply", async () => {
+    it("reports that there was nothing to apply, whatever ran before it", async () => {
+      // Stands alone: it makes its own database current first, so it does not
+      // depend on another test having run.
+      await runMigrations({
+        url,
+        folder: MIGRATIONS,
+        waitSeconds: 5,
+        log: quiet,
+      });
       const tables = await tableCount();
       expect(tables).toBeGreaterThan(10);
 

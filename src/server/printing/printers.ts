@@ -19,6 +19,7 @@ import {
   addressText,
   type DirectoryListing,
   type ErrorStatus,
+  isPrinterUnreachable,
   type PrinterAddress,
   parseDirectoryListing,
   parseErrorStatus,
@@ -778,6 +779,79 @@ export async function listInstalledFormats(
 
 // --- One-off commands ----------------------------------------------------------
 
+/** Whether the stored status says the printer was not answering. */
+function storedStatusIsOffline(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const status = value as { state?: unknown; reachable?: unknown };
+  return status.state === "offline" || status.reachable === false;
+}
+
+/**
+ * Keeps printers.last_status honest after a send, so the top bar and the
+ * Labels page agree with what the send just found. Used after a label print
+ * and after every one-off send from the printer page (test label, character
+ * test, media setup, calibrate, cancel, advanced send). Best effort: a database
+ * error here never changes how the send is reported.
+ *
+ * - The printer could not be reached: store the offline status with the
+ *   message the send got.
+ * - The send went through while the stored status says the printer was not
+ *   answering: clear it. A clean write proves the printer answered and took the
+ *   bytes, nothing more, so it cannot honestly be stored as "Ready" (the
+ *   printer may be out of labels), and a status query here would open more
+ *   connections to the printer straight after a send. The screens then say
+ *   "Not checked yet" instead of "Not answering", and the Labels page and the
+ *   Settings page read the real state when they open. Any other stored status
+ *   is left alone, so an ordinary send changes nothing.
+ */
+export async function refreshStoredStatus(
+  db: Database,
+  printer: Printer,
+  sendError: unknown,
+): Promise<void> {
+  try {
+    if (isPrinterUnreachable(sendError)) {
+      await db
+        .update(printers)
+        .set({ lastStatus: offlineStatus(sendError.message) })
+        .where(eq(printers.id, printer.id));
+    } else if (
+      sendError === null &&
+      storedStatusIsOffline(printer.lastStatus)
+    ) {
+      await db
+        .update(printers)
+        .set({ lastStatus: null })
+        .where(
+          and(
+            eq(printers.id, printer.id),
+            sql`${printers.lastStatus}->>'state' = 'offline'`,
+          ),
+        );
+    }
+  } catch (error) {
+    console.error("[printing] could not refresh last_status:", error);
+  }
+}
+
+/**
+ * `send` to the printer, then bring last_status in line with how it went (see
+ * refreshStoredStatus). The error, if any, is rethrown unchanged.
+ */
+async function sendAndRecord(
+  db: Database,
+  printer: Printer,
+  zpl: string | Buffer,
+): Promise<void> {
+  try {
+    await send(addressOf(printer), zpl);
+  } catch (error) {
+    await refreshStoredStatus(db, printer, error);
+    throw error;
+  }
+  await refreshStoredStatus(db, printer, null);
+}
+
 /**
  * Sends the media set-up: label size, tracking mode, print method, speed and
  * darkness. With persist it also saves them in the printer (^JUS).
@@ -789,7 +863,7 @@ export async function applyMedia(
 ): Promise<{ zpl: string }> {
   const printer = await getPrinter(db, printerId);
   const zpl = buildMediaSetup(profileFor(printer), options);
-  await send(addressOf(printer), zpl);
+  await sendAndRecord(db, printer, zpl);
   return { zpl };
 }
 
@@ -799,7 +873,7 @@ export async function calibrate(
   printerId: string,
 ): Promise<void> {
   const printer = await getPrinter(db, printerId);
-  await send(addressOf(printer), "~JC\n");
+  await sendAndRecord(db, printer, "~JC\n");
 }
 
 /** Cancels everything queued in the printer (~JA). It stops after the label it is printing. */
@@ -808,7 +882,7 @@ export async function cancelAll(
   printerId: string,
 ): Promise<void> {
   const printer = await getPrinter(db, printerId);
-  await send(addressOf(printer), "~JA\n");
+  await sendAndRecord(db, printer, "~JA\n");
 }
 
 /** Prints the calibration label for the printer's offsets, with the real QR for the base URL. */
@@ -824,7 +898,7 @@ export async function printTestLabel(
     baseUrl,
     copies: options.copies,
   });
-  await send(addressOf(printer), zpl);
+  await sendAndRecord(db, printer, zpl);
   return { zpl };
 }
 
@@ -839,7 +913,7 @@ export async function printGlyphTest(
     printer: profileFor(printer),
     copies: options.copies,
   });
-  await send(addressOf(printer), zpl);
+  await sendAndRecord(db, printer, zpl);
   return { zpl };
 }
 
@@ -870,7 +944,7 @@ export async function sendRaw(
   const address = addressOf(printer);
   const expectReply = options.expectReply ?? QUERY_COMMAND.test(text);
   if (!expectReply) {
-    await send(address, text.endsWith("\n") ? text : `${text}\n`);
+    await sendAndRecord(db, printer, text.endsWith("\n") ? text : `${text}\n`);
     return { reply: null };
   }
   const reply = await query(address, text, {

@@ -382,7 +382,12 @@ describe("StoreFindField", () => {
   it("shows it is busy, and cannot be pressed twice, while it looks", () => {
     const html = field({ value: "AB012", busy: true });
     expect(html).toContain("Finding…");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-busy="true"/);
+    // aria-disabled, not native: a keyboard user who pressed Find keeps focus,
+    // and the press is ignored while it looks (see Button).
+    expect(html).toMatch(
+      /<button[^>]*aria-disabled="true"[^>]*aria-busy="true"/,
+    );
+    expect(html).not.toMatch(/<button[^>]*\sdisabled=""/);
     // The typed text stays, and stays focusable.
     expect(html).toContain('value="AB012"');
     expect(html).toContain('readOnly=""');

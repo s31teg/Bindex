@@ -78,6 +78,25 @@ export function followServer(
   return next;
 }
 
+/**
+ * The name and size a store match filled in on the server, for a form field
+ * that is empty. `followServer` skips a field the owner touched in this visit,
+ * and a field they typed in and then cleared is touched yet empty: the server
+ * filled it (it was empty there too), so the form takes it as well. A field
+ * with text in it is never changed.
+ */
+export function filledByMatch(
+  form: FormState,
+  draft: DraftSnapshot,
+): Partial<FormState> {
+  const changes: Partial<FormState> = {};
+  for (const key of ["name", "spec"] as const) {
+    const found = draft[key];
+    if (form[key].trim() === "" && found) changes[key] = found;
+  }
+  return changes;
+}
+
 /** Digits to a number: "" is no minimum, anything else must be a whole number. */
 export function parseMinimum(
   text: string,

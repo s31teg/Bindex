@@ -133,7 +133,7 @@ describe("the documents agree with the code", () => {
       .find((line) => line.startsWith("| `TRUSTED_PROXY_HOPS` |"));
     expect(row).toBeDefined();
     expect(row?.trim().endsWith(`| \`${fallback}\` |`)).toBe(true);
-    expect(read("compose.yaml")).toContain(
+    expect(read("docker-compose.yml")).toContain(
       `TRUSTED_PROXY_HOPS: \${TRUSTED_PROXY_HOPS:-${fallback}}`,
     );
     const deployment = read("docs/deployment.md");
@@ -176,7 +176,7 @@ describe("the documents agree with the code", () => {
   });
 
   it("lists DB_WAIT_SECONDS as passed on by Compose", () => {
-    expect(read("compose.yaml")).toContain(
+    expect(read("docker-compose.yml")).toContain(
       `DB_WAIT_SECONDS: \${DB_WAIT_SECONDS:-60}`,
     );
     expect(read("README.md")).toMatch(
@@ -236,9 +236,9 @@ describe("the documents agree with the code", () => {
     const actions = read("src/components/places/place-actions.tsx");
     expect(actions).toContain('label: "Print box label"');
     expect(actions).toContain('label: "Print place label"');
-    expect(read("src/components/places/item-label-sheet.tsx")).toContain(
-      "Print label",
-    );
+    // The "Print label" button of a compartment's item is rendered and checked
+    // in src/components/places/item-label-sheet.test.tsx (it asserts the
+    // rendered text), not here: a source file that says it proves nothing.
     expect(read("src/components/places/item-label-logic.ts")).toContain(
       '"Part label"',
     );
@@ -255,6 +255,58 @@ describe("the documents agree with the code", () => {
     expect(read("design/design-spec.md")).toContain(
       "Print a part's label from its compartment; the place label says what it prints.",
     );
+  });
+
+  it("says in the README's Status what the first push's CI run covered, and what is still untried", () => {
+    const readme = read("README.md");
+    const status = readme.slice(readme.indexOf("## Status"));
+    expect(status).not.toContain("CI has not run");
+    expect(status).toContain("**Docker and CI have run.**");
+    expect(status).toContain("the first push's CI run passed all four jobs");
+    expect(status).toContain("On 28 November 2026");
+    // The four jobs are the ones .github/workflows/ci.yml has.
+    const ci = read(".github/workflows/ci.yml");
+    const jobs = ci.slice(ci.indexOf("\njobs:\n"));
+    expect(jobs.match(/^ {2}[a-z0-9-]+:$/gm)).toHaveLength(4);
+    for (const words of [
+      "lint, type check, tests and the production build",
+      "the end-to-end suite",
+      "the Docker image and Compose smoke test (on linux/amd64)",
+      "the secret scan",
+    ]) {
+      expect(status, words).toContain(words);
+    }
+    expect(ci).toContain("Lint, type check, test, build");
+    expect(ci).toContain("End-to-end tests");
+    expect(ci).toContain("Docker image and Compose smoke test");
+    expect(ci).toContain("Secret scan");
+    // What stays untried is still said.
+    expect(status).toContain("a Linux host");
+    expect(status).toContain("the `tunnel` profile");
+  });
+
+  it("promises a reading of a photo only where the server says photos are read", () => {
+    // /add and "Put something here" ask isVisionEnabled(); the words come from one place.
+    const words = read("src/components/intake/photo-words.ts");
+    expect(words).toContain("Photos are not read on this server");
+    for (const page of [
+      "src/app/(app)/add/page.tsx",
+      "src/components/places/put-here.tsx",
+    ]) {
+      const text = read(page);
+      expect(text, page).not.toContain("Bindex reads the packaging");
+      expect(text, page).not.toContain("is read for you to check");
+    }
+    expect(read("src/app/(app)/add/page.tsx")).toContain("isVisionEnabled()");
+    expect(read("src/app/(app)/places/_box-view.tsx")).toContain(
+      "isVisionEnabled()",
+    );
+    // The README does not say a photo is read without saying the key it needs.
+    const readme = read("README.md");
+    expect(readme).toContain(
+      "With an Anthropic key Bindex reads the name, size, pack size and product code",
+    );
+    expect(readme).toContain("Without an Anthropic key photos are not read");
   });
 
   it("documents the stock-check fields and the print warnings", () => {
@@ -820,8 +872,12 @@ describe("the documents agree with the code", () => {
       '"Open that item"',
     );
     expect(readme).toContain(
-      "type the part's name in Name, then press Add link on the Supplier card and type the code printed on the bag",
+      'Type or paste the bag\'s printed line ("M4x10 BHCS Machine Screw") into Find',
     );
+    expect(readme).toContain(
+      "fills an empty Name and Spec from the matched variant's wording",
+    );
+    expect(readme).toContain('A code on its own ("AA175") needs a name');
     expect(readme).toContain("117 look-ups of 31 products matched 77");
   });
 
@@ -899,7 +955,7 @@ describe("the documents agree with the code", () => {
     );
     expect(readme).toContain("the label reads M4x10, then BHCS MACHINE SCREW");
     expect(readme).toContain("What you typed is never replaced.");
-    expect(readme).toContain("Without an Anthropic key nothing is read");
+    expect(readme).toContain("Without an Anthropic key photos are not read");
     // The words are the code's: the vision prompt says the same, and the label flows a long name.
     expect(read("src/server/services/vision.ts")).toContain(
       '"M4x10 BHCS Machine Screw (10PCS) - AA175" gives "BHCS Machine Screw"',
@@ -915,6 +971,19 @@ describe("the documents agree with the code", () => {
     expect(read("docs/printing.md")).toContain(
       "the name continues on the third line at a word boundary",
     );
+    // The example of a name that continues really continues (src/lib/product-names.test.ts), and the BHCS name does not.
+    expect(read("docs/printing.md")).toContain(
+      "`M3x8`, `SOCKET HEAD CAP`, `SCREW`",
+    );
+    expect(read("docs/printing.md")).toContain(
+      "`BHCS MACHINE SCREW` is 18 characters",
+    );
+    for (const page of ["design/design-spec.md", "design/screens.md"]) {
+      expect(read(page), page).toContain("SOCKET HEAD CAP");
+      expect(read(page), page).not.toContain(
+        "prints M4x10 / BHCS MACHINE SCREW / (nothing)",
+      );
+    }
   });
 
   it("describes the stock-check sentences (lines, not items) and the several-places rows as the screens give them", () => {
@@ -942,7 +1011,7 @@ describe("the documents agree with the code", () => {
 });
 
 describe("installing, backing up and restoring: what Compose and the documents say", () => {
-  const compose = read("compose.yaml");
+  const compose = read("docker-compose.yml");
   const service = (name: string) => {
     const start = compose.indexOf(`\n  ${name}:`);
     const next = compose.indexOf("\n\n  ", start + 1);
@@ -971,11 +1040,85 @@ describe("installing, backing up and restoring: what Compose and the documents s
     }
   });
 
-  it("builds only when the image is missing or --build is given", () => {
-    expect(compose).not.toMatch(/pull_policy:\s*build/);
+  it("builds the app image on every up, so a redeploy or an up after git pull runs the new code", () => {
+    // Portainer does not rebuild an image that already exists unless the file
+    // says pull_policy: build; the same setting stops Compose looking for
+    // bindex:latest in a registry when the image is missing.
+    expect(service("app")).toMatch(/\n {4}pull_policy: build\n/);
+    // The other service that uses the image never builds or pulls it.
     expect(service("migrate")).toContain("pull_policy: never");
-    expect(section(deployment, "## Updating")).toContain(
-      "A plain `docker compose up -d` never rebuilds",
+    expect(service("migrate")).not.toMatch(/pull_policy:\s*build/);
+    const updating = section(deployment, "## Updating");
+    expect(updating).toContain("`pull_policy: build`");
+    expect(updating).toContain("no `--build` needed");
+    expect(updating).not.toContain("never rebuilds");
+    expect(updating).not.toMatch(/Only `--build` rebuilds/);
+    const quick = section(readme, "## Backups and updating");
+    expect(quick).toContain("`pull_policy: build`");
+    expect(quick).not.toMatch(/Only `--build` rebuilds/);
+    expect(quick).not.toContain("reuses the one you have");
+    expect(section(deployment, "## Restoring")).toContain(
+      "`up` builds the image from the code in this folder",
+    );
+    // The comment in the file says why.
+    expect(service("app")).toContain("Portainer");
+    expect(service("app")).toContain("git pull");
+  });
+
+  it("is called docker-compose.yml, the name Portainer looks for, and nothing names the old file", () => {
+    expect(existsSync(join(root, "docker-compose.yml"))).toBe(true);
+    expect(existsSync(join(root, "compose.yaml"))).toBe(false);
+    expect(existsSync(join(root, "compose.yml"))).toBe(false);
+    const files = [
+      "README.md",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      ".env.example",
+      ".dockerignore",
+      "scripts/backup.sh",
+      "docker-compose.yml",
+      ".github/workflows/ci.yml",
+      ...markdownPages,
+    ];
+    for (const file of files) {
+      expect(read(file), file).not.toMatch(/(?<![-\w])compose\.ya?ml\b/);
+    }
+    expect(read(".dockerignore").split("\n")).toContain("docker-compose.yml");
+  });
+
+  it("has a Deploying with Portainer section that says what has not been tried", () => {
+    const text = section(deployment, "## Deploying with Portainer");
+    for (const part of [
+      "https://github.com/s31teg/Bindex.git",
+      "refs/heads/main",
+      "docker-compose.yml",
+      "POSTGRES_PASSWORD",
+      "PUBLIC_BASE_URL",
+      "TRUSTED_PROXY_HOPS",
+      "`TZ`",
+      "BINDEX_PORT",
+      "port is already allocated",
+      "ANTHROPIC_API_KEY",
+      "Leave the others out",
+      "DATABASE_URL",
+      "a few minutes",
+      "BINDEX FIRST-RUN SETUP",
+      "log of the `app` container",
+      "Pull and redeploy",
+      "pull_policy: build",
+      "TCP port 9100",
+      "Nobody has run this project's `backup` profile in Portainer",
+      "relative to the repository folder",
+      "expect it to need absolute paths",
+      "`tunnel` profile has not been tried in Portainer either",
+    ]) {
+      expect(text, part).toContain(part);
+    }
+    expect(section(readme, "## Quick start")).toContain(
+      "docs/deployment.md#deploying-with-portainer",
+    );
+    expect(deployment).toContain(
+      "- [Deploying with Portainer](#deploying-with-portainer)",
     );
   });
 
@@ -997,9 +1140,13 @@ describe("installing, backing up and restoring: what Compose and the documents s
       "README Configuration": section(readme, "## Configuration"),
       "deployment First start": section(deployment, "## First start"),
     };
+    // One rule, in the same words, wherever it is given. A comment wraps, so
+    // line breaks and the "# " that starts a comment line count as spaces.
+    const rule =
+      "may use any characters except a single quote and a line break";
     for (const [name, text] of Object.entries(places)) {
+      expect(text.replace(/\s*\n(?:#\s*)?/g, " "), name).toContain(rule);
       expect(text, name).toContain("openssl rand -hex 24");
-      expect(text, name).toMatch(/single quote/i);
       expect(text, name).toContain("p@ss/w:rd#1");
       // The old rule, which was a workaround for the URL.
       expect(text, name).not.toMatch(/URL-safe|letters and digits only/i);
@@ -1008,13 +1155,29 @@ describe("installing, backing up and restoring: what Compose and the documents s
     expect(section(readme, "## Configuration")).toContain("`PGPASSWORD`");
   });
 
+  it("lists the same characters to percent-encode in a hand-written DATABASE_URL, % and the space included", () => {
+    const encoded =
+      "must have `@ : / # ? %` and spaces percent-encoded (as `%40 %3A %2F %23 %3F %25` and `%20`)";
+    expect(section(readme, "## Configuration")).toContain(encoded);
+    expect(envExample.replace(/\s*\n#\s*/g, " ")).toContain(
+      encoded.replaceAll("`", ""),
+    );
+    // The migrate message for a host name that is really a piece of a password.
+    expect(read("scripts/migrate-core.ts")).toContain(
+      "(@ : / # ? % or a space)",
+    );
+  });
+
   it("tells the owner that PostgreSQL keeps its first password, with the three ways out", () => {
     const first = section(deployment, "## First start");
     expect(first).toContain("only when it first creates");
     expect(first).toContain("put the original password back");
+    // psql asks for the new password itself: nothing to quote, so a $, a
+    // backtick or a backslash reaches the database as typed.
     expect(first).toContain(
-      `docker compose exec db psql -U bindex -c "ALTER USER bindex PASSWORD '...'"`,
+      "docker compose exec db psql -U bindex -c '\\password bindex'",
     );
+    expect(first).not.toContain("ALTER USER");
     expect(first).toContain("docker compose down -v");
     expect(section(readme, "## Quick start")).toContain(
       "PostgreSQL keeps the password it was first started with",
@@ -1023,6 +1186,10 @@ describe("installing, backing up and restoring: what Compose and the documents s
     const core = read("scripts/migrate-core.ts");
     expect(core).toContain("keeps the password it was first");
     expect(core).toContain("docker compose down -v");
+    expect(core).toContain(
+      "docker compose exec db psql -U bindex -c '\\\\password bindex'",
+    );
+    expect(core).not.toContain("ALTER USER");
   });
 
   it("quotes in Updating the lines migrate really logs", () => {
@@ -1055,6 +1222,14 @@ describe("installing, backing up and restoring: what Compose and the documents s
     expect(backups).toContain("mkdir -m 700 backups");
     expect(backups).toContain("sudo chown");
     expect(section(readme, "## Backups and updating")).toContain("mode 600");
+    // Dumps written before the script set its umask are fixed at each run.
+    expect(backups).toContain(
+      "sets mode 600 on the dumps and archives already in the folder",
+    );
+    expect(section(readme, "## Backups and updating")).toContain(
+      "each run also sets mode 600 on the files already in the folder",
+    );
+    expect(read("scripts/backup.sh")).toContain("protect_existing");
   });
 
   it("says that a new setup code replaces the one before it", () => {

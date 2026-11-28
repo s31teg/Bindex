@@ -45,9 +45,9 @@ import {
   type Printer,
   profileFor,
   readFormatDirectory,
+  refreshStoredStatus,
   requireBaseUrl,
 } from "./printers";
-import { offlineStatus } from "./status";
 import { isPrinterUnreachable, send } from "./zebra-client";
 import { buildInlineJob, buildRecallJob, formatName, listFormats } from "./zpl";
 
@@ -320,10 +320,17 @@ interface FormatAvailability {
  * reached but would not list its files, or the install failed) so the batch is
  * printed inline instead.
  *
- * `unreachable` is set instead when the connection itself failed (nothing
- * answered, the port refused, the address led nowhere). Printing inline would
- * connect again and fail the same way after the same wait, so the batch must
- * not be sent at all: its labels fail with that error and wait in the tray.
+ * `unreachable` is set instead when the batch's FIRST connection, the read of
+ * the printer's directory, failed to be made (nothing answered, the port
+ * refused, the address led nowhere). Printing inline would connect again and
+ * fail the same way after the same wait, so the batch must not be sent at all:
+ * its labels fail with that error and wait in the tray.
+ *
+ * Only that first connection decides "unreachable". By the install and its
+ * verifying read the printer has answered at least once, and a printer busy
+ * writing its flash can refuse a new connection for a moment. A connection
+ * failure of any kind there means only "formats not available": the batch is
+ * printed whole and no offline status is stored.
  *
  * A format counts as there when printer_formats holds its current hash and the
  * printer's directory was read in the last ten minutes. Otherwise the
@@ -362,32 +369,10 @@ async function ensureFormats(
   });
   if (fresh) return { available: new Set(needed), unreachable: null };
 
+  // The first connection of the batch: its failure alone says "unreachable".
+  let listing: Awaited<ReturnType<typeof readFormatDirectory>>;
   try {
-    const listing = await readFormatDirectory(addressOf(printer));
-    if (!listing) return { available: null, unreachable: null };
-    const present = new Set(
-      listing.files.map((file) => file.name.replace(/\.ZPL$/i, "")),
-    );
-    const toInstall = [...needed].filter(
-      (name) => !present.has(name) || !isCurrent(name),
-    );
-    if (toInstall.length > 0) {
-      const result = await installFormats(db, printer.id, { only: toInstall });
-      if (!result.verified) return { available: null, unreachable: null };
-    }
-    const good = [...needed].filter((name) => !toInstall.includes(name));
-    if (good.length > 0) {
-      await db
-        .update(printerFormats)
-        .set({ verifiedAt: new Date() })
-        .where(
-          and(
-            eq(printerFormats.printerId, printer.id),
-            inArray(printerFormats.formatName, good),
-          ),
-        );
-    }
-    return { available: new Set(needed), unreachable: null };
+    listing = await readFormatDirectory(addressOf(printer));
   } catch (error) {
     if (isPrinterUnreachable(error)) {
       return { available: null, unreachable: error };
@@ -397,6 +382,40 @@ async function ensureFormats(
     }
     throw error;
   }
+  if (!listing) return { available: null, unreachable: null };
+
+  const present = new Set(
+    listing.files.map((file) => file.name.replace(/\.ZPL$/i, "")),
+  );
+  const toInstall = [...needed].filter(
+    (name) => !present.has(name) || !isCurrent(name),
+  );
+  if (toInstall.length > 0) {
+    // The printer has answered, so whatever goes wrong with the install or its
+    // verifying read, of whatever kind, is "not available": print whole.
+    try {
+      const result = await installFormats(db, printer.id, { only: toInstall });
+      if (!result.verified) return { available: null, unreachable: null };
+    } catch (error) {
+      if (error instanceof UnavailableError) {
+        return { available: null, unreachable: null };
+      }
+      throw error;
+    }
+  }
+  const good = [...needed].filter((name) => !toInstall.includes(name));
+  if (good.length > 0) {
+    await db
+      .update(printerFormats)
+      .set({ verifiedAt: new Date() })
+      .where(
+        and(
+          eq(printerFormats.printerId, printer.id),
+          inArray(printerFormats.formatName, good),
+        ),
+      );
+  }
+  return { available: new Set(needed), unreachable: null };
 }
 
 // --- Printing ----------------------------------------------------------------------
@@ -470,59 +489,6 @@ const messageOf = (error: unknown): string => {
   console.error("[printing] unexpected error:", error);
   return "Unexpected error while printing";
 };
-
-/** Whether the stored status says the printer was not answering. */
-function storedStatusIsOffline(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const status = value as { state?: unknown; reachable?: unknown };
-  return status.state === "offline" || status.reachable === false;
-}
-
-/**
- * Keeps printers.last_status honest after a send, so the top bar and the
- * Labels page agree with what the print just found. Best effort: a database
- * error here never changes how the print is reported.
- *
- * - The printer could not be reached: store the offline status with the
- *   message the job got.
- * - The send went through while the stored status says the printer was not
- *   answering: clear it. A clean write proves the printer answered and took the
- *   bytes, nothing more, so it cannot honestly be stored as "Ready" (the
- *   printer may be out of labels), and a status query here would open more
- *   connections to the printer straight after a print. The screens then say
- *   "Not checked yet" instead of "Not answering", and the Labels page and the
- *   Settings page read the real state when they open. Any other stored status
- *   is left alone, so an ordinary print changes nothing.
- */
-async function refreshStoredStatus(
-  db: Database,
-  printer: Printer,
-  sendError: unknown,
-): Promise<void> {
-  try {
-    if (isPrinterUnreachable(sendError)) {
-      await db
-        .update(printers)
-        .set({ lastStatus: offlineStatus(sendError.message) })
-        .where(eq(printers.id, printer.id));
-    } else if (
-      sendError === null &&
-      storedStatusIsOffline(printer.lastStatus)
-    ) {
-      await db
-        .update(printers)
-        .set({ lastStatus: null })
-        .where(
-          and(
-            eq(printers.id, printer.id),
-            sql`${printers.lastStatus}->>'state' = 'offline'`,
-          ),
-        );
-    }
-  } catch (error) {
-    console.error("[printing] could not refresh last_status:", error);
-  }
-}
 
 /**
  * Builds the ZPL for each item, records a row for each, sends all of it in one

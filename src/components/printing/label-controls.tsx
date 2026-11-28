@@ -1,13 +1,7 @@
 "use client";
 
 import { Printer, TriangleAlert } from "lucide-react";
-import {
-  type MouseEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { ActionBar } from "@/components/action-bar";
 import { LabelPreview } from "@/components/label-preview";
 import {
@@ -19,9 +13,9 @@ import {
 } from "@/components/ui";
 import type { FittedLabel } from "@/lib/labels/fit";
 import type { LabelTemplate } from "@/lib/labels/templates";
-import { type ActionOutcome, type Note, noteFrom, ResultNote } from "./note";
-import { PendingSave } from "./pending-save";
+import { type ActionOutcome, type Note, ResultNote } from "./note";
 import { UNREACHABLE_NOTE, useBusyNote } from "./use-busy-note";
+import { useLatestSave } from "./use-latest-save";
 
 const MAX_BAG_QTY = 1_000_000_000;
 
@@ -99,52 +93,49 @@ export function LabelControls({
     bag?.qty === null || bag === null ? "" : null,
   );
   const needsQty = bagOn && qty === null;
-  const print = useBusyNote();
-  const save = useBusyNote();
-  // The typed quantity that is not saved yet (the wait is still running).
-  const pending = useRef(new PendingSave<number>());
-  useEffect(() => {
-    const current = pending.current;
-    return () => current.cancel();
-  }, []);
-
   const itemId = "itemId" in target ? target.itemId : null;
+  const print = useBusyNote();
+  // The bag quantity is typed and saved on its own: a quantity is never
+  // dropped. While a save runs the newest value waits for it, and a value that
+  // waits when this unmounts is saved (see pending-save.ts).
+  const {
+    saver,
+    busy: saving,
+    note: saveNote,
+  } = useLatestSave<number | null>((labelQty) =>
+    saveQtyAction({ itemId, labelQty }),
+  );
+
   const kind = "itemId" in target ? "item" : "place";
   const browserHref = `/labels/print?${kind}=${encodeURIComponent(code)}&copies=${copies}`;
 
-  function saveQty(labelQty: number | null) {
-    void save.run("qty", () => saveQtyAction({ itemId, labelQty }));
-  }
-
-  /** Waits to save a typed quantity; printing flushes it first. */
-  function scheduleSave(value: number) {
-    pending.current.schedule(value, saveDelayMs, saveQty);
-  }
-
   /**
-   * Saves a quantity that is still waiting, now, and says whether printing may
-   * go on. The print job and the print page read the saved value, so a print
-   * inside the wait must not leave without it.
+   * Saves what was typed and waits until it is in, so the print job and the
+   * print page read the latest quantity. Null means printing may go on; a note
+   * means it may not, and says so.
    */
-  async function flushPending(): Promise<ActionOutcome<Note>> {
-    const value = pending.current.take();
-    if (value === null) return { ok: true, data: { tone: "ok", text: "" } };
-    return saveQtyAction({ itemId, labelQty: value });
+  async function savedBeforePrint(): Promise<Note | null> {
+    const result = await saver.flush();
+    if (result?.tone !== "fail") return null;
+    return {
+      tone: "fail",
+      text: "Not printed. The quantity in the bag was not saved.",
+    };
   }
 
   const inBar = primary && barLead !== undefined;
 
   /** Print in browser: a quantity still waiting is saved before the page that reads it opens. */
   function openBrowserPrint(event: MouseEvent<HTMLAnchorElement>) {
-    if (!pending.current.waiting) return;
+    if (!saver.busy) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
       return;
     event.preventDefault();
     void (async () => {
       try {
-        const saved = await flushPending();
-        if (saved.ok) window.location.assign(browserHref);
-        else print.setNote(noteFrom(saved));
+        const refused = await savedBeforePrint();
+        if (refused) print.setNote(refused);
+        else window.location.assign(browserHref);
       } catch {
         print.setNote(UNREACHABLE_NOTE);
       }
@@ -168,8 +159,8 @@ export function LabelControls({
         busyLabel={`Sending to ${printerName}…`}
         onClick={() =>
           print.run("print", async () => {
-            const saved = await flushPending();
-            if (!saved.ok) return saved;
+            const refused = await savedBeforePrint();
+            if (refused) return { ok: true, data: refused };
             return printAction({ target, copies });
           })
         }
@@ -218,14 +209,16 @@ export function LabelControls({
           <Toggle
             label="In a bag: print quantity on label"
             checked={bagOn}
-            disabled={save.busy !== null}
+            disabled={saving}
             onCheckedChange={(next) => {
               setBagOn(next);
-              pending.current.cancel();
+              saver.cancel();
+              // What the last print said is about the old label.
+              print.setNote(null);
               // Switching on without a number to use saves nothing: the label
               // would otherwise state a quantity nobody entered.
               if (next && qty === null) return;
-              saveQty(next ? qty : null);
+              saver.submit(next ? qty : null);
             }}
           />
           {bagOn &&
@@ -248,8 +241,9 @@ export function LabelControls({
                   const valid =
                     value !== null && value >= 1 && value <= MAX_BAG_QTY;
                   setQty(valid ? value : null);
-                  pending.current.cancel();
-                  if (valid) scheduleSave(value);
+                  print.setNote(null);
+                  if (valid) saver.type(value, saveDelayMs);
+                  else saver.cancel();
                 }}
               />
             ) : (
@@ -265,11 +259,12 @@ export function LabelControls({
                 onChange={(next) => {
                   const value = Math.max(1, next);
                   setQty(value);
-                  scheduleSave(value);
+                  print.setNote(null);
+                  saver.type(value, saveDelayMs);
                 }}
               />
             ))}
-          <ResultNote note={save.note} />
+          <ResultNote note={saveNote} />
         </div>
       )}
 

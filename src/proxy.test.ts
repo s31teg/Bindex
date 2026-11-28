@@ -246,6 +246,45 @@ describe("proxy with a session cookie", () => {
     expect(header).toContain("Secure");
   });
 
+  it("does not re-issue the cookie on a server action call: Next would render the page again", () => {
+    // A Set-Cookie from the proxy counts as the action having set a cookie
+    // (x-middleware-set-cookie is merged into its mutable cookies), and then
+    // Next re-renders the page and sends it with the action's answer.
+    const response = call("/places/ABC123", {
+      cookie: SESSION,
+      headers: { "next-action": "40abc", "content-type": "text/plain" },
+    });
+    expect(passes(response)).toBe(true);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get("x-middleware-set-cookie")).toBeNull();
+    // The gate itself is unchanged: the guard's header is still forwarded.
+    expect(forwardedHeader(response, RETURN_TO_HEADER)).toBe("/places/ABC123");
+  });
+
+  it("still re-issues the cookie on page loads and on client navigations (RSC requests)", () => {
+    const requests: Record<string, string>[] = [
+      {},
+      { rsc: "1" },
+      { rsc: "1", "next-router-prefetch": "1" },
+    ];
+    for (const headers of requests) {
+      const header =
+        call("/inventory", { cookie: SESSION, headers }).headers.get(
+          "set-cookie",
+        ) ?? "";
+      expect(header, JSON.stringify(headers)).toContain(
+        `bindex_session=${TOKEN}`,
+      );
+    }
+  });
+
+  it("still sends a server action without a session to /login", () => {
+    const response = call("/places/ABC123", {
+      headers: { "next-action": "40abc" },
+    });
+    expect(response.status).toBe(307);
+  });
+
   it("does not touch cookies on public paths", () => {
     expect(
       call("/login", { cookie: SESSION }).headers.get("set-cookie"),

@@ -12,6 +12,12 @@ import { expect, test } from "./support/test";
  * inside Bindex, at once, with "store unreachable". The cases that need no
  * request at all (a code with no name to search by) say so below. The host is
  * put back at the end of each case.
+ *
+ * That also means this stand-in store never matches, so the cases here can show
+ * that a look-up which finds nothing fills no name or size and never replaces
+ * the ones typed. That a match fills an EMPTY name and size is held by the
+ * service and handler tests (src/app/(app)/add/handlers.test.ts, the REST
+ * route's test, src/lib/product-code.test.ts) against a stand-in store page.
  */
 
 const NEVER = "store.never.invalid";
@@ -96,10 +102,12 @@ test("add draft: a code with no name says a name is needed, and keeps the text",
     await expect(said).toBeVisible();
     await expect(field).toHaveValue("AB012");
     await expect(find).toBeEnabled();
-    // Nothing was linked.
+    // Nothing was linked, and a look-up that found nothing filled no name or size.
     await expect(
       page.getByRole("heading", { name: "Supplier", level: 3 }),
     ).toBeVisible();
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+    await expect(page.getByLabel("Spec")).toHaveValue("");
 
     // Correcting the text and pressing the button asks again; the sentence is replaced, not stacked.
     await field.fill("B-AB012");
@@ -135,7 +143,7 @@ test("add draft: the Name typed a moment ago is saved before the look-up reads i
     ).toBeVisible();
     await expect(page.getByText(NAME_NEEDED)).toHaveCount(0);
     await expect(field).toHaveValue("AB012");
-    // The draft holds the name now.
+    // The draft holds the name now, as typed: a look-up never replaces it.
     const draft = await app.api.get<{ draft: { name: string; spec: string } }>(
       `/api/v1/intakes/${id}`,
     );
@@ -143,6 +151,9 @@ test("add draft: the Name typed a moment ago is saved before the look-up reads i
       name: "Heat-set insert",
       spec: "M3×5×4",
     });
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
+      "Heat-set insert",
+    );
   } finally {
     await restore();
   }
@@ -349,6 +360,9 @@ test("by-hand form: the Find field reads the Name and Spec as typed, fills the s
       page.getByRole("status").filter({ hasText: NAME_NEEDED }),
     ).toBeVisible();
     await expect(page).toHaveURL(/\/inventory\/new$/);
+    // A look-up that found nothing fills no Name or Spec.
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
+    await expect(page.getByLabel("Spec")).toHaveValue("");
 
     // The Name typed now, not saved, is what the look-up reads: the store is asked, and cannot be reached.
     await page
@@ -371,6 +385,13 @@ test("by-hand form: the Find field reads the Name and Spec as typed, fills the s
     );
     await expect(page.getByLabel("Supplier")).toHaveValue("shop.example.net");
     await expect(page).toHaveURL(/\/inventory\/new$/);
+    // What was typed in Name and Spec is not touched by any of it.
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue(
+      `Heat-set insert ${id}`,
+    );
+    await expect(page.getByLabel("Spec")).toHaveValue(
+      /^M3\s?[x×]\s?5\s?[x×]\s?4$/,
+    );
 
     // Nothing was saved by any of it.
     const found = await app.api.get<{ items: { name: string }[] }>(

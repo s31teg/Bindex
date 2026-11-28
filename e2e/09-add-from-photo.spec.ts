@@ -119,7 +119,10 @@ test("add from a photo: choose a file, type the details, save", async ({
     )
     .toBe(true);
   await expect(
-    page.getByRole("navigation", { name: "Location" }).getByText("D4"),
+    // Exact: the box's name carries a random tag, which can contain these two characters.
+    page
+      .getByRole("navigation", { name: "Location" })
+      .getByText("D4", { exact: true }),
   ).toBeVisible();
   // The foreign link was saved on the item, cleaned of its tracking parameter.
   const saved = await app.api.get<{

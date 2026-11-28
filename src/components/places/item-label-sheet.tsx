@@ -1,7 +1,7 @@
 "use client";
 
 import { Printer } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   loadLabelBlockAction,
   printLabelAction,
@@ -10,87 +10,191 @@ import {
 import type { LabelBlockData } from "@/components/printing/label-block";
 import { LabelBlockNotice } from "@/components/printing/label-block-notice";
 import { LabelControls } from "@/components/printing/label-controls";
-import { BottomSheet, Button, Skeleton } from "@/components/ui";
+import { ResultNote } from "@/components/printing/note";
+import { BottomSheet, Button, Skeleton, VisuallyHidden } from "@/components/ui";
 import {
   itemLabelTitle,
+  type LoadFailure,
+  loadFailure,
   printLabelName,
   reloadingAfterSave,
+  STALE_PREVIEW,
+  UNREACHABLE_LOAD,
 } from "./item-label-logic";
 import type { CompartmentItem } from "./model";
 
 type Loaded =
   | { phase: "loading" }
-  | { phase: "failed" }
+  | { phase: "failed"; failure: LoadFailure }
   | { phase: "loaded"; block: LabelBlockData };
+
+type Fetched = { block: LabelBlockData } | { failure: LoadFailure };
+
+/** The page the person is on, as a path and query, for the sign-in link to come back to. */
+function currentPage(): string {
+  return `${window.location.pathname}${window.location.search}`;
+}
 
 /**
  * Loads the label block of an item when it mounts. `reload` fetches it again
- * without going back to the skeleton and says whether it worked.
+ * without going back to the skeleton and says whether it worked. Every load
+ * is numbered, and only the newest one may change what is shown: an older
+ * answer that arrives late is dropped, not shown over a newer one.
  */
 function useLabelBlock(itemId: string) {
   const [state, setState] = useState<Loaded>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const newest = useRef(0);
+  const closed = useRef(false);
 
-  const fetchBlock = useCallback(async (): Promise<LabelBlockData | null> => {
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+
+  const fetchBlock = useCallback(async (): Promise<Fetched> => {
     try {
       const result = await loadLabelBlockAction({ itemId });
-      return result.ok ? result.data : null;
+      return result.ok
+        ? { block: result.data }
+        : { failure: loadFailure(result, currentPage()) };
     } catch {
-      return null;
+      return { failure: { message: UNREACHABLE_LOAD, signInHref: null } };
     }
   }, [itemId]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again starts another load
   useEffect(() => {
-    let live = true;
+    const mine = ++newest.current;
     setState({ phase: "loading" });
-    void fetchBlock().then((block) => {
-      if (live)
-        setState(block ? { phase: "loaded", block } : { phase: "failed" });
+    void fetchBlock().then((fetched) => {
+      if (mine !== newest.current || closed.current) return;
+      setState(
+        "block" in fetched
+          ? { phase: "loaded", block: fetched.block }
+          : { phase: "failed", failure: fetched.failure },
+      );
     });
-    return () => {
-      live = false;
-    };
   }, [fetchBlock, attempt]);
 
+  /** True when the preview is current: the load worked, or a newer one took over. */
   const reload = useCallback(async (): Promise<boolean> => {
-    const block = await fetchBlock();
-    if (block) setState({ phase: "loaded", block });
-    return block !== null;
+    const mine = ++newest.current;
+    const fetched = await fetchBlock();
+    if (closed.current || mine !== newest.current) return true;
+    if (!("block" in fetched)) return false;
+    setState({ phase: "loaded", block: fetched.block });
+    return true;
   }, [fetchBlock]);
 
   return { state, reload, tryAgain: () => setAttempt((n) => n + 1) };
 }
 
+/** What shows while the block loads: a placeholder, and the same in words for a screen reader. */
+export function LabelSheetLoading() {
+  return (
+    <output className="block">
+      <Skeleton className="h-40 w-full" />
+      <VisuallyHidden>Loading the label…</VisuallyHidden>
+    </output>
+  );
+}
+
+/**
+ * Why the block could not be loaded, in the action's own words. With the
+ * session gone, Try again could never work: there is a link to sign in that
+ * comes back to this page instead.
+ */
+export function LabelSheetFailure({
+  failure,
+  onTryAgain,
+}: {
+  failure: LoadFailure;
+  onTryAgain: () => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3" role="alert">
+      <p className="type-body m-0">
+        The label could not be loaded. {failure.message}
+      </p>
+      {failure.signInHref ? (
+        <a
+          href={failure.signInHref}
+          className="inline-flex min-h-11 items-center text-accent underline underline-offset-2"
+        >
+          Sign in
+        </a>
+      ) : (
+        <Button onClick={onTryAgain}>Try again</Button>
+      )}
+    </div>
+  );
+}
+
 /** The sheet's content. Mounted only while the sheet is open, so each opening loads current data. */
 function LabelSheetBody({ itemId }: { itemId: string }) {
   const { state, reload, tryAgain } = useLabelBlock(itemId);
+  const [stale, setStale] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
   // A save in the sheet loads the block again, so the preview is what will print.
   const saveQtyAction = useMemo(
-    () => reloadingAfterSave(saveLabelQtyAction, reload),
+    () =>
+      reloadingAfterSave(saveLabelQtyAction, reload, (fresh) =>
+        setStale(!fresh),
+      ),
     [reload],
   );
 
-  if (state.phase === "loading") {
-    return <Skeleton className="h-40 w-full" />;
+  function retry() {
+    // The button goes while it loads: keep focus in the sheet, on its content.
+    body.current?.focus();
+    setStale(false);
+    tryAgain();
   }
+
+  return (
+    <div ref={body} tabIndex={-1} className="outline-none">
+      <LabelSheetContent
+        state={state}
+        onTryAgain={retry}
+        saveQtyAction={saveQtyAction}
+        stale={stale}
+      />
+    </div>
+  );
+}
+
+function LabelSheetContent({
+  state,
+  onTryAgain,
+  saveQtyAction,
+  stale,
+}: {
+  state: Loaded;
+  onTryAgain: () => void;
+  saveQtyAction: Parameters<typeof LabelControls>[0]["saveQtyAction"];
+  stale: boolean;
+}) {
+  if (state.phase === "loading") return <LabelSheetLoading />;
   if (state.phase === "failed") {
     return (
-      <div className="flex flex-col gap-3" role="alert">
-        <p className="type-body m-0">The label could not be loaded.</p>
-        <Button onClick={tryAgain}>Try again</Button>
-      </div>
+      <LabelSheetFailure failure={state.failure} onTryAgain={onTryAgain} />
     );
   }
   const { block } = state;
   if (block.status === "ready") {
     return (
-      <LabelControls
-        {...block.controls}
-        primary
-        printAction={printLabelAction}
-        saveQtyAction={saveQtyAction}
-      />
+      <div className="flex flex-col gap-3">
+        <LabelControls
+          {...block.controls}
+          primary
+          printAction={printLabelAction}
+          saveQtyAction={saveQtyAction}
+        />
+        {stale && <ResultNote note={{ tone: "warn", text: STALE_PREVIEW }} />}
+      </div>
     );
   }
   if (block.status === "not-found") {

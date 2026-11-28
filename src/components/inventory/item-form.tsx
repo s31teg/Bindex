@@ -19,6 +19,7 @@ import { formatSpec } from "@/lib/spec";
 import {
   bagLabelQty,
   type FormValues,
+  fillFromMatch,
   IDLE,
   type ItemFormState,
 } from "./form-state";
@@ -227,6 +228,27 @@ export function ItemForm({
       <StoreLinkCard
         defaults={values}
         fieldError={fieldError}
+        onMatch={(line) => {
+          // Find fills an empty Name and Spec from the match; typed text stays.
+          const form = formRef.current;
+          if (!form) return;
+          const field = (name: string) => {
+            const element = form.elements.namedItem(name);
+            return element instanceof HTMLInputElement ? element : null;
+          };
+          const fill = fillFromMatch(
+            {
+              name: field("name")?.value ?? "",
+              spec: field("spec")?.value ?? "",
+              material: field("material")?.value ?? "",
+            },
+            line,
+          );
+          const name = field("name");
+          const spec = field("spec");
+          if (fill.name && name) name.value = fill.name;
+          if (fill.spec && spec) spec.value = fill.spec;
+        }}
         readHints={() => {
           // What is typed now, saved or not.
           const form = new FormData(formRef.current ?? undefined);

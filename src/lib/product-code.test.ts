@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { partNameBudget } from "./labels";
+import { partNameBudget, partNameFits } from "./labels";
 import {
   canonicalProductCode,
   canonicalProductCodes,
@@ -9,6 +9,7 @@ import {
   extractProductCode,
   extractSpec,
   extractSpecs,
+  nameAndSpecToFill,
   nameFromProductLine,
   parseProductName,
   sameProductCode,
@@ -272,7 +273,8 @@ describe("nameFromProductLine and specFromProductLine", () => {
       "Heat-Insert Nut",
       "M3x5x4",
     ],
-    ["Hex Socket Cap Screw M3x23", null, "Socket Cap Screw", "M3x23"],
+    // Without a material the name has two label lines, so it prints whole.
+    ["Hex Socket Cap Screw M3x23", null, "Hex Socket Cap Screw", "M3x23"],
     // A line that fits is kept whole, with its words and their case.
     [
       "M3x12 BHCS Machine Screw (10PCS) - AA163",
@@ -300,7 +302,7 @@ describe("nameFromProductLine and specFromProductLine", () => {
     [
       "Stainless Steel Socket Head Cap Screw M5x20",
       "Stainless steel",
-      "Head Cap Screw",
+      "Socket Cap Screw",
       "M5x20",
     ],
     [
@@ -310,7 +312,7 @@ describe("nameFromProductLine and specFromProductLine", () => {
       "M3x8",
     ],
     ["Brass Knurled Round Nut M3", "Brass", "Knurled Round Nut", "M3"],
-    ["Brass Knurled Round Nut M3", null, "Knurled Round Nut", "M3"],
+    ["Brass Knurled Round Nut M3", null, "Brass Knurled Round Nut", "M3"],
     // A material the name does not print is not removed, and a long name is cut at a word boundary.
     [
       "Heavy Duty Black Zinc Plated Hex Nut M6",
@@ -327,13 +329,16 @@ describe("nameFromProductLine and specFromProductLine", () => {
       "6202ZZ",
     ],
     ["Ball Bearing 608-2RS", null, "Ball Bearing", "608-2RS"],
-    // A line with a size and a designation keeps the designation in the name.
-    ["6202ZZ Bearing 15x35x11", null, "6202ZZ Bearing", "15x35x11"],
+    // A designation that does not open the line stays in the name when the line has a size.
+    // A designation that opens the line is the spec, before a plain dimension.
+    ["6202ZZ Bearing 15x35x11", null, "Bearing", "6202ZZ"],
     // No size.
     ["Zip Ties (100PCS)", null, "Zip Ties", null],
-    ["Compression Spring - AB099", null, "Compression Spring", null],
+    // No size: the name is the first line of the label, which holds 13 characters.
+    ["Compression Spring - AB099", null, "Spring", null],
     ["PLA Basic 1kg", null, "PLA Basic 1kg", null],
-    ["Heat-Insert Nut", null, "Heat-Insert Nut", null],
+    ["Heat-Insert Nut", null, "Nut", null],
+    ["Hinge Pin", null, "Hinge Pin", null],
     // A word longer than the line stands alone, whole.
     ["Polytetrafluoroethylene", null, "Polytetrafluoroethylene", null],
     ["Polytetrafluoroethylene Washer", null, "Washer", null],
@@ -355,28 +360,33 @@ describe("nameFromProductLine and specFromProductLine", () => {
     expect(specFromProductLine(line)).toBe(spec);
   });
 
-  it("never gives a name the part label's name line cannot hold, unless one word is longer", () => {
+  it("gives a name the label prints whole, unless one word is longer than its line", () => {
     for (const [line, material] of rows) {
       const name = nameFromProductLine(line, { material });
       if (name === null || !name.includes(" ")) continue;
-      expect(name.length, line).toBeLessThanOrEqual(partNameBudget());
+      expect(
+        partNameFits(name, {
+          hasSpec: specFromProductLine(line) !== null,
+          hasMaterial: material !== null,
+        }),
+        `${line} -> ${name}`,
+      ).toBe(true);
     }
     expect(partNameBudget()).toBe(18);
   });
 
-  it("keeps the printed words and their case, and only ever drops words from the front", () => {
+  it("keeps the printed words and their case, in their order", () => {
     for (const [line, material] of rows) {
       const name = nameFromProductLine(line, { material });
       if (!name) continue;
-      const printed = line.replace(/\s+/g, " ");
-      // The name is a run of the printed words, or the printed words without the material.
-      const withoutMaterial = material
-        ? printed.replace(new RegExp(material, "i"), "").replace(/\s+/g, " ")
-        : printed;
-      expect(
-        printed.includes(name) || withoutMaterial.includes(name),
-        `${line} -> ${name}`,
-      ).toBe(true);
+      // Every word of the name is a word of the line, in the same order.
+      const printed = line.split(/[\s,()]+/).filter(Boolean);
+      let at = 0;
+      for (const word of name.split(" ")) {
+        const found = printed.indexOf(word, at);
+        expect(found, `${line} -> ${name}: ${word}`).toBeGreaterThanOrEqual(0);
+        at = found + 1;
+      }
     }
   });
 
@@ -403,5 +413,43 @@ describe("nameFromProductLine and specFromProductLine", () => {
         material: "Steel",
       }),
     ).toBe("Nut Assortment Kit");
+  });
+});
+
+describe("nameAndSpecToFill", () => {
+  const line = "M4x10 BHCS Machine Screw (10PCS) - AA175";
+
+  it("gives an empty name and an empty size", () => {
+    expect(nameAndSpecToFill({}, line)).toEqual({
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+    });
+    expect(
+      nameAndSpecToFill({ name: null, spec: "  ", material: null }, line),
+    ).toEqual({ name: "BHCS Machine Screw", spec: "M4x10" });
+  });
+
+  it("never replaces what is there", () => {
+    expect(nameAndSpecToFill({ name: "My screws", spec: null }, line)).toEqual({
+      spec: "M4x10",
+    });
+    expect(nameAndSpecToFill({ name: null, spec: "M4" }, line)).toEqual({
+      name: "BHCS Machine Screw",
+    });
+    expect(nameAndSpecToFill({ name: "a", spec: "b" }, line)).toEqual({});
+  });
+
+  it("gives nothing for a line that has none", () => {
+    expect(nameAndSpecToFill({}, null)).toEqual({});
+    expect(nameAndSpecToFill({}, "")).toEqual({});
+    expect(nameAndSpecToFill({}, "(10PCS) - AA175")).toEqual({});
+  });
+
+  it("leaves the material out of a name that is too long, as the reading does", () => {
+    const long = "M3x5x4 Round Threaded Brass Heat-Insert Nut (20PCS) - AB012";
+    expect(nameAndSpecToFill({ material: "Brass" }, long)).toEqual({
+      name: nameFromProductLine(long, { material: "Brass" }),
+      spec: "M3x5x4",
+    });
   });
 });

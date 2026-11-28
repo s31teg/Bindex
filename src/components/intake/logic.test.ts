@@ -3,6 +3,7 @@ import {
   allFields,
   bagQuantity,
   fieldsFor,
+  filledByMatch,
   followServer,
   formFromDraft,
   parseMinimum,
@@ -347,6 +348,24 @@ describe("form state", () => {
     expect(next.quantity).toBe(20);
     // A pack size is not a decision to call the part bagged.
     expect(next.labelQty).toBeNull();
+  });
+
+  it("takes a name or size Find filled in for a field that is empty, even one the owner cleared", () => {
+    const server = draft({ name: "BHCS Machine Screw", spec: "M4x10" });
+    const empty = formFromDraft(draft());
+    expect(filledByMatch(empty, server)).toEqual({
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+    });
+    // Typed text is never changed.
+    expect(filledByMatch({ ...empty, name: "My screws" }, server)).toEqual({
+      spec: "M4x10",
+    });
+    expect(filledByMatch({ ...empty, name: "a", spec: "b" }, server)).toEqual(
+      {},
+    );
+    // Nothing found, nothing to take.
+    expect(filledByMatch(empty, draft())).toEqual({});
   });
 
   it("keeps a typed quantity over the pack size", () => {

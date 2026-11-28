@@ -154,8 +154,8 @@ Rules:
 - A product name that wraps over two printed lines is one name: join the lines with a space.
 
 Fields:
-- productName: the product name exactly as printed, including size, pack size and product code if they are part of that line (for example "Round Threaded Brass Heat-Insert Nut M3x5x4 (20PCS) - AB012").
-- name: the product's own words from the printed name, without the size, the pack size and the product code, and without what joins them. Keep the words and their case exactly as printed, and keep printed abbreviations such as BHCS or SHCS. Do not paraphrase, expand, translate or tidy them. For example "M4x10 BHCS Machine Screw (10PCS) - AA175" gives "BHCS Machine Screw" and "Round Threaded Brass Heat-Insert Nut M3x5x4 (20PCS) - AB012" gives "Round Threaded Brass Heat-Insert Nut". If the words are not printed, null.
+- productName: the English product line exactly as printed, including size, pack size and product code if they are part of that line (for example "Round Threaded Brass Heat-Insert Nut M3x5x4 (20PCS) - AB012"). Only the English line: when the packaging prints the same line again in another script (Chinese, Japanese, Korean and the like), leave that second line out. The label printer cannot print those scripts.
+- name: the product's own words from the printed name, without the size, the pack size and the product code, and without what joins them. Keep the words and their case exactly as printed, and keep printed abbreviations such as BHCS or SHCS. Do not paraphrase, expand, translate or tidy them. For example "M4x10 BHCS Machine Screw (10PCS) - AA175" gives "BHCS Machine Screw" and "Round Threaded Brass Heat-Insert Nut M3x5x4 (20PCS) - AB012" gives "Round Threaded Brass Heat-Insert Nut". Only the English words, never a line in another script. If the words are not printed, null.
 - spec: the size or specification as printed, for example "M3×5×4" or "M2.5×10".
 - material: the material or finish as printed, for example "Brass" or "Stainless steel".
 - packQty: how many pieces the pack contains, as a whole number, only if printed.

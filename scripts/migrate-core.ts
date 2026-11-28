@@ -50,7 +50,8 @@ const PERMANENT_SQLSTATE: Record<string, string> = {
     "the password was refused. PostgreSQL keeps the password it was first " +
     "started with: changing POSTGRES_PASSWORD later does not change it. " +
     "Put the original password back; or change it in the database " +
-    "(docker compose exec db psql -U bindex -c \"ALTER USER bindex PASSWORD '...'\"); " +
+    "(docker compose exec db psql -U bindex -c '\\password bindex'; psql asks " +
+    "for the new password twice); " +
     "or, on a new install with no data, remove the volume with " +
     "docker compose down -v and start again. Outside Compose, check the " +
     "password in DATABASE_URL (or PGPASSWORD)",
@@ -75,8 +76,8 @@ function nameResolutionHint(error: unknown, reason: string): string {
   return (
     ` The host name in DATABASE_URL was read as "${host}". If this is not ` +
     "the database host, the password probably contains a character with a " +
-    "meaning in a URL (@ : / # ?): percent-encode it, or leave the password " +
-    "out of the URL and set PGPASSWORD."
+    "meaning in a URL (@ : / # ? % or a space): percent-encode it, or leave " +
+    "the password out of the URL and set PGPASSWORD."
   );
 }
 
@@ -141,10 +142,35 @@ export async function countAppliedMigrations(db: {
   return Number(counted.rows[0]?.n ?? 0);
 }
 
+/** What `runMigrations` and `applyAndCount` report. */
+export type MigrationOutcome = "applied" | "nothing-to-apply";
+
+/**
+ * Runs `apply` (the driver's own migrator) and says how many migrations it
+ * added, by counting the rows of drizzle.__drizzle_migrations before and
+ * after. Kept apart from `runMigrations` so the counting and its two log lines
+ * can be tested on the in-memory database as well as on a real server.
+ */
+export async function applyAndCount(
+  db: Parameters<typeof countAppliedMigrations>[0],
+  apply: () => Promise<void>,
+  log: Log,
+): Promise<MigrationOutcome> {
+  const before = await countAppliedMigrations(db);
+  await apply();
+  const applied = (await countAppliedMigrations(db)) - before;
+  if (applied <= 0) {
+    log("nothing to apply: the database is up to date");
+    return "nothing-to-apply";
+  }
+  log(`applied ${applied} migration(s)`);
+  return "applied";
+}
+
 /** Waits for the database, then applies pending migrations. Returns what happened. */
 export async function runMigrations(
   options: MigrateOptions,
-): Promise<"applied" | "nothing-to-apply"> {
+): Promise<MigrationOutcome> {
   const { url, waitSeconds, log } = options;
   const folder = resolve(options.folder);
 
@@ -159,15 +185,11 @@ export async function runMigrations(
     }
 
     log(`applying migrations from ${folder}`);
-    const before = await countAppliedMigrations(pool);
-    await migrate(drizzle(pool), { migrationsFolder: folder });
-    const applied = (await countAppliedMigrations(pool)) - before;
-    if (applied <= 0) {
-      log("nothing to apply: the database is up to date");
-      return "nothing-to-apply";
-    }
-    log(`applied ${applied} migration(s)`);
-    return "applied";
+    return await applyAndCount(
+      pool,
+      () => migrate(drizzle(pool), { migrationsFolder: folder }),
+      log,
+    );
   } finally {
     await pool.end();
   }

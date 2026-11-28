@@ -101,9 +101,20 @@ test("a compartment's Print label prints the part's label, and Print box label t
   expect(part).not.toContain("BOX 02");
   expect(part).not.toContain("PCS");
 
-  // Closing and reopening reads the block again.
+  // Closing and reopening reads the block again: a quantity set meanwhile
+  // (here through the API) is what the reopened sheet shows.
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toBeHidden();
+  const patched = await page.request.patch(`/api/v1/items/${insert.id}`, {
+    data: { labelQty: 12 },
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(patched.ok(), `PATCH item: ${patched.status()}`).toBe(true);
+  await print.click();
+  const reopened = page.getByRole("dialog", { name: "Part label" });
+  await expect(preview(reopened)).toHaveAttribute("alt", /12 PCS/);
+  await reopened.getByRole("button", { name: "Close" }).click();
+  await expect(reopened).toBeHidden();
 
   // Print box label is still the box's own label.
   await page.getByRole("button", { name: "Print box label" }).click();

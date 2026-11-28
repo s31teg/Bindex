@@ -1,4 +1,5 @@
 import type { ActionOutcome, Note } from "@/components/printing/note";
+import { loginLocation } from "@/lib/auth-paths";
 
 type NoteAction = (input: unknown) => Promise<ActionOutcome<Note>>;
 
@@ -10,32 +11,58 @@ export const STALE_PREVIEW =
  * The bag quantity action for the label sheet. On an item page the server
  * re-renders the label block after a save; a sheet has no page behind it to do
  * that, so after a save that worked it loads the block again, and the preview
- * shows the quantity that will print. The result comes back only once the new
- * data is in place. If it cannot be loaded the save still stands, and the note
- * says the preview is out of date.
+ * shows the quantity that will print.
+ *
+ * The answer comes back as soon as the save has answered: the reload runs
+ * after it and is not waited for, so the next save of a quantity typed
+ * meanwhile does not wait for a fetch. `onReloaded` says whether the preview is
+ * up to date afterwards; if it is not, the save still stands.
  */
 export function reloadingAfterSave(
   save: NoteAction,
   reload: () => Promise<boolean>,
+  onReloaded?: (fresh: boolean) => void,
 ): NoteAction {
   return async (input) => {
     const saved = await save(input);
     if (!saved.ok || saved.data.tone === "fail") return saved;
-    let fresh = false;
-    try {
-      fresh = await reload();
-    } catch {
-      fresh = false;
-    }
-    if (fresh) return saved;
-    return {
-      ok: true,
-      data: {
-        ...saved.data,
-        tone: "warn",
-        text: `${saved.data.text} ${STALE_PREVIEW}`,
-      },
-    };
+    void (async () => {
+      let fresh = false;
+      try {
+        fresh = await reload();
+      } catch {
+        fresh = false;
+      }
+      onReloaded?.(fresh);
+    })();
+    return saved;
+  };
+}
+
+/** What the sheet says when the label block could not be loaded. */
+export type LoadFailure = {
+  message: string;
+  /** Where to sign in and come back to this page; null unless the session is gone. */
+  signInHref: string | null;
+};
+
+/** Said when the call itself did not get through. */
+export const UNREACHABLE_LOAD =
+  "Could not reach Bindex. Check your connection, then try again.";
+
+/**
+ * The words for a load that failed: the action's own message ("Sign in to
+ * continue", "Something went wrong."), and for an answer of "unauthorised" a
+ * link to /login that returns to `returnTo` (the page's path and query).
+ */
+export function loadFailure(
+  result: { error: { code?: string; message: string } },
+  returnTo: string,
+): LoadFailure {
+  const signIn = result.error.code === "unauthorised";
+  return {
+    message: result.error.message,
+    signInHref: signIn ? loginLocation(returnTo, "") : null,
   };
 }
 

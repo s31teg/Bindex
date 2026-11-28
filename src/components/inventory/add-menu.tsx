@@ -22,7 +22,9 @@ export function AddMenu() {
         open={open}
         onClose={() => setOpen(false)}
         title="Add an item"
-        description="Read it from the packaging, or type it in."
+        // True whether or not photos are read on this server: this header is
+        // prerendered, so it cannot ask, and must not promise a reading.
+        description="Start from a photo of the packaging, or type it in."
       >
         <div className="flex flex-col gap-2">
           <Button href="/add" variant="primary" size="lg" icon={Camera} block>

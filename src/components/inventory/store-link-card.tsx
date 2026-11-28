@@ -27,19 +27,26 @@ export type StoreLinkCardProps = {
   ) => string | undefined;
   /** The form's Name and Spec as they stand now, saved or not. */
   readHints: () => { name: string; spec: string };
+  /**
+   * A match filled the Product name with `line` (a found product or a chosen
+   * variant). The form fills an empty Name and Spec from it.
+   */
+  onMatch?: (line: string) => void;
 };
 
 /**
  * "Store link (optional)": the Find field first, then the five fields it
  * fills. Find reads what is typed against the form's current Name and Spec,
  * fills the fields for the owner to check and saves nothing; Save is the
- * form's own. The Find field needs a script to run, so it is not rendered
+ * form's own. A match also offers the form its wording (`onMatch`), which fills
+ * an empty Name and Spec. The Find field needs a script to run, so it is not rendered
  * until the page is live; the five fields work without one.
  */
 export function StoreLinkCard({
   defaults,
   fieldError,
   readHints,
+  onMatch,
 }: StoreLinkCardProps) {
   const [live, setLive] = useState(false);
   useEffect(() => setLive(true), []);
@@ -56,7 +63,10 @@ export function StoreLinkCard({
   const { typed, setTyped, finding, found, offered, find, choose } =
     useStoreFind(
       (query) => findStoreTextAction({ query, ...readHints() }),
-      setValues,
+      (next) => {
+        setValues(next);
+        onMatch?.(next.productName);
+      },
     );
 
   return (

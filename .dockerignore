@@ -15,7 +15,7 @@ docs
 .DS_Store
 Dockerfile
 .dockerignore
-compose.yaml
+docker-compose.yml
 # The end-to-end suite and its output are not part of the image.
 e2e
 playwright.config.ts

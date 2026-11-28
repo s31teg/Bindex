@@ -9,6 +9,7 @@ import {
   getRemovalState,
   type LocationDetail,
 } from "@/server/services/locations";
+import { isVisionEnabled } from "@/server/services/vision";
 import { LabelPanel } from "../_components/label-panel";
 import { containerOptions, loadBoxView, loadTree } from "./_data";
 import { barTitle, firstLine, parentOf } from "./_view";
@@ -69,6 +70,8 @@ export async function BoxView({
           initialCell={cell}
           moveOptions={containerOptions(tree, place.id)}
           checkHref={`/check/start?place=${encodeURIComponent(code)}`}
+          // Whether "Put something here" may promise that a photo is read.
+          visionEnabled={isVisionEnabled()}
           labelSlot={
             <Suspense fallback={<Skeleton className="h-40 w-full" />}>
               <LabelPanel target={{ locationId: place.id }} primary />

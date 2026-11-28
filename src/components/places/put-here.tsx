@@ -7,6 +7,7 @@ import {
   searchItemsToPlace,
 } from "@/app/(app)/places/actions";
 import type { FoundItem } from "@/app/(app)/places/handlers";
+import { putHerePhotoLine } from "@/components/intake/photo-words";
 import { useStartDraft } from "@/components/intake/use-start-draft";
 import { BottomSheet, Button, SearchField, useToast } from "@/components/ui";
 import { FormError, useRunner } from "./use-runner";
@@ -21,13 +22,20 @@ export type PutHereProps = {
   /** Adding a brand new item here by hand: /inventory/new?place=<code>. */
   newItemHref: string;
   variant?: "primary" | "secondary" | "ghost";
+  /**
+   * Whether packaging photos are read on this server (an API key is set). The
+   * server page passes `isVisionEnabled()`: this is a client component and
+   * cannot ask. It decides what the line under the buttons promises.
+   */
+  visionEnabled: boolean;
 };
 
 /**
  * "Put something here": opens a sheet that finds an existing item by search
  * and gives it this place as a home (stock stays where it is, with a
  * zero-quantity row here), or adds a new item here: from a photo of its
- * packaging (the camera opens at once and the draft starts with this place),
+ * packaging (the camera opens at once and the draft starts with this place;
+ * it is read when the server reads photos, and kept with the item either way),
  * or by hand.
  */
 export function PutHere({
@@ -36,6 +44,7 @@ export function PutHere({
   placeCode = null,
   newItemHref,
   variant = "secondary",
+  visionEnabled,
 }: PutHereProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -44,7 +53,12 @@ export function PutHere({
   const toast = useToast();
   const { run, pending, failure, clear } = useRunner();
   const camera = useRef<HTMLInputElement>(null);
-  const draft = useStartDraft({ id: locationId, code: placeCode });
+  // The router keeps this page's state while a draft is open over it: when the
+  // page is shown again the sheet is closed, not left open on a stale button.
+  const draft = useStartDraft(
+    { id: locationId, code: placeCode },
+    { onHidden: close },
+  );
 
   useEffect(() => {
     const text = query.trim();
@@ -190,7 +204,7 @@ export function PutHere({
                 icon={Camera}
                 busy={draft.busy}
                 busyLabel="Starting a draft…"
-                onClick={() => camera.current?.click()}
+                onClick={() => draft.choose(camera.current)}
               >
                 Take photo
               </Button>
@@ -199,13 +213,12 @@ export function PutHere({
                 size="lg"
                 block
                 icon={PencilLine}
-                aria-disabled={draft.busy || undefined}
+                disabled={draft.busy}
               >
                 Add by hand
               </Button>
               <p className="type-small m-0 text-muted">
-                A photo of the packaging is read for you to check. By hand, you
-                type the details.
+                {putHerePhotoLine(visionEnabled)}
               </p>
               {draft.error && (
                 <div role="alert" className="flex flex-col gap-2">

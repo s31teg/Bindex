@@ -1552,7 +1552,7 @@ describe("a printer that cannot be reached, with stored formats not yet verified
       expect(spy).toHaveBeenCalledTimes(1);
       expect(result.jobs[0]).toMatchObject({ status: "failed", attempts: 1 });
       expect(result.jobs[0]?.error).toBe(
-        `Printer at 127.0.0.1:${zebra.port} did not answer. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address (for example 192.168.1.50)`,
+        `Printer at 127.0.0.1:${zebra.port} did not answer. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address`,
       );
     } finally {
       spy.mockRestore();
@@ -1625,6 +1625,97 @@ describe("a printer that cannot be reached, with stored formats not yet verified
   });
 });
 
+/**
+ * Lets every connection through except the numbered ones, which go to a closed
+ * port instead and so are refused. Counts all of them.
+ */
+function refuseConnections(
+  numbers: readonly number[],
+  closedPort: number,
+): { calls: () => number; restore: () => void } {
+  const real = net.createConnection.bind(net) as (
+    ...args: unknown[]
+  ) => net.Socket;
+  let calls = 0;
+  const spy = vi.spyOn(net, "createConnection").mockImplementation(((
+    ...args: unknown[]
+  ) => {
+    calls += 1;
+    if (numbers.includes(calls)) {
+      return real({ host: "127.0.0.1", port: closedPort });
+    }
+    return real(...args);
+  }) as unknown as typeof net.createConnection);
+  return { calls: () => calls, restore: () => spy.mockRestore() };
+}
+
+describe("a connection that fails after the printer has answered", () => {
+  const ready = () =>
+    describeStatus({
+      hs: null,
+      hqes: null,
+      silentOnStatus: false,
+      dpmm: 8,
+      now: new Date(Date.now() - 4 * 60_000),
+    });
+
+  it.each([
+    [2, "the install write"],
+    [3, "the install's verifying read"],
+  ])("fails connection %i (%s): the label prints whole, and no offline status is stored", async (failing) => {
+    const zebra = await fake();
+    const closed = await fake({ mode: "refuse" });
+    const before = ready();
+    const printer = await printerFor(zebra, { lastStatus: before });
+    const item = await insert();
+    const spy = refuseConnections([failing], closed.port);
+    try {
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      // Directory read, install, verifying read (not made when the install
+      // itself failed), then the whole label.
+      expect(spy.calls()).toBe(failing === 2 ? 3 : 4);
+      expect(result.mode).toBe("inline");
+      expect(result.jobs[0]).toMatchObject({
+        status: "sent",
+        error: null,
+        attempts: 1,
+      });
+    } finally {
+      spy.restore();
+    }
+    // The label went out whole, in one piece, and nothing recalled a format.
+    expect(labelWrites(zebra)).toHaveLength(1);
+    expect(zebra.labelBlocks().join("")).not.toContain("^XF");
+    // "Not answering" is never stored: the stored status is untouched.
+    expect(await storedStatus(printer.id)).toMatchObject({
+      state: "ready",
+      checkedAt: before.checkedAt,
+    });
+  });
+
+  it("still reports a refused FIRST connection as unreachable, with one attempt", async () => {
+    const zebra = await fake();
+    const closed = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { lastStatus: ready() });
+    const item = await insert();
+    const spy = refuseConnections([1], closed.port);
+    try {
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      expect(spy.calls()).toBe(1);
+      expect(result.jobs[0]?.status).toBe("failed");
+    } finally {
+      spy.restore();
+    }
+    expect((await storedStatus(printer.id))?.state).toBe("offline");
+  });
+});
+
 describe("the stored printer status after a send", () => {
   const readyStatus = () =>
     describeStatus({
@@ -1665,6 +1756,87 @@ describe("the stored printer status after a send", () => {
       targets: [{ itemId: item.id, copies: 1 }],
       actor: ACTOR,
     });
+    expect(await storedStatus(printer.id)).toMatchObject({
+      state: "offline",
+      reachable: false,
+    });
+  });
+
+  it("a printer that accepts the connection and closes it is not a send, and clears nothing", async () => {
+    // Something else that holds the port, or a print server that drops a
+    // connection while it is busy.
+    let connections = 0;
+    const server = net.createServer((socket) => {
+      connections += 1;
+      socket.on("error", () => {});
+      socket.end();
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const port = (server.address() as net.AddressInfo).port;
+    try {
+      const offline = offlineStatus(
+        `Printer at 127.0.0.1:${port} did not answer`,
+        new Date(Date.now() - 4 * 60_000),
+      );
+      const printer = await makePrinter(t.db, {
+        port,
+        useStoredFormats: false,
+        lastStatus: offline,
+      });
+      const item = await insert();
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      expect(connections).toBe(1);
+      expect(result.jobs[0]).toMatchObject({
+        status: "failed",
+        attempts: 1,
+        sentAt: null,
+      });
+      expect(result.jobs[0]?.error).toBe(
+        `Printer at 127.0.0.1:${port} closed the connection before taking the label`,
+      );
+      // The stored "not answering" status is still there: nothing went through.
+      expect(await storedStatus(printer.id)).toMatchObject({
+        state: "offline",
+        checkedAt: offline.checkedAt,
+      });
+      expect(await pendingCount(t.db, { printerId: printer.id })).toBe(1);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a connection error that is not in the usual list still counts as not reaching the printer", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { lastStatus: readyStatus() });
+    const item = await insert();
+    const spy = vi.spyOn(net, "createConnection").mockImplementation((() => {
+      const socket = new net.Socket();
+      setImmediate(() =>
+        socket.emit(
+          "error",
+          Object.assign(new Error("connect ECONNRESET"), {
+            code: "ECONNRESET",
+          }),
+        ),
+      );
+      return socket;
+    }) as unknown as typeof net.createConnection);
+    try {
+      const result = await printLabels(t.db, {
+        targets: [{ itemId: item.id, copies: 1 }],
+        actor: ACTOR,
+      });
+      // One attempt: the print was not tried a second time inline.
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(result.jobs[0]?.status).toBe("failed");
+    } finally {
+      spy.mockRestore();
+    }
     expect(await storedStatus(printer.id)).toMatchObject({
       state: "offline",
       reachable: false,

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ActionOutcome, Note } from "@/components/printing/note";
 import {
   itemLabelTitle,
+  loadFailure,
   printLabelName,
   reloadingAfterSave,
   STALE_PREVIEW,
@@ -13,20 +14,32 @@ const saved: ActionOutcome<Note> = {
 };
 
 describe("reloadingAfterSave", () => {
-  it("loads the label again after a save, and answers only once the new data is in", async () => {
+  it("answers as soon as the save has, and loads the label again after it", async () => {
     const order: string[] = [];
     const save = vi.fn(async () => {
       order.push("save");
       return saved;
     });
+    let release: (fresh: boolean) => void = () => {};
     const reload = vi.fn(async () => {
       order.push("reload");
-      return true;
+      return new Promise<boolean>((resolve) => {
+        release = resolve;
+      });
     });
-    const result = await reloadingAfterSave(save, reload)({ labelQty: 20 });
-    expect(order).toEqual(["save", "reload"]);
-    expect(save).toHaveBeenCalledWith({ labelQty: 20 });
+    const onReloaded = vi.fn();
+    // The reload has not finished, and the answer is already here.
+    const result = await reloadingAfterSave(
+      save,
+      reload,
+      onReloaded,
+    )({ labelQty: 20 });
     expect(result).toEqual(saved);
+    expect(save).toHaveBeenCalledWith({ labelQty: 20 });
+    expect(order).toEqual(["save", "reload"]);
+    expect(onReloaded).not.toHaveBeenCalled();
+    release(true);
+    await vi.waitFor(() => expect(onReloaded).toHaveBeenCalledWith(true));
   });
 
   it("does not reload after a save that failed", async () => {
@@ -53,22 +66,54 @@ describe("reloadingAfterSave", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("keeps the save, and says the preview is out of date, when it cannot reload", async () => {
+  it("keeps the save as it was, and says the preview is out of date, when it cannot reload", async () => {
     for (const reload of [
       async () => false,
       async () => {
         throw new Error("offline");
       },
     ]) {
-      const result = await reloadingAfterSave(async () => saved, reload)({});
-      expect(result).toEqual({
-        ok: true,
-        data: {
-          tone: "warn",
-          text: `Saved. The label shows 20 pcs. ${STALE_PREVIEW}`,
-        },
-      });
+      const onReloaded = vi.fn();
+      const result = await reloadingAfterSave(
+        async () => saved,
+        reload,
+        onReloaded,
+      )({});
+      expect(result).toEqual(saved);
+      await vi.waitFor(() => expect(onReloaded).toHaveBeenCalledWith(false));
     }
+    expect(STALE_PREVIEW).toMatch(/preview/);
+  });
+});
+
+describe("loadFailure", () => {
+  it("shows the action's own message", () => {
+    expect(
+      loadFailure(
+        { error: { code: "internal_error", message: "Something went wrong." } },
+        "/places/ABC123?cell=B2",
+      ),
+    ).toEqual({ message: "Something went wrong.", signInHref: null });
+  });
+
+  it("gives a link that signs in and comes back to the page, for an unauthorised answer", () => {
+    const failure = loadFailure(
+      { error: { code: "unauthorised", message: "Sign in to continue" } },
+      "/places/ABC123?cell=B2",
+    );
+    expect(failure.message).toBe("Sign in to continue");
+    expect(failure.signInHref).toBe(
+      `/login?next=${encodeURIComponent("/places/ABC123?cell=B2")}`,
+    );
+  });
+
+  it("never sends the person back to /login itself", () => {
+    expect(
+      loadFailure(
+        { error: { code: "unauthorised", message: "Sign in to continue" } },
+        "/login?next=%2F",
+      ).signInHref,
+    ).toBe("/login?next=%2F");
   });
 });
 

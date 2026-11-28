@@ -3,6 +3,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { DraftList } from "@/components/intake/draft-list";
+import { addFromPhotoIntro } from "@/components/intake/photo-words";
 import { byHandHref } from "@/components/intake/place-links";
 import { StartCapture } from "@/components/intake/start-capture";
 import { PageBody, PageHeader } from "@/components/page-header";
@@ -11,6 +12,7 @@ import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { listOpenIntakes } from "@/server/services/intake";
 import { findPlaceForNewItem } from "@/server/services/locations";
+import { isVisionEnabled } from "@/server/services/vision";
 
 export const metadata: Metadata = { title: "Add item" };
 
@@ -36,8 +38,7 @@ async function Start({
   return (
     <>
       <p className="type-body m-0 text-muted">
-        Photograph the bag or box. Bindex reads the packaging, you check it,
-        choose where it lives and the label prints.
+        {addFromPhotoIntro(isVisionEnabled())}
       </p>
       {place && (
         <p className="type-body m-0">

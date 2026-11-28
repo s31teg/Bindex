@@ -362,5 +362,12 @@ describe("load label block", () => {
         itemId: "f08df3a1-99de-41a2-a818-c66d0f259c4e",
       }).success,
     ).toBe(true);
+    // An extra key is refused, not ignored.
+    expect(
+      loadLabelBlockSchema.safeParse({
+        itemId: "f08df3a1-99de-41a2-a818-c66d0f259c4e",
+        labelQty: 5,
+      }).success,
+    ).toBe(false);
   });
 });

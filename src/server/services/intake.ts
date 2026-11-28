@@ -11,6 +11,7 @@ import {
   canonicalProductCodes,
   extractProductCode,
   extractSpec,
+  nameAndSpecToFill,
   nameFromProductLine,
   specFromProductLine,
 } from "@/lib/product-code";
@@ -25,6 +26,7 @@ import {
   validationFromZod,
 } from "@/server/errors";
 import { createItem, getItem, type ItemDetail } from "./items";
+import { findPlaceForNewItem } from "./locations";
 import {
   attachPhoto,
   type DecodedCode,
@@ -283,6 +285,29 @@ function fillEmpty(current: StoredDraft, suggestion: StoredDraft): StoredDraft {
   return next;
 }
 
+/**
+ * The patch that applies a store match found with Find (or a variant chosen
+ * from the list) to a draft. The supplier details are the match's. Beyond
+ * that, an EMPTY name and an EMPTY size are filled from the matched variant's
+ * wording (`nameAndSpecToFill`: "M4x10 BHCS Machine Screw (10PCS) - AA175"
+ * gives "BHCS Machine Screw" and "M4x10"). What the owner typed is never
+ * replaced. With no photo reading (no API key) the owner types or pastes the
+ * bag's printed line into Find, and this is what turns the match into the
+ * item's name and size, as a reading would have.
+ */
+export function storeMatchPatch(
+  draft: Pick<IntakeDraft, "name" | "spec" | "material">,
+  supplier: NonNullable<IntakeDraftPatch["supplier"]>,
+): IntakeDraftPatch {
+  const line = supplier.productName ?? null;
+  const fill = nameAndSpecToFill(draft, line);
+  return {
+    supplier,
+    ...(fill.name ? { name: fill.name.slice(0, TRUNCATE_TO.name) } : {}),
+    ...(fill.spec ? { spec: fill.spec.slice(0, TRUNCATE_TO.spec) } : {}),
+  };
+}
+
 // --- Extraction result ---------------------------------------------------------------
 
 export type StoreOutcome = ProductMatch | { status: "error"; message: string };
@@ -335,6 +360,23 @@ function asResult(value: unknown): ExtractionResult | null {
     : null;
 }
 
+/**
+ * The draft as it stands now. A place stored in it that has been deleted or
+ * archived since is dropped, so the place field and the message Save gives
+ * agree: no place chosen, "choose where it lives". The stored draft is left
+ * as it is; choosing a place replaces it.
+ */
+async function currentDraft(
+  db: Database,
+  stored: StoredDraft,
+): Promise<IntakeDraft> {
+  const draft = fullDraft(stored);
+  if (draft.locationId && !(await findPlaceForNewItem(db, draft.locationId))) {
+    draft.locationId = null;
+  }
+  return draft;
+}
+
 async function toView(db: Database, row: IntakeRow): Promise<IntakeView> {
   const result = asResult(row.extracted);
   return {
@@ -343,7 +385,7 @@ async function toView(db: Database, row: IntakeRow): Promise<IntakeView> {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     createdItemId: row.createdItemId,
-    draft: fullDraft(readStored(row.prefill)),
+    draft: await currentDraft(db, readStored(row.prefill)),
     photos: await listPhotos(db, { intakeId: row.id }),
     extraction: {
       status: row.extractionStatus,
@@ -695,10 +737,19 @@ function suggestionsFrom(
   // name is the fallback for a line that leaves no name.
   const productLine = reading?.productName ?? proposal?.productName ?? null;
   const material = reading?.material ?? current.material ?? null;
-  const name =
-    nameFromProductLine(productLine, { material }) ?? reading?.name ?? null;
-  if (name) suggestion.name = name;
   const spec = reading?.spec ?? specFromProductLine(productLine);
+  // Whether the item will have a size decides the label line its name is
+  // fitted to: one the owner typed already counts.
+  const sizeKnown = (current.spec ?? "").trim() !== "" ? current.spec : spec;
+  const name =
+    nameFromProductLine(productLine, {
+      material,
+      spec: sizeKnown ?? null,
+      readingName: reading?.name,
+    }) ??
+    reading?.name ??
+    null;
+  if (name) suggestion.name = name;
   if (spec) suggestion.spec = spec;
   if (reading) {
     suggestion.material = reading.material;
@@ -1001,7 +1052,7 @@ export async function commitIntake(
   const itemId = await transact(db, async (tx) => {
     const row = await lockRow(tx, id);
     requireDraft(row);
-    const draft = fullDraft(readStored(row.prefill));
+    const draft = await currentDraft(tx, readStored(row.prefill));
     validateForCommit(draft);
 
     const created = await createItem(

@@ -1,4 +1,4 @@
-import type { LabelText } from "./data";
+import { type LabelText, partLabel } from "./data";
 import {
   DEFAULT_GLYPH_WIDTH_RATIO,
   DEFAULT_PRINTER_GLYPH_WIDTH_RATIO,
@@ -73,6 +73,39 @@ export function partNameBudget(
   const size = field?.sizes[0];
   if (!size) throw new RangeError("The part template has no name line");
   return charBudget(size, glyphWidthRatio);
+}
+
+/**
+ * Whether a part's name prints whole on the label, on a printer with this
+ * glyph ratio (a new printer's by default): asked of the label code itself,
+ * so the answer is what a printed label would show.
+ *
+ * With a size, the name has the second line, and the third as well when that
+ * line has nothing else to say (no material). Without a size the name is the
+ * first line and holds only what that line holds. A material takes the third
+ * line, so the name then has the second alone. A bag's quantity is not
+ * known when a name is made and is left out.
+ */
+export function partNameFits(
+  name: string,
+  known: { hasSpec: boolean; hasMaterial: boolean },
+  glyphWidthRatio: number = DEFAULT_PRINTER_GLYPH_WIDTH_RATIO,
+): boolean {
+  if (name.trim() === "") return false;
+  const label = fitLabel({
+    template: PART_TEMPLATE,
+    // Stand-ins for the size and the material: only the name is under test.
+    text: partLabel({
+      name,
+      spec: known.hasSpec ? "M3" : null,
+      material: known.hasMaterial ? "Brass" : null,
+    }),
+    qrPayload: "",
+    options: { glyphWidthRatio },
+  });
+  return (
+    !label.truncated.some(Boolean) && !(label.unprintable ?? []).some(Boolean)
+  );
 }
 
 /**

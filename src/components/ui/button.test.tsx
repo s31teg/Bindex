@@ -67,16 +67,59 @@ describe("Button", () => {
     expect(html).toContain('aria-disabled="true"');
   });
 
-  it("busy disables, sets aria-busy and shows the progress word", () => {
+  it("busy is aria-disabled with aria-busy and the progress word, and is not natively disabled, so focus stays", () => {
     const html = render(
       <Button variant="primary" busy busyLabel="Printing…">
         Print label
       </Button>,
     );
-    expect(html).toContain("disabled");
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).not.toMatch(/<button[^>]*\sdisabled(=|\s|>)/);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain("Printing…");
     expect(html).not.toContain("Print label");
+    expect(html).toContain("aria-disabled:bg-surface-2");
+  });
+
+  it("ignores the press while busy, and keeps its own handler otherwise", () => {
+    const calls: string[] = [];
+    const busy = Button({
+      busy: true,
+      onClick: () => calls.push("busy"),
+      children: "Go",
+    });
+    const idle = Button({ onClick: () => calls.push("idle"), children: "Go" });
+    let prevented = 0;
+    const press = (node: unknown) =>
+      (
+        node as {
+          props: { onClick: (event: { preventDefault(): void }) => void };
+        }
+      ).props.onClick({ preventDefault: () => prevented++ });
+    press(busy);
+    press(idle);
+    expect(calls).toEqual(["idle"]);
+    expect(prevented).toBe(1);
+  });
+
+  it("a busy link is disabled as before", () => {
+    const html = render(
+      <Button href="/x" busy>
+        Next
+      </Button>,
+    );
+    expect(html).not.toContain("href=");
+    expect(html).toContain('aria-disabled="true"');
+  });
+
+  it("a busy and disabled button is natively disabled", () => {
+    expect(
+      render(
+        <Button busy disabled>
+          Go
+        </Button>,
+      ),
+    ).toMatch(/<button[^>]*\sdisabled/);
   });
 
   it("draws the leading icon decoratively at 20 px", () => {

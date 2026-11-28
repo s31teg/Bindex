@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { emptyForm, formFromItem } from "./form-defaults";
-import { bagLabelQty, errorState, FORM_FIELDS, readForm } from "./form-state";
+import {
+  bagLabelQty,
+  errorState,
+  FORM_FIELDS,
+  fillFromMatch,
+  readForm,
+} from "./form-state";
 
 describe("readForm", () => {
   it("reads every field, empty when the browser left it out", () => {
@@ -100,5 +106,30 @@ describe("bagLabelQty", () => {
 
   it("leaves the field empty when nothing is being added", () => {
     expect(bagLabelQty("", false, 0)).toBe("");
+  });
+});
+
+describe("fillFromMatch", () => {
+  const line = "M4x10 BHCS Machine Screw (10PCS) - AA175";
+  const none = { name: "", spec: "", material: "" };
+
+  it("fills an empty name and spec from the matched wording, the spec as the field shows it", () => {
+    expect(fillFromMatch(none, line)).toEqual({
+      name: "BHCS Machine Screw",
+      spec: "M4×10",
+    });
+  });
+
+  it("never replaces typed text", () => {
+    expect(fillFromMatch({ ...none, name: "Screws" }, line)).toEqual({
+      spec: "M4×10",
+    });
+    expect(
+      fillFromMatch({ name: "Screws", spec: "M4", material: "" }, line),
+    ).toEqual({});
+  });
+
+  it("fills nothing when the match has no wording", () => {
+    expect(fillFromMatch(none, "")).toEqual({});
   });
 });

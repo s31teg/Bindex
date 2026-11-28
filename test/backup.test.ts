@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -125,6 +126,42 @@ describe.each(SHELLS)("scripts/backup.sh under %s", (shell) => {
       const mode = statSync(join(backups, name)).mode & 0o777;
       expect(mode.toString(8), name).toBe("600");
     }
+  });
+
+  it("makes the dumps and archives from before the umask change private too", () => {
+    pgDumpWrites("dump", 0);
+    // Written by an older script: readable by everyone.
+    seed("db-20200101T000000Z.dump", 300);
+    seed("media-20200101T000000Z.tar.gz", 300);
+    seed("notes.txt", 300);
+    for (const name of listing()) chmodSync(join(backups, name), 0o644);
+
+    const result = run(shell, { BACKUP_KEEP: "5" });
+
+    expect(result.status, result.stderr).toBe(0);
+    const modeOf = (name: string) =>
+      (statSync(join(backups, name)).mode & 0o777).toString(8);
+    expect(modeOf("db-20200101T000000Z.dump")).toBe("600");
+    expect(modeOf("media-20200101T000000Z.tar.gz")).toBe("600");
+    // Every dump and archive in the folder, new ones included.
+    for (const name of listing().filter((f) => /^(db|media)-/.test(f))) {
+      expect(modeOf(name), name).toBe("600");
+    }
+    // Only the names the script writes are touched.
+    expect(modeOf("notes.txt")).toBe("644");
+  });
+
+  it("makes old files private even when this run's backup fails", () => {
+    pgDumpWrites("truncated", 1);
+    seed("db-20200101T000000Z.dump", 300);
+    chmodSync(join(backups, "db-20200101T000000Z.dump"), 0o644);
+
+    const result = run(shell);
+
+    expect(result.status).toBe(1);
+    expect(
+      statSync(join(backups, "db-20200101T000000Z.dump")).mode & 0o777,
+    ).toBe(0o600);
   });
 
   it("writes both artefacts and rotates to BACKUP_KEEP", () => {

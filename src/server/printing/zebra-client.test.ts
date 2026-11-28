@@ -328,6 +328,18 @@ describe("loopback addresses", () => {
     ["[::1]", true],
     ["0:0:0:0:0:0:0:1", true],
     ["::ffff:127.0.0.1", true],
+    // Spelt another way, but the same machine.
+    ["0.0.0.0", true],
+    ["::", true],
+    ["[::]", true],
+    ["::ffff:7f00:1", true],
+    ["::ffff:0:0", true],
+    ["127.1", true],
+    ["0x7f.1", true],
+    ["2130706433", true],
+    ["[0:0:0:0:0:0:0:1]", true],
+    ["::ffff:c000:20a", false],
+    ["0.0.0.1", false],
     ["192.0.2.10", false],
     ["128.0.0.1", false],
     ["printer.example", false],
@@ -344,7 +356,7 @@ describe("loopback addresses", () => {
       send(at(printer), "^XA^XZ", quick),
     )) as UnavailableError;
     expect(error.message).toBe(
-      `Printer at 127.0.0.1:${printer.port} refused the connection. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address (for example 192.168.1.50)`,
+      `Printer at 127.0.0.1:${printer.port} refused the connection. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address`,
     );
     expect(error.message).not.toContain("switched on");
   });
@@ -396,7 +408,7 @@ describe("loopback addresses", () => {
         }),
       )) as UnavailableError;
       expect(error.message).toBe(
-        "Printer at 127.0.0.1:9100 did not answer. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address (for example 192.168.1.50)",
+        "Printer at 127.0.0.1:9100 did not answer. 127.0.0.1 is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address",
       );
     } finally {
       spy.mockRestore();
@@ -414,6 +426,225 @@ describe("loopback addresses", () => {
       expect(error.message).toBe("Printer at 192.0.2.10:9100 did not answer");
     } finally {
       spy.mockRestore();
+    }
+  });
+});
+
+describe("the advice for this machine's own address", () => {
+  it("gives no example address, and says to enter the printer's own network address", () => {
+    const spy = vi.spyOn(net, "createConnection").mockImplementation((() => {
+      const socket = new net.Socket();
+      setImmediate(() =>
+        socket.emit(
+          "error",
+          Object.assign(new Error("connect ECONNREFUSED"), {
+            code: "ECONNREFUSED",
+          }),
+        ),
+      );
+      return socket;
+    }) as unknown as typeof net.createConnection);
+    return (async () => {
+      try {
+        for (const host of ["0.0.0.0", "::", "::ffff:7f00:1", "127.1"]) {
+          const error = (await rejection(
+            send({ host, port: 9100 }, "^XA^XZ", quick),
+          )) as UnavailableError;
+          expect(error.message, host).toContain(
+            `${host} is this machine itself.`,
+          );
+          expect(error.message, host).toContain(
+            "Enter the printer's own network address",
+          );
+          expect(error.message, host).not.toMatch(/\d+\.\d+\.\d+\.\d+\)/);
+        }
+      } finally {
+        spy.mockRestore();
+      }
+    })();
+  });
+});
+
+/** Makes the next connections fail with `error`, before they open. */
+function failConnecting(error: Error) {
+  return vi.spyOn(net, "createConnection").mockImplementation((() => {
+    const socket = new net.Socket();
+    setImmediate(() => socket.emit("error", error));
+    return socket;
+  }) as unknown as typeof net.createConnection);
+}
+
+const withCode = (code: string, message = `connect ${code}`) =>
+  Object.assign(new Error(message), { code });
+
+describe("every failure before the connection opens is a connection failure", () => {
+  it.each([
+    ["ECONNRESET", "dropped the connection"],
+    [
+      "EADDRNOTAVAIL",
+      "could not be reached; check the address and the network",
+    ],
+    ["ENETDOWN", "could not be reached; check the address and the network"],
+    ["EPERM", "did not allow the connection"],
+    ["EACCES", "did not allow the connection"],
+    ["EWHATEVER", "could not be used"],
+  ])("%s while connecting is unreachable, for send and query", async (code, words) => {
+    const spy = failConnecting(withCode(code));
+    try {
+      const address = { host: "192.0.2.10", port: 9100 };
+      for (const call of [
+        send(address, "^XA^XZ", quick),
+        query(address, "~HI", quick),
+      ]) {
+        const error = await rejection(call);
+        expect(isPrinterUnreachable(error)).toBe(true);
+        expect((error as Error).message).toContain(
+          "Printer at 192.0.2.10:9100",
+        );
+        expect((error as Error).message).toContain(words);
+      }
+      // One attempt each, never a second connection.
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("an AggregateError for a name with several addresses takes the most telling error", async () => {
+    const aggregate = new AggregateError(
+      [
+        withCode("ENETUNREACH", "connect ENETUNREACH 2001:db8::10:9100"),
+        withCode("ECONNREFUSED", "connect ECONNREFUSED 192.0.2.10:9100"),
+        withCode("EHOSTUNREACH", "connect EHOSTUNREACH 192.0.2.11:9100"),
+      ],
+      "connect failed",
+    );
+    const spy = failConnecting(aggregate);
+    try {
+      const error = await rejection(
+        send({ host: "printer.example", port: 9100 }, "^XA^XZ", quick),
+      );
+      expect(isPrinterUnreachable(error)).toBe(true);
+      expect((error as Error).message).toBe(
+        "Printer at printer.example:9100 refused the connection; check the port (a Zebra listens on 9100) and that the address is the printer's",
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("an AggregateError of unreachable networks says so, and one with no errors still fails the connection", async () => {
+    const spy = failConnecting(
+      new AggregateError(
+        [withCode("ENETUNREACH"), withCode("EHOSTUNREACH")],
+        "connect failed",
+      ),
+    );
+    try {
+      const error = await rejection(
+        send({ host: "printer.example", port: 9100 }, "^XA^XZ", quick),
+      );
+      expect(isPrinterUnreachable(error)).toBe(true);
+      expect((error as Error).message).toContain("could not be reached");
+    } finally {
+      spy.mockRestore();
+    }
+    const empty = failConnecting(new AggregateError([], "connect failed"));
+    try {
+      const error = await rejection(
+        send({ host: "printer.example", port: 9100 }, "^XA^XZ", quick),
+      );
+      expect(isPrinterUnreachable(error)).toBe(true);
+    } finally {
+      empty.mockRestore();
+    }
+  });
+});
+
+describe("a printer that accepts the connection and closes it", () => {
+  /** A stand-in for a wrong address that holds port 9100, or a busy print server. */
+  function standIn(onConnection: (socket: net.Socket) => void) {
+    return new Promise<{
+      port: number;
+      connections: number;
+      close: () => void;
+    }>((resolve) => {
+      const state = { port: 0, connections: 0, close: () => {} };
+      const server = net.createServer((socket) => {
+        state.connections += 1;
+        socket.on("error", () => {});
+        onConnection(socket);
+      });
+      server.listen(0, "127.0.0.1", () => {
+        state.port = (server.address() as net.AddressInfo).port;
+        state.close = () => server.close();
+        resolve(state);
+      });
+    });
+  }
+
+  const closedMessage = (port: number) =>
+    `Printer at 127.0.0.1:${port} closed the connection before taking the label`;
+
+  it("a printer that reads the label and then closes first has taken it: no failure, so no second copy on a retry", async () => {
+    const received: Buffer[] = [];
+    const server = await standIn((socket) => {
+      socket.on("data", (chunk) => {
+        received.push(chunk);
+        socket.end();
+      });
+    });
+    try {
+      await send(
+        { host: "127.0.0.1", port: server.port },
+        "^XA^FDhello^FS^XZ\n",
+        quick,
+      );
+      expect(Buffer.concat(received).toString()).toBe("^XA^FDhello^FS^XZ\n");
+      expect(server.connections).toBe(1);
+    } finally {
+      server.close();
+    }
+  });
+
+  it.each([
+    ["closes at once, without reading", (socket: net.Socket) => socket.end()],
+    ["resets at once", (socket: net.Socket) => socket.resetAndDestroy()],
+  ])("%s: the send fails, and it is not a send", async (name, behave) => {
+    const server = await standIn(behave);
+    try {
+      const error = await rejection(
+        send({ host: "127.0.0.1", port: server.port }, "^XA^XZ\n", quick),
+      );
+      expect(error).toBeInstanceOf(UnavailableError);
+      // The connection opened, so this is not "unreachable".
+      expect(isPrinterUnreachable(error), name).toBe(false);
+      expect((error as Error).message).toMatch(
+        name === "resets at once"
+          ? /dropped the connection/
+          : new RegExp(`^${closedMessage(server.port)}$`),
+      );
+      expect(server.connections).toBe(1);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("a printer that holds the connection open until we close it takes the label", async () => {
+    const received: Buffer[] = [];
+    const server = await standIn((socket) => {
+      socket.on("data", (chunk) => received.push(chunk));
+      socket.on("end", () => socket.end());
+    });
+    try {
+      await send(
+        { host: "127.0.0.1", port: server.port },
+        "^XA^FDhello^FS^XZ\n",
+        quick,
+      );
+      expect(Buffer.concat(received).toString()).toBe("^XA^FDhello^FS^XZ\n");
+    } finally {
+      server.close();
     }
   });
 });

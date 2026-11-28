@@ -19,6 +19,7 @@ import {
   type IntakeDraftPatch,
   intakeDraftPatchSchema,
   startExtraction,
+  storeMatchPatch,
   updateIntakeDraft,
 } from "@/server/services/intake";
 import { findPlaceForNewItem } from "@/server/services/locations";
@@ -148,8 +149,9 @@ export async function discardDraftHandler(
 type SupplierFields = NonNullable<IntakeDraftPatch["supplier"]>;
 
 /**
- * Applies a chosen product to the draft: the supplier card, and the quantity
- * when nothing has been counted yet (it starts at the pack size).
+ * Applies a chosen product to the draft: the supplier card, an empty name and
+ * size from the product's wording (never what the owner typed), and the
+ * quantity when nothing has been counted yet (it starts at the pack size).
  */
 async function applySupplier(
   { db }: ActionContext,
@@ -157,7 +159,8 @@ async function applySupplier(
   supplier: SupplierFields,
 ): Promise<IntakeSnapshot> {
   const current = (await getIntake(db, id)).draft;
-  const patch: IntakeDraftPatch = { supplier };
+  // The supplier card, and an empty name and size from the match's wording.
+  const patch: IntakeDraftPatch = storeMatchPatch(current, supplier);
   const packQty = supplier.packQty ?? null;
   if (packQty && current.kind === "part" && !current.quantity) {
     patch.quantity = packQty;

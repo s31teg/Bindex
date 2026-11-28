@@ -564,6 +564,57 @@ describe("lookUpProductHandler with typed text", () => {
     }
   });
 
+  it("fills an empty name and an empty size from the matched variant's wording", async () => {
+    // No photo reading: the owner typed the bag's printed line into Find.
+    const draft = await createIntake(t.db);
+    const result = await lookUp(draft.id, { query: LINE });
+    expect(result.status).toBe("applied");
+    const view = await getIntake(t.db, draft.id);
+    expect(view.draft).toMatchObject({
+      name: "Brass Heat-Insert Nut",
+      spec: "M3x5x4",
+      supplier: { productCode: "AB012" },
+    });
+    // The snapshot the screen follows carries them too.
+    if (result.status === "applied") {
+      expect(result.snapshot.draft).toMatchObject({
+        name: "Brass Heat-Insert Nut",
+        spec: "M3x5x4",
+      });
+    }
+  });
+
+  it("never replaces a name or a size the owner typed", async () => {
+    const named = await createIntake(t.db);
+    await updateIntakeDraft(t.db, named.id, { name: "Brass inserts" });
+    await lookUp(named.id, { query: LINE });
+    expect((await getIntake(t.db, named.id)).draft).toMatchObject({
+      name: "Brass inserts",
+      spec: "M3x5x4",
+    });
+
+    const both = await createIntake(t.db);
+    await updateIntakeDraft(t.db, both.id, {
+      name: "Brass inserts",
+      spec: "M3×5×4",
+    });
+    await lookUp(both.id, { query: LINE });
+    expect((await getIntake(t.db, both.id)).draft).toMatchObject({
+      name: "Brass inserts",
+      spec: "M3×5×4",
+      supplier: { productCode: "AB012" },
+    });
+  });
+
+  it("fills nothing when the match is not applied", async () => {
+    const draft = await createIntake(t.db);
+    await lookUp(draft.id, { query: "Quantum flux capacitor" });
+    expect((await getIntake(t.db, draft.id)).draft).toMatchObject({
+      name: null,
+      spec: null,
+    });
+  });
+
   it("says a name is needed for a code with an empty draft, and changes nothing", async () => {
     const draft = await createIntake(t.db);
     const before = await getIntake(t.db, draft.id);
@@ -628,6 +679,36 @@ describe("chooseVariantHandler", () => {
       url: `${PRODUCT_URL}?id=41000000000002`,
     });
     expect(snapshot.draft.quantity).toBe(20);
+  });
+
+  it("fills an empty name and size from the chosen variant, and keeps what was typed", async () => {
+    const choice = {
+      url: `${PRODUCT_URL}?id=41000000000002`,
+      productName: "Brass Heat-Set Insert Nut",
+      name: "M3x5x4 Brass Heat-Set Insert Nut (20PCS) - AB012",
+      variantId: "41000000000002",
+      productCode: "AB012",
+      packQty: 20,
+      imageUrl: null,
+    };
+    const empty = await createIntake(t.db);
+    const filled = await chooseVariantHandler(
+      chooseVariantSchema.parse({ id: empty.id, variant: choice }),
+      context(),
+    );
+    // No material is known, so the name has two label lines and prints whole.
+    expect(filled.draft).toMatchObject({
+      name: "Brass Heat-Set Insert Nut",
+      spec: "M3x5x4",
+    });
+
+    const typed = await createIntake(t.db);
+    await updateIntakeDraft(t.db, typed.id, { name: "Inserts", spec: "M3" });
+    const kept = await chooseVariantHandler(
+      chooseVariantSchema.parse({ id: typed.id, variant: choice }),
+      context(),
+    );
+    expect(kept.draft).toMatchObject({ name: "Inserts", spec: "M3" });
   });
 
   it("refuses an address that is not a web address", () => {

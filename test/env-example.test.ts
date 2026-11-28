@@ -39,9 +39,9 @@ describe(".env.example", () => {
   });
 });
 
-describe("compose.yaml", () => {
+describe("docker-compose.yml", () => {
   const compose = readFileSync(
-    fileURLToPath(new URL("../compose.yaml", import.meta.url)),
+    fileURLToPath(new URL("../docker-compose.yml", import.meta.url)),
     "utf8",
   );
 

@@ -35,6 +35,13 @@ export interface ZebraTimeouts {
    * resetting the connection before treating the write as clean.
    */
   lingerMs: number;
+  /**
+   * Before the first byte of a job is written, how long to watch a new
+   * connection for the other side closing it. Something that accepts a
+   * connection only to drop it (another device on port 9100, a print server
+   * that is busy) does so at once; a printer waits for the job.
+   */
+  settleMs: number;
 }
 
 export const DEFAULT_TIMEOUTS: Readonly<ZebraTimeouts> = {
@@ -43,6 +50,7 @@ export const DEFAULT_TIMEOUTS: Readonly<ZebraTimeouts> = {
   hardMs: 4000,
   sendMs: 10_000,
   lingerMs: 100,
+  settleMs: 40,
 };
 
 let timeouts: ZebraTimeouts = { ...DEFAULT_TIMEOUTS };
@@ -80,9 +88,22 @@ export const addressText = (address: PrinterAddress): string =>
 // --- Errors ------------------------------------------------------------------
 
 /**
- * Whether `host` is this machine itself: "localhost", an IPv4 address in
- * 127.0.0.0/8, or the IPv6 loopback address. Inside a Docker container that is
- * the container, not the printer and not the computer that runs Docker.
+ * The addresses that reach this machine itself: 127.0.0.0/8, 0.0.0.0 (which
+ * connects to this machine on Linux), ::1 and :: . A BlockList matches an
+ * IPv4-mapped IPv6 address such as ::ffff:7f00:1 against the IPv4 rules.
+ */
+const SELF = new net.BlockList();
+SELF.addSubnet("127.0.0.0", 8, "ipv4");
+SELF.addAddress("0.0.0.0", "ipv4");
+SELF.addAddress("::1", "ipv6");
+SELF.addAddress("::", "ipv6");
+
+/**
+ * Whether `host` is this machine itself: "localhost", or an address that
+ * reaches it, compared as a parsed address and not as text, so `127.1`,
+ * `0.0.0.0`, `::` and `::ffff:7f00:1` count too. Inside a Docker container
+ * that is the container, not the printer and not the computer that runs
+ * Docker.
  */
 export function isLoopbackHost(host: string): boolean {
   const name = host
@@ -91,17 +112,23 @@ export function isLoopbackHost(host: string): boolean {
     .replace(/^\[(.*)\]$/, "$1")
     .replace(/\.$/, "");
   if (name === "localhost" || name.endsWith(".localhost")) return true;
-  if (net.isIPv4(name)) return name.startsWith("127.");
-  if (net.isIPv6(name)) {
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(name)?.[1];
-    if (mapped) return mapped.startsWith("127.");
-    return /^(0{1,4}:){7}0{0,3}1$/.test(name) || name === "::1";
+  // The URL parser reads the short and numeric spellings of an IPv4 address
+  // (127.1, 0x7f.1, 2130706433) as the system's resolver does.
+  let parsed: string;
+  try {
+    parsed = new URL(`http://${name.includes(":") ? `[${name}]` : name}`)
+      .hostname;
+  } catch {
+    return false;
   }
-  return false;
+  const bare = parsed.replace(/^\[(.*)\]$/, "$1");
+  const family = net.isIP(bare);
+  if (family === 0) return false;
+  return SELF.check(bare, family === 6 ? "ipv6" : "ipv4");
 }
 
 const loopbackAdvice = (host: string): string =>
-  `${host} is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address (for example 192.168.1.50)`;
+  `${host} is this machine itself. When Bindex runs in Docker that is the Bindex container, not the printer or your computer. Enter the printer's own network address`;
 
 function describeCode(code: string | undefined, host: string): string {
   switch (code) {
@@ -121,6 +148,12 @@ function describeCode(code: string | undefined, host: string): string {
     case "ECONNRESET":
     case "EPIPE":
       return "dropped the connection";
+    case "EACCES":
+    case "EPERM":
+      return "could not be connected to; this machine did not allow the connection (a firewall?)";
+    case "EADDRNOTAVAIL":
+    case "ENETDOWN":
+      return "could not be reached; check the address and the network";
     default:
       return "could not be used";
   }
@@ -144,17 +177,6 @@ export const isPrinterUnreachable = (
   error: unknown,
 ): error is PrinterUnreachableError => error instanceof PrinterUnreachableError;
 
-/** Socket error codes that mean the connection could not be made. */
-const UNREACHABLE_CODES: ReadonlySet<string> = new Set([
-  "ECONNREFUSED",
-  "ETIMEDOUT",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "EHOSTDOWN",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-]);
-
 function unavailable(
   address: PrinterAddress,
   message: string,
@@ -176,19 +198,61 @@ function fromSocketError(
   return unavailable(address, describeCode(code, address.host), error);
 }
 
-/** The error for a socket that failed while connecting. */
+/**
+ * How telling an error code is, when a name with several addresses failed on
+ * all of them: the lower, the more it says. A refusal means something is there
+ * and said no; a timeout means nothing answered; "network unreachable" is often
+ * only the IPv6 address of a machine that has no IPv6.
+ */
+const TELLING: readonly string[] = [
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "ECONNRESET",
+  "EHOSTUNREACH",
+  "EHOSTDOWN",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EACCES",
+  "EPERM",
+  "EADDRNOTAVAIL",
+  "ENETDOWN",
+  "ENETUNREACH",
+];
+
+const codeOf = (error: unknown): string | undefined => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" ? code : undefined;
+};
+
+/** The error to describe: the most telling one inside an AggregateError, else the error itself. */
+function mostTelling(error: unknown): unknown {
+  if (!(error instanceof AggregateError) || error.errors.length === 0) {
+    return error;
+  }
+  const rank = (candidate: unknown): number => {
+    const index = TELLING.indexOf(codeOf(candidate) ?? "");
+    return index === -1 ? TELLING.length : index;
+  };
+  return error.errors.reduce((best, next) =>
+    rank(next) < rank(best) ? next : best,
+  );
+}
+
+/**
+ * The error for a socket that failed while connecting. Whatever the cause, the
+ * connection did not open, so it is always a PrinterUnreachableError: a second
+ * try straight away would fail the same way.
+ */
 function fromConnectError(
   address: PrinterAddress,
   error: unknown,
 ): UnavailableError {
-  const code = (error as { code?: string } | null)?.code;
-  if (code === undefined || !UNREACHABLE_CODES.has(code)) {
-    return fromSocketError(address, error);
-  }
+  if (error instanceof UnavailableError) return error;
+  const telling = mostTelling(error);
   return unavailable(
     address,
-    describeCode(code, address.host),
-    error,
+    describeCode(codeOf(telling) ?? codeOf(error), address.host),
+    telling,
     PrinterUnreachableError,
   );
 }
@@ -287,8 +351,16 @@ function connect(
 
 /**
  * Writes `zpl` to the printer and closes. Resolves once every byte has been
- * handed to the network and the printer has not reset the connection in the
- * moment after. It does not mean the label printed.
+ * handed to the network and the printer has neither reset nor closed the
+ * connection during the linger time after it. It does not mean the label
+ * printed.
+ *
+ * Our own end of the connection stays open until the linger time has passed.
+ * A printer takes a job and keeps the connection open until the client closes
+ * it, so a connection that the other side closes first has not taken the label:
+ * something else holds the port, or a print server dropped it while busy. That
+ * is a failure, not a send. (Closing our end together with the last byte would
+ * make every close look the same, and a refused label would count as sent.)
  */
 export function send(
   address: PrinterAddress,
@@ -300,11 +372,13 @@ export function send(
     const socket = await connect(address, limits);
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let settleTimer: NodeJS.Timeout | undefined;
       let lingerTimer: NodeJS.Timeout | undefined;
       let sendTimer: NodeJS.Timeout | undefined;
       const settle = (error?: UnavailableError) => {
         if (settled) return;
         settled = true;
+        clearTimeout(settleTimer);
         clearTimeout(sendTimer);
         clearTimeout(lingerTimer);
         void closeSocket(socket).then(() => {
@@ -316,10 +390,28 @@ export function send(
         () => settle(unavailable(address, "did not take the job in time")),
         limits.sendMs,
       );
+      // What has happened to the job so far decides what a close means.
+      //
+      // - Nothing written yet: the other side accepted the connection and
+      //   closed it again. It took nothing, so the label is not sent.
+      // - Written but not yet out: the connection dropped mid-job.
+      // - All bytes out: the job is the printer's. Whoever closes first, it
+      //   counts as sent, as it always has. A printer that closes its end
+      //   after taking a label must never be reported as a failure: a retry
+      //   would print the label a second time.
+      let written = false;
       let flushed = false;
+      const closedBeforeTheJob = () =>
+        settle(
+          unavailable(address, "closed the connection before taking the label"),
+        );
       socket.on("error", (error) => settle(fromSocketError(address, error)));
+      socket.on("end", () => {
+        if (!written) closedBeforeTheJob();
+      });
       socket.on("close", () => {
         if (flushed) settle();
+        else if (!written) closedBeforeTheJob();
         else
           settle(
             unavailable(
@@ -328,14 +420,18 @@ export function send(
             ),
           );
       });
-      socket.end(
-        typeof zpl === "string" ? Buffer.from(zpl, "utf8") : zpl,
-        () => {
-          flushed = true;
-          clearTimeout(sendTimer);
-          lingerTimer = setTimeout(() => settle(), limits.lingerMs);
-        },
-      );
+      settleTimer = setTimeout(() => {
+        if (settled) return;
+        written = true;
+        socket.end(
+          typeof zpl === "string" ? Buffer.from(zpl, "utf8") : zpl,
+          () => {
+            flushed = true;
+            clearTimeout(sendTimer);
+            lingerTimer = setTimeout(() => settle(), limits.lingerMs);
+          },
+        );
+      }, limits.settleMs);
     });
   });
 }

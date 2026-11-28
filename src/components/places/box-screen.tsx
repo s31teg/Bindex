@@ -51,6 +51,8 @@ export type BoxScreenProps = {
   checkHref: string;
   /** The label block, rendered by the page under its own Suspense; shown in a sheet. */
   labelSlot: ReactNode;
+  /** Whether packaging photos are read on this server: what "Put something here" promises. */
+  visionEnabled: boolean;
 };
 
 function newItemHref(code: string | null, id: string): string {
@@ -144,6 +146,7 @@ export function BoxScreen({
   moveOptions,
   checkHref,
   labelSlot,
+  visionEnabled,
 }: BoxScreenProps) {
   const pathname = usePathname();
   const [editing, setEditing] = useState(false);
@@ -244,6 +247,7 @@ export function BoxScreen({
                 placeName={`${box.name} / ${selectedName}`}
                 placeCode={selected.code}
                 newItemHref={newItemHref(selected.code, selected.id)}
+                visionEnabled={visionEnabled}
               />
             )}
           </Card>

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nightly backup, run by the `backup` service in compose.yaml.
+# Nightly backup, run by the `backup` service in docker-compose.yml.
 #
 # Each run writes a pg_dump custom-format file (db-<stamp>.dump) and a tar.gz of
 # the media volume (media-<stamp>.tar.gz) into BACKUP_DIR, then keeps only the
@@ -45,7 +45,20 @@ rotate() {
   done
 }
 
+# Dumps and archives written before this script set umask 077 were readable by
+# everyone. Make every one in the folder owner-only at the start of a run, so
+# the documents' "every file is mode 600" is true of the old ones too. Only the
+# names this script writes are touched; a failure is reported but does not stop
+# the backup.
+protect_existing() {
+  for file in "$BACKUP_DIR"/db-*.dump "$BACKUP_DIR"/media-*.tar.gz; do
+    [ -f "$file" ] || continue
+    chmod 600 "$file" || echo "could not make $file private" >&2
+  done
+}
+
 backup() {
+  protect_existing
   stamp=$(date -u +%Y%m%dT%H%M%SZ) || return 1
   db_final="$BACKUP_DIR/db-$stamp.dump"
   media_final="$BACKUP_DIR/media-$stamp.tar.gz"

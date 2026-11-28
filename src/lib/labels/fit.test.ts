@@ -6,6 +6,7 @@ import {
   fitWarnings,
   fitWithTail,
   partNameBudget,
+  partNameFits,
   selectTier,
 } from "./fit";
 import {
@@ -379,5 +380,40 @@ describe("a part's name that does not fit its line", () => {
     });
     expect(place.lines[2]).toBe("");
     expect(place.truncated[1]).toBe(true);
+  });
+});
+
+describe("partNameFits: whether a part's name prints whole", () => {
+  const spec = { hasSpec: true, hasMaterial: false };
+
+  it("with a size, the second line holds 18 characters and the third 13 when no material is there", () => {
+    expect(partNameFits("BHCS Machine Screw", spec)).toBe(true);
+    expect(partNameFits("Socket Head Cap Screw", spec)).toBe(true);
+    // 18 on the second line, then "HEAT-INSERT NUT" (15) will not go on a third line of 13.
+    expect(partNameFits("Threaded Brass Heat-Insert Nut", spec)).toBe(false);
+    expect(partNameFits("X".repeat(19), spec)).toBe(false);
+  });
+
+  it("a material takes the third line, so the name has the second alone", () => {
+    const withMaterial = { hasSpec: true, hasMaterial: true };
+    expect(partNameFits("BHCS Machine Screw", withMaterial)).toBe(true);
+    expect(partNameFits("Socket Head Cap Screw", withMaterial)).toBe(false);
+  });
+
+  it("with no size the name is the first line, which holds 13 characters", () => {
+    const none = { hasSpec: false, hasMaterial: false };
+    expect(partNameFits("Linear Bearing", none)).toBe(false);
+    expect(partNameFits("Bearing Set", none)).toBe(true);
+    expect(partNameFits("X".repeat(13), none)).toBe(true);
+    expect(partNameFits("X".repeat(14), none)).toBe(false);
+  });
+
+  it("follows the glyph ratio, and refuses an empty name or one that prints as nothing", () => {
+    expect(partNameFits("BHCS Machine Screw", spec, 0.6)).toBe(true);
+    expect(
+      partNameFits("X".repeat(18), { ...spec, hasMaterial: true }, 0.6),
+    ).toBe(false);
+    expect(partNameFits("", spec)).toBe(false);
+    expect(partNameFits("内六角", spec)).toBe(false);
   });
 });

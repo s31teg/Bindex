@@ -45,6 +45,7 @@ import {
   type FormErrors,
   type FormState,
   fieldsFor,
+  filledByMatch,
   followServer,
   formFromDraft,
   validateForm,
@@ -442,6 +443,12 @@ export function IntakeEditor({
 
   const supplier = snapshot.draft.supplier;
 
+  /** An empty name or size that Find filled in on the server is filled in the form too, even one the owner cleared. */
+  const takeFound = (next: IntakeSnapshot) => {
+    const changes = filledByMatch(formRef.current, next.draft);
+    if (Object.keys(changes).length > 0) update(changes);
+  };
+
   const lookUp = async (text: string) => {
     // The server reads its hints (name, spec, pack size) from the stored draft:
     // send what is still waiting to be saved first.
@@ -452,9 +459,10 @@ export function IntakeEditor({
         error: `${result.error.message} ${LOOKUP_ERROR_ADVICE}`,
       };
     }
-    return lookUpResultFrom(result.data, (next) =>
-      applySnapshot(next, { photos: false }),
-    );
+    return lookUpResultFrom(result.data, (next) => {
+      applySnapshot(next, { photos: false });
+      takeFound(next);
+    });
   };
 
   const choose = async (option: VariantOption) => {
@@ -472,6 +480,7 @@ export function IntakeEditor({
     });
     if (!result.ok) return { error: result.error.message };
     applySnapshot(result.data, { photos: false });
+    takeFound(result.data);
     return {};
   };
 

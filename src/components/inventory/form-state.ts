@@ -3,6 +3,9 @@
  * (a Client Component) and the server actions both import it.
  */
 
+import { nameAndSpecToFill } from "@/lib/product-code";
+import { formatSpec } from "@/lib/spec";
+
 /** Every field the form posts. A field the browser leaves out is read as empty. */
 export const FORM_FIELDS = [
   "itemId",
@@ -84,4 +87,22 @@ export function bagLabelQty(
 ): string {
   if (typedByPerson) return current;
   return startingQuantity > 0 ? String(startingQuantity) : "";
+}
+
+/**
+ * What a store match found with Find puts in the Name and Spec fields: the
+ * name and size of the matched variant's wording, for a field that is empty
+ * now. Text the owner typed is never replaced. The spec is written the way the
+ * field shows it on blur (M4x10 as M4×10). `line` is the Product name the
+ * match filled in.
+ */
+export function fillFromMatch(
+  current: { name: string; spec: string; material: string },
+  line: string,
+): { name?: string; spec?: string } {
+  const fill = nameAndSpecToFill(current, line);
+  return {
+    ...(fill.name ? { name: fill.name } : {}),
+    ...(fill.spec ? { spec: formatSpec(fill.spec) } : {}),
+  };
 }

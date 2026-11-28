@@ -44,7 +44,10 @@ test("add a part by hand and find it by spec and by name", async ({
     page.getByRole("navigation", { name: "Location" }),
   ).toContainText(`${made.box.name}`);
   await expect(
-    page.getByRole("navigation", { name: "Location" }).getByText("B2"),
+    // Exact: the box's name carries a random tag, which can contain these two characters.
+    page
+      .getByRole("navigation", { name: "Location" })
+      .getByText("B2", { exact: true }),
   ).toBeVisible();
   await app.check();
 

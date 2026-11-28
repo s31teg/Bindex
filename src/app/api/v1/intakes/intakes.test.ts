@@ -349,6 +349,45 @@ describe("POST /intakes/{id}/lookup", () => {
     });
   });
 
+  it("fills an empty name and spec from the matched variant, and never replaces what is there", async () => {
+    const proposal = {
+      supplier: "Example Store",
+      productName: "M4x10 BHCS Machine Screw (10PCS) - AA175",
+      productCode: "AA175",
+      variantId: "1",
+      url: "https://store.example.com/products/bhcs",
+      packQty: 10,
+      priceMinor: 199,
+      currency: "GBP",
+      imageUrl: null,
+      available: true,
+    };
+    findProduct.mockResolvedValue({ status: "matched", proposal });
+    const call = (draftId: string) =>
+      api.call(lookup.POST, {
+        method: "POST",
+        path: "/x",
+        ...id(draftId),
+        body: { query: "M4x10 BHCS Machine Screw" },
+      });
+
+    const empty = await create();
+    const filled = await call(empty.id);
+    expect(filled.status).toBe(200);
+    expect(filled.body.intake.draft).toMatchObject({
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+    });
+
+    const typed = await create({ name: "Screws", spec: "M4" });
+    const kept = await call(typed.id);
+    expect(kept.body.intake.draft).toMatchObject({
+      name: "Screws",
+      spec: "M4",
+      supplier: { productCode: "AA175" },
+    });
+  });
+
   it("says why typed text found nothing, and leaves the draft as it was", async () => {
     const draft = await create({ name: "Keep" });
     findProduct.mockResolvedValue({ status: "none", reason: "name_needed" });

@@ -1,7 +1,8 @@
-# Bindex: app + PostgreSQL, with optional backup and tunnel profiles.
+# Bindex (docker-compose.yml): app + PostgreSQL, with optional backup and
+# tunnel profiles. Docker Compose and Portainer both look for this file name.
 #
 #   cp .env.example .env        # set POSTGRES_PASSWORD
-#   docker compose up -d --build
+#   docker compose up -d
 #   docker compose --profile backup up -d
 #   docker compose --profile tunnel up -d
 #
@@ -65,6 +66,12 @@ services:
   app:
     build: .
     image: bindex:latest
+    # Build the image on every "up", even when bindex:latest already exists. A
+    # stack that Portainer redeploys, or any "up" after "git pull", must run the
+    # new code, and without this Compose (and Portainer) reuse the old image.
+    # When nothing changed, the build is answered from the cache and takes
+    # seconds. The image is built here and never pulled from a registry.
+    pull_policy: build
     restart: unless-stopped
     init: true
     # BINDEX_PORT is "port" or "address:port". The default publishes the port on

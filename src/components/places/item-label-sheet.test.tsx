@@ -1,7 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
-import { ItemLabelSheet } from "./item-label-sheet";
+import {
+  ItemLabelSheet,
+  LabelSheetFailure,
+  LabelSheetLoading,
+} from "./item-label-sheet";
 import { ItemLine } from "./item-line";
 import type { CompartmentItem } from "./model";
 
@@ -40,7 +44,9 @@ describe("ItemLabelSheet", () => {
     expect(html).toContain('aria-haspopup="dialog"');
   });
 
-  it("is titled Part label for a part and Tool label for a tool, and loads nothing until opened", () => {
+  // Whether it loads nothing until opened is an effect, which a static render
+  // never runs: e2e/26-box-part-label.spec.ts counts the requests.
+  it("is titled Part label for a part and Tool label for a tool, and renders no body while closed", () => {
     const part = render(<ItemLabelSheet item={insert} />);
     expect(part).toContain(">Part label<");
     expect(part).not.toContain("data-skeleton");
@@ -49,6 +55,45 @@ describe("ItemLabelSheet", () => {
     );
     expect(tool).toContain(">Tool label<");
     expect(tool).toContain('aria-label="Print label for Heat-set insert"');
+  });
+});
+
+describe("the sheet while it loads and when the load fails", () => {
+  it("says it is loading in words, in a status region", () => {
+    const html = render(<LabelSheetLoading />);
+    expect(html).toMatch(/^<output/);
+    expect(html).toContain("Loading the label…");
+    expect(html).toContain("data-skeleton");
+  });
+
+  it("shows the action's message and a Try again button", () => {
+    const html = render(
+      <LabelSheetFailure
+        failure={{ message: "Something went wrong.", signInHref: null }}
+        onTryAgain={() => {}}
+      />,
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("The label could not be loaded.");
+    expect(html).toContain("Something went wrong.");
+    expect(html).toContain(">Try again<");
+    expect(html).not.toContain(">Sign in<");
+  });
+
+  it("offers a link to sign in, and no Try again that could never work, when the session is gone", () => {
+    const html = render(
+      <LabelSheetFailure
+        failure={{
+          message: "Sign in to continue",
+          signInHref: "/login?next=%2Fplaces%2FABC123",
+        }}
+        onTryAgain={() => {}}
+      />,
+    );
+    expect(html).toContain("Sign in to continue");
+    expect(html).toContain('href="/login?next=%2Fplaces%2FABC123"');
+    expect(html).toContain(">Sign in<");
+    expect(html).not.toContain("Try again");
   });
 });
 

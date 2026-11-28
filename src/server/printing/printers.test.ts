@@ -50,6 +50,7 @@ import {
   updatePrinter,
   verifyFormats,
 } from "./printers";
+import { describeStatus, offlineStatus } from "./status";
 import { setZebraTimeouts } from "./zebra-client";
 import { formatName, listFormats } from "./zpl";
 
@@ -985,6 +986,92 @@ describe("test labels", () => {
     const { zpl } = await printGlyphTest(t.db, printer.id);
     expect(zebra.jobs[0]?.data).toBe(zpl);
     expect(zpl).toContain("^CI28");
+  });
+});
+
+describe("the stored status after a one-off send", () => {
+  const sends: Array<[string, (id: string) => Promise<unknown>]> = [
+    ["applyMedia", (id) => applyMedia(t.db, id, { persist: false })],
+    ["calibrate", (id) => calibrate(t.db, id)],
+    ["cancelAll", (id) => cancelAll(t.db, id)],
+    ["printTestLabel", (id) => printTestLabel(t.db, id)],
+    ["printGlyphTest", (id) => printGlyphTest(t.db, id)],
+    ["sendRaw without a reply", (id) => sendRaw(t.db, id, "~JC")],
+  ];
+  const stored = async (id: string) => {
+    const [row] = await t.db
+      .select({ lastStatus: printers.lastStatus })
+      .from(printers)
+      .where(eq(printers.id, id));
+    return row?.lastStatus as { state: string; checkedAt: string } | null;
+  };
+  const ready = () =>
+    describeStatus({
+      hs: null,
+      hqes: null,
+      silentOnStatus: false,
+      dpmm: 8,
+      now: new Date(Date.now() - 4 * 60_000),
+    });
+
+  beforeEach(() =>
+    setSetting(t.db, "publicBaseUrl", "https://bindex.example.com"),
+  );
+
+  it.each(
+    sends,
+  )("%s that goes through clears a stored 'not answering'", async (_name, run) => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, {
+      lastStatus: offlineStatus(
+        `Printer at 127.0.0.1:${zebra.port} did not answer`,
+        new Date(Date.now() - 4 * 60_000),
+      ),
+    });
+    await run(printer.id);
+    // Not stored as Ready: a clean write does not show the state.
+    expect(await stored(printer.id)).toBeNull();
+    // And no status query was made to find out.
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.jobs.flatMap((job) => job.commands)).not.toContain("~HS");
+  });
+
+  it.each(
+    sends,
+  )("%s that goes through leaves any other stored status alone", async (_name, run) => {
+    const zebra = await fake();
+    const before = ready();
+    const printer = await printerFor(zebra, { lastStatus: before });
+    await run(printer.id);
+    expect(await stored(printer.id)).toMatchObject({
+      state: "ready",
+      checkedAt: before.checkedAt,
+    });
+  });
+
+  it.each(
+    sends,
+  )("%s that cannot connect stores 'not answering' with the message", async (_name, run) => {
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { lastStatus: ready() });
+    const error = await rejection(run(printer.id));
+    expect(error).toBeInstanceOf(UnavailableError);
+    expect(await stored(printer.id)).toMatchObject({
+      state: "offline",
+      reachable: false,
+      summary: (error as Error).message,
+    });
+  });
+
+  it("a send that fails after the connection opened does not say the printer is offline", async () => {
+    const zebra = await fake({ mode: "drop-mid-write" });
+    const before = ready();
+    const printer = await printerFor(zebra, { lastStatus: before });
+    await rejection(calibrate(t.db, printer.id));
+    expect(await stored(printer.id)).toMatchObject({
+      state: "ready",
+      checkedAt: before.checkedAt,
+    });
   });
 });
 

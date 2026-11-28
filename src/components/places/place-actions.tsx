@@ -21,30 +21,22 @@ import type { AddIcon } from "./add-place";
  *
  * The order is fixed, on every kind of place (a kind leaves out what does not
  * apply to it): Add part here, Add tool here, Add place inside, Add organiser
- * box here, Start stock check, the label action, Edit. The label action says
- * what it prints: "Print box label" on an organiser box (where each part in a
- * compartment has its own "Print label"), "Print place label" on every other
- * place. A box uses the `print-box` key in the slot of `print`.
+ * box here, Start stock check, the label action, Edit. The two screens that
+ * show the block (box-screen.tsx and _plain-view.tsx) write their buttons in
+ * that order, and e2e/19-places.spec.ts checks it in the real pages. The label
+ * action says what it prints: "Print box label" on an organiser box (where
+ * each part in a compartment has its own "Print label", key `print-box`),
+ * "Print place label" on every other place (key `print`).
  */
-export const PLACE_ACTION_ORDER = [
-  "add-part",
-  "add-tool",
-  "add-place",
-  "add-box",
-  "check",
-  "print",
-  "edit",
-] as const;
-export type PlaceActionKey = (typeof PLACE_ACTION_ORDER)[number] | "print-box";
-
-/** The keys of a place's actions in the fixed order: a box has its own label action. */
-export function placeActionKeys(
-  kind: "box" | "place",
-): readonly PlaceActionKey[] {
-  return PLACE_ACTION_ORDER.map((key) =>
-    key === "print" && kind === "box" ? "print-box" : key,
-  );
-}
+export type PlaceActionKey =
+  | "add-part"
+  | "add-tool"
+  | "add-place"
+  | "add-box"
+  | "check"
+  | "print"
+  | "print-box"
+  | "edit";
 
 /**
  * How much room a label needs in the phone grid. Measured in the real page

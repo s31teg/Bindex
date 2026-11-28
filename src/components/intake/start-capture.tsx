@@ -34,26 +34,26 @@ export function StartCapture({ place }: { place?: PlaceRef | null } = {}) {
   const gallery = useRef<HTMLInputElement>(null);
   const {
     busy,
-    setBusy,
     error,
     begin: startDraft,
+    choose,
     retry,
   } = useStartDraft(place);
   // Set when the draft made for the photos was dropped because they were refused.
   const [refusal, setRefusal] = useState<StartRefusal | null>(null);
   // The router keeps this page's state while the draft is open, so coming
   // back to it (a refusal, the back button, the page restored from the
-  // browser's cache) must put the buttons back to rest.
+  // browser's cache) shows the refusal, if there is one. The buttons are put
+  // back to rest by the hook.
   useEffect(() => {
     const show = () => {
-      setBusy(false);
       const taken = takeRefusal();
       if (taken) setRefusal(taken);
     };
     show();
     window.addEventListener("pageshow", show);
     return () => window.removeEventListener("pageshow", show);
-  }, [setBusy]);
+  }, []);
 
   function begin(files: File[]) {
     return startDraft(files, () => setRefusal(null));
@@ -95,7 +95,7 @@ export function StartCapture({ place }: { place?: PlaceRef | null } = {}) {
         icon={Camera}
         busy={busy}
         busyLabel="Starting a draft…"
-        onClick={() => camera.current?.click()}
+        onClick={() => choose(camera.current)}
         className="h-20 text-lg"
       >
         Take photo
@@ -105,7 +105,7 @@ export function StartCapture({ place }: { place?: PlaceRef | null } = {}) {
         block
         icon={Images}
         disabled={busy}
-        onClick={() => gallery.current?.click()}
+        onClick={() => choose(gallery.current)}
       >
         Choose photos
       </Button>

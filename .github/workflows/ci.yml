@@ -117,7 +117,12 @@ jobs:
         # BINDEX_PORT accepts "address:port" as well as "port".
         run: |
           BINDEX_PORT=127.0.0.1:3060 docker compose config | grep -q 'host_ip: 127.0.0.1'
-      # Build the image exactly as `docker compose up --build` does.
+      - name: The app image is built on every up, and never pulled
+        # Portainer does not rebuild an existing image unless the file says
+        # pull_policy: build, and without it Compose looks for bindex:latest in
+        # a registry when the image is missing.
+        run: docker compose config | grep -q 'pull_policy: build'
+      # Build the image exactly as `docker compose up` does.
       - run: docker compose build
       - name: Start the stack (database, migrations, app)
         run: docker compose up -d

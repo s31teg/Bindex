@@ -25,7 +25,7 @@ export const printLabelSchema = z.object({
 });
 
 /** The label block of one item, for the part-label sheet. */
-export const loadLabelBlockSchema = z.object({ itemId: z.uuid() });
+export const loadLabelBlockSchema = z.strictObject({ itemId: z.uuid() });
 
 export const saveLabelQtySchema = z.object({
   itemId: z.uuid(),

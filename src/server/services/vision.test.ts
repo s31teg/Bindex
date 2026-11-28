@@ -181,6 +181,19 @@ describe("readPackaging", () => {
     expect(VISION_SYSTEM_PROMPT).not.toMatch(/two to four words/i);
   });
 
+  it("tells the model the product line is the English line only, because the label cannot print other scripts", () => {
+    const rule = VISION_SYSTEM_PROMPT.split("\n").find((line) =>
+      line.startsWith("- productName:"),
+    );
+    expect(rule).toMatch(/English product line/);
+    expect(rule).toMatch(/in another script \(Chinese/);
+    expect(rule).toMatch(/leave that second line out/);
+    const name = VISION_SYSTEM_PROMPT.split("\n").find((line) =>
+      line.startsWith("- name:"),
+    );
+    expect(name).toMatch(/Only the English words/);
+  });
+
   it("tells the model how a bag that prints its code twice and wraps its name is read, and still forbids guessing", () => {
     // A name over two printed lines is one name.
     expect(VISION_SYSTEM_PROMPT).toMatch(

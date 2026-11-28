@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { route, uuidParam } from "@/server/http";
-import { getIntake, updateIntakeDraft } from "@/server/services/intake";
+import {
+  getIntake,
+  storeMatchPatch,
+  updateIntakeDraft,
+} from "@/server/services/intake";
 import { findStoreProduct, lookUpProductUrl } from "@/server/services/store";
 
 /**
@@ -12,7 +16,10 @@ import { findStoreProduct, lookUpProductUrl } from "@/server/services/store";
  * `matched` page replaces the draft's supplier details wholesale (a field the
  * page does not know is cleared, so pasting a different product never keeps
  * the old code or price); `choose` lists the products or variants to pick
- * from; `none` says why nothing was found.
+ * from; `none` says why nothing was found. A match also fills the draft's
+ * name and spec when they are empty, from the matched variant's wording
+ * ("M4x10 BHCS Machine Screw (10PCS) - AA175" gives "BHCS Machine Screw" and
+ * "M4x10"); what is already there is never replaced.
  */
 export const POST = route({
   scope: "write",
@@ -52,7 +59,13 @@ export const POST = route({
       };
       return {
         match,
-        intake: await updateIntakeDraft(db, params.id, { supplier }),
+        // An empty name and size are filled from the match's wording; what
+        // is there is kept.
+        intake: await updateIntakeDraft(
+          db,
+          params.id,
+          storeMatchPatch(draft, supplier),
+        ),
       };
     }
     return { match, intake: await getIntake(db, params.id) };

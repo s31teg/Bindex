@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ComponentPropsWithoutRef } from "react";
+import type { ComponentPropsWithoutRef, MouseEvent } from "react";
 import { cx } from "./cx";
 import { Icon } from "./icon";
 import { Pressable } from "./pressable";
@@ -18,7 +18,12 @@ type ButtonOwnProps = {
   size?: "md" | "lg";
   /** A 20 px leading icon. */
   icon?: LucideIcon;
-  /** Shows the progress word instead of the children and disables the button. */
+  /**
+   * Shows the progress word instead of the children and stops presses. A busy
+   * button is aria-disabled with its clicks ignored, not natively disabled, so
+   * a keyboard user who pressed it keeps focus while it works. (A link has no
+   * such state: it is disabled as before.)
+   */
   busy?: boolean;
   /** The progress word, for example "Printing…". Defaults to the children. */
   busyLabel?: string;
@@ -51,7 +56,9 @@ const DISABLED =
 
 /**
  * Button in five variants and two heights. Renders a real <button>, or an
- * <a> when given an href. `busy` and `disabled` both set the disabled state.
+ * <a> when given an href. `disabled` sets the native disabled state. `busy`
+ * on a button sets aria-disabled and ignores the press (so focus stays on
+ * it); on a link it disables it.
  */
 export function Button(props: ButtonProps) {
   const {
@@ -65,7 +72,11 @@ export function Button(props: ButtonProps) {
     children,
     ...rest
   } = props;
-  const disabled = Boolean(rest.disabled) || busy;
+  const isLink = rest.href !== undefined;
+  // Busy: stay focusable and refuse the press (a click also covers Enter, Space
+  // and a form's implicit submit).
+  const holdsFocus = busy && !rest.disabled && !isLink;
+  const disabled = Boolean(rest.disabled) || (busy && isLink);
   const classes = cx(
     "type-button inline-flex min-w-11 flex-none items-center justify-center gap-2 whitespace-nowrap rounded-md border",
     size === "lg" ? "h-13 px-5" : "h-11 px-4",
@@ -84,6 +95,12 @@ export function Button(props: ButtonProps) {
     <Pressable
       {...(rest as object)}
       disabled={disabled}
+      {...(holdsFocus
+        ? {
+            "aria-disabled": true,
+            onClick: (event: MouseEvent<HTMLElement>) => event.preventDefault(),
+          }
+        : {})}
       aria-busy={busy || undefined}
       className={classes}
     >

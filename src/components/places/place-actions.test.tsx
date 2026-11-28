@@ -1,42 +1,21 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
-  PLACE_ACTION_ORDER,
   PLACE_ACTIONS,
+  type PlaceActionKey,
   PlaceActions,
   PlaceEditButton,
   placeActionClass,
-  placeActionKeys,
 } from "./place-actions";
 
 describe("place actions", () => {
-  it("has one fixed order, each action with an icon and a label", () => {
-    expect(placeActionKeys("place").map((k) => PLACE_ACTIONS[k].label)).toEqual(
-      [
-        "Add part here",
-        "Add tool here",
-        "Add place inside",
-        "Add organiser box here",
-        "Start stock check",
-        "Print place label",
-        "Edit",
-      ],
-    );
-    for (const key of [...PLACE_ACTION_ORDER, "print-box" as const]) {
-      expect(PLACE_ACTIONS[key].icon).toBeTruthy();
+  it("gives every action an icon and a label, and the label action says what it prints", () => {
+    for (const action of Object.values(PLACE_ACTIONS)) {
+      expect(action.icon).toBeTruthy();
+      expect(action.label).not.toBe("");
     }
-  });
-
-  it("says what the label action prints: the box's label on a box, the place's on any other place", () => {
     expect(PLACE_ACTIONS["print-box"].label).toBe("Print box label");
     expect(PLACE_ACTIONS.print.label).toBe("Print place label");
-    // A box keeps the slot of the label action, so the order is the same.
-    const place = placeActionKeys("place");
-    const box = placeActionKeys("box");
-    expect(box).toHaveLength(place.length);
-    expect(box.indexOf("print-box")).toBe(place.indexOf("print"));
-    expect(box).not.toContain("print");
-    expect(place).not.toContain("print-box");
   });
 
   it("is a two-column grid on a phone and a wrapping row from 640 px", () => {
@@ -50,7 +29,7 @@ describe("place actions", () => {
   });
 
   it("makes every button fill its cell, and spans the labels that need two columns", () => {
-    for (const key of PLACE_ACTION_ORDER) {
+    for (const key of Object.keys(PLACE_ACTIONS) as PlaceActionKey[]) {
       expect(placeActionClass(key)).toContain("w-full");
       expect(placeActionClass(key)).toContain("sm:w-auto");
     }

@@ -44,10 +44,12 @@ import {
   INTERRUPTED_MESSAGE,
   listOpenIntakes,
   startExtraction,
+  storeMatchPatch,
   sweepStaleExtractions,
   updateIntakeDraft,
   waitForExtraction,
 } from "./intake";
+import { archiveLocation, deleteLocation } from "./locations";
 import { storePhoto } from "./media";
 import { makeMediaDir, makePlainPhoto, makeQrPng } from "./media.fixtures";
 import { setSetting } from "./settings";
@@ -388,6 +390,43 @@ describe("listOpenIntakes, discardIntake and discardAbandonedIntakes", () => {
 
 // --- Extraction ------------------------------------------------------------------------------
 
+describe("storeMatchPatch", () => {
+  const supplier = {
+    supplier: "Example Store",
+    productName: "M4x10 BHCS Machine Screw (10PCS) - AA175",
+    productCode: "AA175",
+    packQty: 10,
+  };
+
+  it("applies the supplier and fills an empty name and size from the matched wording", () => {
+    expect(
+      storeMatchPatch({ name: null, spec: null, material: null }, supplier),
+    ).toEqual({
+      supplier,
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+    });
+  });
+
+  it("leaves out what the draft has: what was typed is never replaced", () => {
+    expect(
+      storeMatchPatch({ name: "Screws", spec: null, material: null }, supplier),
+    ).toEqual({ supplier, spec: "M4x10" });
+    expect(
+      storeMatchPatch({ name: "Screws", spec: "M4", material: null }, supplier),
+    ).toEqual({ supplier });
+  });
+
+  it("fills nothing from a match without a product name", () => {
+    expect(
+      storeMatchPatch(
+        { name: null, spec: null, material: null },
+        { url: "https://store.example.com/products/x" },
+      ),
+    ).toEqual({ supplier: { url: "https://store.example.com/products/x" } });
+  });
+});
+
 describe("extraction with vision disabled and nothing to look up", () => {
   it("needs a photo first", async () => {
     const { id } = await createIntake(t.db);
@@ -486,8 +525,9 @@ describe("extraction from a barcode", () => {
     // A pack size fills the quantity; the label quantity stays off until the owner bags the part.
     expect(finished.draft).toMatchObject({ quantity: 20, labelQty: null });
     // Nothing was read: the name and size come from the variant's printed name.
+    // No material is known, so the name has two label lines and prints whole.
     expect(finished.draft).toMatchObject({
-      name: "Insert Nut",
+      name: "Brass Heat-Set Insert Nut",
       spec: "M3x5x4",
     });
   });
@@ -737,6 +777,64 @@ describe("extraction with a vision model", () => {
     });
     // The name is the bag's own words, not the reading's short name.
     expect(finished.draft.name).toBe("Heat-Insert Nut");
+  });
+
+  it("names the part from the English line of a bag that prints a Chinese line after it", async () => {
+    const { id } = await createIntake(t.db);
+    await addPhoto(id);
+    const vision = visionClient(async () =>
+      okMessage({
+        ...READING,
+        productName: "M4x10 BHCS Machine Screw (10PCS) - AA175 内六角圆头螺丝",
+        name: "BHCS Machine Screw",
+        spec: null,
+        material: null,
+        productCode: "AA175",
+        packQty: 10,
+      }),
+    );
+    const { finished } = await extract(id, {
+      vision: { client: vision.client, env: {} },
+      store: fakeStore({}).store,
+    });
+    expect(finished.draft).toMatchObject({
+      name: "BHCS Machine Screw",
+      spec: "M4x10",
+      quantity: 10,
+    });
+  });
+
+  it("fits a name with no size to the label's first line, and with a size to the second", async () => {
+    const line = "Linear Bearing Assortment";
+    const read = (spec: string | null): PackagingReading => ({
+      ...READING,
+      productName: line,
+      name: null,
+      spec,
+      material: null,
+      productCode: null,
+      packQty: null,
+    });
+    const first = await createIntake(t.db);
+    await addPhoto(first.id);
+    const noSize = await extract(first.id, {
+      vision: {
+        client: visionClient(async () => okMessage(read(null))).client,
+        env: {},
+      },
+      store: fakeStore({}).store,
+    });
+    expect(noSize.finished.draft.name).toBe("Assortment");
+    const second = await createIntake(t.db);
+    await addPhoto(second.id);
+    const withSize = await extract(second.id, {
+      vision: {
+        client: visionClient(async () => okMessage(read("LM8UU"))).client,
+        env: {},
+      },
+      store: fakeStore({}).store,
+    });
+    expect(withSize.finished.draft.name).toBe(line);
   });
 
   it("a tool gets no label quantity", async () => {
@@ -1144,7 +1242,7 @@ describe("the MakerWorld AA175 bag", () => {
     });
   });
 
-  it("with no reading, the AB012 variant gives the heat-insert's own last words", async () => {
+  it("with no reading, the AB012 variant gives the heat-insert's name as far as the label holds it", async () => {
     const { id } = await createIntake(t.db);
     await addQrPhoto(id, AB012_URL);
     const { finished } = await extract(id, {
@@ -1155,7 +1253,7 @@ describe("the MakerWorld AA175 bag", () => {
       }).store,
     });
     expect(finished.draft).toMatchObject({
-      name: "Heat-Insert Nut",
+      name: "Brass Heat-Insert Nut",
       spec: "M3x5x4",
     });
   });
@@ -1567,25 +1665,31 @@ describe("commitIntake", () => {
   });
 
   describe("a failure part-way rolls everything back", () => {
-    it("a location that does not exist", async () => {
+    it("a location that does not exist is read as no place, and Save says to choose one", async () => {
       const { intake } = await readyDraft({
         locationId: "00000000-0000-4000-8000-000000000000",
       });
-      await expect(
-        commitIntake(t.db, intake.id, "user:abc"),
-      ).rejects.toBeInstanceOf(NotFoundError);
+      expect((await getIntake(t.db, intake.id)).draft.locationId).toBeNull();
+      const saved = commitIntake(t.db, intake.id, "user:abc");
+      await expect(saved).rejects.toBeInstanceOf(ValidationError);
+      await saved.catch((error: ValidationError) => {
+        expect(error.details?.issues).toEqual([
+          { path: "locationId", message: "choose where it lives" },
+        ]);
+      });
       expect(await counts()).toEqual(NOTHING);
       expect((await getIntake(t.db, intake.id)).status).toBe("draft");
     });
 
-    it("an archived location", async () => {
+    it("an archived location is read as no place, and Save says to choose one", async () => {
       const { intake, place } = await readyDraft();
       await t.db.execute(
         sql`update locations set archived_at = now() where id = ${place.id}`,
       );
+      expect((await getIntake(t.db, intake.id)).draft.locationId).toBeNull();
       await expect(
         commitIntake(t.db, intake.id, "user:abc"),
-      ).rejects.toBeInstanceOf(ConflictError);
+      ).rejects.toBeInstanceOf(ValidationError);
       expect(await counts()).toEqual(NOTHING);
       expect((await getIntake(t.db, intake.id)).status).toBe("draft");
     });
@@ -1654,5 +1758,54 @@ describe("the whole flow with vision disabled", () => {
     const [row] = await t.db.select().from(items).where(eq(items.id, item.id));
     expect(row?.primaryPhotoId).toBe(photo.id);
     expect((await getIntake(t.db, intake.id)).status).toBe("done");
+  });
+});
+
+describe("a draft whose place is gone", () => {
+  it("shows no place when the stored place was deleted meanwhile, and Save says to choose one", async () => {
+    const place = await makeLocation(t.db, { name: "Box 09" });
+    const { id } = await createIntake(t.db, {
+      name: "Bag screw",
+      quantity: 1,
+      locationId: place.id,
+    });
+    expect((await getIntake(t.db, id)).draft.locationId).toBe(place.id);
+
+    await deleteLocation(t.db, place.id);
+    expect((await getIntake(t.db, id)).draft.locationId).toBeNull();
+    const saved = commitIntake(t.db, id, "user:abc");
+    await expect(saved).rejects.toBeInstanceOf(ValidationError);
+    await saved.catch((error: ValidationError) => {
+      expect(error.details?.issues).toEqual([
+        { path: "locationId", message: "choose where it lives" },
+      ]);
+    });
+    // The owner chooses another place and the draft saves.
+    const other = await makeLocation(t.db, { name: "Box 10" });
+    const chosen = await updateIntakeDraft(t.db, id, { locationId: other.id });
+    expect(chosen.draft.locationId).toBe(other.id);
+    await expect(commitIntake(t.db, id, "user:abc")).resolves.toMatchObject({
+      name: "Bag screw",
+    });
+  });
+
+  it("does the same for a place that was archived", async () => {
+    const place = await makeLocation(t.db, { name: "Box 11" });
+    const { id } = await createIntake(t.db, {
+      name: "Bag screw",
+      quantity: 1,
+      locationId: place.id,
+    });
+    await archiveLocation(t.db, place.id);
+    expect((await getIntake(t.db, id)).draft.locationId).toBeNull();
+    await expect(commitIntake(t.db, id, "user:abc")).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+  });
+
+  it("keeps a place that is there", async () => {
+    const place = await makeLocation(t.db, { name: "Box 12" });
+    const { id } = await createIntake(t.db, { locationId: place.id });
+    expect((await getIntake(t.db, id)).draft.locationId).toBe(place.id);
   });
 });
