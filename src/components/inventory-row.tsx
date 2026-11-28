@@ -2,6 +2,7 @@ import { Chip, Qty, StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
 import { type StockState, stockState } from "@/lib/stock-state";
+import { PartPicture } from "./part-picture";
 import { PhotoFrame } from "./photo-frame";
 import { RowMarker } from "./row-list";
 
@@ -29,8 +30,20 @@ export type InventoryRowProps = {
   selected?: boolean;
   /** Shows the 48 px photo frame; give the image URL or null for the placeholder. */
   photo?: { src: string | null } | null;
+  /**
+   * A part Bindex can draw shows its picture, 40 px square, before the name.
+   * Set this when other rows of the same list have a picture: a row with none
+   * then keeps the 40 px as an empty space, so every name starts at the same
+   * place. Alone, a row with no picture reserves nothing.
+   */
+  alignPictures?: boolean;
   className?: string;
 };
+
+/** The picture's slot in a phone row, in CSS pixels. */
+export const ROW_PICTURE_PX = 40;
+/** In a row that shows a photo frame (a scan's matches) the picture takes the frame's 48 px. */
+const PHOTO_ROW_PICTURE_PX = 48;
 
 /**
  * A tool's path on one line: the drawer or shelf it is in (the last step) stays
@@ -66,7 +79,8 @@ function ToolPlace({ path, morePlaces }: { path: string; morePlaces: number }) {
  * never cut, and on a narrow row the place chip drops under it and, if it is
  * still too wide, truncates its text (its "+1" never). A tool's path keeps its
  * drawer whole. An item in several places shows "+1" after its main one. Chips
- * inside are static, never links.
+ * inside are static, never links. A part Bindex can draw has its picture
+ * before the name (see `alignPictures`).
  * Render it inside RowList as an `li`.
  */
 export function InventoryRow({
@@ -82,9 +96,12 @@ export function InventoryRow({
   state,
   selected = false,
   photo,
+  alignPictures = false,
   className,
 }: InventoryRowProps) {
   const current = state ?? stockState(quantity, min);
+  const picturePx = photo ? PHOTO_ROW_PICTURE_PX : ROW_PICTURE_PX;
+  const slot = { width: picturePx, height: picturePx };
   return (
     <li className="m-0 flex">
       <Pressable
@@ -97,9 +114,32 @@ export function InventoryRow({
         )}
       >
         {selected && <RowMarker />}
-        {photo && (
-          <PhotoFrame src={photo.src} alt="" size={48} className="flex-none" />
-        )}
+        <PartPicture
+          name={name}
+          spec={spec}
+          material={material}
+          kind={kind}
+          slot={slot}
+          shownAs={slot}
+          fallback={
+            photo ? (
+              <PhotoFrame
+                src={photo.src}
+                alt=""
+                size={48}
+                className="flex-none"
+              />
+            ) : (
+              alignPictures && (
+                <span
+                  aria-hidden="true"
+                  data-picture-space=""
+                  className="block size-10 flex-none"
+                />
+              )
+            )
+          }
+        />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-baseline gap-1.5">
             <span className="type-body-strong max-w-full min-w-0 flex-none truncate">

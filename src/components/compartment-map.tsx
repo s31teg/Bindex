@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { PartPicture, partPictureFor } from "@/components/part-picture";
 import { StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
@@ -31,7 +32,13 @@ export type MapCompartment = {
    * What the cell shows in words: the size (the item's spec) and the name of
    * the item, or of the first of several. Leave out to show the state only.
    */
-  words?: { size: string | null; name: string };
+  words?: {
+    size: string | null;
+    name: string;
+    /** With the name, size and kind, decides whether the cell shows the part's picture. Only for a cell that holds one part. */
+    material?: string | null;
+    kind?: string | null;
+  };
   /** How many items the compartment holds; more than one shows "+n". */
   itemCount?: number;
   /** Link mode: the cell opens this page. */
@@ -105,6 +112,9 @@ function cellTone(c: MapCompartment, selected: boolean): string {
  * Tailwind only generates classes it finds in the source.
  */
 const FIT_STEPS = {
+  36: { size: "@min-[36px]:line-clamp-1", name: "@min-[36px]:block" },
+  38: { size: "@min-[38px]:line-clamp-1", name: "@min-[38px]:block" },
+  40: { size: "@min-[40px]:line-clamp-1", name: "@min-[40px]:block" },
   48: { size: "@min-[48px]:line-clamp-1", name: "@min-[48px]:block" },
   56: { size: "@min-[56px]:line-clamp-1", name: "@min-[56px]:block" },
   64: { size: "@min-[64px]:line-clamp-1", name: "@min-[64px]:block" },
@@ -119,9 +129,27 @@ const SIZE_CHAR_PX = 7.3;
 /** The name needs at least this much room to be worth showing. */
 const NAME_MIN_PX = 48;
 
-/** The classes that put a size of `chars` characters on one line, or null when no step holds it. */
-export function fitClasses(chars: number) {
-  const need = Math.max(NAME_MIN_PX, Math.ceil(chars * SIZE_CHAR_PX));
+/**
+ * The picture needs less room than a name: a strip 29 px wide still reads as a
+ * screw, a nut or an insert (design-spec amendment 30), so it shows from 36 px
+ * inside the cell, which is every cell (44 px less 8 of padding), where the
+ * name needs 48. Only the size decides: it must take one line.
+ */
+const PICTURE_MIN_PX = 36;
+/**
+ * The strip's slot: the 44 by 24 picture, shown 16, 20 or 24 px high by the
+ * cell's room (see below). Three lines must fit the cell's 52 px (56 from
+ * 1024 px): the size and the quantity take 32 of them.
+ */
+const STRIP_SLOT = { width: 44, height: 24 } as const;
+
+/**
+ * The classes that put a size of `chars` characters on one line, or null when
+ * no step holds it. `minPx` is the least room the line under the size needs:
+ * a name 48, a picture 40.
+ */
+export function fitClasses(chars: number, minPx: number = NAME_MIN_PX) {
+  const need = Math.max(minPx, Math.ceil(chars * SIZE_CHAR_PX));
   const step = (
     Object.keys(FIT_STEPS).map(Number) as (keyof typeof FIT_STEPS)[]
   )
@@ -252,6 +280,58 @@ function CellContent({
   // one line, with the name under it, from the step its length needs, and two
   // lines (broken before a ×) without the name below that.
   const fit = fitClasses(size.length + plus.length);
+  // A cell that holds one part Bindex can draw shows the picture, a strip, in
+  // place of the name line, by the same rule: where the size takes one line
+  // with 40 px or more beside it, else the size alone, as before.
+  const picture =
+    more === 0
+      ? partPictureFor(
+          { name, spec: size, material: c.words.material, kind: c.words.kind },
+          STRIP_SLOT,
+        )
+      : null;
+  if (picture) {
+    const pictureFit = fitClasses(size.length, PICTURE_MIN_PX);
+    return (
+      <>
+        <span className="flex min-w-0 items-start justify-center">
+          <span
+            className={cx(
+              "type-code line-clamp-2 min-w-0 font-bold [overflow-wrap:anywhere]",
+              pictureFit?.size,
+            )}
+          >
+            <SizeText size={size} />
+          </span>
+        </span>
+        <span
+          aria-hidden="true"
+          data-cell-picture=""
+          className={cx(
+            "hidden",
+            tall ? fitClasses(0, PICTURE_MIN_PX)?.name : pictureFit?.name,
+          )}
+        >
+          <PartPicture
+            name={name}
+            spec={size}
+            material={c.words.material}
+            kind={c.words.kind}
+            slot={STRIP_SLOT}
+            className="justify-center"
+            imageClassName={
+              // 16 px high (29 wide) in a cell under 48 px inside, 20 px (36 wide) from there, 24 px from 1024 px.
+              // The quantity line is 20 px tall beside a low or out glyph, so the strip stays a size smaller there.
+              c.state === "low" || c.state === "out"
+                ? "h-4 w-auto lg:h-5"
+                : "h-4 w-auto @min-[48px]:h-5 lg:@min-[48px]:h-6"
+            }
+          />
+        </span>
+        <QuantityLine c={c} selected={selected} />
+      </>
+    );
+  }
   return (
     <>
       <span className="flex min-w-0 items-start justify-center">

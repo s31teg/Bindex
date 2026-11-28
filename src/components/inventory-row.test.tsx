@@ -107,12 +107,74 @@ describe("InventoryRow", () => {
   });
 
   it("shows the photo frame only when asked", () => {
-    expect(render(<InventoryRow {...part} />)).not.toContain("<img");
+    // A part Bindex cannot draw: no picture, so no <img> unless a photo is asked for.
+    const undrawn = { ...part, name: "Nyloc nut", spec: "M3" };
+    expect(render(<InventoryRow {...undrawn} />)).not.toContain("<img");
     const withPhoto = render(
-      <InventoryRow {...part} photo={{ src: "/media/items/1.jpg" }} />,
+      <InventoryRow {...undrawn} photo={{ src: "/media/items/1.jpg" }} />,
     );
     expect(withPhoto).toContain('src="/media/items/1.jpg"');
     expect(withPhoto).toContain('loading="lazy"');
+  });
+
+  it("shows the part's picture before the name, 40 px, with an empty alt and a dark source", () => {
+    const html = render(<InventoryRow {...part} />);
+    expect(html).toContain("<picture");
+    expect(html).toContain('media="(prefers-color-scheme: dark)"');
+    expect(html).toContain("type=insert&amp;thread=M3&amp;length=4&amp;od=5");
+    expect(html).toContain("material=brass");
+    expect(html).toContain('width="40"');
+    expect(html).toContain('height="40"');
+    expect(html).toContain('alt=""');
+    expect(html.indexOf("<picture")).toBeLessThan(
+      html.indexOf("Heat-set insert"),
+    );
+    expect(html).not.toContain("data-picture-space");
+  });
+
+  it("takes a black oxide screw from its material and a length from its spec", () => {
+    const html = render(
+      <InventoryRow
+        {...part}
+        name="Socket Head Cap Screw"
+        spec="M3×8"
+        material="Black Oxide"
+      />,
+    );
+    expect(html).toContain(
+      "type=shcs&amp;thread=M3&amp;length=8&amp;material=black",
+    );
+  });
+
+  it("with no picture it shows none and reserves nothing, unless the list asks for the space", () => {
+    const undrawn = { ...part, name: "Compression spring", spec: "8×20" };
+    const alone = render(<InventoryRow {...undrawn} />);
+    expect(alone).not.toContain("<picture");
+    expect(alone).not.toContain("data-picture-space");
+    const aligned = render(<InventoryRow {...undrawn} alignPictures />);
+    expect(aligned).not.toContain("<picture");
+    expect(aligned).toContain("data-picture-space");
+    expect(aligned).toContain('aria-hidden="true"');
+  });
+
+  it("a tool never gets a picture", () => {
+    const tool = render(
+      <InventoryRow
+        href="/i/T1"
+        name="Hex Nut"
+        kind="tool"
+        spec="M3"
+        location="Garage / Drawer 2"
+        quantity={1}
+      />,
+    );
+    expect(tool).not.toContain("<picture");
+  });
+
+  it("with a photo frame asked for, the picture takes the frame's 48 px", () => {
+    const html = render(<InventoryRow {...part} photo={{ src: "/m/1.jpg" }} />);
+    expect(html).toContain('width="48"');
+    expect(html).not.toContain("/m/1.jpg");
   });
 
   it("sits in a RowList card with hairlines", () => {

@@ -11,6 +11,7 @@ import {
   markMatchesAction,
 } from "@/app/(app)/check/actions";
 import { ActionBar } from "@/components/action-bar";
+import { PartPicture } from "@/components/part-picture";
 import { PhotoFrame } from "@/components/photo-frame";
 import {
   Button,
@@ -186,11 +187,22 @@ export function CheckSession({ view, initialKey }: CheckSessionProps) {
               </InverseBar>
               <div className="flex flex-col gap-4 p-4">
                 <div className="flex items-start gap-3">
-                  <PhotoFrame
-                    src={current.photoSrc}
-                    alt=""
-                    size={48}
-                    className="flex-none"
+                  <PartPicture
+                    name={current.itemName}
+                    spec={current.itemSpec}
+                    material={current.itemMaterial}
+                    kind={current.itemKind}
+                    slot={{ width: 48, height: 48 }}
+                    shownAs={{ width: 48, height: 48 }}
+                    loading="eager"
+                    fallback={
+                      <PhotoFrame
+                        src={current.photoSrc}
+                        alt=""
+                        size={48}
+                        className="flex-none"
+                      />
+                    }
                   />
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <h2 className="type-h3 m-0">{current.itemName}</h2>

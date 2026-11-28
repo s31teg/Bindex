@@ -94,7 +94,9 @@ test.describe("phone 375, dark: the owner's Box 01", () => {
     await expect(a5).toHaveAccessibleName(/^A5, Hex Nut M3, 20 left/);
     const facts = await cellFacts(page);
     const mine = facts.find((c) => c.id === cell(box, "A5").id);
-    expect(mine?.lines).toEqual(["M3", "Hex Nut", "20"]);
+    // The part has a picture (design-spec amendment 30): the strip stands where the name was.
+    expect(mine?.lines).toEqual(["M3", "20"]);
+    await expect(a5.locator("img[data-part-picture]")).toHaveCount(1);
 
     // No in-stock mark in the cell.
     await expect(a5.locator("svg")).toHaveCount(0);
@@ -238,17 +240,17 @@ test.describe("phone 375, dark: the owner's Box 01", () => {
       return { onPage, inPicker: await wordsOf() };
     };
 
-    // At 375 px the picker's map sits in a padded card, so its cells are a few
-    // pixels narrower than the box page's and the name gives way to the size:
-    // the same size and number, as the cell decides from its own width.
+    // A Hex Nut M3 has a picture, which needs less room than a name (36 px
+    // inside the cell, a name 48): the picker's cells at 375 px, a few pixels
+    // narrower than the box page's, show it as the box page does.
     let shown = await both();
-    expect(shown.onPage).toEqual(["M3", "Hex Nut", "20"]);
+    expect(shown.onPage).toEqual(["M3", "20"]);
     expect(shown.inPicker).toEqual(["M3", "20"]);
 
-    // From a 430 px phone the picker's cells have room too: the same three lines.
+    // From a 430 px phone the picker's cells have room for the same words.
     await page.setViewportSize({ width: 430, height: 900 });
     shown = await both();
-    expect(shown.onPage).toEqual(["M3", "Hex Nut", "20"]);
+    expect(shown.onPage).toEqual(["M3", "20"]);
     expect(shown.inPicker).toEqual(shown.onPage);
   });
 });
@@ -366,7 +368,8 @@ test.describe("desktop width: names everywhere", () => {
     const found = (await cellFacts(page)).find(
       (c) => c.id === cell(box, "B1").id,
     );
-    expect(found?.lines).toEqual(["M2×3.5×4", "Heat-Insert Nut", "20"]);
+    // The insert has a picture: the strip stands where the name was.
+    expect(found?.lines).toEqual(["M2×3.5×4", "20"]);
     expect(found?.sizeRows).toBe(1);
     expect(found?.height).toBeGreaterThanOrEqual(63.5);
     expect(found?.overflowX).toBeLessThanOrEqual(0);

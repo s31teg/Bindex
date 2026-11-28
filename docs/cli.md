@@ -77,12 +77,13 @@ It works only while no account exists. Afterwards it refuses and points to `rese
 Runs the hourly clean-up once and prints a line per task. The app runs the same clean-up itself every hour; use this to run it on demand.
 
 ```
-purge-sessions     ok      removed 0
-sweep-extractions  ok      swept 0
-discard-intakes    ok      discarded 0
-clean-media        ok      orphanFiles 0, tempFiles 0, orphanRows 0
-cancel-print-jobs  ok      cancelled 0
-check-stock-drift  ok      driftRows 0
+purge-sessions       ok      removed 0
+sweep-extractions    ok      swept 0
+discard-intakes      ok      discarded 0
+clean-media          ok      orphanFiles 0, tempFiles 0, orphanRows 0
+prune-part-pictures  ok      removed 0
+cancel-print-jobs    ok      cancelled 0
+check-stock-drift    ok      driftRows 0
 Housekeeping finished.
 ```
 
@@ -92,10 +93,11 @@ Housekeeping finished.
 | `sweep-extractions` | Marks packaging-photo readings that stopped answering (a restart mid-read) as interrupted, so the draft can be re-run |
 | `discard-intakes` | Discards add-from-photo drafts untouched for 30 days |
 | `clean-media` | Removes photo files that no row refers to, interrupted uploads, and photos attached to nothing that were uploaded more than 30 days ago (the age counts from the upload, not from when the photo was detached). A photo that is re-attached meanwhile is kept. The files of a removed photo are deleted by the next run, after the removal has committed. Files younger than an hour are left alone |
+| `prune-part-pictures` | Clears the drawn part pictures under `<MEDIA_DIR>/part-pictures` that are drawn again on demand: those of an older drawing version, temp files older than an hour, and the oldest pictures beyond 3000. It reads no database table |
 | `cancel-print-jobs` | Cancels labels that have waited or failed for more than 7 days, so the tray does not keep labels nobody will print |
 | `check-stock-drift` | Counts rows of the `stock_drift` view and logs an error if there are any. That would be a bug: it never repairs anything |
 
-Each task runs in its own short transaction, so one task's locks are released as soon as it finishes. `clean-media` runs outside a transaction: it commits each photo row it deletes before it removes the files, so a failure can never leave a row pointing at a deleted file. A failing task is reported and does not stop the others. The command exits 1 when a task failed, when `check-stock-drift` found rows, or when it did not run because another run (the app's own timer, or another process) held the lock; try again in a moment.
+Each task runs in its own short transaction, so one task's locks are released as soon as it finishes. `clean-media` runs outside a transaction: it commits each photo row it deletes before it removes the files, so a failure can never leave a row pointing at a deleted file. `prune-part-pictures` also deletes files and runs outside a transaction. A failing task is reported and does not stop the others. The command exits 1 when a task failed, when `check-stock-drift` found rows, or when it did not run because another run (the app's own timer, or another process) held the lock; try again in a moment.
 
 ### `seed-demo [--force] [--with-user <name>]`
 

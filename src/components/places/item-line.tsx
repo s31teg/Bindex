@@ -1,6 +1,7 @@
 "use client";
 
 import { takeOut, undoTakeOut } from "@/app/(app)/places/actions";
+import { PartPicture } from "@/components/part-picture";
 import { Button, Chip, Qty, StockGlyph, useToast } from "@/components/ui";
 import { ItemLabelSheet } from "./item-label-sheet";
 import type { CompartmentItem } from "./model";
@@ -51,7 +52,14 @@ export function ItemLine({ item, locationId, placeName }: ItemLineProps) {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col">
+        <PartPicture
+          name={item.name}
+          spec={item.spec}
+          material={item.material}
+          kind={item.kind}
+          slot={{ width: 40, height: 40 }}
+        />
+        <div className="flex min-w-0 flex-1 flex-col">
           <p className="type-body-strong m-0">{item.name}</p>
           {item.spec && <p className="type-spec m-0 text-muted">{item.spec}</p>}
         </div>

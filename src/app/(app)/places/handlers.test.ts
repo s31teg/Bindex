@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { partDrawing } from "@/lib/part-picture";
 import { type ActionContext, runAction } from "@/server/actions";
 import { ConflictError, ValidationError } from "@/server/errors";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
@@ -280,6 +281,57 @@ describe("a compartment's stock", () => {
     expect(first?.state).toBe("low");
     expect(first?.quantity).toBe(3);
     expect(first?.itemName).toBe(item.name);
+  });
+
+  it("carries each item's material and kind into the picker's cells, so a picture is drawn as the box page draws it", async () => {
+    const made = await createBoxHandler(
+      { name: "Box", rows: 1, cols: 3 },
+      ctx(),
+    );
+    const grid = await boxMapHandler({ boxId: made.id }, ctx());
+    const [a, b, c] = grid.compartments;
+    if (!a || !b || !c) throw new Error("no cells");
+    const black = await makeItem(t.db, {
+      name: "Socket Head Cap Screw",
+      spec: "M3\u00d78",
+      material: "Black Oxide",
+    });
+    const nylon = await makeItem(t.db, {
+      name: "Hex Nut",
+      spec: "M4",
+      material: "Nylon",
+    });
+    const tool = await makeItem(t.db, {
+      kind: "tool",
+      name: "Hex Key",
+      spec: "M3",
+    });
+    await makeMovement(t.db, black.id, a.id, 3);
+    await makeMovement(t.db, nylon.id, b.id, 3);
+    await makeMovement(t.db, tool.id, c.id, 1);
+    const shown = await boxMapHandler({ boxId: made.id }, ctx());
+    const words = (id: string) =>
+      shown.compartments.find((cell) => cell.id === id)?.words;
+    expect(words(a.id)).toMatchObject({
+      material: "Black Oxide",
+      kind: "part",
+    });
+    expect(words(b.id)).toMatchObject({ material: "Nylon", kind: "part" });
+    expect(words(c.id)).toMatchObject({ kind: "tool" });
+    // what the cell's picture is decided from
+    expect(
+      partDrawing({
+        name: "Socket Head Cap Screw",
+        spec: "M3\u00d78",
+        ...words(a.id),
+      })?.material,
+    ).toBe("black");
+    expect(
+      partDrawing({ name: "Hex Nut", spec: "M4", ...words(b.id) }),
+    ).toBeNull();
+    expect(
+      partDrawing({ name: "Hex Key", spec: "M3", ...words(c.id) }),
+    ).toBeNull();
   });
 
   it("shows a cell by its item's total: 10 here, 142 in all, minimum 20 is not low", async () => {

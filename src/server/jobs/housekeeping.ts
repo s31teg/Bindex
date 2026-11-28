@@ -3,6 +3,7 @@ import { and, inArray, lte, sql } from "drizzle-orm";
 import { purgeExpiredSessions } from "@/server/auth/sessions";
 import { labelPrintJobs, stockDrift } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
+import { prunePictures } from "@/server/part-pictures/service";
 import {
   discardAbandonedIntakes,
   sweepStaleExtractions,
@@ -112,6 +113,18 @@ export async function cleanMedia(
 }
 
 /**
+ * Clears the part pictures that are drawn again on demand: those of an older
+ * drawing version, stray temp files, and the oldest beyond the cap (3000).
+ * It reads no database table.
+ */
+export async function prunePartPictures(
+  _db: Database,
+  now: Date = new Date(),
+): Promise<TaskCounts> {
+  return { removed: await prunePictures(now) };
+}
+
+/**
  * Cancels print jobs that have waited or failed for more than seven days, so
  * the tray does not keep labels nobody will print. The age is that of the
  * newest sign of life (the last send attempt, else the creation), so a job a
@@ -168,6 +181,8 @@ export const HOUSEKEEPING_TASKS: readonly HousekeepingTask[] = [
   { name: "discard-intakes", run: discardStaleIntakes },
   // Deletes files, so it must not run inside a transaction that could roll back.
   { name: "clean-media", run: cleanMedia, transactional: false },
+  // Deletes files too: a picture is drawn again when asked for.
+  { name: "prune-part-pictures", run: prunePartPictures, transactional: false },
   { name: "cancel-print-jobs", run: cancelStalePrintJobs },
   { name: "check-stock-drift", run: checkStockDrift },
 ];

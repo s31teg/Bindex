@@ -128,9 +128,22 @@ describe("ScanResultPanel: Reorder wiring", () => {
   });
 
   it("shows the photo frame only when asked", () => {
-    expect(render(<ScanResultPanel {...ok} />)).not.toContain("size-12");
-    expect(render(<ScanResultPanel {...ok} photo={{ src: null }} />)).toContain(
-      "size-12",
+    // A part Bindex cannot draw keeps the photo frame.
+    const undrawn = { ...ok, name: "Compression spring", spec: "8×20" };
+    expect(render(<ScanResultPanel {...undrawn} />)).not.toContain("size-12");
+    expect(
+      render(<ScanResultPanel {...undrawn} photo={{ src: null }} />),
+    ).toContain("size-12");
+  });
+
+  it("shows the picture of a part it can draw in place of the photo frame", () => {
+    const html = render(<ScanResultPanel {...ok} photo={{ src: null }} />);
+    expect(html).toContain("<picture");
+    expect(html).toContain('width="48"');
+    expect(html).not.toContain("size-12");
+    // A tool never has one.
+    expect(render(<ScanResultPanel {...ok} kind="tool" />)).not.toContain(
+      "<picture",
     );
   });
 });

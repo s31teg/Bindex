@@ -10,6 +10,8 @@ export type SortDirection = "ascending" | "descending" | "none";
 export type DataTableColumn = {
   key: string;
   header: string;
+  /** The header is said to a screen reader and not drawn (a column of pictures). */
+  hideHeader?: boolean;
   /** A CSS width, for example "112px". The column without one takes the rest. */
   width?: string;
   align?: "left" | "right";
@@ -311,7 +313,11 @@ export function DataTable({
                   dropped(c),
                 )}
               >
-                <SortHeader column={c} />
+                {c.hideHeader ? (
+                  <span className="sr-only">{c.header}</span>
+                ) : (
+                  <SortHeader column={c} />
+                )}
               </th>
             ))}
           </tr>

@@ -7,6 +7,7 @@ import {
 } from "@/components/data-table";
 import {
   fullSetNeedPx,
+  hasPicture,
   type InventoryEntry,
   InventoryPhoneList,
   InventoryTable,
@@ -272,7 +273,10 @@ describe("InventoryTable", () => {
     );
   });
 
-  const wallRack = entry({
+  // A part with no picture, so these sizing tests stay about the set without the picture column.
+  const plain = (o: Partial<InventoryEntry> = {}) =>
+    entry({ name: "Wall bracket", spec: null, material: null, ...o });
+  const wallRack = plain({
     locationPath: "Garage / Wall rack",
     placeCount: 2,
   });
@@ -300,7 +304,7 @@ describe("InventoryTable", () => {
 
   it("gives the table's full set only the width that holds Name's minimum and the longest place", () => {
     const need = placeNeedPx(wallRack);
-    expect(fullSetNeedPx([wallRack, entry()])).toBe(704 + need);
+    expect(fullSetNeedPx([wallRack, plain()])).toBe(704 + need);
     // A short place only needs the floor.
     expect(
       fullSetNeedPx([entry({ locationPath: "Shed / A", kind: "tool" })]),
@@ -341,7 +345,7 @@ describe("InventoryTable", () => {
   });
 
   it("cuts a place only when even the condensed set cannot hold it, and Name keeps its minimum", () => {
-    const long = entry({ locationPath: "X / ".repeat(1) + "Y".repeat(80) });
+    const long = plain({ locationPath: "X / ".repeat(1) + "Y".repeat(80) });
     const need = placeNeedPx(long);
     // 40% of the table is no longer a limit: a long place gets what the set leaves.
     expect(placeAt(1136, [long]).given).toBe(
@@ -435,7 +439,7 @@ describe("InventoryTable", () => {
       "code",
     ]);
     // 24 marker + 200 Name + 92 + 128 + 132 + 68 + 60.
-    expect(fullSetNeedPx([entry({ locationPath: null })])).toBe(704 + 88);
+    expect(fullSetNeedPx([plain({ locationPath: null })])).toBe(704 + 88);
     expect(inventoryColumns().find((c) => c.key === "quantity")?.width).toBe(
       "132px",
     );
@@ -447,10 +451,13 @@ describe("InventoryTable", () => {
   /** The Quantity cell of the row holding `code`. */
   const quantityCell = (html: string, code: string) => {
     const row = html.split("<tr").find((r) => r.includes(`>${code}<`)) ?? "";
+    // The cells follow the columns: the marker, then the columns shown (the picture column first, when there is one).
+    const index =
+      1 + inventoryColumns([entry()]).findIndex((c) => c.key === "quantity");
     return (
-      [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(
-        (m) => m[1] ?? "",
-      )[4] ?? ""
+      [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1] ?? "")[
+        index
+      ] ?? ""
     );
   };
 
@@ -485,5 +492,85 @@ describe("InventoryTable", () => {
     const out = quantityCell(html, "CCCCCC");
     expect(out).toContain('aria-label="Out of stock"');
     expect(out).toMatch(/>Out</);
+  });
+});
+
+describe("pictures in the Inventory lists", () => {
+  const undrawn = (o: Partial<InventoryEntry> = {}) =>
+    entry({
+      name: "Compression spring",
+      spec: "8×20",
+      material: "Steel",
+      ...o,
+    });
+
+  it("the phone list gives every part row the picture's 40 px when one row has a picture, so names line up", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[entry(), undrawn({ id: "2", code: "BBBBBB" })]}
+      />,
+    );
+    expect(html.match(/<picture/g)).toHaveLength(1);
+    expect(html.match(/data-picture-space/g)).toHaveLength(1);
+  });
+
+  it("the phone list reserves nothing when no row has a picture", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[undrawn(), undrawn({ id: "2", code: "B" })]}
+      />,
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).not.toContain("data-picture-space");
+  });
+
+  it("hasPicture is the engine's decision from name, spec, material and kind", () => {
+    expect(hasPicture(entry())).toBe(true);
+    expect(hasPicture(undrawn())).toBe(false);
+    expect(hasPicture(entry({ kind: "tool" }))).toBe(false);
+  });
+
+  const table = (entries: InventoryEntry[]) =>
+    render(
+      <InventoryTable entries={entries} hrefFor={(e) => `/x?${e.code}`} />,
+    );
+
+  it("the table has a narrow picture column before Name, with a header only a screen reader hears", () => {
+    const html = table([entry(), undrawn({ id: "2", code: "BBBBBB" })]);
+    expect(
+      inventoryColumns([entry()])
+        .map((c) => c.key)
+        .slice(0, 2),
+    ).toEqual(["picture", "name"]);
+    expect(html).toContain('<span class="sr-only">Picture</span>');
+    expect(html.match(/<picture/g)).toHaveLength(1);
+    expect(html.indexOf("<picture")).toBeLessThan(
+      html.indexOf("Heat-set insert"),
+    );
+    // The row without a picture keeps its empty cell, so the columns line up.
+    const rows = html.split("<tr").slice(2);
+    for (const row of rows) {
+      expect(row.match(/<td/g)).toHaveLength(9);
+    }
+  });
+
+  it("the table has no picture column when no row has a picture", () => {
+    const html = table([undrawn()]);
+    expect(html).not.toContain("Picture");
+    expect(inventoryColumns([undrawn()]).map((c) => c.key)).not.toContain(
+      "picture",
+    );
+    expect(fullSetNeedPx([undrawn({ locationPath: null })])).toBe(704 + 88);
+  });
+
+  it("the picture column is 56 px (40 and the cell's padding) and counts in the width the set needs", () => {
+    const picture = inventoryColumns([entry()]).find(
+      (c) => c.key === "picture",
+    );
+    expect(picture?.width).toBe("56px");
+    expect(fullSetNeedPx([entry({ locationPath: null })])).toBe(704 + 56 + 88);
+    const place = inventoryColumns([entry()]).find((c) => c.key === "place");
+    expect(place?.width).toMatch(/100cqw - 760px\)$/);
+    expect(place?.narrow?.width).toMatch(/100cqw - 572px\)$/);
   });
 });

@@ -1508,3 +1508,58 @@ describe("the notice for a page that is out of date or signed out: what the docu
     }
   });
 });
+
+describe("pictures of parts: what the documents say is what the code does", () => {
+  const readme = read("README.md");
+  const section = readme.slice(
+    readme.indexOf("## Pictures of parts"),
+    readme.indexOf("## Labels and the printer"),
+  );
+
+  it("names every part type the engine supports, by the code it has there", async () => {
+    const { PART_TYPES } = await import("@/lib/part-picture");
+    expect(PART_TYPES.length).toBeGreaterThan(0);
+    for (const type of PART_TYPES) {
+      expect(section, `the type ${type}`).toContain(`\`${type}\``);
+    }
+    // ... and no code that the engine does not have.
+    const named = [...section.matchAll(/\| `([a-z]+)` \|/g)].map((m) => m[1]);
+    expect(named.sort()).toEqual([...PART_TYPES].sort());
+  });
+
+  it("names every thread size the engine draws, and no other", async () => {
+    const { THREAD_SIZES } = await import("@/lib/part-picture");
+    const line = /Thread sizes: (.*?)\. The length/.exec(section)?.[1] ?? "";
+    const listed = line.split(/,\s*|\s+and\s+/).filter(Boolean);
+    expect(listed).toEqual([...THREAD_SIZES]);
+  });
+
+  it("says what is drawn, from what, that no supplier file is used, and that an unknown part gets none", () => {
+    expect(section).toContain("drawn by Bindex itself");
+    expect(section).toContain("dimensions the standards publish");
+    expect(section).toContain("No supplier's CAD file or picture is used");
+    expect(section).toContain("A part Bindex cannot recognise gets no picture");
+    expect(readme).toContain("The labels do not change");
+  });
+
+  it("states the limits: for drawing and not engineering, and checked in Chrome only", () => {
+    const status = readme.slice(readme.indexOf("## Status"));
+    expect(status).toContain("not for engineering");
+    expect(status).toContain("checked in Chrome only");
+    expect(status).toContain("estimates");
+  });
+
+  it("is on the design side as amendment 30, in screens.md and in the architecture page", () => {
+    expect(read("design/design-spec.md")).toMatch(
+      /^30\. \*\*Pictures of parts\./m,
+    );
+    expect(read("design/screens.md")).toContain("## Pictures of parts");
+    expect(read("docs/architecture.md")).toContain(
+      "### Where the screens show them",
+    );
+    // The component the documents name exists.
+    expect(existsSync(join(root, "src/components/part-picture.tsx"))).toBe(
+      true,
+    );
+  });
+});

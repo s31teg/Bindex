@@ -71,6 +71,8 @@ A printer's address is free text, so whoever can edit printers can make the serv
 
 Uploaded photos (up to 15 MB each) are re-encoded as JPEG at 2048 pixels on the long edge at most, rotated by their orientation, and have all metadata stripped, GPS position included. They are served only to a signed-in session or a token with `read`, and uploads go through a route handler that needs a session or a token with `write`.
 
+Part pictures (`GET /api/v1/part-pictures`) are drawn by the server from fixed dimension tables and need a session or a token with `read`. The request takes only checked parameters (a known type, a listed thread, a length and a diameter clamped to a range, a known finish, a listed size, a pixel ratio of 1, 2 or 3, light or dark, and the drawing version), nothing from a request becomes part of a file path, and each picture is stored once as a small WebP file under `<MEDIA_DIR>/part-pictures` (at most 3000; housekeeping clears the oldest). The files hold no personal data and no information from your inventory, and they can all be drawn again.
+
 ### The short code on a label
 
 A label's QR code carries your public address and the item's short code. The code is an identifier, not a secret. It grants nothing: opening it still needs a signed-in session. Someone who photographs a label learns your Bindex address and that the item exists.

@@ -24,6 +24,9 @@ export type CheckLineView = {
   commitQty: number | null;
   /** A photo of the item, for the card. */
   photoSrc: string | null;
+  /** With the name, spec and kind, decides whether the card shows a picture of the part. */
+  itemMaterial?: string | null;
+  itemKind?: "part" | "tool";
 };
 
 export type CheckCellView = {

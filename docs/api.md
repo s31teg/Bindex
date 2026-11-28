@@ -13,6 +13,7 @@ All examples use the placeholder host `bindex.example.com` and fake tokens that 
 - [Stock checks](#stock-checks)
 - [Intake from a packaging photo](#intake-from-a-packaging-photo)
 - [Photos](#photos)
+- [Part pictures](#part-pictures)
 - [Labels and printing](#labels-and-printing)
 - [Printers](#printers)
 - [Settings, tokens and export](#settings-tokens-and-export)
@@ -1247,6 +1248,35 @@ curl -X POST https://bindex.example.com/api/v1/photos \
 ### `GET /media/{photoId}/full.jpg` and `/media/{photoId}/thumb.webp` (read)
 
 The image bytes. A session cookie or a bearer token with the `read` scope is required (`401` without one, `404` for an unknown photo). The response carries an `ETag` and `Cache-Control: private, no-cache`: a client may keep a copy but must revalidate on every view with `If-None-Match`, so a signed-out or deleted photo is never shown from a cache. A revalidation that matches answers `304` with no body.
+
+## Part pictures
+
+Bindex draws a picture of each standard fastener it can recognise (see [architecture.md](architecture.md#pictures-of-parts)). The picture comes from the server, which draws it from the published dimensions of the standard, so the dimensions are for drawing and not for engineering.
+
+### `GET /part-pictures` (read)
+
+One picture, as a WebP image with transparency. A session cookie or a bearer token with the `read` scope is required (`401` without one). All parameters are in the query string and all are checked; unknown parameters are refused.
+
+| Parameter | Meaning |
+|---|---|
+| `v` | The drawing version, currently `2`. Any other value is refused. The page builds the address, so it always has the right one. |
+| `type` | `bhcs` (button head, ISO 7380-1), `shcs` (socket head, ISO 4762), `fhcs` (countersunk, ISO 10642), `nut` (ISO 4032), `washer` (ISO 7089) or `insert` (heat-set insert). |
+| `thread` | `M2`, `M2.5`, `M3`, `M4`, `M5`, `M6`, `M8` or `M10`. |
+| `length` | Screws and inserts, required: millimetres, clamped to 2 to 100 (screws) or 2 to 25 (inserts) and rounded to half a millimetre. Not allowed for `nut` and `washer`. |
+| `od` | Inserts only, required: the outside diameter in millimetres, clamped to the thread plus 0.8 up to three times the thread and rounded to 0.1. |
+| `material` | `steel`, `black` or `brass`. |
+| `size` | One of `40x40`, `44x24`, `64x64`, `96x96`, `120x120`, `160x160`, `256x256`: the size on screen in CSS pixels. `44x24` is the strip in a box map. |
+| `ratio` | The device pixel ratio: `1`, `2` or `3`. The picture is drawn at the size times the ratio. |
+| `scheme` | `light` (drawn for a white surface) or `dark` (for #17181C). |
+
+```sh
+curl "https://bindex.example.com/api/v1/part-pictures?v=2&type=bhcs&thread=M3&length=8&material=steel&size=64x64&ratio=2&scheme=dark" \
+  -H "Authorization: Bearer bdx_..." -o screw.webp
+```
+
+The answer is `200` with `Content-Type: image/webp`, `Cache-Control: private, max-age=31536000, immutable` and an `ETag`. A request with a matching `If-None-Match` is answered `304` without any drawing. The first request for a picture draws it (a few milliseconds to a few hundred) and stores it; later requests are served from memory or disk. A parameter that is missing, unknown, not in its list or not a plain number is refused with `400` and the standard error body (`validation_error`, `details.field` names the parameter). New pictures are drawn one at a time in a line of at most 200: when it is full the answer is `503` with `Retry-After: 2` and the standard error body, and a picture still waiting when its request is cancelled is not drawn. Ask again shortly; a picture already drawn is never refused.
+
+The address is built, and a part's type, thread, length and finish are decided, by pure functions in `src/lib/part-picture`: `partDrawing({ name, spec, material, kind })` returns what to draw or `null` (a part that is not recognised gets no picture, never a guess), and `partPictureSet(drawing, { width, height })` returns the displayed size and a `src` and `srcSet` for each colour scheme, for a `<picture>` element.
 
 ## Labels and printing
 

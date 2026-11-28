@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { CompartmentMap } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
+import { hasPartPicture, PartPicture } from "@/components/part-picture";
 import { RowMarker } from "@/components/row-list";
 import {
   Button,
@@ -55,6 +56,9 @@ export type BoxScreenProps = {
   visionEnabled: boolean;
 };
 
+/** The picture before an item's name in the list under the map: 40 px square. */
+const LIST_PICTURE = { width: 40, height: 40 } as const;
+
 function newItemHref(code: string | null, id: string): string {
   return `/inventory/new?place=${encodeURIComponent(code ?? id)}`;
 }
@@ -102,8 +106,25 @@ function ContentsList({
                     <span className="sr-only">Compartment </span>
                     {c.name}
                   </span>
+                  <PartPicture
+                    name={item.name}
+                    spec={item.spec}
+                    material={item.material}
+                    kind={item.kind}
+                    slot={LIST_PICTURE}
+                    // Under 360 px the name needs the room more.
+                    className="max-[359px]:hidden"
+                  />
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="type-body-strong truncate">
+                    <span
+                      className={cx(
+                        "type-body-strong",
+                        // The picture takes 52 px of the name's room: a drawn part's name wraps to two lines before it is cut.
+                        hasPartPicture(item)
+                          ? "line-clamp-2 [overflow-wrap:anywhere]"
+                          : "truncate",
+                      )}
+                    >
                       {item.name}
                     </span>
                     {item.spec && (

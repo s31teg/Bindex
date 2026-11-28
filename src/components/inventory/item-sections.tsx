@@ -4,6 +4,7 @@ import {
   MovementList,
   MovementRow,
 } from "@/components/movement-row";
+import { PartPicture, partPictureFor } from "@/components/part-picture";
 import { PhotoFrame } from "@/components/photo-frame";
 import { ReorderBlock } from "@/components/reorder-block";
 import { Card } from "@/components/ui";
@@ -46,7 +47,25 @@ export type ItemHeroProps = {
   nameOnPhoneOnly?: boolean;
 };
 
-/** The photo, the name, the spec large in the mono face, and the material and category chips. */
+/**
+ * The picture of the part, when Bindex can draw it: 120 px on the page (96 px
+ * under 360 px of window) and 96 px in the desktop panel.
+ */
+const HERO_PICTURE = {
+  page: {
+    slot: { width: 120, height: 120 },
+    className: "size-24 min-[360px]:size-30",
+  },
+  panel: { slot: { width: 96, height: 96 }, className: "size-24" },
+} as const;
+
+/**
+ * The picture, the name, the spec large in the mono face, and the material and
+ * category chips. A part Bindex can draw leads with its picture; the packaging
+ * photo then follows as a 48 px thumbnail under the chips (still a link to the
+ * full photo) and the empty photo placeholder is left out, since the picture
+ * fills its place. A part it cannot draw keeps the photo frame as before.
+ */
 export function ItemHero({
   name,
   kind,
@@ -62,27 +81,42 @@ export function ItemHero({
   nameOnPhoneOnly = false,
 }: ItemHeroProps) {
   const Name = nameAs;
+  const hero = HERO_PICTURE[photoSize === 72 ? "panel" : "page"];
+  const drawn = partPictureFor({ name, spec, material, kind }, hero.slot);
   const frame = (
     <PhotoFrame
       src={photoId ? `/media/${photoId}/thumb.webp` : null}
       alt={photoId ? `Photo of ${name}` : "No photo yet"}
-      size={photoSize}
+      size={drawn ? 48 : photoSize}
     />
+  );
+  const photo = photoId ? (
+    <a
+      href={`/media/${photoId}/full.jpg`}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Open the full photo of ${name}`}
+      className={drawn ? "w-fit rounded-md" : "flex-none rounded-md"}
+    >
+      {frame}
+    </a>
+  ) : (
+    frame
   );
   return (
     <div className="flex items-start gap-4">
-      {photoId ? (
-        <a
-          href={`/media/${photoId}/full.jpg`}
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label={`Open the full photo of ${name}`}
-          className="flex-none rounded-md"
-        >
-          {frame}
-        </a>
+      {drawn ? (
+        <PartPicture
+          name={name}
+          spec={spec}
+          material={material}
+          kind={kind}
+          slot={hero.slot}
+          loading="eager"
+          imageClassName={hero.className}
+        />
       ) : (
-        frame
+        photo
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         {!hideName && (
@@ -106,6 +140,7 @@ export function ItemHero({
             {category && <TagChip>{category}</TagChip>}
           </div>
         )}
+        {drawn && photoId && photo}
         {!hideMeta && (
           <p className="type-code m-0 text-muted">
             {kind === "part" ? "Part" : "Tool"}

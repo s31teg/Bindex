@@ -5,6 +5,8 @@ export type ScanItem = {
   id: string;
   name: string;
   spec: string | null;
+  /** With the name, spec and kind, decides whether the sheet shows the part's picture. */
+  material: string | null;
   kind: "part" | "tool";
   unit: string;
   /** Total across every place. */

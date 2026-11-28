@@ -331,8 +331,8 @@ const one = (
 const hexNut: Partial<MapCompartment> = {
   state: "occupied",
   quantity: 20,
-  itemName: "Hex Nut M3",
-  words: { size: "M3", name: "Hex Nut" },
+  itemName: "Nyloc nut M3",
+  words: { size: "M3", name: "Nyloc nut" },
   itemCount: 1,
 };
 
@@ -368,7 +368,7 @@ describe("a cell with words", () => {
     // The words of the cell itself, not its spoken label.
     expect(words(html.replace(/aria-label="[^"]*"/, ""))).toEqual([
       "M3",
-      "Hex Nut",
+      "Nyloc nut",
       "20",
     ]);
     expect(html).not.toContain('aria-label="In stock"');
@@ -460,8 +460,8 @@ describe("a cell with words", () => {
   it("several items: the first size with a '+1' that is never cut, '2 items', no quantity", () => {
     const html = one({
       state: "occupied",
-      itemName: "2 items: Hex Nut M5, Washer M5",
-      words: { size: "M5", name: "Hex Nut" },
+      itemName: "2 items: Nyloc nut M5, Washer M5",
+      words: { size: "M5", name: "Nyloc nut" },
       itemCount: 2,
     });
     expect(html).toContain(
@@ -470,7 +470,7 @@ describe("a cell with words", () => {
     expect(html).toMatch(
       /hidden truncate @min-\[48px\]:block text-muted">2 items</,
     );
-    expect(html).not.toContain(">Hex Nut<");
+    expect(html).not.toContain(">Nyloc nut<");
     expect(html).not.toContain("type-code block");
   });
 
@@ -530,7 +530,7 @@ describe("a cell's quantity line", () => {
   });
 
   it("several items, low: the low glyph alone; out: the out glyph with 0", () => {
-    const several = { words: { size: "M5", name: "Hex Nut" }, itemCount: 2 };
+    const several = { words: { size: "M5", name: "Nyloc nut" }, itemCount: 2 };
     const low = one({ state: "low", ...several });
     expect(low).toContain('aria-label="Low stock"');
     expect(low).not.toMatch(/type-code font-bold">\d/);
@@ -563,7 +563,7 @@ describe("the range of a merged compartment", () => {
   it("an occupied merged cell shows its words and not its range", () => {
     const html = one({ ...hexNut, colSpan: 2, rowSpan: 2 });
     expect(html).not.toContain(">A1-B2<");
-    expect(html).toContain(">Hex Nut<");
+    expect(html).toContain(">Nyloc nut<");
   });
 });
 
@@ -571,7 +571,7 @@ describe("compartmentLabel with words", () => {
   it("always names the whole item and its size, in every state", () => {
     const spoken = (rest: Partial<MapCompartment>, sel = false) =>
       compartmentLabel(c("1", 0, 0, rest), sel);
-    expect(spoken(hexNut)).toBe("A1, Hex Nut M3, 20 left");
+    expect(spoken(hexNut)).toBe("A1, Nyloc nut M3, 20 left");
     expect(
       spoken({
         state: "low",
@@ -585,9 +585,9 @@ describe("compartmentLabel with words", () => {
     expect(
       spoken({
         state: "occupied",
-        itemName: "2 items: Hex Nut M5, Washer M5",
+        itemName: "2 items: Nyloc nut M5, Washer M5",
       }),
-    ).toBe("A1, 2 items: Hex Nut M5, Washer M5, occupied");
+    ).toBe("A1, 2 items: Nyloc nut M5, Washer M5, occupied");
     expect(
       spoken(
         {
@@ -598,5 +598,136 @@ describe("compartmentLabel with words", () => {
         true,
       ),
     ).toBe("A1, Heat-Insert Nut M3×5×4, 132 left, selected");
+  });
+});
+
+describe("a cell with a picture", () => {
+  const nut: Partial<MapCompartment> = {
+    state: "occupied",
+    quantity: 20,
+    itemName: "Hex Nut M3",
+    words: {
+      size: "M3",
+      name: "Hex Nut",
+      material: "Carbon Steel",
+      kind: "part",
+    },
+    itemCount: 1,
+  };
+  const noName = (html: string) => html.replace(/aria-label="[^"]*"/, "");
+  /** The text of the cell: the picture has none. */
+  const text = (html: string) =>
+    words(noName(html).replace(/<picture[\s\S]*?<\/picture>/, ""));
+
+  it("shows the size, the picture as a strip in place of the name, and the quantity", () => {
+    const html = one(nut);
+    expect(text(html)).toEqual(["M3", "20"]);
+    expect(html).toContain("<picture");
+    expect(html).toContain(
+      "type=nut&amp;thread=M3&amp;material=steel&amp;size=44x24",
+    );
+    expect(html).toContain('media="(prefers-color-scheme: dark)"');
+    expect(html).toContain('alt=""');
+    expect(html).toContain('width="44"');
+    expect(html).toContain('height="24"');
+  });
+
+  it("keeps the spoken label as it was", () => {
+    expect(one(nut)).toContain('aria-label="A1, Hex Nut M3, 20 left"');
+    expect(compartmentLabel(c("x", 0, 0, nut), false)).toBe(
+      "A1, Hex Nut M3, 20 left",
+    );
+  });
+
+  it("shows the strip 20 px high on a phone and 24 px from 1024 px, fitted to the cell", () => {
+    const html = one(nut);
+    expect(html).toMatch(
+      /class="[^"]*\bh-4\b[^"]*\bw-auto\b[^"]*@min-\[48px\]:h-5\b[^"]*lg:@min-\[48px\]:h-6/,
+    );
+    expect(html).toContain("max-w-full");
+  });
+
+  it("gives 4 px back beside a low or out glyph, so the three lines still fit 52 px", () => {
+    expect(one({ ...nut, state: "low", quantity: 6 })).toMatch(
+      /class="[^"]*\bh-4\b[^"]*\blg:h-5\b/,
+    );
+    expect(one({ ...nut, state: "out", quantity: undefined })).toMatch(
+      /class="[^"]*\bh-4\b[^"]*\blg:h-5\b/,
+    );
+  });
+
+  it("shows it from 36 px inside the cell (every cell), where a name needs 48", () => {
+    const html = one(nut);
+    expect(html).toMatch(
+      /data-cell-picture="" class="hidden @min-\[36px\]:block"/,
+    );
+    expect(html).toContain("@min-[36px]:line-clamp-1");
+  });
+
+  it("waits for the room a longer size needs, as the name does", () => {
+    // M3×12.5 is 7 characters: one line needs 56 px, so the picture waits for 56 px too.
+    const html = one({
+      ...nut,
+      words: {
+        size: "M3×12.5",
+        name: "Socket Head Cap Screw",
+        kind: "part",
+      },
+    });
+    expect(html).toMatch(
+      /data-cell-picture="" class="hidden @min-\[56px\]:block"/,
+    );
+    expect(html).toContain("@min-[56px]:line-clamp-1");
+  });
+
+  it("shows the strip in the one line of a selected or low cell, with their colours unchanged", () => {
+    const selected = one(nut, { selectedId: "x" });
+    expect(selected).toContain("bg-accent");
+    expect(selected).toContain("<picture");
+    const low = one({ ...nut, state: "low", quantity: 6 });
+    expect(low).toContain("bg-warn-fill");
+    expect(low).toContain("<picture");
+    expect(low).toContain('aria-label="Low stock"');
+  });
+
+  it("is left out for a cell with several items, a part with no size, and a part Bindex cannot draw", () => {
+    expect(one({ ...nut, itemCount: 2 })).not.toContain("<picture");
+    expect(
+      one({ ...nut, words: { size: null, name: "Hex Nut" } }),
+    ).not.toContain("<picture");
+    const spring = one({
+      ...nut,
+      words: { size: "8×20", name: "Compression Spring" },
+    });
+    expect(spring).not.toContain("<picture");
+    // Exactly the cell of today: size, name, quantity.
+    expect(words(noName(spring))).toEqual(["8×20", "Compression Spring", "20"]);
+    const tool = one({
+      ...nut,
+      words: { ...nut.words, kind: "tool" } as MapCompartment["words"],
+    });
+    expect(tool).not.toContain("<picture");
+  });
+
+  it("is on a merged cell too, and a low or out cell keeps its glyph and number", () => {
+    const merged = one({ ...nut, colSpan: 2, rowSpan: 2 });
+    expect(merged).toContain("<picture");
+    const out = one({ ...nut, state: "out", quantity: undefined });
+    expect(out).toContain('aria-label="Out of stock"');
+    expect(out).toContain("<picture");
+  });
+});
+
+describe("fitClasses with a smaller room", () => {
+  it("steps from 36 for the picture and from 48 for the name", () => {
+    expect(fitClasses(2, 36)?.name).toBe("@min-[36px]:block");
+    expect(fitClasses(0, 36)?.name).toBe("@min-[36px]:block");
+    // Five characters (M3×12, M5×20) take 37 px: the step of 38, because a cell of a
+    // 6-column box at 375 px has 39.8 px inside, which the step of 40 would miss.
+    expect(fitClasses(5, 36)?.name).toBe("@min-[38px]:block");
+    expect(fitClasses(6, 36)?.name).toBe("@min-[48px]:block");
+    expect(fitClasses(2)?.name).toBe("@min-[48px]:block");
+    // A longer size needs what it needs, whichever line is under it.
+    expect(fitClasses(7, 36)?.name).toBe("@min-[56px]:block");
   });
 });

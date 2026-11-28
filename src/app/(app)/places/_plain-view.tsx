@@ -3,6 +3,7 @@ import { DrawerOpenRow, DrawerRow } from "@/components/drawer-row";
 import { InventoryRow } from "@/components/inventory-row";
 import { LabelledSection } from "@/components/labelled-section";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { hasPartPicture } from "@/components/part-picture";
 import { AddBoxButton, AddPlaceButton } from "@/components/places/add-place";
 import {
   holdingText,
@@ -54,11 +55,26 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
   );
   const withLinks = rows.map((row) => ({
     row,
+    material: facts.get(row.itemId)?.material ?? null,
     href: itemHref({
       code: facts.get(row.itemId)?.code ?? null,
       id: row.itemId,
     }),
   }));
+  // A row of a drawn part has a picture; the others keep its space so the names line up.
+  const drawn = ({
+    row,
+    material,
+  }: {
+    row: ContentRow;
+    material: string | null;
+  }) =>
+    hasPartPicture({
+      name: row.name,
+      spec: row.spec,
+      material,
+      kind: row.kind,
+    });
   const here = withLinks.filter(({ row }) => row.path.length === depth);
   const inside = new Map<string, typeof withLinks>();
   for (const entry of withLinks) {
@@ -148,13 +164,15 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
                     defaultOpen={child.id === firstFilled}
                   >
                     <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-                      {group.map(({ row, href: itemLink }) => (
+                      {group.map(({ row, href: itemLink, material }) => (
                         <InventoryRow
                           key={`${row.itemId}-${row.locationId}`}
                           href={itemLink}
                           name={row.name}
                           kind={row.kind}
                           spec={row.spec}
+                          material={material}
+                          alignPictures={group.some(drawn)}
                           location={relative(row)}
                           quantity={row.qty}
                           min={row.minQty}
@@ -173,13 +191,15 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
         {here.length > 0 && (
           <LabelledSection heading="Kept here">
             <RowList>
-              {here.map(({ row, href }) => (
+              {here.map(({ row, href, material }) => (
                 <InventoryRow
                   key={`${row.itemId}-${row.locationId}`}
                   href={href}
                   name={row.name}
                   kind={row.kind}
                   spec={row.spec}
+                  material={material}
+                  alignPictures={here.some(drawn)}
                   location={place.name}
                   quantity={row.qty}
                   min={row.minQty}

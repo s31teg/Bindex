@@ -25,14 +25,48 @@ describe("ItemHero", () => {
     expect(html).toContain("Part · 7K2Q9X");
   });
 
-  it("has a placeholder when there is no photo", () => {
-    const html = render(<ItemHero {...base} />);
+  // A part Bindex cannot draw: it keeps the photo frame, empty or not.
+  const undrawn = { ...base, name: "Compression spring", spec: "8×20" };
+
+  it("has a placeholder when there is no photo and no picture", () => {
+    const html = render(<ItemHero {...undrawn} />);
     expect(html).toContain("No photo yet");
     expect(html).not.toContain("<img");
+    expect(html).not.toContain("<picture");
+  });
+
+  it("leads with the picture of a part it can draw, 120 px, in place of the empty placeholder", () => {
+    const html = render(<ItemHero {...base} />);
+    expect(html).toContain("<picture");
+    expect(html).toContain("size=120x120");
+    expect(html).toContain('width="120"');
+    expect(html).toContain('alt=""');
+    expect(html).toContain('loading="eager"');
+    expect(html).not.toContain("No photo yet");
+    expect(html.indexOf("<picture")).toBeLessThan(
+      html.indexOf("Heat-set insert"),
+    );
+  });
+
+  it("draws 96 px in the narrower desktop panel", () => {
+    const html = render(<ItemHero {...base} photoSize={72} />);
+    expect(html).toContain("size=96x96");
+    expect(html).toContain('width="96"');
+  });
+
+  it("keeps the packaging photo as a 48 px thumbnail link when the part has a picture", () => {
+    const html = render(<ItemHero {...base} photoId="abc-123" />);
+    expect(html).toContain("<picture");
+    expect(html).toContain('src="/media/abc-123/thumb.webp"');
+    expect(html).toContain('href="/media/abc-123/full.jpg"');
+    expect(html).toContain('width="48"');
+    expect(html.indexOf("<picture")).toBeLessThan(
+      html.indexOf("/media/abc-123"),
+    );
   });
 
   it("serves the thumbnail and links the full photo", () => {
-    const html = render(<ItemHero {...base} photoId="abc-123" />);
+    const html = render(<ItemHero {...undrawn} photoId="abc-123" />);
     expect(html).toContain('src="/media/abc-123/thumb.webp"');
     expect(html).toContain('href="/media/abc-123/full.jpg"');
     expect(html).toContain('rel="noopener noreferrer"');

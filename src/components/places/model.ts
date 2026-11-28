@@ -111,6 +111,8 @@ export type CompartmentItem = {
   itemId: string;
   name: string;
   spec: string | null;
+  /** With the name, spec and kind, decides whether the part has a picture. Left out: none is looked for beyond what the name says. */
+  material?: string | null;
   qty: number;
   minQty: number | null;
   state: StockState;
@@ -167,6 +169,10 @@ export function toMapCompartments(
             words: {
               size: first.spec?.trim() ? first.spec.trim() : null,
               name: first.name,
+              // A picture of the part, only when the cell holds that one part.
+              ...(only
+                ? { material: only.material ?? null, kind: only.kind }
+                : {}),
             },
             itemCount: c.items.length,
           }

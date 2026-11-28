@@ -131,6 +131,25 @@ describe("lookupHandler", () => {
     }
   });
 
+  it("carries the material, which with the name and spec decides the part's picture", async () => {
+    const { b1, insert } = await world();
+    const screw = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Socket Head Cap Screw",
+        spec: "M3×8",
+        material: "Black Oxide",
+        placement: { locationId: b1.id, quantity: 6 },
+      },
+      actor,
+    );
+    const found = await look(screw.code as string);
+    expect(found.kind === "item" && found.item.material).toBe("Black Oxide");
+    const plain = await look(insert.code as string);
+    expect(plain.kind === "item" && plain.item.material).toBeNull();
+  });
+
   it("offers -1 and +1 for a tool", async () => {
     const { tool } = await world();
     const found = await look(`https://bindex.example.com/I/${tool.code}`);

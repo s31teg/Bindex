@@ -10,6 +10,7 @@ export * from "./label-preview";
 export * from "./movement-row";
 export * from "./nav-items";
 export * from "./page-header";
+export * from "./part-picture";
 export * from "./phone-header";
 export * from "./photo-frame";
 export * from "./printer-status-strip";

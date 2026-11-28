@@ -78,6 +78,7 @@ export async function loadBoxView(
     itemId: item.itemId,
     name: item.name,
     spec: item.spec,
+    material: facts.get(item.itemId)?.material ?? null,
     qty: item.qty,
     minQty: item.minQty,
     state: item.state,

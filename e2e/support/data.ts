@@ -69,6 +69,8 @@ export async function createItem(
     name: string;
     spec?: string;
     material?: string;
+    /** Tags are searched, so a spec can find its own items without a word in their names. */
+    tags?: string[];
     minQty?: number;
     labelQty?: number;
     placement?: { locationId: string; quantity: number };

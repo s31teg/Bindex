@@ -8,10 +8,12 @@ import {
   RowLink,
   StockCell,
 } from "@/components/data-table";
-import { InventoryRow } from "@/components/inventory-row";
+import { InventoryRow, ROW_PICTURE_PX } from "@/components/inventory-row";
+import { PartPicture } from "@/components/part-picture";
 import { RowList } from "@/components/row-list";
 import { Chip, Qty } from "@/components/ui";
 import type { ItemKind } from "@/lib/domain";
+import { partDrawing } from "@/lib/part-picture";
 import type { StockState } from "@/lib/stock-state";
 import { shortPlace } from "./stock-model";
 
@@ -37,6 +39,13 @@ export function morePlaces(entry: Pick<InventoryEntry, "placeCount">): number {
   return Math.max(0, (entry.placeCount ?? 1) - 1);
 }
 
+/** Whether Bindex can draw this entry: the name, spec, material and kind decide. */
+export function hasPicture(
+  entry: Pick<InventoryEntry, "name" | "spec" | "material" | "kind">,
+): boolean {
+  return partDrawing(entry) !== null;
+}
+
 /** The phone's list: 80 px rows, each one link to the item's page. */
 export function InventoryPhoneList({
   entries,
@@ -48,6 +57,8 @@ export function InventoryPhoneList({
   /** The list's own address (with its search), so the item page's Back returns to it. */
   from?: string;
 }) {
+  // One picture in the list gives every part row the picture's room, so names line up.
+  const alignPictures = entries.some(hasPicture);
   return (
     <RowList label="Inventory">
       {entries.map((entry) => (
@@ -69,6 +80,7 @@ export function InventoryPhoneList({
           min={entry.minQty}
           state={entry.state}
           selected={selected !== null && selected === entry.code}
+          alignPictures={alignPictures}
         />
       ))}
     </RowList>
@@ -106,6 +118,31 @@ const PLACE_SLACK_PX = 4;
 /** Never narrower than the header "Place" and a short "Drawer 2" need. */
 const PLACE_FLOOR_PX = 88;
 
+/**
+ * What the sizing functions below read of a row: where it lives and, when the
+ * name, spec and material are given, whether it has a picture (that adds the
+ * picture column).
+ */
+type SizingEntry = Pick<
+  InventoryEntry,
+  "locationPath" | "kind" | "placeCount"
+> &
+  Partial<Pick<InventoryEntry, "name" | "spec" | "material">>;
+
+/** Whether any of these rows has a picture, so the table has the column for it. */
+function picturesIn(entries: readonly SizingEntry[]): boolean {
+  return entries.some(
+    (entry) =>
+      entry.name !== undefined &&
+      hasPicture({
+        name: entry.name,
+        spec: entry.spec ?? null,
+        material: entry.material ?? null,
+        kind: entry.kind,
+      }),
+  );
+}
+
 /** The width in px a place cell needs to show this entry's chip whole. */
 export function placeNeedPx(
   entry: Pick<InventoryEntry, "locationPath" | "kind" | "placeCount">,
@@ -137,6 +174,13 @@ export function placeNeedPx(
  * Name is the free column and Place is sized to its content (see above).
  */
 const COLUMNS = {
+  picture: {
+    key: "picture",
+    header: "Picture",
+    hideHeader: true,
+    // The 40 px picture and the dense table's 8 px of padding each side.
+    width: `${ROW_PICTURE_PX + 16}px`,
+  },
   name: { key: "name", header: "Name" },
   spec: { key: "spec", header: "Spec", width: "92px" },
   material: {
@@ -163,10 +207,11 @@ const MARKER_PX = 24;
  * What the table keeps for everything but Place: the marker, the other fixed
  * columns of the set shown (`narrow` for the short one) and Name's minimum.
  */
-function otherColumnsPx(narrow: boolean): number {
+function otherColumnsPx(narrow: boolean, pictures: boolean): number {
   let total = MARKER_PX + DENSE_FREE_COLUMN_MIN_PX;
   for (const column of Object.values(COLUMNS) as DataTableColumn[]) {
     if (column.key === "place") continue;
+    if (column.key === "picture" && !pictures) continue;
     if (narrow && column.narrow?.hidden) continue;
     const width = (narrow && column.narrow?.width) || column.width;
     if (width) total += Number.parseInt(width, 10);
@@ -175,17 +220,16 @@ function otherColumnsPx(narrow: boolean): number {
 }
 
 /** Place's CSS width: its content, at most what leaves Name its minimum. */
-function placeWidth(needPx: number, narrow: boolean): string {
-  return `min(${needPx}px, 100cqw - ${otherColumnsPx(narrow)}px)`;
+function placeWidth(
+  needPx: number,
+  narrow: boolean,
+  pictures: boolean,
+): string {
+  return `min(${needPx}px, 100cqw - ${otherColumnsPx(narrow, pictures)}px)`;
 }
 
 /** What the longest place of these rows needs, never under the floor. */
-function longestPlaceNeedPx(
-  entries: readonly Pick<
-    InventoryEntry,
-    "locationPath" | "kind" | "placeCount"
-  >[],
-): number {
+function longestPlaceNeedPx(entries: readonly SizingEntry[]): number {
   return Math.max(PLACE_FLOOR_PX, ...entries.map(placeNeedPx));
 }
 
@@ -193,21 +237,15 @@ function longestPlaceNeedPx(
  * The table width the full set of seven columns needs: the marker, the fixed
  * columns, Name's minimum and the longest place of the rows.
  */
-export function fullSetNeedPx(
-  entries: readonly Pick<
-    InventoryEntry,
-    "locationPath" | "kind" | "placeCount"
-  >[],
-): number {
-  return otherColumnsPx(false) + longestPlaceNeedPx(entries);
+export function fullSetNeedPx(entries: readonly SizingEntry[]): number {
+  return (
+    otherColumnsPx(false, picturesIn(entries)) + longestPlaceNeedPx(entries)
+  );
 }
 
 /** The width the table condenses under for these rows (one of the fixed steps). */
 export function inventoryCondenseStep(
-  entries: readonly Pick<
-    InventoryEntry,
-    "locationPath" | "kind" | "placeCount"
-  >[],
+  entries: readonly SizingEntry[],
 ): CondenseStep {
   return condenseStepFor(fullSetNeedPx(entries));
 }
@@ -218,19 +256,26 @@ export function inventoryCondenseStep(
  * the rows to be shown: Place is as wide as the longest of them needs.
  */
 export function inventoryColumns(
-  entries: readonly Pick<
-    InventoryEntry,
-    "locationPath" | "kind" | "placeCount"
-  >[] = [],
+  entries: readonly SizingEntry[] = [],
 ): DataTableColumn[] {
   const c = COLUMNS;
   const need = longestPlaceNeedPx(entries);
+  const pictures = picturesIn(entries);
   const place: DataTableColumn = {
     ...c.place,
-    width: placeWidth(need, false),
-    narrow: { width: placeWidth(need, true) },
+    width: placeWidth(need, false, pictures),
+    narrow: { width: placeWidth(need, true, pictures) },
   };
-  return [c.name, c.spec, c.material, c.quantity, c.min, place, c.code];
+  return [
+    ...(pictures ? [c.picture] : []),
+    c.name,
+    c.spec,
+    c.material,
+    c.quantity,
+    c.min,
+    place,
+    c.code,
+  ];
 }
 
 /**
@@ -277,7 +322,8 @@ const dash = <span className="type-spec text-muted">–</span>;
 
 /**
  * The desktop table, in the order of the design: name, spec, material,
- * quantity (with the state), minimum, place, code. The row is one link (its name, stretched
+ * quantity (with the state), minimum, place, code, with a narrow column of
+ * pictures in front of Name when any row has one. The row is one link (its name, stretched
  * over the row) that opens the detail panel.
  */
 export function InventoryTable({
@@ -295,6 +341,15 @@ export function InventoryTable({
     id: entry.id,
     selected: selected !== null && selected === entry.code,
     cells: {
+      picture: (
+        <PartPicture
+          name={entry.name}
+          spec={entry.spec}
+          material={entry.material}
+          kind={entry.kind}
+          slot={{ width: ROW_PICTURE_PX, height: ROW_PICTURE_PX }}
+        />
+      ),
       name: <RowLink href={hrefFor(entry)}>{entry.name}</RowLink>,
       spec: entry.spec ? (
         <span className="type-spec block truncate text-muted">

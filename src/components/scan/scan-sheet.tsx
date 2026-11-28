@@ -82,6 +82,8 @@ export function ScanSheet({
           <ScanResultPanel
             name={result.item.name}
             spec={result.item.spec}
+            material={result.item.material}
+            kind={result.item.kind}
             photo={{ src: result.item.photoSrc }}
             quantity={result.item.quantity}
             min={result.item.min}
@@ -127,6 +129,7 @@ export function ScanSheet({
                     name={item.name}
                     kind={item.kind}
                     spec={item.spec}
+                    material={item.material}
                     location={item.location}
                     quantity={item.quantity}
                     min={item.min}

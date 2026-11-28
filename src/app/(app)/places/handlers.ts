@@ -21,6 +21,7 @@ import {
   assignLocation,
   undoMovement,
 } from "@/server/services/stock";
+import { itemFacts } from "./_facts";
 
 /**
  * The work behind the places server actions: zod schemas and handlers of the
@@ -263,6 +264,12 @@ export async function boxMapHandler(
   { db }: ActionContext,
 ) {
   const grid = await getBoxGrid(db, data.boxId);
+  // The cells draw a picture of the one part they hold; the material and the
+  // kind decide which picture (a black part is black, a tool has none).
+  const facts = await itemFacts(
+    db,
+    grid.compartments.flatMap((c) => c.items.map((item) => item.itemId)),
+  );
   return {
     rows: grid.rows,
     cols: grid.cols,
@@ -271,8 +278,9 @@ export async function boxMapHandler(
         ...c,
         items: c.items.map((item) => ({
           ...item,
+          material: facts.get(item.itemId)?.material ?? null,
           unit: "",
-          kind: "part" as const,
+          kind: facts.get(item.itemId)?.kind ?? ("part" as const),
           href: "",
         })),
       })),

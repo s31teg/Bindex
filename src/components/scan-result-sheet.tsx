@@ -12,6 +12,7 @@ import {
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { type StockState, stockState } from "@/lib/stock-state";
+import { PartPicture } from "./part-picture";
 import { PhotoFrame } from "./photo-frame";
 
 export type ScanResultProps = {
@@ -19,6 +20,9 @@ export type ScanResultProps = {
   name: string;
   /** The spec in the mono face, for example "M3×5×4". */
   spec?: string | null;
+  /** With the name, spec and kind, decides whether a picture of the part shows. */
+  material?: string | null;
+  kind?: "part" | "tool";
   /** Shows the 48 px photo frame; give the image URL or null for the placeholder. */
   photo?: { src: string | null } | null;
   /** Quantity on hand. */
@@ -54,6 +58,8 @@ const DEFAULT_AMOUNTS = quickAmounts("part", null);
 export function ScanResultPanel({
   name,
   spec,
+  material,
+  kind,
   photo,
   quantity,
   min,
@@ -72,9 +78,25 @@ export function ScanResultPanel({
   return (
     <div className={cx("flex flex-col gap-3", className)}>
       <div className="flex items-start gap-3">
-        {photo && (
-          <PhotoFrame src={photo.src} alt="" size={48} className="flex-none" />
-        )}
+        <PartPicture
+          name={name}
+          spec={spec}
+          material={material}
+          kind={kind}
+          slot={{ width: 48, height: 48 }}
+          shownAs={{ width: 48, height: 48 }}
+          loading="eager"
+          fallback={
+            photo && (
+              <PhotoFrame
+                src={photo.src}
+                alt=""
+                size={48}
+                className="flex-none"
+              />
+            )
+          }
+        />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <p className="type-small m-0 truncate text-ink">{name}</p>
           {spec && <p className="type-spec m-0 truncate text-muted">{spec}</p>}

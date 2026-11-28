@@ -29,6 +29,7 @@ export async function loadCheckView(
     ...new Set(check.groups.flatMap((g) => g.lines.map((l) => l.itemId))),
   ];
   const summaries = await getItemSummaries(db, itemIds);
+  const summaryOf = new Map(summaries.map((s) => [s.id, s]));
   const photoOf = new Map(
     summaries.map((s) => [
       s.id,
@@ -53,6 +54,8 @@ export async function loadCheckView(
       movedSinceCount: line.movedSinceCount,
       commitQty: line.commitQty,
       photoSrc: photoOf.get(line.itemId) ?? null,
+      itemMaterial: summaryOf.get(line.itemId)?.material ?? null,
+      itemKind: summaryOf.get(line.itemId)?.kind,
     })),
   );
 

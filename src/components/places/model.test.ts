@@ -133,13 +133,27 @@ describe("compartment state", () => {
       });
     });
 
+    it("one item carries its material and kind for the picture; several carry none", () => {
+      const [one, many] = toMapCompartments([
+        cell("A1", 0, 0, [{ ...hexNut, material: "Carbon Steel" }]),
+        cell("B1", 0, 1, [hexNut, { ...hexNut, itemId: "other" }]),
+      ]);
+      expect(one?.words).toEqual({
+        size: "M3",
+        name: "Hex Nut",
+        material: "Carbon Steel",
+        kind: "part",
+      });
+      expect(many?.words).toEqual({ size: "M3", name: "Hex Nut" });
+    });
+
     it("an item without a size, or with a blank one, has size null", () => {
       const [a, b] = toMapCompartments([
         cell("A1", 0, 0, [{ ...hexNut, spec: null }]),
         cell("B1", 0, 1, [{ ...hexNut, spec: "  " }]),
       ]);
-      expect(a?.words).toEqual({ size: null, name: "Hex Nut" });
-      expect(b?.words).toEqual({ size: null, name: "Hex Nut" });
+      expect(a?.words).toMatchObject({ size: null, name: "Hex Nut" });
+      expect(b?.words).toMatchObject({ size: null, name: "Hex Nut" });
       expect(a?.itemName).toBe("Hex Nut");
       expect(b?.itemName).toBe("Hex Nut");
     });

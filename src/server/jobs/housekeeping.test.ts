@@ -11,9 +11,11 @@ import {
   it,
   vi,
 } from "vitest";
+import { PICTURE_VERSION } from "@/lib/part-picture/url";
 import { createSession } from "@/server/auth/sessions";
 import { intakes, labelPrintJobs, sessions, stock } from "@/server/db/schema";
 import { resetEnvCache } from "@/server/env";
+import { PICTURE_DIR_NAME } from "@/server/part-pictures/store";
 import { createIntake } from "@/server/services/intake";
 import { attachPhoto, storePhoto } from "@/server/services/media";
 import { makeJpeg, makeMediaDir } from "@/server/services/media.fixtures";
@@ -31,6 +33,7 @@ import {
   discardStaleIntakes,
   HOUSEKEEPING_TASKS,
   type HousekeepingTask,
+  prunePartPictures,
   purgeSessions,
   runHousekeeping,
   STALE_PRINT_JOB_DAYS,
@@ -193,6 +196,35 @@ describe("cleanMedia", () => {
   });
 });
 
+describe("prunePartPictures", () => {
+  it("removes pictures of an older drawing version and keeps the current ones; clean-media leaves the folder alone", async () => {
+    const dir = path.join(mediaDir, PICTURE_DIR_NAME);
+    await mkdir(dir, { recursive: true });
+    const current = path.join(
+      dir,
+      `v${PICTURE_VERSION}_nut_M3_-_-_steel_64x64_r1_light.webp`,
+    );
+    const older = path.join(
+      dir,
+      `v${PICTURE_VERSION + 1}_nut_M3_-_-_steel_64x64_r1_light.webp`,
+    );
+    await writeFile(current, "x");
+    await writeFile(older, "x");
+
+    const later = new Date(Date.now() + 40 * DAY);
+    // The photo clean-up does not see this folder at all.
+    await cleanMedia(t.db, later);
+    expect(await exists(current)).toBe(true);
+    expect(await exists(older)).toBe(true);
+
+    expect(await prunePartPictures(t.db, later)).toEqual({ removed: 1 });
+    expect(await exists(current)).toBe(true);
+    expect(await exists(older)).toBe(false);
+    expect(await prunePartPictures(t.db, later)).toEqual({ removed: 0 });
+    await rm(dir, { recursive: true, force: true });
+  });
+});
+
 describe("cancelStalePrintJobs", () => {
   it("cancels waiting and failed jobs older than seven days and leaves everything else", async () => {
     const old = new Date(Date.now() - (STALE_PRINT_JOB_DAYS + 1) * DAY);
@@ -272,6 +304,7 @@ describe("runHousekeeping", () => {
       "sweep-extractions",
       "discard-intakes",
       "clean-media",
+      "prune-part-pictures",
       "cancel-print-jobs",
       "check-stock-drift",
     ]);

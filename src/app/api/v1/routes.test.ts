@@ -58,6 +58,7 @@ const CONTRACT: Record<string, Need> = {
   "locations/[idOrCode]/split POST": "write",
   "locations/[idOrCode]/unarchive POST": "write",
   "locations/boxes POST": "write",
+  "part-pictures GET": "read",
   "print-jobs GET": "print",
   "print-jobs/[id]/cancel POST": "print",
   "print-jobs/[id]/retry POST": "print",

@@ -63,7 +63,14 @@ test("desktop: inventory table with the detail panel", async ({
   // (the minimum is the Minimum column, not part of the chip).
   await expect(row.getByText("Low", { exact: true })).toBeVisible();
   await expect(row).not.toContainText("Low · min");
-  await expect(row.getByRole("cell").nth(5)).toHaveText("10");
+  // The Minimum cell, found by its header: a table with a picture in some row has one column more.
+  const minimumColumn = await table
+    .getByRole("columnheader")
+    .evaluateAll((heads) =>
+      heads.findIndex((head) => head.textContent?.trim() === "Minimum"),
+    );
+  expect(minimumColumn).toBeGreaterThanOrEqual(0);
+  await expect(row.getByRole("cell").nth(minimumColumn)).toHaveText("10");
 
   // Select the row: the detail panel opens beside the table.
   await row.getByRole("link", { name }).click();
