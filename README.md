@@ -196,6 +196,8 @@ Bindex has an MCP server at `/mcp`, so Claude can look things up and, when you a
 
 Use your own address in place of `https://bindex.example.com`. On a plain `http://` address in your home network, see [docs/mcp.md](docs/mcp.md).
 
+**Behind a sign-in proxy** (Cloudflare Access with Cloudflare Tunnel, say), the proxy answers Claude with its own HTML sign-in page, and the client reports "Unexpected content type: text/html". Either give `/mcp` its own Access application with a Bypass policy, so the commands above work unchanged and the Bindex token is the only gate on that path, or keep the proxy and send an Access service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers beside the Bindex token. Do not turn on Cloudflare's "Managed OAuth" for Bindex. These steps follow Cloudflare's documentation as it stood in November 2026. The project has not run them against a Cloudflare account. The steps and the commands are in [docs/mcp.md](docs/mcp.md#behind-a-sign-in-proxy).
+
 What Claude can do with it:
 
 | Tool | What it does | Scope |

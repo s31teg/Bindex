@@ -1411,3 +1411,100 @@ describe("the CI workflow file is one GitHub can read", () => {
     }
   });
 });
+
+describe("running behind a sign-in proxy: what the documents say", () => {
+  const mcp = read("docs/mcp.md");
+  const readme = read("README.md");
+  const deployment = read("docs/deployment.md");
+  const claim = "as it stood in November 2026";
+
+  it("names both Cloudflare Access headers in the MCP document, with placeholders only", () => {
+    expect(mcp).toContain("CF-Access-Client-Id");
+    expect(mcp).toContain("CF-Access-Client-Secret");
+    for (const placeholder of ["<client id>", "<client secret>", "<token>"]) {
+      expect(mcp, placeholder).toContain(placeholder);
+    }
+    const hosts = [...mcp.matchAll(/https?:\/\/([^/\s"'`)>]+)/g)].map(
+      (m) => m[1] as string,
+    );
+    expect(hosts.length).toBeGreaterThan(3);
+    for (const host of hosts) {
+      expect(host, host).toMatch(
+        /^(bindex\.example\.com|192\.0\.2\.\d{1,3}|127\.0\.0\.1|localhost)(:\d+)?$/,
+      );
+    }
+    // Nothing that looks like a real Access team domain or a header value.
+    expect(mcp).not.toMatch(
+      /cloudflareaccess\.com|\.access\.|[0-9a-f]{32}\.access/,
+    );
+  });
+
+  it("gives both ways through, and says not to turn on Managed OAuth", () => {
+    expect(mcp).toContain("### Behind a sign-in proxy");
+    expect(mcp).toContain("Bypass policy that includes Everyone");
+    expect(mcp).toContain("Service Auth");
+    expect(mcp).toContain("Service Tokens");
+    expect(mcp).toMatch(/do not turn on Cloudflare's "Managed OAuth"/i);
+    expect(mcp).toContain("Unexpected content type: text/html");
+    expect(mcp).toContain("--header");
+    expect(mcp.match(/--header "/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+  });
+
+  it("says what has and has not been tried, in the same words in all three places", () => {
+    for (const [name, text] of [
+      ["docs/mcp.md", mcp],
+      ["README.md", readme],
+      ["docs/deployment.md", deployment],
+    ] as const) {
+      expect(text, name).toContain(
+        `Cloudflare's documentation ${claim}. The project has not run them against a Cloudflare account.`,
+      );
+    }
+  });
+
+  it("keeps the README's statement that photo reading has not been run against the live service", () => {
+    expect(readme).toContain("has not been run against the live service");
+  });
+
+  it("says in the browser section that an open page shows Sign in again", () => {
+    expect(mcp).toContain('"Sign in again"');
+    expect(deployment).toContain('"Sign in again"');
+    expect(deployment).toContain('"Bindex was updated"');
+  });
+});
+
+describe("the notice for a page that is out of date or signed out: what the documents say", () => {
+  const architecture = read("docs/architecture.md");
+
+  it("names the test that pins Next's header, and that test imports Next's constant", () => {
+    const path = "src/components/freshness/observe-fetch.test.ts";
+    expect(architecture).toContain(path);
+    expect(existsSync(join(root, path))).toBe(true);
+    expect(read(path)).toContain("NEXT_ACTION_NOT_FOUND_HEADER");
+    expect(architecture).toContain("x-nextjs-action-not-found");
+    expect(read("src/components/freshness/observe-fetch.ts")).toContain(
+      '"x-nextjs-action-not-found"',
+    );
+  });
+
+  it("describes the build id in the health reply and the notice in the design files", () => {
+    expect(architecture).toContain("BINDEX_BUILD_ID");
+    expect(read("docs/api.md")).toMatch(/"build": "/);
+    expect(read("docs/api.md")).toContain("`build` is the id of the build");
+    expect(read("src/app/api/health/route.ts")).toContain("build: buildId()");
+    expect(read("design/design-spec.md")).toMatch(
+      /^28\. \*\*The notice for a page that is out of date or signed out\./m,
+    );
+    expect(read("design/screens.md")).toContain("### X1 Update notice");
+  });
+
+  it("quotes the notice's words as the code has them", async () => {
+    const { NOTICE_COPY } = await import("@/components/freshness/copy");
+    const spec = read("design/design-spec.md");
+    const screens = read("design/screens.md");
+    for (const copy of Object.values(NOTICE_COPY)) {
+      expect(spec, copy.title).toContain(copy.text);
+      expect(screens, copy.title).toContain(copy.text);
+    }
+  });
+});

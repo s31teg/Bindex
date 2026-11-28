@@ -59,3 +59,11 @@ describe("security headers", () => {
     expect(rules[0]?.source).toBe("/:path*");
   });
 });
+
+describe("the build id", () => {
+  it("is one id, in the environment and in the config's env, for both bundles", () => {
+    const id = nextConfig.env?.BINDEX_BUILD_ID;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(process.env.BINDEX_BUILD_ID).toBe(id);
+  });
+});

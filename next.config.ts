@@ -1,4 +1,19 @@
+import { randomUUID } from "node:crypto";
 import type { NextConfig } from "next";
+
+/**
+ * One id per build, the same in the client chunks and the server output, and
+ * different in the next build. A page keeps the id of the build it came from;
+ * /api/health reports the id of the build that is running; when they differ
+ * the page is out of date (src/components/freshness).
+ *
+ * It is made here, once, and put in the environment, so that every process of
+ * the same build (Next runs the config again in its workers) reads the value
+ * the first one made. A value already in the environment is kept: it lets a
+ * pipeline name its builds. Next replaces process.env.BINDEX_BUILD_ID in both
+ * bundles with the value of `env` below.
+ */
+process.env.BINDEX_BUILD_ID ||= randomUUID();
 
 /**
  * The Content-Security-Policy of a production build, tested against every
@@ -53,6 +68,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   typedRoutes: true,
   poweredByHeader: false,
+  env: { BINDEX_BUILD_ID: process.env.BINDEX_BUILD_ID },
   cacheComponents: true,
   // zxing-wasm reads its .wasm from disk at run time (src/server/services/
   // media.ts), so the file tracer cannot see it. Without this the standalone

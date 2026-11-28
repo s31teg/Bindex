@@ -180,6 +180,8 @@ Compose reads `.env` when it creates a container, so a later change to `.env` do
 
 This makes Bindex reachable from the whole internet. Protection is the login, the rate limit and the scoped tokens. If that is more than you want, put Cloudflare Access (or any other access control) in front of the host name, or use a tailnet instead. Claude on the web and in the phone app can only reach a server that is on the public internet over HTTPS, but see [MCP](mcp.md#claudeai-on-the-web-and-on-a-phone) for what is and is not built.
 
+Cloudflare Access in front of the host name also blocks Claude Code, Claude Desktop and scripts: Access answers them with its HTML sign-in page, so they report "Unexpected content type: text/html" and Bindex never sees the request. Either give `/mcp` (and `/api/v1`, if scripts use it) its own Access application with a Bypass policy, so that the Bindex token is the only gate on those paths, or keep Access on them and send a service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers. Do not turn on Cloudflare's "Managed OAuth" for Bindex: it checks its own token and does not validate Access tokens. These steps follow Cloudflare's documentation as it stood in November 2026. The project has not run them against a Cloudflare account. The steps and the client commands are in [MCP](mcp.md#behind-a-sign-in-proxy). In the browser, a page that stays open after Access ends its session shows "Sign in again" with a Reload button.
+
 ## Backups
 
 Start the backup service with its profile:
@@ -270,6 +272,8 @@ When there was nothing new, it is:
 ```
 [migrate] <time> nothing to apply: the database is up to date
 ```
+
+A page that was open during the update (a browser tab, or Bindex added to an iPhone's Home Screen) is from the old build, and its buttons no longer work, because the new server does not know its actions. Bindex tells you: the page says "Bindex was updated" with a Reload button, the first time a button is pressed or the page comes back to the front. A page brought to the front asks the server at once, unless it asked less than 15 seconds ago, or less than 3 seconds ago when that answer was unclear (for example while the new version was still starting). It never reloads by itself, so anything typed and not yet saved is usually still there until you press Reload; on a few screens the error page replaces the page first. A page that is never brought to the front and never pressed stays as it was, which does no harm. Pages you open or reload after the update are new.
 
 The commit history says what changed. Labels you printed keep working across updates, because the QR address and the short codes do not change.
 

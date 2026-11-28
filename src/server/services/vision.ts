@@ -22,7 +22,13 @@ export const MAX_VISION_PHOTOS = 3;
 /** Longest edge, in pixels, of a photo sent to the model. */
 export const VISION_LONG_EDGE = 1568;
 export const VISION_TIMEOUT_MS = 60_000;
-const MAX_TOKENS = 2000;
+/**
+ * The most the model may write. The default model always thinks before it
+ * answers, and the thinking counts toward this limit, so a small limit could
+ * cut the reply off before the JSON is finished (stop_reason "max_tokens").
+ * The JSON itself is a few hundred tokens; the rest is room for the thinking.
+ */
+const MAX_TOKENS = 4000;
 
 export type VisionFailure =
   | "disabled"
@@ -72,6 +78,12 @@ const TEXT_LIMITS = {
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are removed on purpose
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
+
+// Also the C1 controls, zero-width characters and bidirectional overrides,
+// which can hide or reorder text in a message.
+const REASON_CHARS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are removed on purpose
+  /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 
 function cleanField(value: string | null, max: number): string | null {
   if (value === null) return null;
@@ -175,6 +187,8 @@ export type ReadPackagingOptions = {
   /** Environment to read the key and model from; defaults to process.env. */
   env?: EnvSource;
   timeoutMs?: number;
+  /** Where the one-line log of a failed request goes; console.error by default. Tests pass their own. */
+  log?: (line: string) => void;
 };
 
 async function reduce(photo: VisionPhoto): Promise<string> {
@@ -199,7 +213,47 @@ async function reduce(photo: VisionPhoto): Promise<string> {
   }
 }
 
-function describeApiError(error: unknown): VisionError {
+type ApiError = InstanceType<typeof Anthropic.APIError>;
+
+/** Longest reason from the API that is shown or logged, in characters. */
+const REASON_MAX = 300;
+
+/**
+ * Makes text from the API fit to show and to log: an API key (should one ever
+ * appear in it) is hidden, control characters become spaces, runs of
+ * whitespace become one space, and the result is trimmed and capped (cut with
+ * an ellipsis). Null for nothing left.
+ */
+function cleanText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = value
+    .replace(/sk-ant-[A-Za-z0-9_-]+/g, "[key]")
+    .replace(REASON_CHARS, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text === "") return null;
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/** The API's own words for what went wrong (`error.message` of its reply), cleaned. Never the SDK's composed message. */
+function reasonOf(error: ApiError): string | null {
+  return cleanText(error.apiMessage, REASON_MAX);
+}
+
+/** ` It said: "<reason>".` when the API gave a reason, else nothing. A full stop follows the quote unless the reason ends in punctuation. */
+function said(error: ApiError): string {
+  const reason = reasonOf(error);
+  if (reason === null) return "";
+  return ` It said: "${reason}"${/[.!?…]$/.test(reason) ? "" : "."}`;
+}
+
+/**
+ * The message for the person, by the SDK's class for the failure and, for a
+ * 429, by the API's stable error code. The wording of the API's reason is only
+ * ever shown, never branched on. The request headers and the key are not read.
+ * APIConnectionError is an APIError in this SDK, so it is checked first.
+ */
+export function describeApiError(error: unknown, model: string): VisionError {
   if (error instanceof Anthropic.APIConnectionTimeoutError) {
     return new VisionError(
       "timeout",
@@ -214,27 +268,74 @@ function describeApiError(error: unknown): VisionError {
       error,
     );
   }
-  if (
-    error instanceof Anthropic.AuthenticationError ||
-    error instanceof Anthropic.PermissionDeniedError
-  ) {
+  if (error instanceof Anthropic.AuthenticationError) {
     return new VisionError(
       "api",
-      "The Anthropic API key was not accepted. Check ANTHROPIC_API_KEY, or enter the details by hand.",
+      "Anthropic did not accept the API key. Check ANTHROPIC_API_KEY, or enter the details by hand.",
+      error,
+    );
+  }
+  if (error instanceof Anthropic.PaymentRequiredError) {
+    return new VisionError(
+      "api",
+      `There is a billing problem with the Anthropic account behind ANTHROPIC_API_KEY (no credit, or a payment that failed).${said(error)} Add credit in the Anthropic Console, then press Read again.`,
+      error,
+    );
+  }
+  if (error instanceof Anthropic.PermissionDeniedError) {
+    return new VisionError(
+      "api",
+      `This API key is not allowed to do this.${said(error)} Check ANTHROPIC_API_KEY, or enter the details by hand.`,
+      error,
+    );
+  }
+  if (error instanceof Anthropic.NotFoundError) {
+    const named = cleanText(model, 100) ?? "";
+    return new VisionError(
+      "api",
+      `Anthropic does not offer the model "${named}" to this API key.${said(error)} Check BINDEX_VISION_MODEL or leave it unset.`,
+      error,
+    );
+  }
+  if (error instanceof Anthropic.ContentTooLargeError) {
+    return new VisionError(
+      "api",
+      "The photos were too large for Anthropic to accept. Try again with one photo.",
       error,
     );
   }
   if (error instanceof Anthropic.RateLimitError) {
+    if (error.errorCode === "enforced_spend_limit_reached") {
+      return new VisionError(
+        "api",
+        "The Anthropic account has reached its monthly spend limit. Raise the limit in the Anthropic Console, then press Read again.",
+        error,
+      );
+    }
     return new VisionError(
       "api",
       "The vision service is busy or over its rate limit. Try again in a minute.",
       error,
     );
   }
+  if (error instanceof Anthropic.BadRequestError) {
+    return new VisionError(
+      "api",
+      `Anthropic refused the request.${said(error)} Press Read again, or enter the details by hand.`,
+      error,
+    );
+  }
+  if (error instanceof Anthropic.InternalServerError) {
+    return new VisionError(
+      "api",
+      `Anthropic's service is having trouble (status ${error.status}). Try again in a minute.`,
+      error,
+    );
+  }
   if (error instanceof Anthropic.APIError) {
     return new VisionError(
       "api",
-      `The vision service returned an error${error.status ? ` (status ${error.status})` : ""}. Try again, or enter the details by hand.`,
+      `The vision service returned an error${error.status ? ` (status ${error.status})` : ""}.${said(error)} Try again, or enter the details by hand.`,
       error,
     );
   }
@@ -243,6 +344,34 @@ function describeApiError(error: unknown): VisionError {
     "Reading the photos failed. Try again, or enter the details by hand.",
     error,
   );
+}
+
+/**
+ * The one line the server log gets for a failed request: the status, the
+ * error's type and code, the request id (what Anthropic support asks for) and
+ * the cleaned reason. It never holds the SDK's message, a header or the key.
+ */
+function logLineFor(error: unknown): string {
+  const prefix = "[vision] request failed:";
+  if (error instanceof Anthropic.APIConnectionTimeoutError) {
+    return `${prefix} the request timed out`;
+  }
+  if (error instanceof Anthropic.APIConnectionError) {
+    const cause = (error.cause as { code?: unknown } | undefined)?.code;
+    const code = cleanText(cause, 60);
+    return `${prefix} no connection${code ? ` (${code})` : ""}`;
+  }
+  if (error instanceof Anthropic.APIError) {
+    const parts = [
+      `status=${error.status ?? "none"}`,
+      `type=${cleanText(error.type, 100) ?? "none"}`,
+      `code=${cleanText(error.errorCode, 100) ?? "none"}`,
+      `request_id=${cleanText(error.requestID, 100) ?? "none"}`,
+      `reason=${JSON.stringify(reasonOf(error) ?? "none")}`,
+    ];
+    return `${prefix} ${parts.join(" ")}`;
+  }
+  return `${prefix} unexpected ${error instanceof Error ? error.name : typeof error}`;
 }
 
 /**
@@ -271,6 +400,7 @@ export async function readPackaging(
   const client = options.client ?? createClient(env);
   const model = options.model ?? visionModel(env);
   const timeoutMs = options.timeoutMs ?? VISION_TIMEOUT_MS;
+  const log = options.log ?? ((line: string) => console.error(line));
 
   const images = await Promise.all(
     photos.slice(0, MAX_VISION_PHOTOS).map(reduce),
@@ -339,8 +469,12 @@ export async function readPackaging(
       timeout,
     ]);
   } catch (error) {
-    if (error instanceof VisionError) throw error;
-    throw describeApiError(error);
+    if (error instanceof VisionError) {
+      log(`[vision] request failed: no answer within ${timeoutMs} ms`);
+      throw error;
+    }
+    log(logLineFor(error));
+    throw describeApiError(error, model);
   } finally {
     clearTimeout(timer);
   }

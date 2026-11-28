@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // `connection()` only works inside a Next.js request; the handler's own logic
 // is what is under test.
@@ -14,6 +14,11 @@ import { GET } from "./route";
 
 beforeEach(() => {
   checkHealth.mockReset();
+  vi.stubEnv("BINDEX_BUILD_ID", "");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("GET /api/health", () => {
@@ -26,7 +31,15 @@ describe("GET /api/health", () => {
       status: "ok",
       version: expect.any(String),
       db: "up",
+      build: null,
     });
+  });
+
+  it("reports the id of the running build, or null when there is none", async () => {
+    checkHealth.mockResolvedValue({ status: "ok", db: "up" });
+    expect((await (await GET()).json()).build).toBeNull();
+    vi.stubEnv("BINDEX_BUILD_ID", "build-a");
+    expect((await (await GET()).json()).build).toBe("build-a");
   });
 
   it("answers 503 degraded when the database is down", async () => {
@@ -38,6 +51,7 @@ describe("GET /api/health", () => {
       status: "degraded",
       version: expect.any(String),
       db: "down",
+      build: null,
     });
   });
 
@@ -50,6 +64,7 @@ describe("GET /api/health", () => {
       status: "misconfigured",
       version: expect.any(String),
       db: "unknown",
+      build: null,
     });
   });
 

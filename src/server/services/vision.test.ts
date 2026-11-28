@@ -460,7 +460,12 @@ describe("readPackaging failures become clear messages", () => {
     const { client, create } = fakeClient("hang");
     const started = Date.now();
     const error = await failure(
-      readPackaging([await photo()], { client, env: {}, timeoutMs: 80 }),
+      readPackaging([await photo()], {
+        client,
+        env: {},
+        timeoutMs: 80,
+        log: () => {},
+      }),
     );
     expect(error.reason).toBe("timeout");
     expect(error.message).toMatch(/too long/);
@@ -496,7 +501,7 @@ describe("readPackaging failures become clear messages", () => {
         new Headers(),
       ),
       "api",
-      /API key was not accepted/,
+      /did not accept the API key/,
     ],
     [
       "a rate limit",
@@ -524,11 +529,272 @@ describe("readPackaging failures become clear messages", () => {
   ])("turns %s into a message", async (_label, thrown, reason, pattern) => {
     const { client } = fakeClient(thrown);
     const error = await failure(
-      readPackaging([await photo()], { client, env: {} }),
+      readPackaging([await photo()], { client, env: {}, log: () => {} }),
     );
     expect(error.reason).toBe(reason);
     expect(error.message).toMatch(pattern);
     expect(error.message).not.toMatch(/sk-ant/);
+  });
+});
+
+describe("a failed request says why", () => {
+  // Not a real key. It is built from pieces so that a secret scanner has
+  // nothing to find in this file.
+  const KEY = ["sk", "ant", "api03", "NOTAREALKEY", "0123456789"].join("-");
+  const env = { ANTHROPIC_API_KEY: KEY };
+
+  function apiError(
+    status: number,
+    message: string | undefined,
+    extra: { type?: string; details?: Record<string, unknown> } = {},
+  ) {
+    return Anthropic.APIError.generate(
+      status,
+      {
+        type: "error",
+        error: {
+          type: extra.type ?? "invalid_request_error",
+          ...(message === undefined ? {} : { message }),
+          ...(extra.details ? { details: extra.details } : {}),
+        },
+      },
+      undefined,
+      new Headers({ "request-id": "req_test" }),
+    );
+  }
+
+  async function run(thrown: Error, model?: string) {
+    const lines: string[] = [];
+    const { client } = fakeClient(thrown);
+    const error = await failure(
+      readPackaging([await photo()], {
+        client,
+        env,
+        ...(model ? { model } : {}),
+        log: (line) => lines.push(line),
+      }),
+    );
+    return { error, lines };
+  }
+
+  it("builds the real SDK classes the tests below rely on", () => {
+    expect(apiError(400, "x")).toBeInstanceOf(Anthropic.BadRequestError);
+    expect(apiError(402, "x")).toBeInstanceOf(Anthropic.PaymentRequiredError);
+    expect(apiError(403, "x")).toBeInstanceOf(Anthropic.PermissionDeniedError);
+    expect(apiError(404, "x")).toBeInstanceOf(Anthropic.NotFoundError);
+    expect(apiError(413, "x")).toBeInstanceOf(Anthropic.ContentTooLargeError);
+    expect(apiError(429, "x")).toBeInstanceOf(Anthropic.RateLimitError);
+    expect(apiError(529, "x")).toBeInstanceOf(Anthropic.InternalServerError);
+    expect(apiError(409, "x").requestID).toBe("req_test");
+  });
+
+  it("shows the reason of a 400, which is how 'no credit' arrived", async () => {
+    const { error } = await run(
+      apiError(
+        400,
+        "Your credit balance is too low to access the Anthropic API.",
+      ),
+    );
+    expect(error.reason).toBe("api");
+    expect(error.message).toBe(
+      'Anthropic refused the request. It said: "Your credit balance is too low to access the Anthropic API." Press Read again, or enter the details by hand.',
+    );
+  });
+
+  it("names a billing problem for a 402, with the reason and what to do", async () => {
+    const { error } = await run(
+      apiError(402, "Payment failed.", { type: "billing_error" }),
+    );
+    expect(error.message).toMatch(/billing problem/);
+    expect(error.message).toMatch(/ANTHROPIC_API_KEY/);
+    expect(error.message).toContain('It said: "Payment failed."');
+    expect(error.message).toMatch(
+      /Add credit in the Anthropic Console, then press Read again/,
+    );
+  });
+
+  it("says Anthropic did not accept the key for a 401, without a quoted reason", async () => {
+    const { error } = await run(
+      apiError(401, "invalid x-api-key", { type: "authentication_error" }),
+    );
+    expect(error.message).toMatch(/did not accept the API key/);
+    expect(error.message).toMatch(/ANTHROPIC_API_KEY/);
+    expect(error.message).not.toContain("It said");
+  });
+
+  it("says the key is not allowed for a 403, with the reason", async () => {
+    const { error } = await run(
+      apiError(403, "Not allowed here.", { type: "permission_error" }),
+    );
+    expect(error.message).toMatch(/not allowed to do this/);
+    expect(error.message).toContain('It said: "Not allowed here."');
+  });
+
+  it("names the model for a 404 and points at BINDEX_VISION_MODEL", async () => {
+    const { error } = await run(
+      apiError(404, "model: claude-x", { type: "not_found_error" }),
+      "claude-x",
+    );
+    expect(error.message).toContain('does not offer the model "claude-x"');
+    expect(error.message).toMatch(/BINDEX_VISION_MODEL/);
+    expect(error.message).toContain('It said: "model: claude-x"');
+  });
+
+  it("says the photos were too large for a 413", async () => {
+    const { error } = await run(
+      apiError(413, "Request too large", { type: "request_too_large" }),
+    );
+    expect(error.message).toMatch(/too large/);
+    expect(error.message).toMatch(/one photo/);
+  });
+
+  it("says the monthly spend limit was reached on the error code, not on the wording", async () => {
+    const limit = await run(
+      apiError(429, "Some words that may change.", {
+        type: "rate_limit_error",
+        details: { error_code: "enforced_spend_limit_reached" },
+      }),
+    );
+    expect(limit.error.message).toMatch(/monthly spend limit/);
+    expect(limit.error.message).toMatch(/Anthropic Console/);
+    // The same words without the code are an ordinary rate limit.
+    const plain = await run(
+      apiError(429, "You have reached your monthly spend limit.", {
+        type: "rate_limit_error",
+      }),
+    );
+    expect(plain.error.message).toMatch(/busy or over its rate limit/);
+    expect(plain.error.message).not.toMatch(/spend limit/);
+  });
+
+  it("says Anthropic's service is having trouble for 500 and above, with the status", async () => {
+    for (const status of [500, 529]) {
+      const { error } = await run(
+        apiError(status, "Overloaded", { type: "overloaded_error" }),
+      );
+      expect(error.message).toContain(`(status ${status})`);
+      expect(error.message).toMatch(/having trouble/);
+      expect(error.message).toMatch(/Try again in a minute/);
+    }
+  });
+
+  it("gives any other API error a general sentence with the status and the reason", async () => {
+    const { error } = await run(
+      apiError(409, "Conflicting request.", { type: "api_error" }),
+    );
+    expect(error.message).toContain("(status 409)");
+    expect(error.message).toContain('It said: "Conflicting request."');
+    expect(error.message).toMatch(/enter the details by hand/);
+  });
+
+  it("leaves the reason out when the API gave none", async () => {
+    const { error } = await run(apiError(400, undefined));
+    expect(error.message).toBe(
+      "Anthropic refused the request. Press Read again, or enter the details by hand.",
+    );
+  });
+
+  it("cleans the reason: control characters, runs of space, ends trimmed, at most 300 characters", async () => {
+    const { error } = await run(
+      apiError(400, "  Line one\n\tline   two\u0000end  "),
+    );
+    expect(error.message).toContain('It said: "Line one line two end"');
+    const long = await run(apiError(400, `${"word ".repeat(200)}`));
+    const quoted = /It said: "([^"]*)"/.exec(long.error.message)?.[1] ?? "";
+    expect(quoted.length).toBeLessThanOrEqual(300);
+    expect(quoted.endsWith("…")).toBe(true);
+    expect(long.lines[0]).toContain("…");
+  });
+
+  it("ends the quoted reason with a full stop when it has no punctuation of its own", async () => {
+    const { error } = await run(
+      apiError(403, "nope", { type: "permission_error" }),
+    );
+    expect(error.message).toContain('It said: "nope". Check ANTHROPIC_API_KEY');
+    const kept = await run(
+      apiError(403, "Nope!", { type: "permission_error" }),
+    );
+    expect(kept.error.message).toContain('It said: "Nope!" Check');
+  });
+
+  it("cleans C1 controls, zero-width characters and bidi overrides from the reason", async () => {
+    const { error, lines } = await run(
+      apiError(400, "a\u0085b\u200bc\u202ed\u2066e"),
+    );
+    expect(error.message).toContain('It said: "a b c d e".');
+    expect(lines.join("")).not.toMatch(/[\u0085\u200b\u202e\u2066]/);
+  });
+
+  it("logs one line with the status, type, code and request id", async () => {
+    const { lines } = await run(
+      apiError(429, "Limit reached.", {
+        type: "rate_limit_error",
+        details: { error_code: "enforced_spend_limit_reached" },
+      }),
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^\[vision\] request failed: /);
+    expect(lines[0]).toContain("status=429");
+    expect(lines[0]).toContain("type=rate_limit_error");
+    expect(lines[0]).toContain("code=enforced_spend_limit_reached");
+    expect(lines[0]).toContain("request_id=req_test");
+    expect(lines[0]).toContain('reason="Limit reached."');
+  });
+
+  it("logs a timeout and a lost connection without a status", async () => {
+    const timeout = await run(new Anthropic.APIConnectionTimeoutError());
+    const down = await run(
+      new Anthropic.APIConnectionError({ message: "ECONNREFUSED" }),
+    );
+    for (const { lines } of [timeout, down]) {
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(/^\[vision\] request failed: /);
+      expect(lines[0]).not.toContain("status=");
+    }
+    const own = [] as string[];
+    const { client } = fakeClient("hang");
+    await failure(
+      readPackaging([await photo()], {
+        client,
+        env,
+        timeoutMs: 50,
+        log: (line) => own.push(line),
+      }),
+    );
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatch(/^\[vision\] request failed: /);
+  });
+
+  it("never puts the key, the SDK's message or a header in the message or the log", async () => {
+    const thrown = apiError(400, `Bad key ${KEY} was used.`);
+    const { error, lines } = await run(thrown);
+    for (const text of [error.message, ...lines]) {
+      expect(text).not.toContain(KEY);
+      expect(text).not.toContain("NOTAREALKEY");
+      expect(text).not.toContain(thrown.message);
+    }
+    // Nothing else the SDK holds is shown either.
+    expect(error.message).not.toMatch(/^400 /);
+  });
+
+  it("logs to console.error unless told otherwise", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { client } = fakeClient(apiError(402, "No credit."));
+      await failure(readPackaging([await photo()], { client, env }));
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(String(spy.mock.calls[0]?.[0])).toContain("status=402");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("allows 4000 tokens, room for the thinking and the JSON", async () => {
+    const { client, create } = fakeClient();
+    await readPackaging([await photo()], { client, env: {} });
+    expect(
+      (create.mock.calls[0]?.[0] as { max_tokens: number }).max_tokens,
+    ).toBe(4000);
   });
 });
 

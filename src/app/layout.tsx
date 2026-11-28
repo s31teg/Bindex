@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { FreshnessNotice } from "@/components/freshness/freshness-notice";
 import { archivo, martianMono } from "./fonts";
 import "./globals.css";
 
@@ -35,7 +36,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${archivo.variable} ${martianMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        {children}
+        <FreshnessNotice />
+      </body>
     </html>
   );
 }
