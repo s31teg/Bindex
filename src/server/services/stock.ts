@@ -336,6 +336,21 @@ async function movementByKey(
   return row ?? null;
 }
 
+/**
+ * The movement an idempotency key already produced, or null. A caller that
+ * chooses the place from the item's stock (the scan screen's take-out takes
+ * from the place holding the most) asks first, so a request that is repeated
+ * with the same key names the place of the first one even when the stock has
+ * moved on, and is answered as a replay instead of refused as a different
+ * request.
+ */
+export async function findMovementByKey(
+  db: Database,
+  key: string,
+): Promise<MovementRecord | null> {
+  return movementByKey(db, checkKey(key) ?? key);
+}
+
 /** Sum of the ledger at one place up to and including a movement: the quantity it left behind. */
 async function quantityAfter(
   db: Database,

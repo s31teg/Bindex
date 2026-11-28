@@ -21,7 +21,7 @@ import { defineConfig } from "@playwright/test";
  * A live-scanner project: Chrome started with a clip as the camera and the
  * camera permission granted. Chrome takes one clip per browser launch, so every
  * scene is its own project, and each one runs at a phone size and at a desktop
- * size. `metadata.scene` tells the spec which scene of
+ * size (the scenes that change over time, and the portrait one, at the phone's). `metadata.scene` tells the spec which scene of
  * e2e/fixtures/scan-scenes.json is playing.
  */
 function cameraProject(options: {
@@ -61,6 +61,10 @@ const CAMERA_SPECS = [
   "**/27-scan-two-inside.spec.ts",
   "**/28-scan-inside-outside.spec.ts",
   "**/29-scan-only-outside.spec.ts",
+  "**/40-scan-return.spec.ts",
+  "**/41-scan-flicker.spec.ts",
+  "**/42-scan-slide.spec.ts",
+  "**/43-scan-portrait.spec.ts",
 ];
 
 export default defineConfig({
@@ -113,6 +117,23 @@ export default defineConfig({
       clip: "scan-label.mjpeg",
       size: "phone",
     }),
+    // Scenes that change over time (flows 40 to 42) and one taller than it is wide (flow 43): phone size only.
+    ...(
+      [
+        ["return", "40-scan-return"],
+        ["flicker", "41-scan-flicker"],
+        ["slide", "42-scan-slide"],
+        ["portrait", "43-scan-portrait"],
+      ] as const
+    ).map(([scene, spec]) =>
+      cameraProject({
+        name: `scan-${scene}-phone`,
+        match: `**/${spec}.spec.ts`,
+        clip: `scan-${scene}.mjpeg`,
+        scene,
+        size: "phone",
+      }),
+    ),
     ...(["phone", "desktop"] as const).flatMap((size) => [
       cameraProject({
         name: `scan-two-inside-${size}`,

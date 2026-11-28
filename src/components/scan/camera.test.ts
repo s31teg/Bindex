@@ -64,5 +64,15 @@ describe("camera messages", () => {
     expect(canRetryCamera("busy")).toBe(true);
     expect(canRetryCamera("insecure")).toBe(false);
     expect(canRetryCamera("none")).toBe(false);
+    // The code reader may load next time (a dropped connection): trying again can help.
+    expect(canRetryCamera("decoder")).toBe(true);
+  });
+});
+
+describe("the decoder problem", () => {
+  it("says the code reader did not load and leads with what still works: the typed code (a photo needs the same reader)", () => {
+    expect(CAMERA_PROBLEM_TEXT.decoder).toContain("code reader");
+    expect(CAMERA_PROBLEM_TEXT.decoder).toContain("type the code");
+    expect(CAMERA_PROBLEM_TEXT.decoder).not.toContain("take a photo");
   });
 });

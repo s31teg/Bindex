@@ -17,7 +17,10 @@ export type SceneCode = { code: string; cx: number; cy: number };
 
 export type Scene = {
   name: string;
+  /** The clip's size. */
   frame: { width: number; height: number };
+  /** What Chrome delivers of it (it centre-crops a 720 x 1280 clip to 720 x 1080). */
+  video: { width: number; height: number };
   /** Side of a code's symbol (quiet zone not counted), in pixels of the clip. */
   symbol: number;
   codes: SceneCode[];
@@ -27,7 +30,14 @@ type ScenesFile = {
   frame: { width: number; height: number };
   modules: number;
   scale: number;
-  scenes: Record<string, { codes: SceneCode[] }>;
+  scenes: Record<
+    string,
+    {
+      frame?: { width: number; height: number };
+      video?: { width: number; height: number };
+      codes: SceneCode[];
+    }
+  >;
 };
 
 /** The scene the current project plays (its `metadata.scene`). */
@@ -39,9 +49,11 @@ export function currentScene(): Scene {
   ) as ScenesFile;
   const scene = file.scenes[name];
   if (!scene) throw new Error(`no scene ${name}`);
+  const frame = scene.frame ?? file.frame;
   return {
     name,
-    frame: file.frame,
+    frame,
+    video: scene.video ?? frame,
     symbol: file.modules * file.scale,
     codes: scene.codes,
   };
@@ -134,8 +146,7 @@ export const markerOf = (page: Page, code: string) =>
   page.locator(`button[data-marker="${code}"]`);
 
 /** The caption: the one live status region on the scanner. */
-export const caption = (page: Page) =>
-  page.locator("output[data-scan-caption]");
+export const caption = (page: Page) => page.locator("[data-scan-caption]");
 
 /**
  * Where the clip draws a code on the screen, worked out in the browser from
@@ -157,21 +168,23 @@ export async function onScreen(page: Page, scene: Scene, entry: SceneCode) {
       videoHeight: video.videoHeight,
     };
   });
-  // The clip is the video, whatever size Chrome plays it at.
+  // The video is the clip as Chrome delivers it (a clip that is taller than 16:9 is centre-cut), at whatever size it plays.
   const scale = Math.max(
     box.width / box.videoWidth,
     box.height / box.videoHeight,
   );
-  const perClipPixel = (box.videoWidth / scene.frame.width) * scale;
+  const perClipPixel = (box.videoWidth / scene.video.width) * scale;
+  const cutX = (scene.frame.width - scene.video.width) / 2;
+  const cutY = (scene.frame.height - scene.video.height) / 2;
   return {
     x:
       box.left +
       (box.width - box.videoWidth * scale) / 2 +
-      entry.cx * perClipPixel,
+      (entry.cx - cutX) * perClipPixel,
     y:
       box.top +
       (box.height - box.videoHeight * scale) / 2 +
-      entry.cy * perClipPixel,
+      (entry.cy - cutY) * perClipPixel,
     size: scene.symbol * perClipPixel,
     video: { width: box.videoWidth, height: box.videoHeight },
   };
@@ -202,7 +215,10 @@ export async function expectMarkersOnCodes(
   for (const entry of codes) {
     const want = await onScreen(page, scene, entry);
     expect(want.video.width, "the clip is playing at its size").toBe(
-      scene.frame.width,
+      scene.video.width,
+    );
+    expect(want.video.height, "the clip is playing at its size").toBe(
+      scene.video.height,
     );
     const outline = await page
       .locator(`[data-marker-outline="${entry.code}"] polygon`)

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { choosePhotoCode, MAX_PHOTO_CHOICES } from "./photo-choice";
+import {
+  choosePhotoCode,
+  MAX_PHOTO_CHOICES,
+  type NamesState,
+  nameLine,
+  type PhotoOption,
+} from "./photo-choice";
+import type { CodeName } from "./types";
 
 const LABEL_A = "HTTPS://BINDEX.EXAMPLE.COM/I/AAAAAA";
 const LABEL_B = "HTTPS://BINDEX.EXAMPLE.COM/I/BBBBBB";
@@ -69,5 +76,66 @@ describe("choosePhotoCode", () => {
       expect(choice.options).toHaveLength(MAX_PHOTO_CHOICES);
       expect(choice.more).toBe(3);
     }
+  });
+});
+
+describe("nameLine: what a row of the Which label? sheet says", () => {
+  const option = (value: string): PhotoOption => ({
+    key: value,
+    value,
+    label: null,
+  });
+  const names = (...entries: CodeName[]): NamesState => ({
+    names: Object.fromEntries(entries.map((entry) => [entry.text, entry])),
+    named: true,
+    failed: false,
+  });
+
+  it("says it is looking until the lookup answers", () => {
+    expect(
+      nameLine(option(EAN), { names: {}, named: false, failed: false }),
+    ).toBe("Looking it up");
+  });
+
+  it("gives the name of what carries the code", () => {
+    expect(
+      nameLine(
+        option(EAN),
+        names({ text: EAN, name: "Flush cutters", kind: "item", matches: 1 }),
+      ),
+    ).toBe("Flush cutters");
+  });
+
+  it('says "Not in this inventory" only when the lookup answered and nothing carries the code', () => {
+    expect(
+      nameLine(
+        option(EAN),
+        names({ text: EAN, name: null, kind: null, matches: 0 }),
+      ),
+    ).toBe("Not in this inventory");
+  });
+
+  it("says the name is not available when the lookup failed, for every row", () => {
+    const failed: NamesState = { names: {}, named: true, failed: true };
+    expect(nameLine(option(EAN), failed)).toBe("Name not available");
+    expect(nameLine(option(EAN_2), failed)).toBe("Name not available");
+  });
+
+  it("says the name is not available for a code the answer left out", () => {
+    expect(
+      nameLine(
+        option(EAN),
+        names({ text: EAN_2, name: null, kind: null, matches: 0 }),
+      ),
+    ).toBe("Name not available");
+  });
+
+  it("says how many parts match a barcode that several parts carry", () => {
+    expect(
+      nameLine(
+        option(EAN),
+        names({ text: EAN, name: null, kind: "matches", matches: 3 }),
+      ),
+    ).toBe("3 parts match");
   });
 });

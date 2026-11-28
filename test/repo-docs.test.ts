@@ -1402,6 +1402,64 @@ describe("the scanner: what the documents say is what the code does", () => {
     const overlay = read("src/components/scan/scan-overlay.tsx");
     expect(overlay.match(/stroke-accent/g) ?? []).toHaveLength(1);
   });
+
+  it("tells the README reader what the scanner takes by itself and what it never does", () => {
+    // The Scan bullet in the features list.
+    expect(readme).toContain("The scanner outlines every code on the screen");
+    expect(readme).toContain("held still in it for about half a second");
+    expect(readme).toContain(
+      "A label that stays in view is not taken again, through up to 2 seconds of glare too",
+    );
+    expect(readme).toContain(
+      "tap it after a moment, or take it out of the picture for 4 seconds and bring it back",
+    );
+    expect(readme).toContain(
+      "only a Bindex label or a product code that exactly one part carries is taken without a press",
+    );
+    expect(readme).not.toContain("a second and a half");
+    expect(readme).not.toContain("a shop's address");
+    // Live scanning, coming back to the tab, and the photo of several labels.
+    expect(readme).toContain("an outline on every code on the screen");
+    expect(readme).toContain(
+      "a label cut off by the screen's edge is not read",
+    );
+    expect(readme).toContain(
+      "When you come back to the tab, a label the camera reads in the square in its first 1.5 seconds back counts as already seen, so tap it to take it",
+    );
+    expect(readme).not.toContain(
+      "the camera's first picture when you come back",
+    );
+    expect(readme).not.toContain("This rests on the first picture");
+    expect(readme).toContain(
+      "or how many parts match a barcode that several parts carry",
+    );
+    expect(readme).toContain(
+      "If the code reader cannot be loaded, the screen says so and asks you to type the code printed on the label, or to try again",
+    );
+    expect(readme).not.toContain("the screen leads with the typed code");
+  });
+
+  it("says in the known limits what was checked with video files and what was not", () => {
+    const limits = readme.slice(
+      readme.indexOf("iPhone Safari has not been tested"),
+    );
+    expect(limits).toContain("with video files played as the camera");
+    expect(limits).toContain("a reading about every 0.9 seconds");
+    expect(limits).toContain(
+      "What is held after coming back to a hidden tab was also run in Chrome with the first pictures after the return blacked out, and in simulations; no end-to-end test covers it",
+    );
+    expect(limits).toContain("It is untested on a real camera");
+    expect(limits).toContain("921,600 pixels");
+    expect(limits).toContain(
+      "about 8 ms on an Apple M4 Pro, which is not a phone",
+    );
+    expect(limits).toContain(
+      "The mapping for the portrait picture a real phone gives is covered by unit tests only",
+    );
+    expect(limits).not.toContain("as it stood before its last change");
+    expect(limits).not.toContain("by the end-to-end suite");
+    expect(limits).not.toContain("not by a run in Chrome");
+  });
 });
 
 describe("the CI workflow file is one GitHub can read", () => {

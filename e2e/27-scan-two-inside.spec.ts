@@ -46,6 +46,11 @@ test("two labels in the square: nothing is taken by itself, a tap on one marker 
   await expect(page.locator('button[data-marker-role="found"]')).toHaveCount(0);
   await shot(page, "two-inside");
 
+  // The screen reader's live region repeats the sentence once it has been stable for about a second.
+  await expect(page.locator("[data-scan-announce]")).toHaveText(
+    "2 labels in the square. Move closer so that one is in the square, or tap the one you want.",
+    { timeout: 5000 },
+  );
   // Many readings go by (about eight a second) and still nothing is taken.
   await page.waitForTimeout(3000);
   await expect(page.getByRole("dialog", { name: "Found it" })).toHaveCount(0);

@@ -3,8 +3,9 @@
  * arithmetic, no DOM, so every step has a test.
  *
  * Three spaces are involved:
- *  - frame: the pixels the decoder read, a square `size` px wide, cut from the
- *    middle of the video and scaled down (see `liveCrop`);
+ *  - frame: the pixels the decoder read: the part of the camera picture that is
+ *    on the screen, scaled down so that it has at most `LIVE_PIXELS` pixels
+ *    (see `liveCrop`);
  *  - video: the pixels of the camera picture, `video.videoWidth` by `videoHeight`;
  *  - view: CSS pixels inside the box that holds the video, which is drawn with
  *    `object-fit: cover` (the picture fills the box and the overflow is cut).
@@ -14,8 +15,16 @@ export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
 export type Rect = { left: number; top: number; width: number; height: number };
 
-/** Longest side of the square cut from the middle of the video frame that is decoded. */
-export const LIVE_FRAME = 960;
+/**
+ * Most pixels of the frame that is decoded. The limit is on the area, not on
+ * the long side: an upright 1080 x 1920 picture shown in a tall box is read
+ * whole at 679 x 1357 (a long-side limit of 960 px made it 481 x 960, half the
+ * resolution in the square, so a small label had to be about twice as near),
+ * and a landscape one at 1280 x 720. The cost is the time of a reading, about
+ * twice that of the old limit (see docs/architecture.md); pace.ts keeps the
+ * phone cool by resting a third of every reading.
+ */
+export const LIVE_PIXELS = 921_600;
 
 /** The square on the screen that decides what is taken, in CSS pixels. */
 export const SQUARE_EDGE = 200;
@@ -24,38 +33,58 @@ export const SQUARE_EDGE = 200;
 export type FrameCrop = {
   /** The camera picture, in video pixels. */
   video: Size;
-  /** Edge of the square cut from the middle of the picture, in video pixels. */
-  side: number;
-  /** Top-left corner of that square, in video pixels. */
-  originX: number;
-  originY: number;
-  /** Edge of the decoded frame, in pixels (the square scaled down to at most LIVE_FRAME). */
-  size: number;
+  /** The part of the picture that is on the screen, in video pixels. */
+  region: Rect;
+  /** The decoded frame, in pixels: the region scaled down to at most LIVE_PIXELS pixels. */
+  frame: Size;
 };
 
 /**
- * The largest centred square of the video, scaled down to at most `maxSize`.
- * Null while the camera has no picture yet.
+ * The part of the camera picture that is on the screen, scaled to at most
+ * `maxPixels` pixels in all. The video is drawn with `object-fit: cover`
+ * and centred, so the picture is scaled by the larger of the two ratios and
+ * the overflow is cut evenly from both sides; that cut-off part is not read,
+ * and everything that is shown is. Null while the camera has no picture or the
+ * box that holds it has no size yet.
  */
-export function liveCrop(video: Size, maxSize = LIVE_FRAME): FrameCrop | null {
-  const { width, height } = video;
-  if (!(width > 0) || !(height > 0)) return null;
-  const side = Math.min(width, height);
+export function liveCrop(
+  video: Size,
+  view: Size,
+  maxPixels = LIVE_PIXELS,
+): FrameCrop | null {
+  if (
+    !(video.width > 0) ||
+    !(video.height > 0) ||
+    !(view.width > 0) ||
+    !(view.height > 0)
+  ) {
+    return null;
+  }
+  // View pixels per video pixel.
+  const scale = Math.max(view.width / video.width, view.height / video.height);
+  const width = Math.min(video.width, view.width / scale);
+  const height = Math.min(video.height, view.height / scale);
+  const shrink = Math.min(1, Math.sqrt(maxPixels / (width * height)));
   return {
-    video: { width, height },
-    side,
-    originX: (width - side) / 2,
-    originY: (height - side) / 2,
-    size: Math.min(side, maxSize),
+    video: { width: video.width, height: video.height },
+    region: {
+      left: (video.width - width) / 2,
+      top: (video.height - height) / 2,
+      width,
+      height,
+    },
+    frame: {
+      width: Math.max(1, Math.round(width * shrink)),
+      height: Math.max(1, Math.round(height * shrink)),
+    },
   };
 }
 
 /** A point of the decoded frame in video pixels. */
 export function frameToVideo(point: Point, crop: FrameCrop): Point {
-  const scale = crop.side / crop.size;
   return {
-    x: crop.originX + point.x * scale,
-    y: crop.originY + point.y * scale,
+    x: crop.region.left + point.x * (crop.region.width / crop.frame.width),
+    y: crop.region.top + point.y * (crop.region.height / crop.frame.height),
   };
 }
 
@@ -131,4 +160,20 @@ export function boundsOf(points: readonly Point[]): Rect {
     maxY = Math.max(maxY, point.y);
   }
   return { left: minX, top: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/** The area of a polygon (shoelace), always positive. */
+export function polygonArea(points: readonly Point[]): number {
+  let twice = 0;
+  for (let index = 0; index < points.length; index++) {
+    const a = points[index] as Point;
+    const b = points[(index + 1) % points.length] as Point;
+    twice += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(twice) / 2;
+}
+
+/** The size of an outline: the edge of the square with the same area, so a tilted code is as large as an upright one. */
+export function outlineSize(points: readonly Point[]): number {
+  return Math.sqrt(polygonArea(points));
 }

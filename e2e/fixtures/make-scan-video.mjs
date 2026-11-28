@@ -2,8 +2,14 @@
 //
 //   scan-label.mjpeg        the "camera" of e2e/17-scan-camera.spec.ts: a short MJPEG
 //                           clip of one label QR code (Chrome plays it back as a fake webcam)
-//   scan-*.mjpeg            one clip per scene of scan-scenes.json (e2e/27, 28, 29): several
-//                           labels at known places on a white 1920 x 1080 frame
+//   scan-*.mjpeg            one clip per scene of scan-scenes.json (e2e/27, 28, 29, 40 to 43):
+//                           labels at known places on a white 1920 x 1080 frame. A scene with
+//                           a "duration" changes over time (a label that goes away and comes
+//                           back, one that is missed for 0.4 s, one that slides and then is
+//                           held): 30 frames a second, every code drawn only in its "visible"
+//                           windows and moving between its "keys" in straight lines. Chrome
+//                           plays an MJPEG file at 30 frames a second and loops it, whatever
+//                           rate the file was made at.
 //   scan-photo-*.jpg        the photos of e2e/30-scan-photo.spec.ts
 //
 //   node e2e/fixtures/make-scan-video.mjs
@@ -26,22 +32,53 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "scan-label.mjpeg");
 const SCENES = JSON.parse(readFileSync(join(HERE, "scan-scenes.json"), "utf8"));
 
+/**
+ * The overlay options of a code that changes over time: it is drawn only while
+ * `t` (seconds) is inside one of its visible windows, and its middle follows its
+ * keys, [seconds, x, y], in straight lines (before the first key and after the
+ * last it stays where that key puts it). A code with no keys stays at cx, cy.
+ */
+function timedOverlay(entry, width, height) {
+  const keys = entry.keys ?? [[0, entry.cx, entry.cy]];
+  const along = (axis) => {
+    // Nested if(): the last key's value is the fallback, each segment is a straight line.
+    let expression = String(keys.at(-1)[axis]);
+    for (let index = keys.length - 2; index >= 0; index--) {
+      const [t0, ...from] = keys[index];
+      const [t1, ...to] = keys[index + 1];
+      const a = from[axis - 1];
+      const b = to[axis - 1];
+      expression = `if(lt(t,${t1}),${a}+(${b}-${a})*(t-${t0})/(${t1}-${t0}),${expression})`;
+    }
+    // Before the first key: its place.
+    return `if(lt(t,${keys[0][0]}),${keys[0][axis]},${expression})`;
+  };
+  const visible = (entry.visible ?? [[0, 1e6]])
+    .map(([from, to]) => `gte(t,${from})*lt(t,${to})`)
+    .join("+");
+  const x = `round(${along(1)}-${width / 2})`;
+  const y = `round(${along(2)}-${height / 2})`;
+  return `x='${x}':y='${y}':eval=frame:enable='${visible}'`;
+}
+
 const work = mkdtempSync(join(tmpdir(), "bindex-scan-video-"));
 try {
   const png = await QRCode.toBuffer(PAYLOAD, {
     errorCorrectionLevel: "M",
     margin: 4,
-    scale: 8,
+    scale: 6,
   });
   writeFileSync(join(work, "qr.png"), png);
-  // Two frames (half a second at 4 frames a second; Chrome loops the file), on a white 480 x 360 frame, QR centred
-  // and shown at an integer scale so the modules stay sharp.
+  // Two frames (half a second at 4 frames a second; Chrome loops the file), on a white 480 x 360 frame, the QR
+  // centred at its own size (6 px a module, 198 px with its quiet zone, so the modules stay sharp). The page
+  // reads only what its box shows, which on a 390 px phone is the middle 180 px of this frame's width: the
+  // symbol (150 px) has to fit in that.
   execFileSync(
     "ffmpeg",
     [
       ...["-y", "-loglevel", "error", "-loop", "1", "-t", "0.5", "-r", "4"],
       ...["-i", join(work, "qr.png")],
-      ...["-vf", "scale=-1:360:flags=neighbor,pad=480:360:(ow-iw)/2:0:white"],
+      ...["-vf", "pad=480:360:(ow-iw)/2:(oh-ih)/2:white"],
       // 4:2:0 JPEG frames: Chrome's fake camera shows a green frame for 4:4:4.
       ...[
         "-c:v",
@@ -62,7 +99,12 @@ try {
   // The scenes: white frame, each code's QR image overlaid with its centre at (cx, cy).
   const drawn = [];
   for (const [name, scene] of Object.entries(SCENES.scenes)) {
-    drawn.push({ name, ...scene, frame: SCENES.frame, kind: "clip" });
+    drawn.push({
+      name,
+      ...scene,
+      frame: scene.frame ?? SCENES.frame,
+      kind: "clip",
+    });
   }
   for (const [name, photo] of Object.entries(SCENES.photos)) {
     drawn.push({ name, ...photo, kind: "photo" });
@@ -88,7 +130,9 @@ try {
       inputs.push("-i", file);
       const out = `v${index}`;
       chain.push(
-        `[${last}][${index + 1}:v]overlay=${Math.round(entry.cx - width / 2)}:${Math.round(entry.cy - height / 2)}[${out}]`,
+        scene.duration === undefined
+          ? `[${last}][${index + 1}:v]overlay=${Math.round(entry.cx - width / 2)}:${Math.round(entry.cy - height / 2)}[${out}]`
+          : `[${last}][${index + 1}:v]overlay=${timedOverlay(entry, width, height)}[${out}]`,
       );
       last = out;
     }
@@ -96,7 +140,12 @@ try {
     const target = join(HERE, scene.file);
     const common = [
       ...["-y", "-loglevel", "error"],
-      ...["-f", "lavfi", "-i", `color=c=white:s=${width}x${height}:r=4:d=0.5`],
+      ...[
+        ...["-f", "lavfi", "-i"],
+        scene.duration === undefined
+          ? `color=c=white:s=${width}x${height}:r=4:d=0.5`
+          : `color=c=white:s=${width}x${height}:r=30:d=${scene.duration}`,
+      ],
       ...inputs,
       ...["-filter_complex", chain.join(";")],
       ...["-map", `[${last}]`],
@@ -105,7 +154,17 @@ try {
     execFileSync(
       "ffmpeg",
       scene.kind === "clip"
-        ? [...common, ...["-c:v", "mjpeg", "-q:v", "2", "-f", "mjpeg", target]]
+        ? [
+            ...common,
+            // Many frames: a lower quality keeps the file small enough to commit.
+            ...[
+              "-c:v",
+              "mjpeg",
+              "-q:v",
+              scene.duration === undefined ? "2" : "5",
+            ],
+            ...["-f", "mjpeg", target],
+          ]
         : [...common, ...["-frames:v", "1", "-q:v", "2", target]],
       { stdio: "inherit" },
     );

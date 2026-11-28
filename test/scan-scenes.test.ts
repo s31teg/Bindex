@@ -8,11 +8,12 @@ import {
   scanSquare,
   videoToView,
 } from "@/components/scan/geometry";
-import { classify } from "@/components/scan/sighting";
+import { REPEAT_WINDOW_MS } from "@/components/scan/repeat-filter";
+import { classify, pickCandidates } from "@/components/scan/sighting";
 import { CODE_PATTERN } from "@/lib/codes";
 
 /**
- * The fixtures of the live-scanner specs (e2e/27 to 30) describe where each
+ * The fixtures of the live-scanner specs (e2e/27 to 30, 40 to 43) describe where each
  * code is drawn. This test holds them to what their names say, with the app's
  * own square and sighting rules, at the two screen sizes the specs use: the
  * phone's scanner box (390 x 779 px) and the desktop panel (576 x 576 px).
@@ -21,22 +22,44 @@ import { CODE_PATTERN } from "@/lib/codes";
  */
 
 const dir = join(__dirname, "../e2e/fixtures");
+
+type Entry = {
+  code: string;
+  cx: number;
+  cy: number;
+  /** Seconds in which the code is drawn (a scene that changes over time). */
+  visible?: [number, number][];
+  /** Seconds, x, y: where the code is between two times. */
+  keys?: [number, number, number][];
+};
+
+type Size = { width: number; height: number };
+
 const file = JSON.parse(
   readFileSync(join(dir, "scan-scenes.json"), "utf8"),
 ) as {
-  frame: { width: number; height: number };
+  frame: Size;
   modules: number;
   quietModules: number;
   scale: number;
   scenes: Record<
     string,
-    { file: string; codes: { code: string; cx: number; cy: number }[] }
+    {
+      file: string;
+      /** Seconds: the scene changes over time and loops. */
+      duration?: number;
+      /** The clip's own size, when it is not the common one. */
+      frame?: Size;
+      /** What Chrome delivers of the clip (it cuts a 720 x 1280 file to 720 x 1080). */
+      video?: Size;
+      codes: Entry[];
+    }
   >;
   photos: Record<
     string,
     {
       file: string;
-      frame: { width: number; height: number };
+      frame: Size;
       codes: { code: string; cx: number; cy: number }[];
     }
   >;
@@ -47,11 +70,29 @@ const views = {
   desktop: { width: 576, height: 576 },
 };
 
+/** The clip a scene is drawn on, and the picture the browser gets from it. */
+function pictureOf(name: string) {
+  const scene = file.scenes[name];
+  if (!scene) throw new Error(name);
+  const frame = scene.frame ?? file.frame;
+  const video = scene.video ?? frame;
+  return {
+    scene,
+    frame,
+    video,
+    // The cut-off at the top and the left, in clip pixels.
+    cutX: (frame.width - video.width) / 2,
+    cutY: (frame.height - video.height) / 2,
+  };
+}
+
 /** The four corners of a code's symbol, in clip pixels, mapped to the view as the page maps them. */
 function onView(
+  name: string,
   entry: { cx: number; cy: number },
-  view: { width: number; height: number },
+  view: Size,
 ): { value: string; points: Point[] } {
+  const { video, cutX, cutY } = pictureOf(name);
   const half = (file.modules * file.scale) / 2;
   const corners = [
     { x: entry.cx - half, y: entry.cy - half },
@@ -59,25 +100,31 @@ function onView(
     { x: entry.cx + half, y: entry.cy + half },
     { x: entry.cx - half, y: entry.cy + half },
   ];
-  const video = file.frame;
   return {
     value: "",
-    points: corners.map((corner) => videoToView(corner, video, view)),
+    points: corners.map((corner) =>
+      videoToView({ x: corner.x - cutX, y: corner.y - cutY }, video, view),
+    ),
   };
 }
 
 function sight(sceneName: string, size: keyof typeof views) {
-  const scene = file.scenes[sceneName];
-  if (!scene) throw new Error(sceneName);
+  const { scene } = pictureOf(sceneName);
   const view = views[size];
   return classify(
     scene.codes.map((entry) => ({
-      ...onView(entry, view),
+      ...onView(sceneName, entry, view),
       value: `HTTPS://BINDEX.EXAMPLE.COM/I/${entry.code}`,
     })),
     scanSquare(view),
   );
 }
+
+/** Every place a code is drawn: where it is held, and each key of its path. */
+const placesOf = (entry: Entry) => [
+  { x: entry.cx, y: entry.cy },
+  ...(entry.keys ?? []).map(([, x, y]) => ({ x, y })),
+];
 
 describe("the scenes of the live-scanner specs", () => {
   it("name files that exist, with codes the app accepts, each used once", () => {
@@ -98,13 +145,14 @@ describe("the scenes of the live-scanner specs", () => {
   it("draw every symbol, quiet zone included, inside the frame and clear of its neighbours", () => {
     const side = (file.modules + 2 * file.quietModules) * file.scale;
     for (const [name, scene] of Object.entries(file.scenes)) {
+      const { frame } = pictureOf(name);
       for (const entry of scene.codes) {
-        expect(entry.cx - side / 2, name).toBeGreaterThanOrEqual(0);
-        expect(entry.cx + side / 2, name).toBeLessThanOrEqual(file.frame.width);
-        expect(entry.cy - side / 2, name).toBeGreaterThanOrEqual(0);
-        expect(entry.cy + side / 2, name).toBeLessThanOrEqual(
-          file.frame.height,
-        );
+        for (const place of placesOf(entry)) {
+          expect(place.x - side / 2, name).toBeGreaterThanOrEqual(0);
+          expect(place.x + side / 2, name).toBeLessThanOrEqual(frame.width);
+          expect(place.y - side / 2, name).toBeGreaterThanOrEqual(0);
+          expect(place.y + side / 2, name).toBeLessThanOrEqual(frame.height);
+        }
       }
       for (const [index, a] of scene.codes.entries()) {
         for (const b of scene.codes.slice(index + 1)) {
@@ -118,41 +166,115 @@ describe("the scenes of the live-scanner specs", () => {
     }
   });
 
-  it("keep every code inside the part of the clip the decoder reads and the phone shows", () => {
-    const crop = liveCrop(file.frame);
-    if (!crop) throw new Error("no crop");
-    for (const scene of Object.values(file.scenes)) {
+  it("keep every code in the part of the picture that the phone shows, and so in the part the decoder reads", () => {
+    for (const [name, scene] of Object.entries(file.scenes)) {
+      const { video, cutX, cutY } = pictureOf(name);
+      const crop = liveCrop(video, views.phone);
+      if (!crop) throw new Error("no crop");
+      const half = (file.modules * file.scale) / 2;
       for (const entry of scene.codes) {
-        // Decoded: the middle 1080 x 1080 of the 1920 x 1080 clip.
-        expect(entry.cx).toBeGreaterThan(crop.originX);
-        expect(entry.cx).toBeLessThan(crop.originX + crop.side);
-        // Shown: the middle 540 px of its width on the phone's box.
-        const left = videoToView(
-          { x: entry.cx, y: entry.cy },
-          file.frame,
-          views.phone,
-        );
-        expect(left.x).toBeGreaterThan(0);
-        expect(left.x).toBeLessThan(views.phone.width);
-        expect(left.y).toBeGreaterThan(0);
-        expect(left.y).toBeLessThan(views.phone.height);
+        for (const place of placesOf(entry)) {
+          const x = place.x - cutX;
+          const y = place.y - cutY;
+          // Decoded: the whole symbol is inside the region read (the part of the picture on the screen).
+          expect(x - half, name).toBeGreaterThanOrEqual(crop.region.left);
+          expect(x + half, name).toBeLessThanOrEqual(
+            crop.region.left + crop.region.width,
+          );
+          expect(y - half, name).toBeGreaterThanOrEqual(crop.region.top);
+          expect(y + half, name).toBeLessThanOrEqual(
+            crop.region.top + crop.region.height,
+          );
+          // Shown: on the phone's box.
+          const shown = videoToView({ x, y }, video, views.phone);
+          expect(shown.x, name).toBeGreaterThan(0);
+          expect(shown.x, name).toBeLessThan(views.phone.width);
+          expect(shown.y, name).toBeGreaterThan(0);
+          expect(shown.y, name).toBeLessThan(views.phone.height);
+        }
       }
     }
   });
 
   it("agree with the frame mapping the page uses", () => {
-    // The frame's middle is the clip's middle on both boxes.
-    const crop = liveCrop(file.frame);
-    if (!crop) throw new Error("no crop");
+    // The frame's middle is the picture's middle on both boxes.
     for (const view of Object.values(views)) {
+      const crop = liveCrop(file.frame, view);
+      if (!crop) throw new Error("no crop");
       const middle = frameToView(
-        { x: crop.size / 2, y: crop.size / 2 },
+        { x: crop.frame.width / 2, y: crop.frame.height / 2 },
         crop,
         view,
       );
       expect(middle.x).toBeCloseTo(view.width / 2, 6);
       expect(middle.y).toBeCloseTo(view.height / 2, 6);
     }
+  });
+
+  it("time the scenes that change in whole loops of the 30 frames a second Chrome plays", () => {
+    for (const [name, scene] of Object.entries(file.scenes)) {
+      if (scene.duration === undefined) continue;
+      expect(Number.isInteger(scene.duration * 30), name).toBe(true);
+      for (const entry of scene.codes) {
+        for (const [from, to] of entry.visible ?? []) {
+          expect(from, name).toBeGreaterThanOrEqual(0);
+          expect(to, name).toBeLessThanOrEqual(scene.duration);
+          expect(to, name).toBeGreaterThan(from);
+        }
+        for (const [index, key] of (entry.keys ?? []).entries()) {
+          const [before] = (entry.keys ?? [])[index - 1] ?? [-1];
+          expect(key[0], name).toBeGreaterThan(before);
+        }
+      }
+    }
+  });
+
+  it("make the scenes mean what their names say", () => {
+    const loop = (name: string) => {
+      const scene = file.scenes[name];
+      if (!scene?.duration) throw new Error(name);
+      return scene;
+    };
+    // return: the label is gone for longer than the repeat window (3.75 s) and a slow reading, and in view for long enough to be taken.
+    const back = loop("return").codes[0]?.visible?.[0];
+    expect(back).toBeDefined();
+    expect(
+      ((loop("return").duration ?? 0) - (back?.[1] ?? 0)) * 1000,
+    ).toBeGreaterThanOrEqual(REPEAT_WINDOW_MS + 500);
+    expect((back?.[1] ?? 0) - (back?.[0] ?? 0)).toBeGreaterThanOrEqual(3);
+    // flicker: the second label is missing for 1.2 s of every loop (longer than a glare of 1.0 s, shorter than the 1.5 s a vanished label keeps blocking), the first never.
+    const flicker = loop("flicker");
+    const [first, second] = flicker.codes;
+    expect(first?.visible).toEqual([[0, flicker.duration]]);
+    expect(
+      (flicker.duration ?? 0) - (second?.visible?.[0]?.[1] ?? 0),
+    ).toBeCloseTo(1.2, 6);
+    // slide: the label crosses the whole square (277 clip px wide on the phone) fast, comes back out of it, pans slowly
+    // from outside the square into it and across (about two thirds of a label size a second, a label being 125 clip px:
+    // no stillness before the pan, so the dwell can only start inside the square), then is held in it.
+    const slide = loop("slide").codes[0];
+    const keys = slide?.keys ?? [];
+    const speeds = keys.slice(1).map(([t, x], index) => {
+      const [t0, x0] = keys[index] ?? [0, 0, 0];
+      return Math.abs(x - x0) / (t - t0);
+    });
+    const label = file.modules * file.scale;
+    expect(speeds).toHaveLength(4);
+    // The two fast legs go faster than 150 clip px a second.
+    expect(speeds.slice(0, 2).every((speed) => speed > 150)).toBe(true);
+    // The slow pan is between 0.5 and 0.7 label sizes a second: slower than a sweep, faster than "held".
+    expect(speeds[2] ?? 0).toBeGreaterThan(0.5 * label);
+    expect(speeds[2] ?? 0).toBeLessThan(0.7 * label);
+    const [, panFrom] = keys[2] ?? [0, 0];
+    const [, panTo] = keys[3] ?? [0, 0];
+    // It starts outside the square, on the left, and ends inside it.
+    expect(panFrom).toBeLessThan(960 - 277 / 2);
+    expect(panTo).toBeGreaterThan(960 - 277 / 2);
+    expect(panTo).toBeLessThan(960 + 277 / 2);
+    // The last leg is held still.
+    expect(speeds[3]).toBe(0);
+    expect(Math.min(...keys.map(([, x]) => x))).toBeLessThan(960 - 277 / 2);
+    expect(Math.max(...keys.map(([, x]) => x))).toBeGreaterThan(960 + 277 / 2);
   });
 
   for (const size of ["phone", "desktop"] as const) {
@@ -163,23 +285,63 @@ describe("the scenes of the live-scanner specs", () => {
           true,
           true,
         ]);
-        expect(sighting.target).toBeNull();
+        expect(sighting.candidates).toHaveLength(2);
       });
 
-      it("inside-outside: one label is in the square and is the target, the other is outside", () => {
+      it("inside-outside: one label is in the square and is the one candidate, the other is outside", () => {
         const sighting = sight("inside-outside", size);
         expect(sighting.placed.map((code) => code.inSquare)).toEqual([
           true,
           false,
         ]);
-        expect(sighting.target?.key).toBe("SCANC1");
+        expect(sighting.candidates.map((code) => code.key)).toEqual(["SCANC1"]);
       });
 
       it("only-outside: the one label is outside the square, so nothing is taken", () => {
         const sighting = sight("only-outside", size);
         expect(sighting.placed.map((code) => code.inSquare)).toEqual([false]);
-        expect(sighting.target).toBeNull();
+        expect(sighting.candidates).toEqual([]);
+      });
+
+      it("return and slide: the one label is held in the square", () => {
+        for (const name of ["return", "slide"]) {
+          const sighting = sight(name, size);
+          expect(sighting.candidates, name).toHaveLength(1);
+        }
+      });
+
+      it("flicker: both labels are in the square, so the first is never alone unless the second has been gone", () => {
+        const sighting = sight("flicker", size);
+        expect(sighting.placed.map((code) => code.inSquare)).toEqual([
+          true,
+          true,
+        ]);
+        expect(
+          pickCandidates(sighting.placed.filter((c) => c.inSquare)),
+        ).toHaveLength(2);
       });
     });
   }
+
+  it("portrait: both labels are in view and outside the square, at the top and at the bottom of the phone's screen", () => {
+    const sighting = sight("portrait", "phone");
+    expect(sighting.placed.map((code) => code.inSquare)).toEqual([
+      false,
+      false,
+    ]);
+    const [top, bottom] = sighting.placed;
+    // The top label is in the top fifth of the 779 px screen, the other in the bottom fifth: the
+    // part the old centred square never read (it read only the middle two thirds of the picture).
+    expect(top?.centre.y ?? 999).toBeLessThan(779 * 0.2);
+    expect(bottom?.centre.y ?? 0).toBeGreaterThan(779 * 0.8);
+    const { video, cutY } = pictureOf("portrait");
+    const oldSquare = {
+      top: (video.height - video.width) / 2,
+      bottom: (video.height + video.width) / 2,
+    };
+    for (const entry of pictureOf("portrait").scene.codes) {
+      const y = entry.cy - cutY;
+      expect(y < oldSquare.top + 62 || y > oldSquare.bottom - 62).toBe(true);
+    }
+  });
 });

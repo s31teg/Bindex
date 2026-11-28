@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { Client } from "pg";
 import { cell, createBox, createItem, tag } from "./support/data";
 import { giveCode, quantityOf, shotBothSizes } from "./support/scan-scene";
 import { type App, expect, test } from "./support/test";
@@ -22,6 +23,32 @@ async function noCamera(page: App["page"]) {
         new DOMException("Requested device not found", "NotFoundError"),
       );
   });
+}
+
+/**
+ * Lets the app's database take connections or not, and drops those it holds:
+ * "the database is briefly down" without stopping the server.
+ */
+async function allowDatabase(allow: boolean) {
+  const url = new URL(process.env.E2E_DATABASE_URL ?? "");
+  const name = decodeURIComponent(url.pathname.slice(1));
+  if (!name.endsWith("_e2e")) throw new Error("not an e2e database");
+  url.pathname = "/postgres";
+  const client = new Client({ connectionString: url.toString() });
+  await client.connect();
+  try {
+    await client.query(
+      `alter database "${name}" allow_connections ${allow ? "true" : "false"}`,
+    );
+    if (!allow) {
+      await client.query(
+        "select pg_terminate_backend(pid) from pg_stat_activity where datname = $1 and pid <> pg_backend_pid()",
+        [name],
+      );
+    }
+  } finally {
+    await client.end();
+  }
 }
 
 async function twoItems(app: App) {
@@ -105,5 +132,84 @@ test("a photo with one label is taken as it is", async ({ app, page }) => {
   const sheet = page.getByRole("dialog", { name: "Found it" });
   await expect(sheet).toBeVisible({ timeout: 30_000 });
   await expect(sheet).toContainText(item.name);
+  await app.check();
+});
+
+test("when the names lookup fails the rows say the name is not available, not that the code is unknown (S8)", async ({
+  app,
+  page,
+}) => {
+  await noCamera(page);
+  await app.signIn("/inventory");
+  await twoItems(app);
+
+  await app.visit("/scan?mode=take-out");
+  await app.hydrated();
+  // The request is refused on purpose, and the browser logs that.
+  app.allowConsoleError(/Failed to load resource/);
+  // The only request the page makes after the photo is read is the names lookup (a server action).
+  await page.route("**/scan**", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.continue(),
+  );
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles(fixture("scan-photo-two.jpg"));
+
+  const sheet = page.getByRole("dialog", { name: "Which label?" });
+  await expect(sheet).toBeVisible({ timeout: 30_000 });
+  const first = sheet.getByRole("button", { name: /SCANP1/ });
+  const second = sheet.getByRole("button", { name: /SCANP2/ });
+  await expect(first).toContainText("Name not available");
+  await expect(second).toContainText("Name not available");
+  await expect(sheet).not.toContainText("Not in this inventory");
+  await shotBothSizes(page, "photo-two-names-failed");
+  await app.check();
+});
+
+test("with the database briefly down, a photo with several labels still lists them, as 'Name not available', and the screen stays (T8d)", async ({
+  app,
+  page,
+}) => {
+  await noCamera(page);
+  await app.signIn("/inventory");
+  const { one, two } = await twoItems(app);
+
+  await app.visit("/scan?mode=take-out");
+  await app.hydrated();
+  // The server logs the failed lookup and the browser the failed connection; both are expected here.
+  app.allowConsoleError(/Failed to load resource|500|503/);
+  await allowDatabase(false);
+  try {
+    await page
+      .locator('input[type="file"]')
+      .setInputFiles(fixture("scan-photo-two.jpg"));
+    const sheet = page.getByRole("dialog", { name: "Which label?" });
+    await expect(sheet).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByRole("button", { name: /SCANP1/ })).toContainText(
+      "Name not available",
+    );
+    await expect(sheet.getByRole("button", { name: /SCANP2/ })).toContainText(
+      "Name not available",
+    );
+    await expect(sheet).not.toContainText("Not in this inventory");
+    // The scan screen is still there: not replaced by the whole-page error.
+    await expect(page.getByText("Something went wrong")).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Scan" })).toBeAttached();
+  } finally {
+    await allowDatabase(true);
+  }
+  // The database is back: the names are found again, and nothing was taken meanwhile.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Which label?" })).toBeHidden();
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles(fixture("scan-photo-two.jpg"));
+  const again = page.getByRole("dialog", { name: "Which label?" });
+  await expect(again.getByRole("button", { name: /SCANP1/ })).toContainText(
+    one.name,
+    { timeout: 30_000 },
+  );
+  expect(await quantityOf(app, one)).toBe(5);
+  expect(await quantityOf(app, two)).toBe(5);
   await app.check();
 });

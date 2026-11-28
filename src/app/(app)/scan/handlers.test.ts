@@ -3,6 +3,7 @@ import { runAction } from "@/server/actions";
 import { getCodeFor } from "@/server/services/codes";
 import { createItem } from "@/server/services/items";
 import { createBox } from "@/server/services/locations";
+import { adjustStock, listMovements } from "@/server/services/stock";
 import { startCheck } from "@/server/services/stock-checks";
 import { addSupplierLink } from "@/server/services/suppliers";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
@@ -84,11 +85,73 @@ describe("namesHandler", () => {
     ];
     const { names } = await namesHandler(namesSchema.parse({ texts }), ctx());
     expect(names).toEqual([
-      { text: texts[0], name: "Heat-set insert M3×5×4", kind: "item" },
-      { text: texts[1], name: "Flush cutters", kind: "item" },
-      { text: texts[2], name: "Box 01", kind: "place" },
-      { text: texts[3], name: null, kind: null },
-      { text: texts[4], name: null, kind: null },
+      {
+        text: texts[0],
+        name: "Heat-set insert M3×5×4",
+        kind: "item",
+        matches: 1,
+      },
+      { text: texts[1], name: "Flush cutters", kind: "item", matches: 1 },
+      { text: texts[2], name: "Box 01", kind: "place", matches: 1 },
+      { text: texts[3], name: null, kind: null, matches: 0 },
+      { text: texts[4], name: null, kind: null, matches: 0 },
+    ]);
+  });
+
+  it("says how many parts match a code several parts carry, and never names one of them", async () => {
+    const { insert } = await world();
+    const { compartments } = await createBox(t.db, {
+      name: "Box 02",
+      rows: 1,
+      cols: 2,
+    });
+    const [spot] = compartments;
+    if (!spot) throw new Error("no compartment");
+    await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Heat-set insert",
+        spec: "M4×6",
+        minQty: 0,
+        placement: { locationId: spot.id, quantity: 10 },
+      },
+      actor,
+    );
+    expect(insert.name).toBe("Heat-set insert");
+    const { names } = await namesHandler(
+      namesSchema.parse({ texts: ["Heat-set insert"] }),
+      ctx(),
+    );
+    expect(names).toEqual([
+      { text: "Heat-set insert", name: null, kind: "matches", matches: 2 },
+    ]);
+  });
+
+  it("says how many parts carry a product code that several parts carry, and names none of them", async () => {
+    const { b1 } = await world();
+    const twin = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Heat-set insert",
+        spec: "M4×6",
+        placement: { locationId: b1.id, quantity: 40 },
+      },
+      actor,
+    );
+    await addSupplierLink(t.db, twin.id, {
+      supplier: "Bambu Lab",
+      productCode: "AB012",
+      url: "https://store.example.com/products/insert-m4",
+      packQty: 20,
+    } as never);
+    const { names } = await namesHandler(
+      namesSchema.parse({ texts: ["AB012"] }),
+      ctx(),
+    );
+    expect(names).toEqual([
+      { text: "AB012", name: null, kind: "matches", matches: 2 },
     ]);
   });
 
@@ -181,6 +244,34 @@ describe("lookupHandler", () => {
     if (found.kind === "item") expect(found.item.name).toBe("Heat-set insert");
   });
 
+  it("never resolves a product code that several parts carry to one of them", async () => {
+    const { insert, b1 } = await world();
+    const twin = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Heat-set insert",
+        spec: "M4×6",
+        placement: { locationId: b1.id, quantity: 40 },
+      },
+      actor,
+    );
+    await addSupplierLink(t.db, twin.id, {
+      supplier: "Bambu Lab",
+      productCode: "ab012",
+      url: "https://store.example.com/products/insert-m4",
+      packQty: 20,
+    } as never);
+    expect(insert.id).not.toBe(twin.id);
+    for (const mode of ["look", "take", "count"] as const) {
+      const found = await look("AB012", mode);
+      expect(found, mode).toMatchObject({ kind: "matches", total: 2 });
+    }
+    // The code on one part alone still finds that part.
+    const alone = await look("5901234123457");
+    expect(alone.kind).toBe("matches");
+  });
+
   it("lists matches, or none, for other text", async () => {
     await world();
     const none = await look("5901234123457");
@@ -233,6 +324,120 @@ describe("takeOutHandler", () => {
     expect(first.removed).toBe(1);
     const again = await takeOutHandler(input, ctx());
     expect(again.kind === "taken" && again.item.quantity).toBe(131);
+  });
+
+  it("two calls with one key remove one part, in the ledger too, and the second is answered like the first (a lost response, then a retry)", async () => {
+    const { insert } = await world();
+    const input = takeOutSchema.parse({
+      text: `https://bindex.example.com/I/${insert.code}`,
+      key: "lost-answer-01",
+    });
+    const first = await takeOutHandler(input, ctx());
+    const second = await takeOutHandler(input, ctx());
+    if (first.kind !== "taken" || second.kind !== "taken") {
+      throw new Error("both calls should answer with a take");
+    }
+    expect(first.item.quantity).toBe(131);
+    expect(second.item.quantity).toBe(131);
+    // The same movement: nothing was done the second time.
+    expect(second.movementId).toBe(first.movementId);
+    expect(second.left).toBe(first.left);
+    const { movements } = await listMovements(t.db, { itemId: insert.id });
+    expect(movements.filter((m) => m.delta === -1)).toHaveLength(1);
+  });
+
+  it("answers a repeated key with the take, not 'none left', when the one part was already taken", async () => {
+    const { b1 } = await world();
+    const last = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Last one",
+        placement: { locationId: b1.id, quantity: 1 },
+      },
+      actor,
+    );
+    const input = takeOutSchema.parse({
+      text: String(last.code),
+      key: "last-one-0001",
+    });
+    const first = await takeOutHandler(input, ctx());
+    const again = await takeOutHandler(input, ctx());
+    expect(first.kind === "taken" && first.left).toBe(0);
+    expect(again.kind === "taken" && again.left).toBe(0);
+    // A new key is a new take, and there is none left: refused.
+    const refused = await runAction(
+      takeOutSchema,
+      { text: String(last.code), key: "last-one-0002" },
+      takeOutHandler,
+      signedIn,
+    );
+    expect(refused.ok).toBe(false);
+  });
+
+  it("a repeated key still names the place of the first take when another place holds the most by then", async () => {
+    const { insert, a1 } = await world();
+    // 132 in B1 and 132 in A1: the take comes out of one of them, and then the other holds the most.
+    await adjustStock(
+      t.db,
+      {
+        itemId: insert.id,
+        locationId: a1.id,
+        delta: 132,
+        reason: "receive",
+      },
+      actor,
+    );
+    const input = takeOutSchema.parse({
+      text: String(insert.code),
+      key: "two-place-0001",
+    });
+    const first = await takeOutHandler(input, ctx());
+    const again = await takeOutHandler(input, ctx());
+    expect(first.kind).toBe("taken");
+    expect(again.kind === "taken" && again.movementId).toBe(
+      first.kind === "taken" ? first.movementId : -1,
+    );
+    const { movements } = await listMovements(t.db, { itemId: insert.id });
+    expect(movements.filter((m) => m.delta === -1)).toHaveLength(1);
+  });
+
+  it("a code that several items carry removes nothing: the scan answers with the matches to choose from", async () => {
+    const { insert, b1 } = await world();
+    const twin = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Heat-set insert",
+        spec: "M4×6",
+        placement: { locationId: b1.id, quantity: 40 },
+      },
+      actor,
+    );
+    await addSupplierLink(t.db, twin.id, {
+      supplier: "Bambu Lab",
+      productCode: "AB012",
+      url: "https://store.example.com/products/insert-m4",
+      packQty: 20,
+    } as never);
+    const result = await takeOutHandler(
+      takeOutSchema.parse({ text: "AB012", key: "shared-code-01" }),
+      ctx(),
+    );
+    expect(result.kind).toBe("other");
+    if (result.kind !== "other" || result.lookup.kind !== "matches") {
+      throw new Error("expected the matches to choose from");
+    }
+    expect(result.lookup.total).toBe(2);
+    expect(result.lookup.items.map((item) => item.spec).sort()).toEqual([
+      "M3×5×4",
+      "M4×6",
+    ]);
+    // Neither part lost one.
+    const first = await look(String(insert.code));
+    const second = await look(String(twin.code));
+    expect(first.kind === "item" && first.item.quantity).toBe(132);
+    expect(second.kind === "item" && second.item.quantity).toBe(40);
   });
 
   it("looks up a place label instead of taking anything out", async () => {

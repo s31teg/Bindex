@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Point, Rect } from "./geometry";
-import { agree, classify, codeKey, type ReadCode } from "./sighting";
+import { classify, codeKey, pickCandidates, type ReadCode } from "./sighting";
 
 /** The square used throughout: 200 px, from (100, 100) to (300, 300). */
 const square: Rect = { left: 100, top: 100, width: 200, height: 200 };
@@ -30,25 +30,29 @@ describe("codeKey", () => {
   });
 });
 
+/** The key of the one candidate, or null when there is none or several. */
+const sole = (sighting: ReturnType<typeof classify>) =>
+  sighting.candidates.length === 1
+    ? (sighting.candidates[0]?.key ?? null)
+    : null;
+
 describe("classify: which code is in the square", () => {
   it("counts a code when the middle of its outline is inside, even if its box sticks out", () => {
     // Centre at x = 295, inside; the box reaches x = 335.
     const sighting = classify([at(LABEL_A, 295, 200)], square);
     expect(sighting.placed[0]?.inSquare).toBe(true);
-    expect(sighting.target?.key).toBe("AAAAAA");
+    expect(sole(sighting)).toBe("AAAAAA");
   });
 
   it("does not count a code whose middle is outside, even if its box overlaps the square", () => {
     // Centre at x = 305, outside; the box reaches into the square.
     const sighting = classify([at(LABEL_A, 305, 200)], square);
     expect(sighting.placed[0]?.inSquare).toBe(false);
-    expect(sighting.target).toBeNull();
+    expect(sighting.candidates).toEqual([]);
   });
 
   it("counts the edge of the square as inside", () => {
-    expect(classify([at(LABEL_A, 300, 300)], square).target?.key).toBe(
-      "AAAAAA",
-    );
+    expect(sole(classify([at(LABEL_A, 300, 300)], square))).toBe("AAAAAA");
   });
 
   it("uses the middle of a tilted outline, not its bounding box", () => {
@@ -64,52 +68,61 @@ describe("classify: which code is in the square", () => {
     // Mean of the corners: (305, 200), outside, although a corner is inside.
     expect(classify([tilted], square).placed[0]?.inSquare).toBe(false);
   });
-});
 
-describe("classify: what is taken by itself", () => {
-  it("takes the one label in the square", () => {
-    const sighting = classify([at(LABEL_A, 200, 200)], square);
-    expect(sighting.target?.key).toBe("AAAAAA");
-    expect(sighting.candidates).toBe(1);
-    expect(sighting.roleOf(sighting.placed[0] as never)).toBe("found");
+  it("holds nothing in a square that has no size (a box that is not measured yet)", () => {
+    const empty: Rect = { left: 0, top: 0, width: 0, height: 0 };
+    const sighting = classify([at(LABEL_A, 0, 0, 0)], empty);
+    expect(sighting.placed[0]?.inSquare).toBe(false);
+    expect(sighting.candidates).toEqual([]);
   });
 
-  it("takes nothing from two labels in the square", () => {
+  it("measures a code's size as the edge of the square with its area, tilted or not", () => {
+    expect(classify([at(LABEL_A, 200, 200)], square).placed[0]?.size).toBe(40);
+    const diamond: ReadCode = {
+      value: LABEL_A,
+      points: [
+        { x: 200, y: 160 },
+        { x: 240, y: 200 },
+        { x: 200, y: 240 },
+        { x: 160, y: 200 },
+      ],
+    };
+    expect(classify([diamond], square).placed[0]?.size).toBeCloseTo(56.57, 1);
+  });
+});
+
+describe("classify: which codes could be taken", () => {
+  it("has the one label in the square", () => {
+    const sighting = classify([at(LABEL_A, 200, 200)], square);
+    expect(sole(sighting)).toBe("AAAAAA");
+  });
+
+  it("has both of two labels in the square, and guesses nothing", () => {
     const sighting = classify(
       [at(LABEL_A, 160, 200), at(LABEL_B, 240, 200)],
       square,
     );
-    expect(sighting.target).toBeNull();
-    expect(sighting.candidates).toBe(2);
-    expect(sighting.placed.map((code) => sighting.roleOf(code))).toEqual([
-      "square",
-      "square",
+    expect(sighting.candidates.map((code) => code.key)).toEqual([
+      "AAAAAA",
+      "BBBBBB",
     ]);
   });
 
-  it("takes the one inside when another label is outside, and marks the other as outside", () => {
+  it("leaves out a label that is outside the square", () => {
     const sighting = classify(
       [at(LABEL_B, 200, 450), at(LABEL_A, 200, 200)],
       square,
     );
-    expect(sighting.target?.key).toBe("AAAAAA");
-    expect(sighting.placed.map((code) => sighting.roleOf(code))).toEqual([
-      "outside",
-      "found",
-    ]);
+    expect(sole(sighting)).toBe("AAAAAA");
+    expect(sighting.placed.map((code) => code.inSquare)).toEqual([false, true]);
   });
 
-  it("takes nothing when the only labels are outside, and marks them outside", () => {
+  it("has nothing when the only labels are outside", () => {
     const sighting = classify(
       [at(LABEL_A, 500, 200), at(LABEL_B, 200, 450)],
       square,
     );
-    expect(sighting.target).toBeNull();
-    expect(sighting.candidates).toBe(0);
-    expect(sighting.placed.map((code) => sighting.roleOf(code))).toEqual([
-      "outside",
-      "outside",
-    ]);
+    expect(sighting.candidates).toEqual([]);
   });
 
   it("puts a label before a product barcode in the square", () => {
@@ -117,28 +130,25 @@ describe("classify: what is taken by itself", () => {
       [at(EAN, 160, 200), at(LABEL_A, 240, 200)],
       square,
     );
-    expect(sighting.target?.key).toBe("AAAAAA");
-    expect(sighting.placed.map((code) => sighting.roleOf(code))).toEqual([
-      "square",
-      "found",
-    ]);
+    expect(sole(sighting)).toBe("AAAAAA");
+    // The barcode is in the square but is not a candidate.
+    expect(sighting.placed.map((code) => code.inSquare)).toEqual([true, true]);
   });
 
-  it("takes a product barcode only when no label is in the square", () => {
-    expect(classify([at(EAN, 200, 200)], square).target?.key).toBe(EAN);
+  it("has a product barcode only when no label is in the square", () => {
+    expect(sole(classify([at(EAN, 200, 200)], square))).toBe(EAN);
     // A label outside the square does not stop the barcode inside it.
     expect(
-      classify([at(EAN, 200, 200), at(LABEL_A, 500, 200)], square).target?.key,
+      sole(classify([at(EAN, 200, 200), at(LABEL_A, 500, 200)], square)),
     ).toBe(EAN);
   });
 
-  it("does not guess between two product barcodes in the square", () => {
+  it("has both of two product barcodes in the square", () => {
     const sighting = classify([at(EAN, 160, 200), at(EAN_2, 240, 200)], square);
-    expect(sighting.target).toBeNull();
-    expect(sighting.candidates).toBe(2);
+    expect(sighting.candidates).toHaveLength(2);
   });
 
-  it("does not guess between three labels, one of them a copy of another", () => {
+  it("has three labels, one of them a copy of another, as three", () => {
     const sighting = classify(
       [
         at(LABEL_A, 140, 200),
@@ -148,7 +158,7 @@ describe("classify: what is taken by itself", () => {
       ],
       square,
     );
-    expect(sighting.target).toBeNull();
+    expect(sighting.candidates).toHaveLength(3);
     expect(sighting.placed).toHaveLength(3);
   });
 
@@ -158,51 +168,22 @@ describe("classify: what is taken by itself", () => {
       square,
     );
     expect(sighting.placed).toHaveLength(1);
-    expect(sighting.target?.key).toBe("AAAAAA");
-    expect(sighting.target?.centre).toEqual({ x: 200, y: 200 });
+    expect(sole(sighting)).toBe("AAAAAA");
+    expect(sighting.candidates[0]?.centre).toEqual({ x: 200, y: 200 });
   });
 
   it("has nothing when nothing was read, and skips empty text", () => {
-    expect(classify([], square).target).toBeNull();
+    expect(classify([], square).candidates).toEqual([]);
     expect(classify([at("  ", 200, 200)], square).placed).toEqual([]);
   });
 });
 
-describe("agree: two readings in a row", () => {
-  it("does not take a code on the first reading", () => {
-    expect(agree(null, "AAAAAA")).toEqual({
-      candidate: "AAAAAA",
-      confirmed: false,
-    });
-  });
-
-  it("takes it when the next reading names the same code", () => {
-    expect(agree("AAAAAA", "AAAAAA")).toEqual({
-      candidate: "AAAAAA",
-      confirmed: true,
-    });
-  });
-
-  it("does not take a code the next reading replaced with another", () => {
-    expect(agree("AAAAAA", "BBBBBB")).toEqual({
-      candidate: "BBBBBB",
-      confirmed: false,
-    });
-  });
-
-  it("forgets a glimpse: a reading with no single code breaks the run", () => {
-    const gap = agree("AAAAAA", null);
-    expect(gap).toEqual({ candidate: null, confirmed: false });
-    expect(agree(gap.candidate, "AAAAAA").confirmed).toBe(false);
-  });
-
-  it("keeps confirming while the code stays", () => {
-    let candidate: string | null = null;
-    const results = [1, 2, 3].map(() => {
-      const next = agree(candidate, "AAAAAA");
-      candidate = next.candidate;
-      return next.confirmed;
-    });
-    expect(results).toEqual([false, true, true]);
+describe("pickCandidates", () => {
+  it("keeps the labels when there are any, else everything", () => {
+    const label = { label: "AAAAAA", id: 1 };
+    const barcode = { label: null, id: 2 };
+    expect(pickCandidates([barcode, label])).toEqual([label]);
+    expect(pickCandidates([barcode])).toEqual([barcode]);
+    expect(pickCandidates([])).toEqual([]);
   });
 });

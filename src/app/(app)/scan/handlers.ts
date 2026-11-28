@@ -13,6 +13,7 @@ import type {
 } from "@/components/scan/types";
 import { extractCode } from "@/lib/codes";
 import type { ActionContext } from "@/server/actions";
+import { transaction } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
 import { resolveCode } from "@/server/services/codes";
 import {
@@ -26,7 +27,11 @@ import {
   getPaths,
   type LocationDetail,
 } from "@/server/services/locations";
-import { adjustStock, undoMovement } from "@/server/services/stock";
+import {
+  adjustStock,
+  findMovementByKey,
+  undoMovement,
+} from "@/server/services/stock";
 import { getCheck, listChecks } from "@/server/services/stock-checks";
 import type {
   adjustSchema,
@@ -43,6 +48,10 @@ import type {
  */
 
 type Context = Pick<ActionContext, "db" | "actor">;
+
+/** How many matches a lookup lists, and how many it fetches to tell whether a barcode is carried by several parts. */
+const MATCHES_SHOWN = 5;
+const SEARCH_LIMIT = 20;
 
 /** A label link in the form a QR code carries, as opposed to a bare typed code. */
 const LABEL_LINK = /\/i\/[^/?#\s]+\/?(?:[?#].*)?$/i;
@@ -125,7 +134,18 @@ function toScanPlace(place: LocationDetail): ScanPlace {
 // --- Resolving text ------------------------------------------------------------------------
 
 type Found =
-  | { kind: "item"; itemId: string }
+  | {
+      kind: "item";
+      itemId: string;
+      /**
+       * Whether the text is the item's identity: a Bindex code, or a product
+       * code that exactly one item carries. A text that only resembles one
+       * item (its name, its size, a shop address that holds its name) is not.
+       */
+      exact: boolean;
+      /** The item as a search found it, for a text that is not its identity. */
+      summary: ItemSummary | null;
+    }
   | { kind: "place"; place: LocationDetail }
   | { kind: "matches"; query: string; items: ItemSummary[]; total: number }
   | { kind: "unknown-label"; code: string };
@@ -133,14 +153,22 @@ type Found =
 /**
  * A Bindex label (its link, in any case and on any host, or a bare six-character
  * code) finds an item or a place. Anything else, such as a shop barcode or a
- * product code, searches the inventory.
+ * product code, searches the inventory; a code that more than one item carries
+ * is never resolved to one of them. A find is `exact` only for an identity (a
+ * Bindex code, a product code one item carries); one item that merely matches
+ * the text is found but not exact, and Take out never takes it by itself.
  */
 async function resolveText(db: Database, text: string): Promise<Found> {
   const code = extractCode(text);
   if (code) {
     const resolved = await resolveCode(db, code);
     if (resolved?.type === "item") {
-      return { kind: "item", itemId: resolved.itemId };
+      return {
+        kind: "item",
+        itemId: resolved.itemId,
+        exact: true,
+        summary: null,
+      };
     }
     if (resolved?.type === "location") {
       const place = await getLocation(db, resolved.locationId);
@@ -148,20 +176,35 @@ async function resolveText(db: Database, text: string): Promise<Found> {
     }
     if (LABEL_LINK.test(text.trim())) return { kind: "unknown-label", code };
   }
-  const found = await searchItems(db, { query: text, limit: 5 });
+  const found = await searchItems(db, { query: text, limit: SEARCH_LIMIT });
   const first = found.items[0];
+  if (first?.match === "product_code") {
+    // A product code that several parts carry (the same supplier product on two items) names none of
+    // them: never resolve it to the first. The scan answers with the matches to choose from.
+    const carriers = found.items.filter(
+      (item) => item.match === "product_code",
+    );
+    if (carriers.length > 1) {
+      return {
+        kind: "matches",
+        query: text,
+        items: carriers.slice(0, MATCHES_SHOWN),
+        total: carriers.length < SEARCH_LIMIT ? carriers.length : found.total,
+      };
+    }
+  }
   if (first && (first.match === "code" || first.match === "product_code")) {
-    return { kind: "item", itemId: first.id };
+    return { kind: "item", itemId: first.id, exact: true, summary: first };
   }
   if (found.items.length === 1 && first) {
-    return { kind: "item", itemId: first.id };
+    return { kind: "item", itemId: first.id, exact: false, summary: first };
   }
   // Looks like a Bindex code (typed, or read from a label) and matches nothing at all.
   if (code && found.items.length === 0) return { kind: "unknown-label", code };
   return {
     kind: "matches",
     query: text,
-    items: found.items,
+    items: found.items.slice(0, MATCHES_SHOWN),
     total: found.total,
   };
 }
@@ -290,11 +333,31 @@ export async function namesHandler(
         text,
         name: spec ? `${name} ${spec}` : name,
         kind: "item",
+        matches: 1,
       });
     } else if (found.kind === "place") {
-      names.push({ text, name: found.place.name, kind: "place" });
+      names.push({
+        text,
+        name: found.place.name,
+        kind: "place",
+        matches: 1,
+      });
+    } else if (found.kind === "matches" && found.total > 0) {
+      // A product barcode that several parts carry: say how many, never pick one.
+      const [only] = found.items;
+      if (found.total === 1 && only) {
+        const { name, spec } = only;
+        names.push({
+          text,
+          name: spec ? `${name} ${spec}` : name,
+          kind: "item",
+          matches: 1,
+        });
+      } else {
+        names.push({ text, name: null, kind: "matches", matches: found.total });
+      }
     } else {
-      names.push({ text, name: null, kind: null });
+      names.push({ text, name: null, kind: null, matches: 0 });
     }
   }
   return { names };
@@ -304,7 +367,18 @@ export type TakeOutResult =
   | ({ kind: "taken" } & TakenOut)
   | { kind: "other"; lookup: ScanLookup };
 
-/** Take out mode: a label removes one from the place holding the most. Anything else is looked up as usual. */
+/**
+ * Take out mode: a label removes one from the place holding the most, and so
+ * does a product code that exactly one item carries. Nothing else is ever
+ * taken by itself: a text that only resembles an item (its name, its size, a
+ * shop address) answers with the matches to choose from, and anything that is
+ * not an item is looked up as usual.
+ *
+ * The take is one transaction: the look-up of an earlier take by its key, the
+ * removal and what the answer shows. An error answer therefore means nothing
+ * was removed, so a retry with a new key cannot remove a second part, and a
+ * repeated key is answered like the first (see `adjustStock`).
+ */
 export async function takeOutHandler(
   { text, key }: z.output<typeof takeOutSchema>,
   { db, actor }: Context,
@@ -316,25 +390,43 @@ export async function takeOutHandler(
       lookup: await lookupHandler({ text, mode: "look" }, { db, actor }),
     };
   }
-  const before = await getItem(db, found.itemId);
-  const result = await adjustStock(
-    db,
-    {
-      itemId: before.id,
-      locationId: before.stock[0]?.locationId,
-      delta: -1,
-      reason: "consume",
-      idempotencyKey: `scan-take.${key}`,
-    },
-    actor,
-  );
-  return {
-    kind: "taken",
-    item: await loadItem(db, before.id),
-    movementId: result.movement.id,
-    removed: 1,
-    left: result.quantity,
-  };
+  if (!found.exact) {
+    return {
+      kind: "other",
+      lookup: {
+        kind: "matches",
+        query: text,
+        items: found.summary ? [summaryToScanItem(found.summary)] : [],
+        total: found.summary ? 1 : 0,
+      },
+    };
+  }
+  const itemId = found.itemId;
+  const idempotencyKey = `scan-take.${key}`;
+  return transaction(async (tx) => {
+    const before = await getItem(tx, itemId);
+    // A repeated key is a replay of a take that may already have been done: it names the place of the
+    // first one, even when the place holding the most is a different one by now.
+    const replayed = await findMovementByKey(tx, idempotencyKey);
+    const result = await adjustStock(
+      tx,
+      {
+        itemId: before.id,
+        locationId: replayed?.locationId ?? before.stock[0]?.locationId,
+        delta: -1,
+        reason: "consume",
+        idempotencyKey,
+      },
+      actor,
+    );
+    return {
+      kind: "taken",
+      item: await loadItem(tx, before.id),
+      movementId: result.movement.id,
+      removed: 1,
+      left: result.quantity,
+    } satisfies TakeOutResult;
+  }, db);
 }
 
 /** A quick amount from the result sheet. */

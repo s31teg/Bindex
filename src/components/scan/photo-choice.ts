@@ -1,4 +1,5 @@
 import { extractCode } from "@/lib/codes";
+import type { CodeName } from "./types";
 
 /** How many different codes the sheet lists; a photo with more asks for a closer one. */
 export const MAX_PHOTO_CHOICES = 8;
@@ -47,4 +48,29 @@ export function choosePhotoCode(values: readonly string[]): PhotoChoice {
     options: pool.slice(0, MAX_PHOTO_CHOICES),
     more: Math.max(0, pool.length - MAX_PHOTO_CHOICES),
   };
+}
+
+/** What the sheet knows about the names of the codes it lists. */
+export type NamesState = {
+  /** What the lookup called each code, by the text; empty until it answers. */
+  names: Record<string, CodeName>;
+  /** The lookup has answered or failed: a code without a name is no longer "still loading". */
+  named: boolean;
+  /** The lookup itself failed (no answer, or an error): nothing is known about any code. */
+  failed: boolean;
+};
+
+/**
+ * What a row says about its code. "Not in this inventory" only when the lookup
+ * answered and nothing carries the code; a lookup that failed says the name is
+ * not available, and a barcode several parts carry says how many.
+ */
+export function nameLine(option: PhotoOption, state: NamesState): string {
+  if (!state.named) return "Looking it up";
+  if (state.failed) return "Name not available";
+  const entry = state.names[option.value];
+  if (!entry) return "Name not available";
+  if (entry.name) return entry.name;
+  if (entry.matches > 1) return `${entry.matches} parts match`;
+  return "Not in this inventory";
 }

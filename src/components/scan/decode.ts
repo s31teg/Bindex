@@ -80,32 +80,33 @@ export async function readCodes(image: ImageData): Promise<FrameCode[]> {
 }
 
 /**
- * The reduced frame for live decoding: the centred square of the video that
- * `crop` describes (see liveCrop), scaled to `crop.size`. Several of these a
- * second keep a phone cool (see pace.ts) and still read a 9 mm code at arm's
- * length.
+ * The reduced frame for live decoding: the part of the video that is on the
+ * screen, which `crop` describes (see liveCrop), scaled to `crop.frame`. Several
+ * of these a second keep a phone cool (see pace.ts) and still read a 9 mm code
+ * at arm's length.
  */
 export function grabFrame(
   video: HTMLVideoElement,
   canvas: HTMLCanvasElement,
   crop: FrameCrop,
 ): ImageData | null {
-  canvas.width = crop.size;
-  canvas.height = crop.size;
+  const { region, frame } = crop;
+  canvas.width = frame.width;
+  canvas.height = frame.height;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) return null;
   context.drawImage(
     video,
-    crop.originX,
-    crop.originY,
-    crop.side,
-    crop.side,
+    region.left,
+    region.top,
+    region.width,
+    region.height,
     0,
     0,
-    crop.size,
-    crop.size,
+    frame.width,
+    frame.height,
   );
-  return context.getImageData(0, 0, crop.size, crop.size);
+  return context.getImageData(0, 0, frame.width, frame.height);
 }
 
 /** Longest sides to try for a still photo; iOS canvases stop at 16 million pixels. */

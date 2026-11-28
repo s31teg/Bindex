@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { type FrameCrop, liveCrop } from "./geometry";
 import { ManualEntry } from "./manual-entry";
-import type { Marker } from "./markers";
-import { ScanOverlay } from "./scan-overlay";
+import { type Marker, placeMarkers } from "./markers";
+import { FocusRing, ScanOverlay } from "./scan-overlay";
 import { isSheetResult } from "./scan-sheet";
 
 describe("ManualEntry", () => {
@@ -23,6 +23,28 @@ describe("ManualEntry", () => {
     expect(html).toContain("Or type the code");
     expect(html).toContain("Find");
     expect(html).not.toContain("Try the camera again");
+  });
+
+  it("leads with the typed code when the decoder is down: a photo needs the same decoder, so it comes second", () => {
+    const html = renderToStaticMarkup(
+      <ManualEntry
+        reason="The code reader could not be loaded, so type the code printed on the label, or try again."
+        lead="code"
+        onRetryCamera={() => {}}
+        onSubmitText={() => {}}
+        onPhoto={() => {}}
+      />,
+    );
+    expect(html).toContain("Type the code");
+    expect(html).not.toContain("Or type the code");
+    expect(html).toContain("Try a photo of the label");
+    expect(html).not.toContain("Take a photo of the label");
+    expect(html.indexOf("Type the code")).toBeLessThan(
+      html.indexOf("Try a photo of the label"),
+    );
+    expect(html.indexOf("Try a photo of the label")).toBeLessThan(
+      html.indexOf("Try the camera again"),
+    );
   });
 
   it("offers a retry only when given one, and shows a problem with the last try", () => {
@@ -65,18 +87,24 @@ describe("isSheetResult", () => {
 });
 
 describe("ScanOverlay", () => {
-  const crop = liveCrop({ width: 1920, height: 1080 }) as FrameCrop;
+  const crop = liveCrop(
+    { width: 1920, height: 1080 },
+    { width: 576, height: 576 },
+  ) as FrameCrop;
   const marker = (
     key: string,
     role: Marker["role"],
     x: number,
     y: number,
     label: string | null = key,
+    current = true,
   ): Marker => ({
     key,
     value: label ? `https://bindex.example.com/I/${label}` : key,
     label,
     role,
+    candidate: role !== "outside",
+    current,
     crop,
     seenAt: 0,
     frame: [
@@ -126,20 +154,86 @@ describe("ScanOverlay", () => {
     expect(html).toContain("width:44px;height:44px");
   });
 
-  it("draws the found marker in Index Blue and heavier, and the others in the frame colour, thinner and dashed outside", () => {
+  it("draws the found marker in Index Blue, heavier, with corner brackets and a tint; the others in the frame colour, thinner and dashed outside", () => {
     const html = render([
       marker("AAAAAA", "found", 480, 480),
       marker("BBBBBB", "square", 400, 480),
       marker("CCCCCC", "outside", 100, 100),
     ]);
     expect(html).toContain('stroke-width="4"');
-    expect(html).toContain('class="stroke-accent"');
+    expect(html).toContain('class="stroke-accent fill-accent/15"');
     expect(html).toContain('stroke-width="3"');
     expect(html).toContain('stroke-width="2"');
     expect(html).toContain('stroke-dasharray="6 4"');
-    // Index Blue is used once: for the one marker that will be taken.
-    expect(html.match(/stroke-accent/g)).toHaveLength(1);
+    // Index Blue marks the one marker that will be taken: its outline and its brackets, and nothing else.
+    expect(html.match(/stroke-accent/g)).toHaveLength(2);
     expect(html).toContain('data-marker-role="found"');
     expect(html).toContain('data-marker-role="outside"');
+  });
+
+  it("gives the found marker a shape the others do not have, so colour is not the only difference", () => {
+    const html = render([
+      marker("AAAAAA", "found", 480, 480),
+      marker("BBBBBB", "square", 400, 480),
+      marker("CCCCCC", "outside", 100, 100),
+    ]);
+    expect(html.match(/data-marker-brackets=/g)).toHaveLength(1);
+    expect(html).toContain('data-marker-brackets="AAAAAA"');
+    // Only the found marker is tinted.
+    expect(html.match(/fill-accent/g)).toHaveLength(1);
+  });
+
+  it("draws a marker of an older reading without a button, so it answers no tap", () => {
+    const html = render([
+      marker("AAAAAA", "square", 400, 480, "AAAAAA", true),
+      marker("BBBBBB", "square", 300, 480, "BBBBBB", false),
+    ]);
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain('data-marker="AAAAAA"');
+    expect(html).not.toContain('data-marker="BBBBBB"');
+    // Both are still outlined.
+    expect(html).toContain('data-marker-outline="BBBBBB"');
+  });
+
+  it("clips the button of a target that overlaps another's, to the part it keeps", () => {
+    // Two codes 14 view px apart: 60 decoded px are 36 view px here, and their 44 px targets overlap.
+    const html = render([
+      marker("AAAAAA", "square", 470, 480),
+      marker("BBBBBB", "square", 495, 480),
+    ]);
+    expect(html.match(/clip-path:path\(/g)).toHaveLength(2);
+  });
+
+  it("draws the focus ring of a clipped target in the picture, around the pieces the button keeps (S9d)", () => {
+    const placed = placeMarkers(
+      [
+        marker("AAAAAA", "square", 470, 480),
+        marker("BBBBBB", "square", 495, 480),
+      ],
+      { width: 576, height: 576 },
+    );
+    const clipped = placed[0];
+    expect(clipped?.hit).not.toBeNull();
+    const html = renderToStaticMarkup(
+      <svg>
+        <title>ring</title>
+        <FocusRing placed={clipped} />
+      </svg>,
+    );
+    const pieces = clipped?.hit?.length ?? 0;
+    expect(pieces).toBeGreaterThan(0);
+    expect(html.match(/data-marker-ring="AAAAAA"/g)).toHaveLength(pieces);
+    expect(html).toContain("var(--focus)");
+    // A whole target needs no ring of this kind: its own outline shows.
+    expect(
+      renderToStaticMarkup(
+        <svg>
+          <title>ring</title>
+          <FocusRing
+            placed={{ ...(clipped as NonNullable<typeof clipped>), hit: null }}
+          />
+        </svg>,
+      ),
+    ).not.toContain("data-marker-ring");
   });
 });

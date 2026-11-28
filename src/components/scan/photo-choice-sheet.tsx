@@ -1,7 +1,7 @@
 "use client";
 
 import { BottomSheet } from "@/components/ui";
-import type { PhotoOption } from "./photo-choice";
+import { nameLine, type PhotoOption } from "./photo-choice";
 import type { CodeName } from "./types";
 
 export type PhotoChoiceState = {
@@ -10,8 +10,10 @@ export type PhotoChoiceState = {
   more: number;
   /** What the lookup called each code, by the text; empty until it answers. */
   names: Record<string, CodeName>;
-  /** The lookup has answered (or failed): a code without a name is unknown, not still loading. */
+  /** The lookup has answered (or failed): a code without a name is not still loading. */
   named: boolean;
+  /** The lookup failed: no code was checked, so none is "not in this inventory". */
+  failed: boolean;
 };
 
 export type PhotoChoiceSheetProps = {
@@ -19,12 +21,6 @@ export type PhotoChoiceSheetProps = {
   onChoose: (option: PhotoOption) => void;
   onClose: () => void;
 };
-
-function nameText(option: PhotoOption, choice: PhotoChoiceState): string {
-  const name = choice.names[option.value]?.name;
-  if (name) return name;
-  return choice.named ? "Not in this inventory" : "Looking it up";
-}
 
 /**
  * A photo that holds several labels: Bindex does not guess which one the
@@ -57,7 +53,7 @@ export function PhotoChoiceSheet({
                   className="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-md border border-wall bg-surface px-3 py-2 text-left text-ink"
                 >
                   <span className="type-body min-w-0">
-                    {nameText(option, choice)}
+                    {nameLine(option, choice)}
                   </span>
                   <span className="type-code flex-none">
                     {option.label ?? option.value.slice(0, 18)}

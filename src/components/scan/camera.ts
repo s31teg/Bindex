@@ -5,7 +5,8 @@ export type CameraProblem =
   | "denied"
   | "none"
   | "busy"
-  | "failed";
+  | "failed"
+  | "decoder";
 
 /** One sentence per problem, said plainly and ending with what still works. */
 export const CAMERA_PROBLEM_TEXT: Record<CameraProblem, string> = {
@@ -17,11 +18,18 @@ export const CAMERA_PROBLEM_TEXT: Record<CameraProblem, string> = {
   none: "No camera was found on this device.",
   busy: "Another app is using the camera.",
   failed: "The camera did not start.",
+  decoder:
+    "The code reader could not be loaded, so type the code printed on the label, or try again.",
 };
 
 /** A problem the person can fix and retry (permission, another app) as opposed to a fixed limit. */
 export function canRetryCamera(problem: CameraProblem): boolean {
-  return problem === "denied" || problem === "busy" || problem === "failed";
+  return (
+    problem === "denied" ||
+    problem === "busy" ||
+    problem === "failed" ||
+    problem === "decoder"
+  );
 }
 
 export type CameraEnvironment = {

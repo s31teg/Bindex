@@ -77,8 +77,10 @@ export type AdjustedItem = {
 export type CodeName = {
   /** The text that was looked up. */
   text: string;
-  /** The item's name and spec, or the place's name; null when nothing carries the code. */
+  /** The item's name and spec, or the place's name; null when nothing carries the code or several items do. */
   name: string | null;
-  /** "item" or "place" when something does. */
-  kind: "item" | "place" | null;
+  /** "item" or "place" when one thing carries it, "matches" when several items do, null when nothing does. */
+  kind: "item" | "place" | "matches" | null;
+  /** How many items or places carry the code: 0 when nothing does, 1 when one thing does, more for a barcode on several parts. */
+  matches: number;
 };

@@ -63,9 +63,13 @@ test("in Take out only the label inside is removed, once, while both stay in vie
     "data-marker-role",
     "outside",
   );
+  // It was taken, so the caption says that and how to take another, not "Found label" again.
   await expect(caption(page)).toContainText(
-    "Found label SCANC1. Other codes are outside the square.",
+    "One taken from label SCANC1. To take another, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
   );
+  // The found marker has a shape of its own (corner brackets), so colour is not the only difference.
+  await expect(page.locator('[data-marker-brackets="SCANC1"]')).toHaveCount(1);
+  await expect(page.locator('[data-marker-brackets="SCANC2"]')).toHaveCount(0);
   await shot(page, "inside-outside");
 
   // Both stay in view for a few seconds: no second removal, and none for the outside label.

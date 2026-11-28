@@ -1,6 +1,9 @@
 {
-  "note": "The scenes of the live-scanner specs (e2e/17, 27, 28, 29, 30). make-scan-video.mjs draws them; the specs read the same numbers. Positions are the centre of each code's symbol (the quiet zone not counted), in pixels of the clip. A clip is 1920 x 1080 (landscape, as a desktop webcam is): on the 390 px phone box it shows the middle 540 px of its width, on the 576 px desktop box the middle 1080 px, and the scanner square (200 css px) is 277 px of the clip on the phone and 375 px on the desktop.",
-  "frame": { "width": 1920, "height": 1080 },
+  "note": "The scenes of the live-scanner specs (e2e/17, 27 to 30, 40 to 43). make-scan-video.mjs draws them; the specs read the same numbers. Positions are the centre of each code's symbol (the quiet zone not counted), in pixels of the clip. A clip is 1920 x 1080 (landscape, as a desktop webcam is) unless its scene gives a frame of its own: on the 390 px phone box it shows the middle 540 px of its width, on the 576 px desktop box the middle 1080 px, and the scanner square (200 css px) is 277 px of the clip on the phone and 375 px on the desktop. A scene with a duration changes over time: Chrome plays the file at 30 frames a second and loops it, and each code is drawn only inside its visible windows (seconds), moving between its keys (seconds, x, y) in straight lines; cx and cy are the place it is held at, which the tests check against the square. The \"slide\" scene moves the label fast across the square, then slowly (about 0.65 label sizes a second) from outside the square on the left into it and across to its right, then holds it; \"flicker\" misses the second label for 1.2 s of every 2.5 s. A scene with a video size is one that Chrome crops: with the app's 1920 x 1080 request it centre-crops a 720 x 1280 file to 720 x 1080, so the top and bottom 100 px of the clip are never seen.",
+  "frame": {
+    "width": 1920,
+    "height": 1080
+  },
   "modules": 25,
   "quietModules": 4,
   "scale": 5,
@@ -8,35 +11,149 @@
     "two-inside": {
       "file": "scan-two-inside.mjpeg",
       "codes": [
-        { "code": "SCANB1", "cx": 860, "cy": 540 },
-        { "code": "SCANB2", "cx": 1060, "cy": 540 }
+        {
+          "code": "SCANB1",
+          "cx": 860,
+          "cy": 540
+        },
+        {
+          "code": "SCANB2",
+          "cx": 1060,
+          "cy": 540
+        }
       ]
     },
     "inside-outside": {
       "file": "scan-inside-outside.mjpeg",
       "codes": [
-        { "code": "SCANC1", "cx": 960, "cy": 540 },
-        { "code": "SCANC2", "cx": 960, "cy": 840 }
+        {
+          "code": "SCANC1",
+          "cx": 960,
+          "cy": 540
+        },
+        {
+          "code": "SCANC2",
+          "cx": 960,
+          "cy": 840
+        }
       ]
     },
     "only-outside": {
       "file": "scan-only-outside.mjpeg",
-      "codes": [{ "code": "SCAND1", "cx": 960, "cy": 840 }]
+      "codes": [
+        {
+          "code": "SCAND1",
+          "cx": 960,
+          "cy": 840
+        }
+      ]
+    },
+    "return": {
+      "file": "scan-return.mjpeg",
+      "duration": 8,
+      "codes": [
+        {
+          "code": "SCANR1",
+          "cx": 960,
+          "cy": 540,
+          "visible": [[0, 3]]
+        }
+      ]
+    },
+    "flicker": {
+      "file": "scan-flicker.mjpeg",
+      "duration": 2.5,
+      "codes": [
+        {
+          "code": "SCANF1",
+          "cx": 860,
+          "cy": 540,
+          "visible": [[0, 2.5]]
+        },
+        {
+          "code": "SCANF2",
+          "cx": 1060,
+          "cy": 540,
+          "visible": [[0, 1.3]]
+        }
+      ]
+    },
+    "slide": {
+      "file": "scan-slide.mjpeg",
+      "duration": 14.7,
+      "codes": [
+        {
+          "code": "SCANS1",
+          "cx": 1070,
+          "cy": 540,
+          "visible": [[4.6, 14.7]],
+          "keys": [
+            [4.6, 760, 540],
+            [6.6, 1160, 540],
+            [7.6, 760, 540],
+            [11.4, 1070, 540],
+            [14.7, 1070, 540]
+          ]
+        }
+      ]
+    },
+    "portrait": {
+      "file": "scan-portrait.mjpeg",
+      "frame": {
+        "width": 720,
+        "height": 1280
+      },
+      "video": {
+        "width": 720,
+        "height": 1080
+      },
+      "codes": [
+        {
+          "code": "SCANT1",
+          "cx": 360,
+          "cy": 260
+        },
+        {
+          "code": "SCANT2",
+          "cx": 360,
+          "cy": 1020
+        }
+      ]
     }
   },
   "photos": {
     "two-labels": {
       "file": "scan-photo-two.jpg",
-      "frame": { "width": 1600, "height": 1000 },
+      "frame": {
+        "width": 1600,
+        "height": 1000
+      },
       "codes": [
-        { "code": "SCANP1", "cx": 520, "cy": 500 },
-        { "code": "SCANP2", "cx": 1080, "cy": 500 }
+        {
+          "code": "SCANP1",
+          "cx": 520,
+          "cy": 500
+        },
+        {
+          "code": "SCANP2",
+          "cx": 1080,
+          "cy": 500
+        }
       ]
     },
     "one-label": {
       "file": "scan-photo-one.jpg",
-      "frame": { "width": 1600, "height": 1000 },
-      "codes": [{ "code": "SCANP3", "cx": 800, "cy": 500 }]
+      "frame": {
+        "width": 1600,
+        "height": 1000
+      },
+      "codes": [
+        {
+          "code": "SCANP3",
+          "cx": 800,
+          "cy": 500
+        }
+      ]
     }
   }
 }

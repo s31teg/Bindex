@@ -4,6 +4,7 @@ import {
   centreOf,
   frameToVideo,
   frameToView,
+  LIVE_PIXELS,
   liveCrop,
   pointInRect,
   scanSquare,
@@ -15,46 +16,154 @@ const near = (actual: { x: number; y: number }, x: number, y: number) => {
   expect(actual.y).toBeCloseTo(y, 6);
 };
 
-describe("liveCrop", () => {
-  it("cuts the largest centred square from a landscape picture and scales it to 960", () => {
-    expect(liveCrop({ width: 1920, height: 1080 })).toEqual({
+describe("liveCrop: the part of the picture that is on the screen", () => {
+  it("is the middle 1080 x 1080 of a landscape picture in a square box, scaled to the pixel limit (960 x 960)", () => {
+    const crop = liveCrop(
+      { width: 1920, height: 1080 },
+      { width: 576, height: 576 },
+    );
+    expect(crop).toEqual({
       video: { width: 1920, height: 1080 },
-      side: 1080,
-      originX: 420,
-      originY: 0,
-      size: 960,
+      region: { left: 420, top: 0, width: 1080, height: 1080 },
+      frame: { width: 960, height: 960 },
     });
   });
 
-  it("cuts it from the middle of a portrait picture", () => {
-    expect(liveCrop({ width: 1080, height: 1920 })).toMatchObject({
-      side: 1080,
-      originX: 0,
-      originY: 420,
-      size: 960,
+  it("is a tall strip of a landscape picture in a tall phone box, as tall as the picture", () => {
+    const crop = liveCrop(
+      { width: 1920, height: 1080 },
+      { width: 390, height: 779 },
+    );
+    if (!crop) throw new Error("no crop");
+    // The box is 390 x 779: the picture is scaled by 779 / 1080 and its sides are cut off.
+    expect(crop.region.top).toBe(0);
+    expect(crop.region.height).toBe(1080);
+    expect(crop.region.width).toBeCloseTo(390 / (779 / 1080), 6);
+    expect(crop.region.left).toBeCloseTo((1920 - crop.region.width) / 2, 6);
+    // The strip is 541 x 1080, well under the pixel limit: it is read as it is, not scaled down.
+    expect(crop.frame).toEqual({
+      width: Math.round(crop.region.width),
+      height: 1080,
     });
+  });
+
+  it("reads the whole height of a portrait picture, top and bottom included", () => {
+    // An iPhone: the camera picture is 1080 x 1920 and the box is 390 x 779.
+    const crop = liveCrop(
+      { width: 1080, height: 1920 },
+      { width: 390, height: 779 },
+    );
+    if (!crop) throw new Error("no crop");
+    expect(crop.region.top).toBe(0);
+    expect(crop.region.height).toBe(1920);
+    expect(crop.region.width).toBeCloseTo(390 / (779 / 1920), 6);
+    // Not a square: the old centred square left the top and bottom fifth of the screen unread.
+    expect(crop.frame.width).toBeLessThan(crop.frame.height);
+    // Limited by area, not by its long side: 679 x 1357, not 481 x 960. The square on the screen
+    // (200 px) is 348 px of the frame, where a long-side limit of 960 gave 246.
+    expect(crop.frame.width * crop.frame.height).toBeLessThanOrEqual(
+      LIVE_PIXELS + crop.frame.width + crop.frame.height,
+    );
+    expect(crop.frame.width * crop.frame.height).toBeGreaterThan(
+      LIVE_PIXELS * 0.99,
+    );
+    const squareInFrame = 200 * (crop.frame.width / 390);
+    expect(squareInFrame).toBeGreaterThan(340);
+    expect(squareInFrame).toBeLessThan(355);
+  });
+
+  it("reads a portrait picture that Chrome cut to 720 x 1080 in the same way", () => {
+    const crop = liveCrop(
+      { width: 720, height: 1080 },
+      { width: 390, height: 779 },
+    );
+    if (!crop) throw new Error("no crop");
+    expect(crop.region.top).toBe(0);
+    expect(crop.region.height).toBe(1080);
+    expect(crop.region.left).toBeGreaterThan(0);
+    expect(crop.frame.height).toBe(1080);
+  });
+
+  it("reads the strip of a landscape picture that a wide, short box shows", () => {
+    const crop = liveCrop(
+      { width: 1000, height: 1000 },
+      { width: 600, height: 300 },
+    );
+    expect(crop?.region).toEqual({
+      left: 0,
+      top: 250,
+      width: 1000,
+      height: 500,
+    });
+    expect(crop?.frame).toEqual({ width: 1000, height: 500 });
   });
 
   it("does not scale a small picture up", () => {
-    expect(liveCrop({ width: 480, height: 360 })).toMatchObject({
-      side: 360,
-      originX: 60,
-      originY: 0,
-      size: 360,
+    expect(
+      liveCrop({ width: 480, height: 360 }, { width: 360, height: 360 }),
+    ).toMatchObject({
+      region: { left: 60, top: 0, width: 360, height: 360 },
+      frame: { width: 360, height: 360 },
     });
   });
 
-  it("has nothing to cut before the camera has a picture", () => {
-    expect(liveCrop({ width: 0, height: 0 })).toBeNull();
-    expect(liveCrop({ width: 640, height: 0 })).toBeNull();
+  it("has nothing to read before the camera has a picture or the box has a size", () => {
+    const view = { width: 390, height: 779 };
+    expect(liveCrop({ width: 0, height: 0 }, view)).toBeNull();
+    expect(liveCrop({ width: 640, height: 0 }, view)).toBeNull();
+    expect(
+      liveCrop({ width: 1920, height: 1080 }, { width: 0, height: 0 }),
+    ).toBeNull();
+    expect(
+      liveCrop({ width: 1920, height: 1080 }, { width: 390, height: 0 }),
+    ).toBeNull();
+  });
+
+  it("covers every point of the box: its corners map to the corners of the frame", () => {
+    for (const video of [
+      { width: 1920, height: 1080 },
+      { width: 1080, height: 1920 },
+      { width: 720, height: 1080 },
+      { width: 640, height: 480 },
+    ]) {
+      for (const view of [
+        { width: 390, height: 779 },
+        { width: 576, height: 576 },
+        { width: 1440, height: 900 },
+      ]) {
+        const crop = liveCrop(video, view);
+        if (!crop) throw new Error("no crop");
+        // Inverse of frameToView: the frame's corners are the box's corners (a pixel of rounding).
+        const topLeft = frameToView({ x: 0, y: 0 }, crop, view);
+        const bottomRight = frameToView(
+          { x: crop.frame.width, y: crop.frame.height },
+          crop,
+          view,
+        );
+        const pixel = Math.max(
+          view.width / crop.frame.width,
+          view.height / crop.frame.height,
+        );
+        expect(Math.abs(topLeft.x)).toBeLessThan(1e-6);
+        expect(Math.abs(topLeft.y)).toBeLessThan(1e-6);
+        expect(Math.abs(bottomRight.x - view.width)).toBeLessThan(pixel);
+        expect(Math.abs(bottomRight.y - view.height)).toBeLessThan(pixel);
+        expect(crop.frame.width * crop.frame.height).toBeLessThanOrEqual(
+          LIVE_PIXELS + crop.frame.width + crop.frame.height,
+        );
+      }
+    }
   });
 });
 
 describe("frameToVideo", () => {
-  const crop = liveCrop({ width: 1920, height: 1080 });
+  const crop = liveCrop(
+    { width: 1920, height: 1080 },
+    { width: 576, height: 576 },
+  );
   if (!crop) throw new Error("no crop");
 
-  it("scales the decoded frame back up and adds the crop's origin", () => {
+  it("scales the decoded frame back up and adds the region's origin", () => {
     near(frameToVideo({ x: 0, y: 0 }, crop), 420, 0);
     near(frameToVideo({ x: 480, y: 480 }, crop), 960, 540);
     near(frameToVideo({ x: 960, y: 960 }, crop), 1500, 1080);
@@ -63,9 +172,33 @@ describe("frameToVideo", () => {
   });
 
   it("is the identity scale when nothing was shrunk", () => {
-    const small = liveCrop({ width: 480, height: 360 });
+    const small = liveCrop(
+      { width: 480, height: 360 },
+      { width: 360, height: 360 },
+    );
     if (!small) throw new Error("no crop");
     near(frameToVideo({ x: 10, y: 20 }, small), 70, 20);
+  });
+
+  it("maps a portrait picture's frame with a different scale on each axis, from the region's origin", () => {
+    // iPhone picture 1080 x 1920 in a 390 x 779 box: a 961 x 1920 region read as 679 x 1357.
+    const tall = liveCrop(
+      { width: 1080, height: 1920 },
+      { width: 390, height: 779 },
+    );
+    if (!tall) throw new Error("no crop");
+    near(frameToVideo({ x: 0, y: 0 }, tall), tall.region.left, 0);
+    near(
+      frameToVideo({ x: tall.frame.width, y: tall.frame.height }, tall),
+      tall.region.left + tall.region.width,
+      1920,
+    );
+    // The middle of the frame is the middle of the picture.
+    near(
+      frameToVideo({ x: tall.frame.width / 2, y: tall.frame.height / 2 }, tall),
+      540,
+      960,
+    );
   });
 });
 
@@ -126,33 +259,54 @@ describe("frameToView", () => {
   it("maps the decoded frame onto a square box exactly", () => {
     // A 576 px square box over a 1920 x 1080 picture shows the middle 1080 x 1080,
     // which is exactly what the decoder reads.
-    const crop = liveCrop({ width: 1920, height: 1080 });
-    if (!crop) throw new Error("no crop");
     const view = { width: 576, height: 576 };
+    const crop = liveCrop({ width: 1920, height: 1080 }, view);
+    if (!crop) throw new Error("no crop");
     near(frameToView({ x: 0, y: 0 }, crop, view), 0, 0);
     near(frameToView({ x: 960, y: 960 }, crop, view), 576, 576);
     near(frameToView({ x: 480, y: 480 }, crop, view), 288, 288);
   });
 
-  it("puts the decoded frame in the middle of a tall box, with the video's sides cut off", () => {
-    const crop = liveCrop({ width: 1920, height: 1080 });
-    if (!crop) throw new Error("no crop");
+  it("maps a tall box exactly: the frame is what the box shows, nothing more and nothing less", () => {
     const view = { width: 390, height: 779 };
+    const crop = liveCrop({ width: 1920, height: 1080 }, view);
+    if (!crop) throw new Error("no crop");
     // The centre of the frame is the centre of the video is the centre of the box.
-    near(frameToView({ x: 480, y: 480 }, crop, view), 195, 389.5);
-    // The frame's left edge is the video's x = 420, which the box cuts off.
-    const left = frameToView({ x: 0, y: 0 }, crop, view);
-    expect(left.x).toBeLessThan(0);
-    expect(left.y).toBeCloseTo(0, 6);
+    near(
+      frameToView(
+        { x: crop.frame.width / 2, y: crop.frame.height / 2 },
+        crop,
+        view,
+      ),
+      195,
+      389.5,
+    );
+    near(frameToView({ x: 0, y: 0 }, crop, view), 0, 0);
   });
 
-  it("a code 100 decoded pixels right of the centre is 112.5 video pixels, then scaled", () => {
-    const crop = liveCrop({ width: 1920, height: 1080 });
-    if (!crop) throw new Error("no crop");
+  it("puts a code near the top of a portrait picture near the top of the box", () => {
+    // The picture of a phone held upright: 1080 x 1920. A code 100 px from the top is
+    // 100 * 779 / 1920 = 40.6 px from the top of the box, well outside the old centred square.
     const view = { width: 390, height: 779 };
-    const scale = 779 / 1080;
-    const point = frameToView({ x: 580, y: 480 }, crop, view);
-    near(point, 195 + 112.5 * scale, 389.5);
+    const crop = liveCrop({ width: 1080, height: 1920 }, view);
+    if (!crop) throw new Error("no crop");
+    // The same point from the frame: the frame y of video y = 100.
+    const scale = crop.frame.height / 1920;
+    const point = frameToView(
+      { x: crop.frame.width / 2, y: 100 * scale },
+      crop,
+      view,
+    );
+    expect(point.x).toBeCloseTo(195, 0);
+    expect(point.y).toBeCloseTo((100 * 779) / 1920, 3);
+    expect(point.y).toBeLessThan(779 * 0.2);
+    // And near the bottom.
+    const low = frameToView(
+      { x: crop.frame.width / 2, y: 1820 * scale },
+      crop,
+      view,
+    );
+    expect(low.y).toBeGreaterThan(779 * 0.8);
   });
 });
 
