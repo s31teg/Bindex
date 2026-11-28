@@ -1086,6 +1086,43 @@ describe("installing, backing up and restoring: what Compose and the documents s
     expect(read(".dockerignore").split("\n")).toContain("docker-compose.yml");
   });
 
+  it("hides from the image's build no folder that the code or the tests import from", () => {
+    // The image's build type-checks every TypeScript file it is given, the
+    // tests included, so a folder that one of them imports from has to be in
+    // the build context. With site/ ignored the image did not build.
+    const ignored = new Set(
+      read(".dockerignore")
+        .split("\n")
+        .map((line) => line.trim().replace(/\/$/, ""))
+        .filter(
+          (line) => line && !line.startsWith("#") && !line.startsWith("!"),
+        ),
+    );
+    const sources: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(join(root, dir), {
+        withFileTypes: true,
+      })) {
+        const path = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(path);
+        else if (/\.(ts|tsx|mts)$/.test(entry.name)) sources.push(path);
+      }
+    };
+    for (const dir of ["src", "test", "scripts"]) walk(dir);
+    expect(sources.length).toBeGreaterThan(100);
+    const hidden: string[] = [];
+    for (const file of sources) {
+      for (const match of read(file).matchAll(
+        /(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g,
+      )) {
+        const target = join(dirname(file), match[1] as string);
+        const top = target.split("/")[0] as string;
+        if (ignored.has(top)) hidden.push(`${file} imports ${match[1]}`);
+      }
+    }
+    expect(hidden).toEqual([]);
+  });
+
   it("has a Deploying with Portainer section that says what has not been tried", () => {
     const text = section(deployment, "## Deploying with Portainer");
     for (const part of [

@@ -1,6 +1,6 @@
 # The insert generator site
 
-`site/` is a small static site, published with GitHub Pages. It is separate from the Bindex app: nothing under `src/` imports it, the Docker image does not carry it (it is in `.dockerignore`), and the app never serves it. Its one job is the **scoop insert generator**: a page where anyone types the inside size of an organiser-box bin and of a label, sees the insert in 3D, and downloads it as STL or 3MF.
+`site/` is a small static site, published with GitHub Pages. It is separate from the Bindex app: nothing under `src/` imports it, the Docker image does not carry it (the image's build reads the folder, because the build type-checks the tests of its modules, but the runtime stage copies nothing from it), and the app never serves it. Its one job is the **scoop insert generator**: a page where anyone types the inside size of an organiser-box bin and of a label, sees the insert in 3D, and downloads it as STL or 3MF.
 
 Everything happens in the visitor's browser. There is no server, no account, no tracking and no request to any other site: no CDN, no font, no analytics. A test searches the site's files for addresses to prove it (see below).
 
@@ -37,7 +37,7 @@ Plain JavaScript modules with JSDoc types and `// @ts-check`. No build step, no 
 
 ## Publishing
 
-`.github/workflows/pages.yml` publishes the `site/` folder with the three official actions (`configure-pages`, `upload-pages-artifact` and `deploy-pages`). It runs on a push to `main` that touches `site/`, and by hand from the Actions tab (workflow_dispatch). Its permissions are only what those actions need: read the code, write Pages, and the identity token.
+`.github/workflows/pages.yml` publishes the `site/` folder with the three official actions (`configure-pages`, `upload-pages-artifact` and `deploy-pages`). It has two jobs: `build` uploads the folder and `deploy`, which waits for it, publishes it (as one job the deploy step ran straight after the upload and did not find it). It runs on a push to `main` that touches `site/`, and by hand from the Actions tab (workflow_dispatch). Its permissions are only what those actions need: read the code, write Pages, and the identity token.
 
 **One setting has to be switched on, once, by hand, before the first run can succeed:** in the repository's settings, under Pages, set the source to **GitHub Actions**. Until then the run fails at its first Pages step, `configure-pages`, because the repository has no Pages site. The workflow cannot switch it on for you, and it does not run again by itself: it runs only on a push that changes `site/`. **If the push came first**, switch Pages on, then open Actions, choose **Pages** and press **Run workflow** once. After that, the site is at `https://<owner>.github.io/<repository>/`, and the generator at `.../insert/`.
 

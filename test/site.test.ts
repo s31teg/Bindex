@@ -83,9 +83,21 @@ describe("the Pages workflow file is one GitHub can read", () => {
     }
   });
 
-  it("has one job whose steps each hold a command or an action", () => {
+  it("has a build job and a deploy job that waits for it, and each step holds a command or an action", () => {
     const jobs = text.slice(text.indexOf("\njobs:\n"));
-    expect(jobs.match(/^ {2}[a-z0-9-]+:$/gm)).toEqual(["  deploy:"]);
+    expect(jobs.match(/^ {2}[a-z0-9-]+:$/gm)).toEqual([
+      "  build:",
+      "  deploy:",
+    ]);
+    // The deploy step is in a job of its own: in the same job as the upload
+    // it ran before the artifact could be found (the first run failed so).
+    const deploy = jobs.slice(jobs.indexOf("\n  deploy:\n"));
+    expect(deploy).toMatch(/^ {4}needs: build$/m);
+    expect(deploy).toContain("environment:\n      name: github-pages");
+    expect(deploy).not.toContain("upload-pages-artifact");
+    expect(jobs.slice(0, jobs.indexOf("\n  deploy:\n"))).not.toContain(
+      "deploy-pages",
+    );
     const steps = jobs.split(/^ {6}- /m).slice(1);
     expect(steps.length).toBeGreaterThanOrEqual(4);
     for (const step of steps) {

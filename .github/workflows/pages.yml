@@ -6,6 +6,11 @@ name: Pages
 # the first run of this workflow can succeed (it fails at configure-pages
 # without it). If a push came first, switch Pages on and then run this
 # workflow once by hand (Actions > Pages > Run workflow). See docs/site.md.
+#
+# Two jobs, the way the deploy action's own instructions lay it out: build
+# uploads the folder, deploy publishes it. As one job, the deploy step ran a
+# fraction of a second after the upload and did not find the artifact (the
+# first run of this workflow failed that way).
 on:
   push:
     branches:
@@ -27,17 +32,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: Publish site/ with GitHub Pages
+  build:
+    name: Upload site/
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+
+  deploy:
+    name: Publish site/ with GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5
