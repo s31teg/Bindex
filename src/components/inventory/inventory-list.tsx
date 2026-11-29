@@ -9,7 +9,7 @@ import {
   StockCell,
 } from "@/components/data-table";
 import { InventoryRow, ROW_PICTURE_PX } from "@/components/inventory-row";
-import { PartPicture } from "@/components/part-picture";
+import { anyPartPicture, PartPicture } from "@/components/part-picture";
 import { RowList } from "@/components/row-list";
 import { Chip, Qty } from "@/components/ui";
 import type { ItemKind } from "@/lib/domain";
@@ -61,7 +61,7 @@ export function InventoryPhoneList({
   label?: string;
 }) {
   // One picture in the list gives every part row the picture's room, so names line up.
-  const alignPictures = entries.some(hasPicture);
+  const alignPictures = anyPartPicture(entries);
   return (
     <RowList label={label}>
       {entries.map((entry) => (

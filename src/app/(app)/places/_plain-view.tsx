@@ -3,7 +3,7 @@ import { DrawerOpenRow, DrawerRow } from "@/components/drawer-row";
 import { InventoryRow } from "@/components/inventory-row";
 import { LabelledSection } from "@/components/labelled-section";
 import { PageBody, PageHeader } from "@/components/page-header";
-import { hasPartPicture } from "@/components/part-picture";
+import { anyPartPicture } from "@/components/part-picture";
 import { AddBoxButton, AddPlaceButton } from "@/components/places/add-place";
 import {
   holdingText,
@@ -61,20 +61,19 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
       id: row.itemId,
     }),
   }));
-  // A row of a drawn part has a picture; the others keep its space so the names line up.
-  const drawn = ({
+  // A row of a drawn part has a picture; the others keep its space so the names line up (`anyPartPicture`, amendment 30).
+  const partOf = ({
     row,
     material,
   }: {
     row: ContentRow;
     material: string | null;
-  }) =>
-    hasPartPicture({
-      name: row.name,
-      spec: row.spec,
-      material,
-      kind: row.kind,
-    });
+  }) => ({
+    name: row.name,
+    spec: row.spec,
+    material,
+    kind: row.kind,
+  });
   const here = withLinks.filter(({ row }) => row.path.length === depth);
   const inside = new Map<string, typeof withLinks>();
   for (const entry of withLinks) {
@@ -172,7 +171,7 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
                           kind={row.kind}
                           spec={row.spec}
                           material={material}
-                          alignPictures={group.some(drawn)}
+                          alignPictures={anyPartPicture(group.map(partOf))}
                           location={relative(row)}
                           quantity={row.qty}
                           min={row.minQty}
@@ -199,7 +198,7 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
                   kind={row.kind}
                   spec={row.spec}
                   material={material}
-                  alignPictures={here.some(drawn)}
+                  alignPictures={anyPartPicture(here.map(partOf))}
                   location={place.name}
                   quantity={row.qty}
                   min={row.minQty}

@@ -1,7 +1,7 @@
 "use client";
 
 import { takeOut, undoTakeOut } from "@/app/(app)/places/actions";
-import { PartPicture } from "@/components/part-picture";
+import { PartPicture, PictureRoom } from "@/components/part-picture";
 import { Button, Chip, Qty, StockGlyph, useToast } from "@/components/ui";
 import { ItemLabelSheet } from "./item-label-sheet";
 import type { CompartmentItem } from "./model";
@@ -13,6 +13,11 @@ export type ItemLineProps = {
   locationId: string;
   /** Where it was, for the toast: "B2". */
   placeName: string;
+  /**
+   * Another item in the same list has a picture: an item with none keeps the
+   * picture's 40 px empty, so the names of the list line up (amendment 30).
+   */
+  alignPictures?: boolean;
 };
 
 /**
@@ -20,7 +25,12 @@ export type ItemLineProps = {
  * and a quick "Take out 1" that can be undone from the toast, and "Print label"
  * for the item's own label (a part or tool label, not the box's).
  */
-export function ItemLine({ item, locationId, placeName }: ItemLineProps) {
+export function ItemLine({
+  item,
+  locationId,
+  placeName,
+  alignPictures = false,
+}: ItemLineProps) {
   const toast = useToast();
   const { run, pending, failure } = useRunner();
   const unit = item.unit && item.unit !== "pcs" ? item.unit : "pcs";
@@ -58,6 +68,7 @@ export function ItemLine({ item, locationId, placeName }: ItemLineProps) {
           material={item.material}
           kind={item.kind}
           slot={{ width: 40, height: 40 }}
+          fallback={alignPictures && <PictureRoom />}
         />
         <div className="flex min-w-0 flex-1 flex-col">
           <p className="type-body-strong m-0">{item.name}</p>

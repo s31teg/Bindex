@@ -28,6 +28,7 @@ import {
   validationFromZod,
 } from "@/server/errors";
 import { allocateCode, getCodeFor, resolveCode } from "./codes";
+import { sizeKey, sizeKeyParam } from "./size-order";
 import {
   assertActiveLocation,
   isUuid,
@@ -619,6 +620,7 @@ type SearchRow = {
   tier: number;
   neg_score: string;
   name_key: string;
+  size_key: string;
   total: number;
   location_id: string | null;
   path: string | null;
@@ -688,7 +690,13 @@ export function queryThreadTokens(query: string): string[] {
 
 function encodeCursor(row: SearchRow): string {
   return Buffer.from(
-    JSON.stringify([row.tier, row.neg_score, row.name_key, row.id]),
+    JSON.stringify([
+      row.tier,
+      row.neg_score,
+      row.name_key,
+      row.size_key,
+      row.id,
+    ]),
   ).toString("base64url");
 }
 
@@ -699,19 +707,21 @@ function decodeCursor(cursor: string) {
     );
     if (
       Array.isArray(value) &&
-      value.length === 4 &&
+      value.length === 5 &&
       Number.isInteger(value[0]) &&
       typeof value[1] === "string" &&
       /^-?\d+(\.\d+)?$/.test(value[1]) &&
       typeof value[2] === "string" &&
       typeof value[3] === "string" &&
-      UUID.test(value[3])
+      typeof value[4] === "string" &&
+      UUID.test(value[4])
     ) {
       return {
         tier: value[0] as number,
         negScore: value[1],
         nameKey: value[2],
-        id: value[3],
+        sizeKey: value[3],
+        id: value[4],
       };
     }
   } catch {
@@ -734,8 +744,10 @@ const MAX_LIMIT = 100;
  * Items, ranked when a query is given: (1) exact short code, (2) exact supplier
  * product code, (3) exact normalised spec, (4) full-text match with prefix
  * matching on the last word, (5) trigram similarity on the name. Within a rule
- * the better text rank or similarity comes first, then name. Without a query
- * the order is by name. One SQL statement per call.
+ * the better text rank or similarity comes first, then name, then, for items
+ * that share a name, size (`sizeKey`: 3x6, 3x8, 3x10; M2, M2.5, M3, M10; no
+ * size last), then id. Without a query the order is by name and size. One SQL
+ * statement per call.
  */
 export async function searchItems(
   db: Database,
@@ -901,8 +913,16 @@ async function runSearch(
         select l.id from locations l join subtree t on l.parent_id = t.id
       ),`
     : sql``;
+  // The order is tier, score, name, size, id. The size key is worked out only
+  // for the rows that can be on this page: those whose tier, score and name
+  // come no later than the row after the page's last (`bound`), so a list of
+  // thousands costs one key per row shown, not one per item.
+  const rank = sql`(c.tier, c.neg_score, c.name_key)`;
+  const cursorRank = cursor
+    ? sql`(${cursor.tier}::int, ${cursor.negScore}::numeric, ${cursor.nameKey}::text)`
+    : null;
   const cursorFilter = cursor
-    ? sql`where (c.tier, c.neg_score, c.name_key, c.id) > (${cursor.tier}::int, ${cursor.negScore}::numeric, ${cursor.nameKey}::text, ${cursor.id}::uuid)`
+    ? sql`where (c.tier, c.neg_score, c.name_key, c.size_key, c.id) > (${cursor.tier}::int, ${cursor.negScore}::numeric, ${cursor.nameKey}::text, ${sizeKeyParam(cursor.sizeKey)}, ${cursor.id}::uuid)`
     : sql``;
 
   const ctes = sql`
@@ -912,7 +932,7 @@ async function runSearch(
       select item_id, sum(qty)::bigint as qty from stock group by item_id
     ),
     base as (
-      select i.id, i.kind, i.name, lower(i.name) as name_key, i.spec, i.material,
+      select i.id, i.kind, i.name, lower(i.name) as name_key, i.spec, i.spec_norm, i.material,
              i.category, i.tags, i.unit, i.min_qty, i.label_qty, i.brand,
              (i.archived_at is not null) as archived,
              coalesce(q.qty, 0) as qty,
@@ -981,10 +1001,23 @@ async function runSearch(
   }
 
   const statement = sql`${ctes},
+    bound as (
+      select c.tier, c.neg_score, c.name_key from counted c
+      ${cursorRank ? sql`where ${rank} > ${cursorRank}` : sql``}
+      order by c.tier, c.neg_score, c.name_key
+      limit 1 offset ${size}
+    ),
+    keyed as (
+      select c.*, ${sizeKey(sql`c.spec_norm`)} as size_key
+      from counted c
+      where ${cursorRank ? sql`${rank} >= ${cursorRank}` : sql`true`}
+        and (not exists (select 1 from bound)
+             or ${rank} <= (select b.tier, b.neg_score, b.name_key from bound b))
+    ),
     page as (
-      select * from counted c
+      select * from keyed c
       ${cursorFilter}
-      order by c.tier, c.neg_score, c.name_key, c.id
+      order by c.tier, c.neg_score, c.name_key, c.size_key, c.id
       limit ${size + 1}
     ),
     main_loc as (
@@ -1007,14 +1040,14 @@ async function runSearch(
     )
     select p.id, p.code, p.kind, p.name, p.spec, p.material, p.category, p.tags,
            p.unit, p.min_qty, p.label_qty, p.brand, p.archived, p.qty,
-           p.tier, p.neg_score::text as neg_score, p.name_key, p.total,
+           p.tier, p.neg_score::text as neg_score, p.name_key, p.size_key, p.total,
            p.photo_id, ml.location_id, paths.path,
            (select sl.product_code from supplier_links sl where sl.item_id = p.id
             order by sl.is_primary desc, sl.created_at, sl.id limit 1) as product_code
     from page p
     left join main_loc ml on ml.item_id = p.id
     left join paths on paths.leaf = p.id
-    order by p.tier, p.neg_score, p.name_key, p.id
+    order by p.tier, p.neg_score, p.name_key, p.size_key, p.id
   `;
 
   const rows = rowsOf<SearchRow>(await db.execute(statement));

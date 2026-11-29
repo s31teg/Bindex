@@ -2,7 +2,7 @@ import { Chip, Qty, StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
 import { type StockState, stockState } from "@/lib/stock-state";
-import { PartPicture } from "./part-picture";
+import { PartPicture, PictureRoom } from "./part-picture";
 import { PhotoFrame } from "./photo-frame";
 import { RowMarker } from "./row-list";
 
@@ -130,13 +130,7 @@ export function InventoryRow({
                 className="flex-none"
               />
             ) : (
-              alignPictures && (
-                <span
-                  aria-hidden="true"
-                  data-picture-space=""
-                  className="block size-10 flex-none"
-                />
-              )
+              alignPictures && <PictureRoom />
             )
           }
         />

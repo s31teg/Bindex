@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { cx } from "@/components/ui/cx";
 import {
   type PartInput,
   type PartPictureSet,
@@ -20,6 +21,33 @@ export function partPictureFor(
 /** Whether Bindex can draw this part: the name, spec, material and kind decide. */
 export function hasPartPicture(input: PartInput): boolean {
   return partDrawing(input) !== null;
+}
+
+/**
+ * Whether any of these parts has a picture. It is the rule of design-spec
+ * amendment 30: when one row of a list has a picture, every row of that list
+ * keeps the picture's room (`PictureRoom`), so the names line up; a list with
+ * no picture keeps nothing.
+ */
+export function anyPartPicture(parts: Iterable<PartInput>): boolean {
+  for (const part of parts) if (hasPartPicture(part)) return true;
+  return false;
+}
+
+/**
+ * The 40 px a picture takes, kept empty in a row whose part has none, in a
+ * list where another row has one. Pass it as the `fallback` of `PartPicture`,
+ * and only when `anyPartPicture` is true for the list. It is for the eye, not
+ * for a screen reader.
+ */
+export function PictureRoom({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-picture-space=""
+      className={cx("block size-10 flex-none", className)}
+    />
+  );
 }
 
 export type PartPictureProps = PartInput & {

@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PartPicture, partPictureFor } from "./part-picture";
+import {
+  anyPartPicture,
+  PartPicture,
+  PictureRoom,
+  partPictureFor,
+} from "./part-picture";
 
 const render = (node: React.ReactElement) => renderToStaticMarkup(node);
 
@@ -169,5 +174,53 @@ describe("partPictureFor", () => {
     expect(found?.drawing).toMatchObject({ type: "washer", thread: "M5" });
     expect(found?.set.light.src).toContain("type=washer&thread=M5");
     expect(partPictureFor({ name: "Tape" }, slot)).toBeNull();
+  });
+});
+
+const drawnPart = {
+  name: "Heat-set insert",
+  spec: "M3×5×4",
+  material: "Brass",
+  kind: "part" as const,
+};
+const plainPart = {
+  name: "Compression spring",
+  spec: "8×20",
+  material: null,
+  kind: "part" as const,
+};
+const toolPart = { ...drawnPart, kind: "tool" as const };
+
+describe("anyPartPicture", () => {
+  it("is true when one part of the list has a picture", () => {
+    expect(anyPartPicture([plainPart, drawnPart, plainPart])).toBe(true);
+    expect(anyPartPicture([drawnPart])).toBe(true);
+  });
+
+  it("is false for a list with none, an empty one, and for tools", () => {
+    expect(anyPartPicture([plainPart, plainPart])).toBe(false);
+    expect(anyPartPicture([])).toBe(false);
+    expect(anyPartPicture([toolPart, plainPart])).toBe(false);
+  });
+
+  it("takes any iterable", () => {
+    expect(anyPartPicture(new Set([plainPart, drawnPart]))).toBe(true);
+  });
+});
+
+describe("PictureRoom", () => {
+  it("is a 40 px empty space a screen reader does not hear", () => {
+    const html = renderToStaticMarkup(<PictureRoom />);
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain("data-picture-space");
+    expect(html).toContain("size-10");
+    expect(html).toContain("flex-none");
+    expect(html).not.toContain("<picture");
+  });
+
+  it("takes classes on top, such as hiding under 360 px", () => {
+    expect(
+      renderToStaticMarkup(<PictureRoom className="max-[359px]:hidden" />),
+    ).toContain("max-[359px]:hidden");
   });
 });

@@ -148,7 +148,7 @@ A list endpoint answers:
 { "items": [ ... ], "nextCursor": "eyJ0aWVyIjow..." }
 ```
 
-`nextCursor` is `null` on the last page. Pass it back unchanged as `?cursor=` to get the next page, with the same other parameters. `?limit=` sets the page size; each endpoint has its own default and maximum, below. Cursors are opaque: do not build or edit them.
+`nextCursor` is `null` on the last page. Pass it back unchanged as `?cursor=` to get the next page, with the same other parameters. `?limit=` sets the page size; each endpoint has its own default and maximum, below. Cursors are opaque: do not build or edit them, and do not keep one across an upgrade of Bindex (an old one is refused with `400`; start again without it).
 
 Endpoints that return everything at once (the place tree, the printer list) use the same shape with `"nextCursor": null`.
 
@@ -180,7 +180,7 @@ An item is a consumable **part** (screws, inserts) or an individual **tool**. Wh
 
 ### `GET /items` (read)
 
-Search and list items. Without `q` they are in name order. With `q` they are ranked: exact short code, exact supplier product code, exact spec (`M3x5x4` and `M3 x 5 x 4` both match an item stored as `M3×5×4`), full-text match (the last word matches as a prefix), then similar names (tolerates typos).
+Search and list items. Without `q` they are in name order, and items that share a name come in the order of their sizes, smallest first (`3×6`, `3×8`, `3×10`; `M2`, `M2.5`, `M3`, `M10`; an item with no size last). With `q` they are ranked: exact short code, exact supplier product code, exact spec (`M3x5x4` and `M3 x 5 x 4` both match an item stored as `M3×5×4`), full-text match (the last word matches as a prefix), then similar names (tolerates typos).
 
 | Query | Meaning |
 |---|---|
@@ -538,7 +538,7 @@ curl https://bindex.example.com/api/v1/stock/low -H "Authorization: Bearer bdx_.
 
 ### `GET /stock/reorder` (read)
 
-What to buy: the low items with their primary supplier link and the packs to order to get back above the minimum. `onlyLow=false` lists every active item. Lines without a supplier link are kept so you can add one.
+What to buy: the low items with their primary supplier link and the packs to order to get back above the minimum. `onlyLow=false` lists every active item. Lines without a supplier link are kept so you can add one. The shortest items come first; items as short as each other are by name, then by size.
 
 ```sh
 curl https://bindex.example.com/api/v1/stock/reorder -H "Authorization: Bearer bdx_..."
@@ -947,7 +947,7 @@ Adds a compartment where a cell has none (for example after one was deleted). `r
 
 ### `GET /locations/{idOrCode}/contents` (read)
 
-What is stored in a place: one row per stock row, with the exact place's path, **from the top of the tree** (`path` is the list of places, root first, and `pathText` is the same as one line). `qty` is the quantity in that place; `totalQty` is the item's total in every place; `state` (`ok`, `low` or `out`) is the item's own, its `totalQty` against its `minQty`, as Inventory shows it, so a row that holds 0 of an item that is in stock elsewhere is not `out`. `recursive=true` includes everything beneath it (archived places left out unless `includeArchived=true`).
+What is stored in a place: one row per stock row, with the exact place's path, **from the top of the tree** (`path` is the list of places, root first, and `pathText` is the same as one line). `qty` is the quantity in that place; `totalQty` is the item's total in every place; `state` (`ok`, `low` or `out`) is the item's own, its `totalQty` against its `minQty`, as Inventory shows it, so a row that holds 0 of an item that is in stock elsewhere is not `out`. `recursive=true` includes everything beneath it (archived places left out unless `includeArchived=true`). The rows are by name, then, for items of one name, by size, then by where the stock is.
 
 ```sh
 curl "https://bindex.example.com/api/v1/locations/19T337/contents?recursive=true" -H "Authorization: Bearer bdx_..."

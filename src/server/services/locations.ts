@@ -36,6 +36,7 @@ import {
   ValidationError,
 } from "@/server/errors";
 import { allocateCode } from "./codes";
+import { sizeKey } from "./size-order";
 
 export { formatPath } from "@/lib/grid";
 
@@ -1859,7 +1860,8 @@ export async function getBoxGrid(
         isNull(items.archivedAt),
       ),
     )
-    .orderBy(sql`lower(${items.name})`, asc(items.id));
+    // By name, then by size for items that share one (3x6, 3x8, 3x10).
+    .orderBy(sql`lower(${items.name})`, sizeKey(items.specNorm), asc(items.id));
 
   const totals = await totalsOf(
     db,
@@ -1916,6 +1918,7 @@ export async function getContents(
       qty: stock.qty,
       minQty: items.minQty,
       locationId: stock.locationId,
+      size: sizeKey(items.specNorm),
     })
     .from(stock)
     .innerJoin(items, eq(items.id, stock.itemId))
@@ -1926,7 +1929,7 @@ export async function getContents(
         options.includeArchived ? undefined : isNull(items.archivedAt),
       ),
     )
-    .orderBy(sql`lower(${items.name})`, asc(items.id));
+    .orderBy(sql`lower(${items.name})`, sizeKey(items.specNorm), asc(items.id));
   const paths = await getPaths(
     db,
     rows.map((r) => r.locationId),
@@ -1946,12 +1949,16 @@ export async function getContents(
       pathText: formatPath(path),
     };
   });
-  // Stable by name already; tie-break by where the stock is.
-  return result.sort(
-    (a, b) =>
-      a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
-      a.pathText.localeCompare(b.pathText),
-  );
+  // By name, then by size (the key is bytes, so a plain comparison is its
+  // order); the same item and size in two places go by where the stock is.
+  return result
+    .sort(
+      (a, b) =>
+        a.name.toLowerCase().localeCompare(b.name.toLowerCase()) ||
+        (a.size < b.size ? -1 : a.size > b.size ? 1 : 0) ||
+        a.pathText.localeCompare(b.pathText),
+    )
+    .map(({ size: _size, ...row }) => row);
 }
 
 /** Escapes LIKE wildcards, using "!" as the escape character. */

@@ -4,7 +4,12 @@ import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { CompartmentMap } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
-import { hasPartPicture, PartPicture } from "@/components/part-picture";
+import {
+  anyPartPicture,
+  hasPartPicture,
+  PartPicture,
+  PictureRoom,
+} from "@/components/part-picture";
 import { RowMarker } from "@/components/row-list";
 import {
   Button,
@@ -81,6 +86,8 @@ function ContentsList({
   const headingId = useId();
   const filled = compartments.filter((c) => c.items.length > 0);
   if (filled.length === 0) return null;
+  // One picture in the list gives every row the picture's room, so the names line up.
+  const alignPictures = anyPartPicture(filled.flatMap((c) => c.items));
   return (
     <section className="flex flex-col gap-2" aria-labelledby={headingId}>
       <h2 id={headingId} className="type-caps-label m-0 text-muted">
@@ -115,13 +122,18 @@ function ContentsList({
                     slot={LIST_PICTURE}
                     // Under 360 px the name needs the room more.
                     className="max-[359px]:hidden"
+                    fallback={
+                      alignPictures && (
+                        <PictureRoom className="max-[359px]:hidden" />
+                      )
+                    }
                   />
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
                     <span
                       className={cx(
                         "type-body-strong",
-                        // The picture takes 52 px of the name's room: a drawn part's name wraps to two lines before it is cut.
-                        hasPartPicture(item)
+                        // The picture, or its kept room, takes 52 px of the name's room: the name wraps to two lines before it is cut.
+                        hasPartPicture(item) || alignPictures
                           ? "line-clamp-2 [overflow-wrap:anywhere]"
                           : "truncate",
                       )}
@@ -187,6 +199,9 @@ export function BoxScreen({
     [compartments],
   );
   const selected = compartments.find((c) => c.id === selectedId) ?? null;
+  // In the card of a compartment, and in the one of the box itself, a picture in one row gives every row its room.
+  const selectedAligned = anyPartPicture(selected?.items ?? []);
+  const looseAligned = anyPartPicture(loose);
   const allItems = useMemo(
     () => [...compartments.flatMap((c) => c.items), ...loose],
     [compartments, loose],
@@ -252,6 +267,7 @@ export function BoxScreen({
                     <ItemLine
                       key={item.itemId}
                       item={item}
+                      alignPictures={selectedAligned}
                       locationId={selected.id}
                       placeName={`${box.name} / ${selectedName}`}
                     />
@@ -282,6 +298,7 @@ export function BoxScreen({
                 <ItemLine
                   key={item.itemId}
                   item={item}
+                  alignPictures={looseAligned}
                   locationId={box.id}
                   placeName={box.name}
                 />

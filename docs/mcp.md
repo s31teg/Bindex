@@ -128,13 +128,13 @@ Read tools (token scope `read`; they never change anything):
 
 | Tool | What it does |
 |---|---|
-| `search_parts` | Find parts and tools by words, size such as `M3 x 8`, short code or product code; filter by kind, place or low/out. Paged. Each item carries a `locations` array, one `{locationId, path, code, quantity}` for every place that holds it, most first; the readable text lists the places with their quantities (up to 4, then "and N more places"). |
+| `search_parts` | Find parts and tools by words, size such as `M3 x 8`, short code or product code; filter by kind, place or low/out. Paged. Without words the items are by name, and items that share a name by size (`3×6`, `3×8`, `3×10`). A `nextCursor` kept across an upgrade of Bindex is refused as invalid; search again without it. Each item carries a `locations` array, one `{locationId, path, code, quantity}` for every place that holds it, most first; the readable text lists the places with their quantities (up to 4, then "and N more places"). |
 | `get_item` | One item in full: every place with quantities, supplier links, recent movements. |
 | `list_locations` | Browse the tree of rooms, cabinets, drawers and boxes with item counts. Paged. `lowOrOutCount` counts the items that are low or out on their total in all places, not on the part held inside that place. |
-| `get_location_contents` | What is in one place, optionally including everything beneath it. Paged. Each row has the `quantity` in that place and the item's `state`, which is its **total in all places** against its minimum (as Inventory shows it), so a place that holds 0 of an item that is in stock elsewhere does not say `out`. Each row's `path` is the whole path from the top of the tree. |
+| `get_location_contents` | What is in one place, optionally including everything beneath it. Paged. By name, and items of one name by size. Each row has the `quantity` in that place and the item's `state`, which is its **total in all places** against its minimum (as Inventory shows it), so a place that holds 0 of an item that is in stock elsewhere does not say `out`. Each row's `path` is the whole path from the top of the tree. |
 | `check_availability` | Bill-of-materials check of up to 50 lines: for each line, ok, short, missing or ambiguous, where it is (up to 5 places), and what to reorder for a shortfall. A line names its item by `itemId` (an id or the short code on its label; one that matches nothing is a `missing` line, not a tool error), `productCode` or `query`. See below for what `ambiguous` and `missing` mean. |
-| `low_stock` | Items at or below their minimum, worst first. |
-| `reorder_list` | What to buy, with supplier link, pack size and packs to order. Paged. |
+| `low_stock` | Items at or below their minimum, worst first; items as short as each other by name, then by size. |
+| `reorder_list` | What to buy, with supplier link, pack size and packs to order. Paged. Shortest first, then by name and size. |
 
 Write tools (scope `write`):
 

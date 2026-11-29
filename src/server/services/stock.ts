@@ -15,6 +15,7 @@ import {
   translateDbError,
   ValidationError,
 } from "@/server/errors";
+import { sizeKey } from "./size-order";
 
 /**
  * The stock ledger. Quantity changes only by inserting stock_movements; the
@@ -1257,6 +1258,15 @@ async function itemsWithSupplier(
     ? sql`and i.min_qty is not null and coalesce(q.qty, 0) <= i.min_qty`
     : sql``;
   const limit = options.limit ? sql`limit ${options.limit}` : sql``;
+  // Items as short as each other and of one name go by size. The key is worked
+  // out only for those, not for all. The cost grows with how many items tie on
+  // both: on PostgreSQL 14, 5000 empty items of 300 names (about 17 to a name,
+  // a third with a minimum) take about 50 ms against about 11 ms without the
+  // size; a list where few items share a name and a shortage costs almost
+  // nothing more.
+  const tiedSizeKey = sql`case when count(*) over (
+        partition by (coalesce(q.qty, 0) - coalesce(i.min_qty, 0)), lower(i.name)
+      ) > 1 then ${sizeKey(sql`i.spec_norm`)} end`;
   return rowsOf<LowRow>(
     await db.execute(sql`
       select i.id, pc.code, i.name, i.spec, i.unit,
@@ -1276,13 +1286,14 @@ async function itemsWithSupplier(
         limit 1
       ) sl on true
       where i.archived_at is null ${lowCondition}
-      order by (coalesce(q.qty, 0) - coalesce(i.min_qty, 0)) asc, lower(i.name), i.id
+      order by (coalesce(q.qty, 0) - coalesce(i.min_qty, 0)) asc, lower(i.name),
+               ${tiedSizeKey}, i.id
       ${limit}
     `),
   );
 }
 
-/** Items at or below their minimum, worst first. Items with no minimum are never low. */
+/** Items at or below their minimum, worst first; items as short as each other go by name, then by size. Items with no minimum are never low. */
 export async function lowStock(
   db: Database,
   options: { limit?: number } = {},
