@@ -11,7 +11,7 @@ import { Client, Pool } from "pg";
 import { afterAll, afterEach, beforeAll, inject } from "vitest";
 import * as schema from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
-import { pgErrorInfo } from "@/server/errors";
+import { PG_DEADLOCK_DETECTED, pgErrorInfo } from "@/server/errors";
 
 /**
  * Isolated database for a test file, with every migration applied.
@@ -219,9 +219,18 @@ export async function assertNoDrift(db: Database): Promise<void> {
   }
 }
 
+/** How often resetData tries when its TRUNCATE loses a deadlock. */
+const RESET_ATTEMPTS = 5;
+
 /**
  * Empties every application table (not the migrations bookkeeping) and resets
  * identity counters, for a clean slate between tests in one file.
+ *
+ * On a real server a query that the test before left running (a rejected
+ * Promise.all does not wait for its other queries) can deadlock with the
+ * TRUNCATE: a SELECT over two tables holds one and waits for the other, the
+ * TRUNCATE the other way round. PostgreSQL ends one of the two. When it ends
+ * the TRUNCATE, this tries again; the query has finished by then.
  */
 export async function resetData(db: Database): Promise<void> {
   const result = await db.execute(
@@ -231,18 +240,33 @@ export async function resetData(db: Database): Promise<void> {
     quote(row.tablename),
   );
   if (tables.length === 0) return;
-  // The ledger refuses TRUNCATE (stock_movements_no_truncate). Switch that
-  // guard off for this one transaction only; ALTER TABLE is transactional, so
-  // the guard is back on whether or not the truncate succeeds.
-  await db.transaction(async (tx) => {
-    await tx.execute(
-      sql`alter table stock_movements disable trigger stock_movements_no_truncate`,
-    );
-    await tx.execute(
-      sql.raw(`truncate table ${tables.join(", ")} restart identity cascade`),
-    );
-    await tx.execute(
-      sql`alter table stock_movements enable trigger stock_movements_no_truncate`,
-    );
-  });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      // The ledger refuses TRUNCATE (stock_movements_no_truncate). Switch that
+      // guard off for this one transaction only; ALTER TABLE is transactional,
+      // so the guard is back on whether or not the truncate succeeds.
+      await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`alter table stock_movements disable trigger stock_movements_no_truncate`,
+        );
+        await tx.execute(
+          sql.raw(
+            `truncate table ${tables.join(", ")} restart identity cascade`,
+          ),
+        );
+        await tx.execute(
+          sql`alter table stock_movements enable trigger stock_movements_no_truncate`,
+        );
+      });
+      return;
+    } catch (error) {
+      if (
+        attempt >= RESET_ATTEMPTS ||
+        pgErrorInfo(error)?.code !== PG_DEADLOCK_DETECTED
+      ) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt));
+    }
+  }
 }

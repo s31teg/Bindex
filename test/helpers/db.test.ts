@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { items } from "@/server/db/schema";
+import type { Database } from "@/server/db/types";
 import { assertNoDrift, resetData, rowsOf, setupTestDb } from "./db";
 import { makeItem } from "./factories";
 
@@ -50,5 +51,46 @@ describe("test database", () => {
     await resetData(t.db);
     expect(await t.db.select().from(items)).toEqual([]);
     await assertNoDrift(t.db);
+  });
+});
+
+describe("resetData when its truncate loses a deadlock", () => {
+  // A stand-in database: one table, and a transaction that fails as the
+  // driver reports it (the server's error is the cause of the query error).
+  function standIn(fail: (call: number) => Error | null) {
+    const seen = { calls: 0 };
+    const db = {
+      execute: async () => ({ rows: [{ tablename: "items" }] }),
+      transaction: async () => {
+        seen.calls += 1;
+        const error = fail(seen.calls);
+        if (error) throw error;
+      },
+    } as unknown as Database;
+    return { db, seen };
+  }
+  const deadlock = () =>
+    new Error("Failed query: truncate table", {
+      cause: Object.assign(new Error("deadlock detected"), { code: "40P01" }),
+    });
+
+  it("tries again, since the query that was in its way has finished by then", async () => {
+    const { db, seen } = standIn((call) => (call < 3 ? deadlock() : null));
+    await expect(resetData(db)).resolves.toBeUndefined();
+    expect(seen.calls).toBe(3);
+  });
+
+  it("gives up after five tries", async () => {
+    const { db, seen } = standIn(() => deadlock());
+    await expect(resetData(db)).rejects.toThrow("Failed query");
+    expect(seen.calls).toBe(5);
+  });
+
+  it("lets any other error through at once", async () => {
+    const { db, seen } = standIn(() =>
+      Object.assign(new Error("relation does not exist"), { code: "42P01" }),
+    );
+    await expect(resetData(db)).rejects.toThrow("relation does not exist");
+    expect(seen.calls).toBe(1);
   });
 });
