@@ -355,6 +355,13 @@ export type RunState = {
   note: string | null;
   /** An earlier press of Add got no answer, so the next one is a second try. */
   retried: boolean;
+  /**
+   * The places the server refused because they are archived, by id. The answer
+   * of the server is what tells the run: from the refusal on, such a place is
+   * never offered and never the run's place again. It lasts as long as the page
+   * does, across a kind chosen again on step 1 (a reload starts clean).
+   */
+  refusedPlaces: readonly string[];
   /** Names of compartments seen on a map, by id (a gone compartment is named from here). */
   compartmentNames: Readonly<Record<string, string>>;
 };
@@ -374,6 +381,7 @@ export function initialRunState(kind: KindId | null): RunState {
     fieldErrors: {},
     note: null,
     retried: false,
+    refusedPlaces: [],
     compartmentNames: {},
   };
 }
@@ -407,6 +415,8 @@ export type RunAction =
       issues: readonly LineIssue[];
       fieldErrors: Readonly<Record<string, string>>;
       note: string | null;
+      /** The place the server refused as archived, when it did. */
+      archivedPlaceId?: string | null;
     }
   | { type: "fixed"; key: string }
   | { type: "retried" };
@@ -439,7 +449,15 @@ export function runReducer(state: RunState, action: RunAction): RunState {
   if (state.retried && EDITS.has(action.type)) return state;
   switch (action.type) {
     case "kind":
-      return initialRunState(action.kind);
+      // A new run, with nothing of the old one but the places the server
+      // refused: an archived box is still archived when the kind is chosen
+      // again. After a refusal the new run starts on "No place yet", so that it
+      // never starts on the place it was opened for when that one was refused.
+      return {
+        ...initialRunState(action.kind),
+        refusedPlaces: state.refusedPlaces,
+        ...(state.refusedPlaces.length > 0 ? { placeId: null } : {}),
+      };
     case "split":
       return {
         ...state,
@@ -523,6 +541,11 @@ export function runReducer(state: RunState, action: RunAction): RunState {
         issues: action.issues,
         fieldErrors: action.fieldErrors,
         note: action.note,
+        refusedPlaces:
+          action.archivedPlaceId &&
+          !state.refusedPlaces.includes(action.archivedPlaceId)
+            ? [...state.refusedPlaces, action.archivedPlaceId]
+            : state.refusedPlaces,
       };
     case "fixed":
       return {
@@ -572,11 +595,24 @@ export function blockingIssue(issues: readonly LineIssue[]): LineIssue | null {
 }
 
 /**
+ * The choices of places the owner is offered: the list the page loaded with,
+ * without the places the server refused as archived (the run knows that from
+ * the server's answer, not from reading the list again).
+ */
+export function offeredPlaces<T extends { id: string }>(
+  places: readonly T[],
+  refused: readonly string[],
+): T[] {
+  return refused.length === 0
+    ? [...places]
+    : places.filter((option) => !refused.includes(option.id));
+}
+
+/**
  * The place the run is for. A place that was chosen and has since left the
  * choices (it was archived while the owner was on step 4) is `stale`: it stays
  * as it was, by the name it was shown with, so the screen and the refused
- * lines still name it and a refresh of the choices cannot turn the run into
- * "no place yet". A place never seen is simply none.
+ * lines still name it and the screen never turns into "no place yet". A place never seen is simply none.
  */
 export function resolvePlace<T extends { id: string }>(
   placeId: string | null,

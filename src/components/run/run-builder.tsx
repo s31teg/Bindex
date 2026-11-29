@@ -39,6 +39,7 @@ import {
   groupsOf,
   initialRunState,
   NO_ANSWER,
+  offeredPlaces,
   placingFor,
   quantityValue,
   resolvePlace,
@@ -126,9 +127,7 @@ function RunSession({
   const [attempt, setAttempt] = useState(0);
   const requestKey = `${kind}|${JSON.stringify(state.split ?? null)}|${attempt}`;
   const split = state.split;
-  // The place the run was opened for, kept as it was: a place that is archived
-  // while the run is open leaves `setup` after a refresh, and the grid must
-  // not be read again for that.
+  // The place the run was opened for, kept as it was for the life of the page.
   const [entryPlaceId] = useState(() => setup.place?.id ?? null);
   useEffect(() => {
     if (!kind) return;
@@ -250,27 +249,34 @@ function RunSession({
   }, [placeParam, token]);
 
   // --- The place ------------------------------------------------------------------------
-  const places = setup.places;
   const suggested = data?.suggestedPlaceId ?? null;
   const placeId =
     state.placeId !== undefined
       ? state.placeId
       : (entryPlaceId ?? suggested ?? null);
-  // Every place seen, by id: a place that is archived while the owner is on
-  // step 4 leaves `places` after the refresh, and the run keeps it as it was.
-  const knownPlaces = useRef(new Map<string, PlaceOption>());
-  for (const option of places) knownPlaces.current.set(option.id, option);
-  const { place, stale: placeGone } = resolvePlace(
-    placeId,
-    places,
-    knownPlaces.current,
+  // The choices are the places the page loaded with, less the ones the server
+  // refused as archived: the run knows that from the server's answer and does
+  // not read its places again. A place archived meanwhile that the run did not
+  // try is found out the same way, when the server refuses it.
+  const refusedIds = state.refusedPlaces;
+  const places = useMemo(
+    () => offeredPlaces(setup.places, refusedIds),
+    [setup.places, refusedIds],
   );
+  // Every place seen, by id: a refused place leaves `places`, and on step 4 the
+  // run keeps it as it was.
+  const knownPlaces = useRef(new Map<string, PlaceOption>());
+  for (const option of setup.places) knownPlaces.current.set(option.id, option);
+  const resolved = resolvePlace(placeId, places, knownPlaces.current);
+  const placeGone = resolved.stale;
+  // On step 4 the run keeps such a place as it was (its lines marked, Add held).
+  // Off step 4 it is let go at once, in the same render: "Choose again" and Back
+  // land on step 3 with the choices, no map of it and nothing placed.
+  const place = placeGone && step !== "check" ? null : resolved.place;
   const refusedPlace = blockingIssue(state.issues) !== null;
 
-  // Off step 4 a place that is no longer offered is let go, with what was
-  // placed in it: "Choose again" and Back both land here, on step 3, with fresh
-  // places, the archived one no longer offered and nothing placed. The owner
-  // picks a place (or "No place yet") before Add can be pressed again.
+  // The state follows: what was placed in it is let go, and the owner picks a
+  // place (or "No place yet") before Add can be pressed again.
   useEffect(() => {
     if (placeGone && step !== "check") {
       dispatch({ type: "place", placeId: null, queue });
@@ -316,10 +322,13 @@ function RunSession({
       const issues = Array.isArray(result.error.details?.lines)
         ? (result.error.details.lines as RunIssue[])
         : [];
-      // A box that was archived meanwhile must leave the choice of places.
-      if (issues.some((issue) => issue.code === "archived")) router.refresh();
+      // A box that was archived meanwhile must leave the choice of places. The
+      // run remembers it from this answer; the page does not read its places
+      // again (that read would race the owner's next move).
+      const archived = issues.some((issue) => issue.code === "archived");
       dispatch({
         type: "refused",
+        archivedPlaceId: archived ? (place?.id ?? null) : null,
         issues: issues.flatMap((issue) => {
           const line = lines[issue.index];
           return line ? [{ key: line.key, issue }] : [];

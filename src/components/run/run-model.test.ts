@@ -19,6 +19,7 @@ import {
   issueCanShare,
   issueSentence,
   nameProblem,
+  offeredPlaces,
   placingFor,
   quantityText,
   quantityValue,
@@ -614,7 +615,7 @@ describe("a refused place the owner cannot share into", () => {
       fieldErrors: {},
       note: null,
     });
-    // what a refresh of the places does to the screen changes nothing here
+    // nothing about the place or the lines changes by itself
     expect(state.placeId).toBe("box");
     expect(Object.keys(state.placing.placed)).toEqual(["a"]);
     expect(blockingIssue(state.issues)).not.toBeNull();
@@ -663,6 +664,98 @@ describe("resolvePlace", () => {
     expect(resolvePlace("unknown", [shelf], known)).toEqual({
       place: null,
       stale: false,
+    });
+  });
+});
+
+describe("a place the server refused as archived", () => {
+  const box = { id: "box", name: "Box 06" };
+  const shelf = { id: "shelf", name: "Shelf A" };
+  const known = new Map([
+    ["box", box],
+    ["shelf", shelf],
+  ]);
+  const refused = ["box"];
+
+  it("is not offered", () => {
+    expect(offeredPlaces([box, shelf], refused)).toEqual([shelf]);
+    // a list without it stays as it is
+    expect(offeredPlaces([shelf], refused)).toEqual([shelf]);
+    // nothing refused: the list as it is, and a copy of it
+    const all = [box, shelf];
+    expect(offeredPlaces(all, [])).toEqual(all);
+    expect(offeredPlaces(all, [])).not.toBe(all);
+  });
+
+  it("is kept as it was (stale) by the choices without it, and never found among them", () => {
+    const choices = offeredPlaces([box, shelf], refused);
+    expect(resolvePlace("box", choices, known)).toEqual({
+      place: box,
+      stale: true,
+    });
+    // another place is not touched by it
+    expect(resolvePlace("shelf", choices, known)).toEqual({
+      place: shelf,
+      stale: false,
+    });
+    // nothing refused: the place is found, as before
+    expect(resolvePlace("box", offeredPlaces([box, shelf], []), known)).toEqual(
+      { place: box, stale: false },
+    );
+  });
+
+  it("is none when it was never seen, and the run with no place stays with none", () => {
+    expect(
+      resolvePlace("box", offeredPlaces([box], refused), new Map()),
+    ).toEqual({ place: null, stale: false });
+    expect(
+      resolvePlace(null, offeredPlaces([box, shelf], refused), known),
+    ).toEqual({ place: null, stale: false });
+  });
+
+  it("is remembered by the run from the refusal on, once, and until the run ends", () => {
+    let state = initialRunState("machine-screw");
+    expect(state.refusedPlaces).toEqual([]);
+    // a refusal for another reason remembers nothing
+    state = runReducer(state, {
+      type: "refused",
+      issues: [],
+      fieldErrors: {},
+      note: "x",
+    });
+    expect(state.refusedPlaces).toEqual([]);
+    state = runReducer(state, {
+      type: "refused",
+      issues: [],
+      fieldErrors: {},
+      note: null,
+      archivedPlaceId: "box",
+    });
+    expect(state.refusedPlaces).toEqual(["box"]);
+    // the same refusal again does not repeat it
+    state = runReducer(state, {
+      type: "refused",
+      issues: [],
+      fieldErrors: {},
+      note: null,
+      archivedPlaceId: "box",
+    });
+    expect(state.refusedPlaces).toEqual(["box"]);
+    // fixing a line, and choosing again, do not forget it: the choices stay without it
+    state = runReducer(state, { type: "fixed", key: "a" });
+    state = runReducer(state, {
+      type: "place",
+      placeId: null,
+      queue: ["a", "b"],
+    });
+    expect(state.refusedPlaces).toEqual(["box"]);
+    // a new run (the kind chosen again on step 1) starts clean, but the box is
+    // still archived: it stays refused
+    const again = runReducer(state, { type: "kind", kind: "nut" });
+    expect(again).toEqual({
+      ...initialRunState("nut"),
+      refusedPlaces: ["box"],
+      placeId: null,
     });
   });
 });

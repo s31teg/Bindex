@@ -708,18 +708,80 @@ test("one press of Add sends one request, even when it is pressed twice at once"
   expect(await itemsIn(app, box)).toHaveLength(1);
 });
 
-test("a box archived while the owner checks is named on every line, Add waits, and Choose again does not offer it", async ({
-  app,
-  page,
-  baseURL,
-}) => {
+/**
+ * Holds back every response of the page's own data, the router's reads (they
+ * carry the header rsc: 1) and the server actions, for `milliseconds`, until
+ * `letGo()`. It stands in for a slow network or a slow machine, which the suite
+ * does not otherwise have. The test never waits for a response: it waits for
+ * what the screen shows, and the hold is only the latency the page lives with.
+ */
+async function holdData(page: Page, milliseconds: number) {
+  const hold = { milliseconds };
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    const headers = request.headers();
+    const data =
+      (request.method() === "GET" && headers.rsc === "1") ||
+      (request.method() === "POST" && headers["next-action"] !== undefined);
+    if (data && hold.milliseconds > 0) {
+      await new Promise((resolve) => setTimeout(resolve, hold.milliseconds));
+    }
+    await route.continue();
+  });
+  return {
+    letGo: () => {
+      hold.milliseconds = 0;
+    },
+  };
+}
+
+/** How the owner leaves step 4 after the server refused the archived box. */
+type Leave =
+  | "again" // [Choose again] on a marked line
+  | "back" // Back in the header
+  | "gesture" // the phone's back gesture: the browser's own Back
+  | "forward" // the phone's back gesture, then the browser's Forward, then back again
+  | "next"; // Back twice to step 2, then Next
+
+/** Step 3 after the archived box was refused: no box offered, no map, nothing placed. */
+async function expectStep3WithoutTheBox(page: Page, id: string) {
+  await expect(page).toHaveURL(/step=where/);
+  const where = page.getByLabel("Where they go");
+  await expect(where).toBeVisible();
+  // The Select reads "No place yet": the owner chooses again, here or by Check.
+  await expect(where.locator("option:checked")).toHaveText("No place yet");
+  await expect(where).toHaveValue("");
+  await expect(where.locator("option", { hasText: `Box ${id}` })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: "Fill the empty ones in order" }),
+  ).toHaveCount(0);
+  await expect(
+    page.locator(`[aria-label="Box ${id} compartments"]:visible`),
+  ).toHaveCount(0);
+}
+
+/**
+ * The box is archived while the owner is on step 4. The run does not read its
+ * places again: the server's refusal says the box is archived, and the run
+ * holds the box as refused from then on. `leave` is how the owner goes back to
+ * step 3 at once after the refusal, with nothing awaited in between. With
+ * `held` every response of the page's data takes 3 seconds, until step 3 has
+ * been checked; the waits that cover a held response say so with a limit of
+ * their own (a third of 20 seconds is longer than the hold).
+ */
+async function archivedWhileChecking(
+  { app, page, baseURL }: { app: App; page: Page; baseURL: string | undefined },
+  how: { leave: Leave; held: boolean; lengths: [number, number] },
+): Promise<void> {
   const id = tag();
   await app.signIn("/inventory");
   const box = await makeBox(app, id);
 
   await app.visit(`/places/${box.box.code}`);
   await toWhich(page, box);
-  for (const length of [60, 65]) {
+  for (const length of how.lengths) {
     await addLength(page, length);
     await tick(page, length).click();
   }
@@ -735,7 +797,7 @@ test("a box archived while the owner checks is named on every line, Add waits, a
   const made = async () =>
     (
       await Promise.all(
-        [60, 65].map(async (length) =>
+        how.lengths.map(async (length) =>
           (
             await app.api.get<{ items: Listed[] }>(
               `/api/v1/items?q=${encodeURIComponent(`M5×${length}`)}&limit=200`,
@@ -751,27 +813,20 @@ test("a box archived while the owner checks is named on every line, Add waits, a
   );
   expect(archived.ok(), `archive: ${archived.status()}`).toBe(true);
 
-  // The page reads its places again after the refusal: wait for that read.
-  const refreshed = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      response.request().headers().rsc === "1",
-  );
+  const hold = how.held ? await holdData(page, 3000) : null;
   await add.click();
-  // The sentence names the box (not a compartment) on both lines.
-  await expect(
-    page.getByText(
-      `Box ${id} is archived; unarchive it before putting stock in it.`,
-      { exact: true },
-    ),
-  ).toHaveCount(2);
+  // The sentence names the box (not a compartment) on both lines. With the
+  // hold this wait covers the one held response, the refusal itself.
+  const sentence = page.getByText(
+    `Box ${id} is archived; unarchive it before putting stock in it.`,
+    { exact: true },
+  );
+  await expect(sentence).toHaveCount(2, how.held ? { timeout: 20_000 } : {});
   await expect(
     page.getByText(
       "Something changed while you were choosing. Fix the marked lines.",
     ),
   ).toBeVisible();
-  await refreshed;
-  await page.waitForLoadState("networkidle");
   expect(await itemsIn(app, box)).toHaveLength(0);
   expect(await made()).toHaveLength(0);
 
@@ -782,47 +837,152 @@ test("a box archived while the owner checks is named on every line, Add waits, a
   await expect(
     page.getByText(`2 new items in Box ${id}.`, { exact: false }),
   ).toBeVisible();
-  await expect(
-    page.getByText(
-      `Box ${id} is archived; unarchive it before putting stock in it.`,
-      { exact: true },
-    ),
-  ).toHaveCount(2);
+  await expect(sentence).toHaveCount(2);
   await add.evaluate((element) => (element as HTMLButtonElement).click());
   expect(await made()).toHaveLength(0);
 
-  // Choose again: the archived box is not offered any more, and nothing is placed.
-  await page.getByRole("button", { name: "Choose again" }).first().click();
-  await expect(
-    page.getByRole("button", { name: "Fill the empty ones in order" }),
-  ).toHaveCount(0);
-  await expect
-    .poll(async () =>
-      (
-        await page
-          .getByLabel("Where they go")
-          .locator("option")
-          .allTextContents()
-      ).some((text) => text.includes(`Box ${id}`)),
-    )
-    .toBe(false);
-  expect(await made()).toHaveLength(0);
+  // Back to step 3 at once, with nothing awaited in between.
+  const headerBack = page.getByRole("button", { name: "Back", exact: true });
+  if (how.leave === "again") {
+    await page.getByRole("button", { name: "Choose again" }).first().click();
+  } else if (how.leave === "back" || how.leave === "next") {
+    await headerBack.first().click();
+  } else {
+    await page.goBack();
+  }
+  await expectStep3WithoutTheBox(page, id);
 
-  // Only now, with "No place yet" chosen on purpose, can the run go through.
-  await page
-    .getByLabel("Where they go")
-    .selectOption({ label: "No place yet" });
+  if (how.leave === "forward") {
+    // Forward lands on step 4, which says there is no place; the ticks are there.
+    await page.goForward();
+    await expect(
+      page.getByText("2 new items, with no place yet.", { exact: false }),
+    ).toBeVisible();
+    await expect(sentence).toHaveCount(0);
+    await expect(add).toBeEnabled();
+    expect(await made()).toHaveLength(0);
+    await page.goBack();
+    await expectStep3WithoutTheBox(page, id);
+  }
+  if (how.leave === "next") {
+    // Step 2 still has both sizes ticked; Next brings step 3 without the box again.
+    await headerBack.first().click();
+    for (const length of how.lengths) {
+      await expect(
+        page.getByRole("button", { name: `SHCS M5×${length}, ticked` }),
+      ).toHaveAttribute("aria-pressed", "true");
+    }
+    await page.getByRole("button", { name: "Next: 2 ticked" }).click();
+    await expectStep3WithoutTheBox(page, id);
+  }
+  expect(await made()).toHaveLength(0);
+  hold?.letGo();
+
+  // Check, with "No place yet": the run goes through, both sizes, in no place.
   await page.getByRole("button", { name: "Check", exact: true }).click();
   await expect(
     page.getByText("2 new items, with no place yet.", { exact: false }),
   ).toBeVisible();
-  const again = page.getByRole("button", { name: "Add 2 items" });
-  await expect(again).toBeEnabled();
-  await again.click();
+  await expect(sentence).toHaveCount(0);
+  await expect(add).toBeEnabled();
+  await add.click();
   await expect(
     page.getByRole("heading", { name: "Added 2 items" }),
   ).toBeVisible();
   const after = await made();
   expect(after).toHaveLength(2);
   expect(after.every((item) => item.locationPath === null)).toBe(true);
+  expect(await itemsIn(app, box)).toHaveLength(0);
+}
+
+test("a box archived while the owner checks is not offered again when the kind is chosen again on step 1", async ({
+  app,
+  page,
+  baseURL,
+}) => {
+  const id = tag();
+  const lengths = [241, 242];
+  await app.signIn("/inventory");
+  const box = await makeBox(app, id);
+
+  await app.visit(`/places/${box.box.code}`);
+  await toWhich(page, box);
+  for (const length of lengths) {
+    await addLength(page, length);
+    await tick(page, length).click();
+  }
+  await page.getByRole("button", { name: "Next: 2 ticked" }).click();
+  await page
+    .getByRole("button", { name: "Fill the empty ones in order" })
+    .click();
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  const add = page.getByRole("button", { name: "Add 2 items" });
+  await expect(add).toBeVisible();
+
+  const archived = await page.request.post(
+    `/api/v1/locations/${box.box.code}/archive`,
+    { data: {}, headers: { origin: String(baseURL) } },
+  );
+  expect(archived.ok(), `archive: ${archived.status()}`).toBe(true);
+  await add.click();
+  await expect(
+    page.getByText(
+      `Box ${id} is archived; unarchive it before putting stock in it.`,
+      { exact: true },
+    ),
+  ).toHaveCount(2);
+
+  // Back to step 1, the kind again: a new run, opened from the box's own page.
+  const headerBack = page.getByRole("button", { name: "Back", exact: true });
+  await headerBack.first().click();
+  await expectStep3WithoutTheBox(page, id);
+  await headerBack.first().click();
+  await expect(page).toHaveURL(/step=which/);
+  await headerBack.first().click();
+  await expect(
+    page.getByRole("heading", { name: "What are you adding?" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: /^Machine screws/ }).click();
+  await page
+    .getByRole("group", { name: "Thread" })
+    .getByRole("button", { name: "M5", exact: true })
+    .click();
+  await page
+    .getByRole("group", { name: "Finish" })
+    .getByRole("button", { name: "Black" })
+    .click();
+  await addLength(page, lengths[0] as number);
+  await tick(page, lengths[0] as number).click();
+  await page.getByRole("button", { name: "Next: 1 ticked" }).click();
+  // The box is still archived: step 3 of the new run does not offer it.
+  await expectStep3WithoutTheBox(page, id);
+  expect(await itemsIn(app, box)).toHaveLength(0);
 });
+
+const LEAVES: { leave: Leave; words: string }[] = [
+  { leave: "again", words: "Choose again" },
+  { leave: "back", words: "Back in the header" },
+  { leave: "gesture", words: "the phone's back gesture" },
+  { leave: "forward", words: "the phone's back gesture and then Forward" },
+  { leave: "next", words: "Back to step 2 and Next" },
+];
+
+const VARIANTS = LEAVES.flatMap((entry) => [
+  { ...entry, held: false },
+  { ...entry, held: true },
+]);
+for (const [index, { leave, words, held }] of VARIANTS.entries()) {
+  test(
+    held
+      ? `a box archived while the owner checks: ${words} at once, with every response of the page's data 3 seconds late`
+      : index === 0
+        ? "a box archived while the owner checks is named on every line, Add waits, and Choose again does not offer it"
+        : `a box archived while the owner checks: ${words} at once shows step 3 without it`,
+    async ({ app, page, baseURL }) => {
+      await archivedWhileChecking(
+        { app, page, baseURL },
+        { leave, held, lengths: [221 + 2 * index, 222 + 2 * index] },
+      );
+    },
+  );
+}
