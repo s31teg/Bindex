@@ -219,6 +219,38 @@ describe("locations", () => {
     await makeLocation(t.db, { gridRows: 4, gridCols: 6 });
   });
 
+  it("keeps a height only on a box, 1 to 30, and none by default", async () => {
+    const plain = await makeLocation(t.db);
+    expect(plain.heightUnits).toBeNull();
+    await expectConstraint(
+      makeLocation(t.db, { kind: "drawer", heightUnits: 6 }),
+      "locations_height_units_check",
+    );
+    await expectConstraint(
+      makeLocation(t.db, { heightUnits: 0 }),
+      "locations_height_units_check",
+    );
+    await expectConstraint(
+      makeLocation(t.db, { heightUnits: 31 }),
+      "locations_height_units_check",
+    );
+    const parent = await makeLocation(t.db, { gridRows: 2, gridCols: 2 });
+    await expectConstraint(
+      makeLocation(t.db, {
+        kind: "compartment",
+        parentId: parent.id,
+        rowIdx: 0,
+        colIdx: 0,
+        heightUnits: 6,
+      }),
+      "locations_height_units_check",
+    );
+    const bin = await makeLocation(t.db, { heightUnits: 30 });
+    expect(bin.heightUnits).toBe(30);
+    const low = await makeLocation(t.db, { heightUnits: 1 });
+    expect(low.heightUnits).toBe(1);
+  });
+
   it("rejects an unknown kind and restricts deleting a parent", async () => {
     await expectConstraint(
       t.db.execute(

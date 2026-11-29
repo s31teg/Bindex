@@ -5,9 +5,14 @@ import type { LocationKind } from "@/lib/domain";
 import {
   type Cell,
   cellName,
+  cellsNeedingNew,
+  cellsPerUnit,
   formatPath,
   GRID_LIMITS,
+  gridKind,
+  isBinGrid,
   layoutGrid,
+  oldSpan,
   type Span,
   spanCells,
   spanContains,
@@ -36,7 +41,9 @@ import {
   ValidationError,
 } from "@/server/errors";
 import { allocateCode } from "./codes";
+import { type CoveringCompartment, coveringCompartment } from "./hidden-cells";
 import { sizeKey } from "./size-order";
+import { moveStock } from "./stock";
 
 export { formatPath } from "@/lib/grid";
 
@@ -81,6 +88,15 @@ export type TreeNode = {
   colIdx: number | null;
   rowSpan: number;
   colSpan: number;
+  /** A bin's height in Gridfinity units of 7 mm; null when none is recorded. */
+  heightUnits: number | null;
+  /**
+   * What a cell of this place's grid is: 1 for an organiser box (a compartment),
+   * 2 for a bin grid (21 mm, half a Gridfinity unit), null when it has no
+   * grid. The raw `gridRows`, `gridCols`, `rowIdx`, `colIdx`, `rowSpan` and
+   * `colSpan` count cells.
+   */
+  cellsPerUnit: 1 | 2 | null;
   /** Distinct items with a stock row anywhere in this node's subtree. */
   itemCount: number;
   /** Sum of quantities in the subtree. */
@@ -114,6 +130,13 @@ export type GridCompartment = Span & {
   code: string | null;
   name: string;
   items: GridItem[];
+  /**
+   * For a merged compartment that hid cells: what its split gives back, the
+   * compartment itself first and then the cells down each column ("D3", "D4",
+   * "E3-F4"). Null for a single cell and for a compartment
+   * merged before cells were hidden, which has nothing to bring back.
+   */
+  mergedFrom: string[] | null;
 };
 
 export type BoxGrid = {
@@ -324,9 +347,28 @@ async function requireLocation(db: Database, id: string): Promise<Location> {
   return found;
 }
 
-/** Locks a box's row for the rest of the transaction, so grid edits queue up. */
+/**
+ * The exclusive side of the location-tree lock, held to the end of the
+ * transaction. Stock arriving in a place, a check starting and every change of
+ * the tree or a grid take this lock first, before any row lock (see
+ * `lockLocationTreeShared` in stock.ts), so none of them can slip in between a
+ * grid change's look at the stock and its moves.
+ */
+async function lockTreeExclusive(db: Database): Promise<void> {
+  await db.execute(
+    sql`select pg_advisory_xact_lock(hashtext('bindex.locations.tree'))`,
+  );
+}
+
+/**
+ * Locks an organiser box for a change of its compartments: the exclusive tree
+ * lock first, then the box's row, so grid edits queue up in one order. Refuses
+ * a place that is not a box with a grid, an archived box and a box inside an
+ * archived place.
+ */
 async function lockBox(db: Database, boxId: string): Promise<Location> {
   if (UUID_PATTERN.test(boxId)) {
+    await lockTreeExclusive(db);
     await db
       .select({ id: locations.id })
       .from(locations)
@@ -339,7 +381,62 @@ async function lockBox(db: Database, boxId: string): Promise<Location> {
       details: { id: box.id, kind: box.kind },
     });
   }
+  const archived = (await ancestorsOf(db, box.id)).find((n) => n.archived);
+  if (archived) {
+    throw new ConflictError(
+      `${archived.name} is archived. Unarchive it before changing its compartments.`,
+      { details: { id: archived.id, box: box.id, reason: "archived" } },
+    );
+  }
   return box;
+}
+
+/**
+ * Refuses a merge or a split while an open stock check covers the box: its
+ * scope is the box, a place above it or one of its compartments (a hidden one
+ * too), or it has a line on one of them. A check's lines name compartments, so
+ * moving stock between them under it would leave the count on the wrong cell.
+ */
+async function assertNoOpenCheck(
+  tx: Database,
+  box: Location,
+  action: "merge" | "split",
+): Promise<void> {
+  const rows = rowsOf<{ id: string; scope_id: string; scope_name: string }>(
+    await tx.execute(sql`
+      with recursive up as (
+        select id, parent_id from locations where id = ${box.id}
+        union all
+        select p.id, p.parent_id from locations p join up u on p.id = u.parent_id
+      )
+      select c.id, l.id as scope_id, l.name as scope_name
+        from stock_checks c
+        join locations l on l.id = c.scope_location_id
+       where c.status = 'open'
+         and (c.scope_location_id in (select id from up)
+           or c.scope_location_id in (select id from locations where parent_id = ${box.id})
+           or exists (
+                select 1 from stock_check_lines sl
+                  join locations cl on cl.id = sl.location_id
+                 where sl.check_id = c.id and cl.parent_id = ${box.id}))
+       order by (c.scope_location_id = ${box.id}) desc, c.started_at
+       limit 1
+    `),
+  );
+  const open = rows[0];
+  if (!open) return;
+  throw new ConflictError(
+    `A stock check of ${open.scope_name} is open and covers ${box.name}. Finish or abandon it, then ${action}.`,
+    {
+      details: {
+        reason: "open-check",
+        checkId: open.id,
+        scope: open.scope_name,
+        box: box.name,
+        action,
+      },
+    },
+  );
 }
 
 async function insertLocation(
@@ -354,6 +451,10 @@ async function insertLocation(
 
 type CompartmentRow = Span & { id: string; name: string; code: string | null };
 
+/**
+ * The compartments a box shows: every active one. The cells a merge hid are
+ * archived, so they are not here; `loadHiddenCompartments` reads those.
+ */
 async function loadCompartments(
   tx: Database,
   boxId: string,
@@ -371,7 +472,11 @@ async function loadCompartments(
     .from(locations)
     .leftJoin(publicCodes, eq(publicCodes.locationId, locations.id))
     .where(
-      and(eq(locations.parentId, boxId), eq(locations.kind, "compartment")),
+      and(
+        eq(locations.parentId, boxId),
+        eq(locations.kind, "compartment"),
+        isNull(locations.archivedAt),
+      ),
     )
     .orderBy(asc(locations.rowIdx), asc(locations.colIdx));
   return rows.map((r) => ({
@@ -379,6 +484,104 @@ async function loadCompartments(
     rowIdx: r.rowIdx ?? 0,
     colIdx: r.colIdx ?? 0,
   }));
+}
+
+/** The compartments a merge hid, in map order. */
+async function loadHiddenCompartments(
+  tx: Database,
+  boxId: string,
+): Promise<CompartmentRow[]> {
+  const rows = await tx
+    .select({
+      id: locations.id,
+      name: locations.name,
+      rowIdx: locations.rowIdx,
+      colIdx: locations.colIdx,
+      rowSpan: locations.rowSpan,
+      colSpan: locations.colSpan,
+      code: publicCodes.code,
+    })
+    .from(locations)
+    .leftJoin(publicCodes, eq(publicCodes.locationId, locations.id))
+    .where(
+      and(
+        eq(locations.parentId, boxId),
+        eq(locations.kind, "compartment"),
+        sql`${locations.archivedAt} is not null`,
+      ),
+    )
+    .orderBy(asc(locations.rowIdx), asc(locations.colIdx));
+  return rows.map((r) => ({
+    ...r,
+    rowIdx: r.rowIdx ?? 0,
+    colIdx: r.colIdx ?? 0,
+  }));
+}
+
+/** A hidden compartment with the time its merge hid it, as a fixed-width text that sorts. */
+type StampedCell = CompartmentRow & { stamp: string };
+
+async function loadHiddenStamped(
+  db: Database,
+  boxId: string,
+): Promise<StampedCell[]> {
+  return rowsOf<{
+    id: string;
+    name: string;
+    code: string | null;
+    row_idx: number;
+    col_idx: number;
+    row_span: number;
+    col_span: number;
+    stamp: string;
+  }>(
+    await db.execute(sql`
+      select l.id, l.name, c.code, l.row_idx, l.col_idx, l.row_span, l.col_span,
+             to_char(l.archived_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') as stamp
+        from locations l
+        left join public_codes c on c.location_id = l.id
+       where l.parent_id = ${boxId} and l.kind = 'compartment'
+         and l.archived_at is not null
+       order by l.row_idx, l.col_idx
+    `),
+  ).map((r) => ({
+    id: r.id,
+    name: r.name,
+    code: r.code ?? null,
+    rowIdx: Number(r.row_idx),
+    colIdx: Number(r.col_idx),
+    rowSpan: Number(r.row_span),
+    colSpan: Number(r.col_span),
+    stamp: r.stamp,
+  }));
+}
+
+/** What a merged compartment's split gives back (see `GridCompartment.mergedFrom`). */
+function mergedFromOf(
+  compartment: Span & { name: string },
+  hidden: readonly StampedCell[],
+): string[] | null {
+  if (compartment.rowSpan === 1 && compartment.colSpan === 1) return null;
+  const inside = hidden.filter(
+    (h) =>
+      h.rowIdx >= compartment.rowIdx &&
+      h.rowIdx < compartment.rowIdx + compartment.rowSpan &&
+      h.colIdx >= compartment.colIdx &&
+      h.colIdx < compartment.colIdx + compartment.colSpan,
+  );
+  if (inside.length === 0) return null;
+  const latest = inside.reduce((m, h) => (h.stamp > m ? h.stamp : m), "");
+  const layer = inside
+    .filter((h) => h.stamp === latest)
+    // Down each column, left to right: "D3, D4 and E3-F4".
+    .sort((a, b) => a.colIdx - b.colIdx || a.rowIdx - b.rowIdx);
+  return [spanName(oldSpan(compartment, layer)), ...layer.map((h) => h.name)];
+}
+
+/** "B3", "B3 and A4", "B3, A4 and B4". */
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /** Why a location cannot simply be deleted. */
@@ -590,12 +793,38 @@ async function assertCanContain(
       `"${parent.name}" is a compartment; it holds items, not other places`,
     );
   }
-  if (childKind !== "compartment" && parent.gridRows !== null) {
+  const kind = gridKind(parent);
+  if (kind === "bins" && childKind === "compartment") {
+    // A Gridfinity grid holds boxes (its bins), places and items, never a cell.
+    throw new ValidationError(
+      `"${parent.name}" has a grid of bins; its bins are boxes, not compartments`,
+    );
+  }
+  if (
+    kind !== "bins" &&
+    childKind !== "compartment" &&
+    parent.gridRows !== null
+  ) {
     throw new ValidationError(
       `"${parent.name}" is a box with a grid; its cells are compartments. Resize or merge the grid instead of adding a place to it`,
     );
   }
   return parent;
+}
+
+/**
+ * The arrival rule. A box is one cell wide and deep (a 1 x 1 footprint) until it
+ * stands on a bin grid, where a cell is half a Gridfinity unit: a box that
+ * arrives there with that footprint takes one whole unit, 2 x 2 cells, off the
+ * grid. Without it a box brought from a shelf would read as a 0.5 x 0.5 bin.
+ */
+function arrivalSpans(
+  kind: LocationKind,
+  parent: Pick<Location, "kind" | "gridRows" | "gridCols"> | null,
+): { rowSpan: number; colSpan: number } | Record<string, never> {
+  return kind === "box" && parent !== null && isBinGrid(parent)
+    ? { rowSpan: 2, colSpan: 2 }
+    : {};
 }
 
 function pathLabel(path: PathNode[] | undefined, fallback: string): string {
@@ -632,14 +861,16 @@ export async function createLocation(
   return inTransaction(
     db,
     async (tx) => {
-      if (input.parentId)
-        await assertCanContain(tx, input.parentId, input.kind);
+      const parent = input.parentId
+        ? await assertCanContain(tx, input.parentId, input.kind)
+        : null;
       return insertLocation(tx, {
         parentId: input.parentId ?? null,
         kind: input.kind,
         name,
         notes,
         sort,
+        ...arrivalSpans(input.kind, parent),
       });
     },
     name,
@@ -671,7 +902,9 @@ export async function createBox(
   return inTransaction(
     db,
     async (tx) => {
-      if (input.parentId) await assertCanContain(tx, input.parentId, "box");
+      const parent = input.parentId
+        ? await assertCanContain(tx, input.parentId, "box")
+        : null;
       const box = await insertLocation(tx, {
         parentId: input.parentId ?? null,
         kind: "box",
@@ -680,6 +913,7 @@ export async function createBox(
         sort,
         gridRows: rows,
         gridCols: cols,
+        ...arrivalSpans("box", parent),
       });
       const compartments: Location[] = [];
       for (let r = 0; r < rows; r++) {
@@ -768,58 +1002,189 @@ export async function createCompartment(
 
 // --- Grid editing ------------------------------------------------------------
 
+/** One part's share of a compartment: how much of an item goes to one cell. */
+export type SplitPlacement = { itemId: string; cellId: string; qty: number };
+
+/** A compartment named for the answer of a merge or a split. */
+export type NamedCell = { id: string; code: string | null; name: string };
+
+export type MergeResult = {
+  /** The compartment the others were merged into (the top-left one). */
+  compartment: Location;
+  /** The compartments the merge hid: their codes, names and history are kept. */
+  hidden: NamedCell[];
+  /**
+   * Exactly what takes the merge back while nothing has changed in the new
+   * compartment: a split with these placements. Per part it says what the
+   * top-left compartment held before (to it), what each other cell gave (to
+   * that cell) and every 0 home ("lives here, empty") in the cell it was in.
+   */
+  undo: { split: { compartmentId: string; placements: SplitPlacement[] } };
+};
+
+export type SplitResult = {
+  /** Everything the split left: the compartment itself, the cells brought back and the new ones. */
+  compartments: Location[];
+  /** The hidden cells the split brought back, with their old codes. */
+  restored: NamedCell[];
+  /** Cells that had no compartment to bring back and got a new one, with a new code. */
+  created: NamedCell[];
+  /** The parts that left the compartment and where they went. */
+  moved: SplitPlacement[];
+  /** What takes the split back: a merge of the same rectangle. */
+  undo: { merge: Span };
+};
+
+/** The label stored on the stock movements of a merge or split when no actor is given. */
+const SYSTEM_ACTOR = "system";
+
 function namesOf(rows: readonly { name: string }[]): string {
   return rows.map((r) => r.name).join(", ");
+}
+
+/** A compartment's name and place, for the checks of names (hidden ones included). */
+type SiblingName = {
+  id: string;
+  name: string;
+  code: string | null;
+  /** Where it sits: "B3". */
+  position: string;
+  /** The merged compartment that hides it, when it is hidden. */
+  hiddenIn: string | null;
+};
+
+/**
+ * Every compartment of a box by name, hidden ones too, because
+ * `locations_sibling_name_uq` counts them. A hidden one says which merged
+ * compartment it is in.
+ */
+async function siblingNames(
+  tx: Database,
+  boxId: string,
+): Promise<SiblingName[]> {
+  const active = await loadCompartments(tx, boxId);
+  const hidden = await loadHiddenCompartments(tx, boxId);
+  const plain = (c: CompartmentRow): SiblingName => ({
+    id: c.id,
+    name: c.name,
+    code: c.code,
+    position: spanName(c),
+    hiddenIn: null,
+  });
+  return [
+    ...active.map(plain),
+    ...hidden.map((c) => ({
+      ...plain(c),
+      hiddenIn:
+        active.find((a) =>
+          spansOverlap(a, {
+            rowIdx: c.rowIdx,
+            colIdx: c.colIdx,
+            rowSpan: 1,
+            colSpan: 1,
+          }),
+        )?.name ?? null,
+    })),
+  ];
 }
 
 /**
  * Throws a ConflictError naming the compartment already called like one of the
  * `names` about to be written (names are unique within a box, ignoring case).
- * `siblings` are the box's compartments that will still exist.
+ * `siblings` are the box's compartments that will still exist, hidden ones
+ * included: a hidden cell keeps its name.
  */
 function assertNamesFree(
   action: string,
   names: readonly string[],
-  siblings: readonly { id: string; name: string; code: string | null }[],
+  siblings: readonly SiblingName[],
+  what = "a new cell",
 ): void {
   for (const name of names) {
     const clash = siblings.find(
       (c) => c.name.toLowerCase() === name.toLowerCase(),
     );
-    if (clash) {
+    if (!clash) continue;
+    const details = {
+      name,
+      compartmentId: clash.id,
+      constraint: "locations_sibling_name_uq",
+      reason: clash.hiddenIn ? "name-hidden" : "name",
+      position: clash.position,
+      hiddenIn: clash.hiddenIn,
+    };
+    if (clash.hiddenIn) {
       throw new ConflictError(
-        `${action}: a new cell would be called "${name}", but the compartment "${clash.name}"${clash.code ? ` (${clash.code})` : ""} already has that name. Rename it first`,
-        {
-          details: {
-            name,
-            compartmentId: clash.id,
-            constraint: "locations_sibling_name_uq",
-          },
-        },
+        `${action}: ${clash.position}, hidden in ${clash.hiddenIn}, is called ${name}. Rename it first.`,
+        { details },
       );
     }
+    throw new ConflictError(
+      `${action}: ${what} would be called "${name}", but the compartment "${clash.name}"${clash.code ? ` (${clash.code})` : ""} already has that name. Rename it first`,
+      { details },
+    );
   }
 }
 
 /**
+ * A merge's layer is stamped with the database's `now()`, which is fixed when
+ * the transaction begins, before the tree lock. A merge that began before
+ * another merge of the same box committed would stamp its layer older than
+ * that merge's, and a split would then take the wrong one as the latest. After
+ * the lock, so with every earlier merge of the box committed, refuse such a
+ * merge whole: nothing is changed and trying again stamps a later time.
+ */
+async function assertLayerClockAhead(
+  tx: Database,
+  box: Location,
+): Promise<void> {
+  const [row] = rowsOf<{ ahead: boolean }>(
+    await tx.execute(sql`
+      select now() > coalesce(max(archived_at), '-infinity'::timestamptz) as ahead
+        from locations
+       where parent_id = ${box.id} and kind = 'compartment'
+    `),
+  );
+  if (row && row.ahead === false) {
+    throw new ConflictError(
+      `Another change to ${box.name} was saved at the same moment. Try again.`,
+      { details: { box: box.id, reason: "clock" } },
+    );
+  }
+}
+
+type StockRow = { itemId: string; locationId: string; qty: number };
+
+/**
  * Merges the cells of a rectangle into one compartment. The rectangle must lie
- * inside the grid and be exactly covered by existing compartments. At most one
- * of them may have been used (a stock row, ledger history or a stock check);
- * that one survives, otherwise the top-left one. Cells that are empty now but
- * were used before count as used: their history cannot be deleted. It is moved and resized to the rectangle and
- * renamed to the range ("A3-C4"); the others are deleted.
+ * inside the grid and be exactly covered by existing compartments. The top-left
+ * one survives: it takes the rectangle's span and its range for a name (a name
+ * the owner typed is kept). The others are hidden, not deleted: they keep their
+ * codes, names and history, are marked archived at the database's `now()` (the
+ * time of this merge's stock movements, which is how a split finds the cells
+ * one merge hid) and no longer hold stock. What they held moves into the
+ * survivor with ledger moves, whole, so a part held in two of them is one row
+ * there. A merged compartment inside the rectangle is hidden with its span and
+ * its own hidden cells stay hidden.
+ *
+ * Returns what the merge did and `undo`, which a split applies to put every
+ * part back in the cell it came from (see `MergeResult`). Refused while an
+ * open stock check covers the box.
  */
 export async function mergeCompartments(
   db: Database,
   boxId: string,
   rect: Span,
-): Promise<Location> {
+  actor: string = SYSTEM_ACTOR,
+): Promise<MergeResult> {
   checkRect(rect);
   const rangeName = spanName(rect);
   return inTransaction(
     db,
     async (tx) => {
       const box = await lockBox(tx, boxId);
+      await assertNoOpenCheck(tx, box, "merge");
+      await assertLayerClockAhead(tx, box);
       if (rect.rowSpan * rect.colSpan < 2) {
         throw new ValidationError("Choose at least two cells to merge");
       }
@@ -836,7 +1201,14 @@ export async function mergeCompartments(
       if (straddling.length > 0) {
         throw new ConflictError(
           `${namesOf(straddling)} reaches outside ${rangeName}. Include all of it in the selection, or split it first`,
-          { details: { compartments: straddling.map((c) => c.id) } },
+          {
+            details: {
+              reason: "straddles",
+              range: rangeName,
+              compartments: straddling.map((c) => c.id),
+              names: straddling.map((c) => c.name),
+            },
+          },
         );
       }
 
@@ -854,56 +1226,123 @@ export async function mergeCompartments(
           `${rangeName} has no compartment at ${missing
             .map((m) => cellName(m.rowIdx, m.colIdx))
             .join(", ")}. Add the missing cells first`,
-          { details: { cells: missing } },
-        );
-      }
-
-      const occupancy = await occupancyOf(
-        tx,
-        touched.map((c) => c.id),
-      );
-      // A cell that holds stock, has ledger history or a stock check cannot be
-      // deleted, so it is the one that has to survive the merge.
-      const holding = touched.filter((c) => occupancy.has(c.id));
-      if (holding.length > 1) {
-        const anyStock = holding.some((c) => occupancy.get(c.id)?.stock);
-        throw new ConflictError(
-          `Cannot merge ${rangeName}: ${holding
-            .map(
-              (c) =>
-                `${c.name} ${describeOccupancy(occupancy.get(c.id) as Occupancy)}`,
-            )
-            .join(", ")}. A merge keeps at most one cell that has been used; ${
-            anyStock ? "move the stock out of the others, but note that " : ""
-          }a cell with stock history cannot be removed, because its history stays in the ledger`,
           {
             details: {
-              compartments: holding.map((c) => ({
-                id: c.id,
-                name: c.name,
-                code: c.code,
-                ...occupancy.get(c.id),
-              })),
+              reason: "uncovered",
+              range: rangeName,
+              cells: missing,
+              names: missing.map((m) => cellName(m.rowIdx, m.colIdx)),
             },
           },
         );
       }
 
-      const survivor =
-        holding[0] ??
-        touched.find(
-          (c) => c.rowIdx === rect.rowIdx && c.colIdx === rect.colIdx,
+      const top = touched.find(
+        (c) => c.rowIdx === rect.rowIdx && c.colIdx === rect.colIdx,
+      );
+      if (!top) throw new Error("exact cover without a top-left cell");
+      const others = touched.filter((c) => c.id !== top.id);
+      if (others.length === 0) {
+        // The rectangle is one compartment already (merged a moment ago, say):
+        // there is nothing to merge, and an Undo of nothing would only confuse.
+        throw new ValidationError(
+          `${rangeName} is one compartment already. Choose two or more compartments to merge`,
+          { details: { reason: "one-compartment", range: rangeName } },
         );
-      if (!survivor) throw new Error("exact cover without a top-left cell");
+      }
 
-      const others = touched.filter((c) => c.id !== survivor.id);
-      if (others.length > 0) {
-        await tx.delete(locations).where(
-          inArray(
-            locations.id,
-            others.map((c) => c.id),
-          ),
+      // The survivor is named by the range, unless the owner gave it a name.
+      const newName = top.name === spanName(top) ? rangeName : top.name;
+      if (newName !== top.name) {
+        assertNamesFree(
+          `Cannot merge ${rangeName}`,
+          [newName],
+          (await siblingNames(tx, boxId)).filter((c) => c.id !== top.id),
+          "the merged compartment",
         );
+      }
+
+      // Lock every stock row of the rectangle's compartments, in (place, item)
+      // order, before reading them: nothing can change a quantity between the
+      // read and the moves, and two grid changes cannot wait on each other.
+      const rows: StockRow[] = await tx
+        .select({
+          itemId: stock.itemId,
+          locationId: stock.locationId,
+          qty: stock.qty,
+        })
+        .from(stock)
+        .where(
+          inArray(
+            stock.locationId,
+            touched.map((c) => c.id),
+          ),
+        )
+        .orderBy(asc(stock.locationId), asc(stock.itemId))
+        .for("update");
+
+      const itemIds = [...new Set(rows.map((r) => r.itemId))].sort();
+      const placements: SplitPlacement[] = [];
+      for (const itemId of itemIds) {
+        const held = new Map(
+          rows
+            .filter((r) => r.itemId === itemId)
+            .map((r) => [r.locationId, r.qty]),
+        );
+        // What the survivor held (to it), then what each other cell gave.
+        for (const c of [top, ...others]) {
+          const qty = held.get(c.id);
+          if (qty !== undefined) placements.push({ itemId, cellId: c.id, qty });
+        }
+      }
+
+      for (const p of placements) {
+        if (p.cellId === top.id) continue;
+        if (p.qty > 0) {
+          await moveStock(
+            tx,
+            {
+              itemId: p.itemId,
+              fromLocationId: p.cellId,
+              toLocationId: top.id,
+              quantity: p.qty,
+              removeEmptySource: true,
+              note: `Merged into ${rangeName}`,
+            },
+            actor,
+          );
+        } else {
+          // "Lives here, empty": the home moves with the part, as a 0 row.
+          await tx
+            .delete(stock)
+            .where(
+              and(
+                eq(stock.itemId, p.itemId),
+                eq(stock.locationId, p.cellId),
+                eq(stock.qty, 0),
+              ),
+            );
+        }
+      }
+      for (const itemId of itemIds) {
+        await tx
+          .insert(stock)
+          .values({ itemId, locationId: top.id, qty: 0 })
+          .onConflictDoNothing();
+      }
+
+      // Hide last. `now()` is the transaction's time, the same as the
+      // `created_at` of the movements above.
+      if (others.length > 0) {
+        await tx
+          .update(locations)
+          .set({ archivedAt: sql`now()` })
+          .where(
+            inArray(
+              locations.id,
+              others.map((c) => c.id),
+            ),
+          );
       }
       await tx
         .update(locations)
@@ -912,65 +1351,523 @@ export async function mergeCompartments(
           colIdx: rect.colIdx,
           rowSpan: rect.rowSpan,
           colSpan: rect.colSpan,
-          name: rangeName,
+          name: newName,
         })
-        .where(eq(locations.id, survivor.id));
-      return requireLocation(tx, survivor.id);
+        .where(eq(locations.id, top.id));
+      return {
+        compartment: await requireLocation(tx, top.id),
+        hidden: others.map((c) => ({ id: c.id, code: c.code, name: c.name })),
+        undo: { split: { compartmentId: top.id, placements } },
+      };
     },
     rangeName,
   );
 }
 
+/** The cells one merge hid inside a rectangle: the latest layer. */
+type Layer = { ts: string | null; cells: CompartmentRow[] };
+
 /**
- * Splits a merged compartment back into single cells. The original keeps its
- * stock and its short code at the top-left cell; the other cells get new
- * compartments. Returns all resulting compartments, row-major (original first).
+ * The compartments the latest merge inside `rect` hid: the hidden ones whose
+ * top-left cell lies in the rectangle and whose `archived_at` is the latest
+ * there. One merge hides its cells at one time, so they share it; older merges
+ * (the cells a merged compartment hid before it was merged again) are older.
+ * `ts` is the time as the database writes it, so comparing it loses nothing to
+ * a JavaScript date's milliseconds. With no layer, the compartment was merged
+ * before hiding existed and has none.
+ */
+async function loadLayer(
+  tx: Database,
+  boxId: string,
+  rect: Span,
+): Promise<Layer> {
+  const rows = rowsOf<{
+    id: string;
+    name: string;
+    code: string | null;
+    row_idx: number;
+    col_idx: number;
+    row_span: number;
+    col_span: number;
+    ts: string;
+  }>(
+    await tx.execute(sql`
+      with inside as (
+        select l.id, l.name, l.row_idx, l.col_idx, l.row_span, l.col_span, l.archived_at
+          from locations l
+         where l.parent_id = ${boxId} and l.kind = 'compartment'
+           and l.archived_at is not null
+           and l.row_idx >= ${rect.rowIdx} and l.row_idx < ${rect.rowIdx + rect.rowSpan}
+           and l.col_idx >= ${rect.colIdx} and l.col_idx < ${rect.colIdx + rect.colSpan}
+      )
+      select i.id, i.name, c.code, i.row_idx, i.col_idx, i.row_span, i.col_span,
+             i.archived_at::text as ts
+        from inside i
+        left join public_codes c on c.location_id = i.id
+       where i.archived_at = (select max(archived_at) from inside)
+       order by i.row_idx, i.col_idx
+    `),
+  );
+  return {
+    ts: rows[0]?.ts ?? null,
+    cells: rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      code: r.code ?? null,
+      rowIdx: Number(r.row_idx),
+      colIdx: Number(r.col_idx),
+      rowSpan: Number(r.row_span),
+      colSpan: Number(r.col_span),
+    })),
+  };
+}
+
+/** Where one part goes on a split: the suggestion, and "as before" when it applies. */
+export type PartPlan = {
+  itemId: string;
+  /** What the compartment holds of it now. */
+  qty: number;
+  /** The one cell that gets the whole part when it is not divided: where most of it came from. */
+  cellId: string;
+  /**
+   * When the part came from two or more cells and has not changed since the
+   * merge: each cell and what it held then, so it can go back as it was.
+   */
+  asBefore: { cellId: string; qty: number }[] | null;
+};
+
+/**
+ * Where each part goes when a compartment is split, from the ledger of the
+ * merge that made it: `ts` is that merge's time, `cells` are the cells it hid
+ * (the top-left compartment `topId` counts with what it held before). A part
+ * that came from several cells and still holds what the merge left it "goes
+ * back as before"; otherwise the cell that gave the most of it gets it, and a
+ * part nothing moved (kept at 0, put in after the merge) goes to the top-left
+ * cell. A hand move made before the merge is not a merge move: only movements
+ * written at the merge's own time with its note count.
+ */
+async function planParts(
+  tx: Database,
+  topId: string,
+  ts: string | null,
+  cells: readonly { id: string }[],
+  parts: readonly { itemId: string; qty: number }[],
+): Promise<PartPlan[]> {
+  if (parts.length === 0) return [];
+  const legs = ts
+    ? await tx
+        .select({
+          id: stockMovements.id,
+          itemId: stockMovements.itemId,
+          locationId: stockMovements.locationId,
+          delta: stockMovements.delta,
+        })
+        .from(stockMovements)
+        .where(
+          and(
+            inArray(
+              stockMovements.itemId,
+              parts.map((p) => p.itemId),
+            ),
+            sql`${stockMovements.createdAt} = ${ts}::timestamptz`,
+            eq(stockMovements.reason, "move"),
+            sql`${stockMovements.note} like 'Merged into %'`,
+            inArray(stockMovements.locationId, [
+              topId,
+              ...cells.map((c) => c.id),
+            ]),
+          ),
+        )
+    : [];
+  const plans: PartPlan[] = [];
+  for (const part of parts) {
+    const mine = legs.filter((l) => l.itemId === part.itemId);
+    const into = mine.filter((l) => l.locationId === topId && l.delta > 0);
+    if (into.length === 0) {
+      plans.push({
+        itemId: part.itemId,
+        qty: part.qty,
+        cellId: topId,
+        asBefore: null,
+      });
+      continue;
+    }
+    const lastIn = Math.max(...into.map((l) => l.id));
+    const [after] = await tx
+      .select({
+        total:
+          sql<number>`coalesce(sum(${stockMovements.delta}), 0)::bigint`.mapWith(
+            Number,
+          ),
+      })
+      .from(stockMovements)
+      .where(
+        and(
+          eq(stockMovements.itemId, part.itemId),
+          eq(stockMovements.locationId, topId),
+          sql`${stockMovements.id} <= ${lastIn}`,
+        ),
+      );
+    const balance = after?.total ?? 0;
+    const gave = into.reduce((sum, l) => sum + l.delta, 0);
+    const before = balance - gave;
+    // The top-left cell first, then the others in map order.
+    const sources = [
+      { cellId: topId, qty: before },
+      ...cells.map((c) => ({
+        cellId: c.id,
+        qty: -mine
+          .filter((l) => l.locationId === c.id && l.delta < 0)
+          .reduce((sum, l) => sum + l.delta, 0),
+      })),
+    ].filter((s) => s.qty > 0);
+    const most = sources.reduce<{ cellId: string; qty: number } | null>(
+      (best, s) => (best === null || s.qty > best.qty ? s : best),
+      null,
+    );
+    plans.push({
+      itemId: part.itemId,
+      qty: part.qty,
+      cellId: most?.cellId ?? topId,
+      asBefore:
+        part.qty === balance && sources.length >= 2
+          ? sources.map((s) => ({ cellId: s.cellId, qty: s.qty }))
+          : null,
+    });
+  }
+  return plans;
+}
+
+/** Everything a split would do, read without changing anything. */
+export type SplitPlan = {
+  compartment: {
+    id: string;
+    name: string;
+    rowIdx: number;
+    colIdx: number;
+    rowSpan: number;
+    colSpan: number;
+  };
+  /**
+   * The cells the split brings back that a part can go to: the compartment
+   * itself first (at the span it goes back to), then the hidden cells it
+   * restores, in map order.
+   */
+  cells: (Span & { id: string; code: string | null; name: string })[];
+  /** Cells that get a new compartment and a new code. */
+  newCells: string[];
+  /** Where each part goes by default. */
+  parts: PartPlan[];
+};
+
+/** What a split of this compartment would do and where each part would go by default. */
+export async function getSplitPlan(
+  db: Database,
+  compartmentId: string,
+): Promise<SplitPlan> {
+  const comp = await requireLocation(db, compartmentId);
+  if (comp.kind !== "compartment" || !comp.parentId) {
+    throw new ValidationError(`"${comp.name}" is not a compartment`);
+  }
+  const rect: Span = {
+    rowIdx: comp.rowIdx ?? 0,
+    colIdx: comp.colIdx ?? 0,
+    rowSpan: comp.rowSpan,
+    colSpan: comp.colSpan,
+  };
+  const layer = await loadLayer(db, comp.parentId, rect);
+  const kept =
+    layer.cells.length > 0 ? oldSpan(rect, layer.cells) : singleCell(rect);
+  const fresh = cellsNeedingNew(rect, kept, layer.cells);
+  const parts = await db
+    .select({ itemId: stock.itemId, qty: stock.qty })
+    .from(stock)
+    .where(eq(stock.locationId, comp.id))
+    .orderBy(asc(stock.itemId));
+  return {
+    compartment: { id: comp.id, name: comp.name, ...rect },
+    cells: [
+      {
+        ...kept,
+        id: comp.id,
+        code: comp.code,
+        name: keptName(comp, kept),
+      },
+      ...layer.cells,
+    ],
+    newCells: fresh.map((c) => cellName(c.rowIdx, c.colIdx)),
+    parts:
+      layer.cells.length === 0
+        ? parts.map((p) => ({
+            itemId: p.itemId,
+            qty: p.qty,
+            cellId: comp.id,
+            asBefore: null,
+          }))
+        : await planParts(db, comp.id, layer.ts, layer.cells, parts),
+  };
+}
+
+function singleCell(rect: Span): Span {
+  return { rowIdx: rect.rowIdx, colIdx: rect.colIdx, rowSpan: 1, colSpan: 1 };
+}
+
+/** A compartment's name once it goes back to `span`: the range, unless the owner typed a name. */
+function keptName(comp: Location, span: Span): string {
+  const current: Span = {
+    rowIdx: comp.rowIdx ?? 0,
+    colIdx: comp.colIdx ?? 0,
+    rowSpan: comp.rowSpan,
+    colSpan: comp.colSpan,
+  };
+  return comp.name === spanName(current) ? spanName(span) : comp.name;
+}
+
+/**
+ * Checks the placements of a split against what the compartment holds: every
+ * part in it is placed once per cell, in whole numbers of 0 or more, in cells
+ * the split brings back, and each part's quantities add up to what the
+ * compartment holds of it. Anything else means the compartment changed since
+ * the placements were made, or they were never right.
+ */
+function checkPlacements(
+  comp: Pick<Location, "name">,
+  held: ReadonlyMap<string, number>,
+  names: ReadonlyMap<string, string>,
+  placements: readonly SplitPlacement[],
+  allowed: ReadonlySet<string>,
+): void {
+  const fail = (itemId: string, why: string): never => {
+    throw new ValidationError(
+      `The placements do not match what ${comp.name} holds: ${names.get(itemId) ?? itemId} ${why}`,
+      {
+        details: {
+          reason: "placements",
+          itemId,
+          itemName: names.get(itemId) ?? null,
+          compartment: comp.name,
+        },
+      },
+    );
+  };
+  const seen = new Set<string>();
+  const sums = new Map<string, number>();
+  for (const p of placements) {
+    if (!Number.isSafeInteger(p.qty) || p.qty < 0) {
+      fail(p.itemId, "has a quantity that is not a whole number of 0 or more");
+    }
+    if (!held.has(p.itemId)) fail(p.itemId, "is not in it");
+    if (!allowed.has(p.cellId)) {
+      fail(p.itemId, "is placed in a cell this split does not bring back");
+    }
+    const key = `${p.itemId}:${p.cellId}`;
+    if (seen.has(key)) fail(p.itemId, "is placed twice in one cell");
+    seen.add(key);
+    sums.set(p.itemId, (sums.get(p.itemId) ?? 0) + p.qty);
+  }
+  for (const [itemId, qty] of held) {
+    if (!sums.has(itemId)) fail(itemId, "is not placed");
+    if (sums.get(itemId) !== qty) {
+      fail(
+        itemId,
+        `holds ${qty}, but the placements add up to ${sums.get(itemId)}`,
+      );
+    }
+  }
+}
+
+/**
+ * Splits a merged compartment. It goes back to the span it had before the
+ * latest merge that made it (see `oldSpan`), and the cells that merge hid are
+ * unhidden at their own spans, with their own codes and names; any cell no
+ * compartment covers after that gets a new compartment with a new code. A
+ * compartment merged before cells were hidden has none to bring back: it
+ * becomes its top-left cell and the others are new, as it always did.
+ *
+ * What the compartment holds goes to the cells the split brings back. With
+ * `placements` (the sheet's choices, or an Undo's) each part goes where they
+ * say; they are checked against what it holds now and refused when they do not
+ * add up. Without them each part goes whole to the cell it mostly came from
+ * (`planParts`). Cells are unhidden first, so a part can go into one of them.
+ * Refused while an open stock check covers the box.
  */
 export async function splitCompartment(
   db: Database,
   compartmentId: string,
-): Promise<Location[]> {
+  options: { placements?: readonly SplitPlacement[]; actor?: string } = {},
+): Promise<SplitResult> {
+  const actor = options.actor ?? SYSTEM_ACTOR;
   return inTransaction(db, async (tx) => {
     const first = await requireLocation(tx, compartmentId);
     if (first.kind !== "compartment" || !first.parentId) {
       throw new ValidationError(`"${first.name}" is not a compartment`);
     }
-    await lockBox(tx, first.parentId);
+    const box = await lockBox(tx, first.parentId);
     const comp = await requireLocation(tx, compartmentId);
+    if (comp.archivedAt) {
+      const covering = await coveringCompartment(tx, comp);
+      throw new ConflictError(
+        covering
+          ? `${comp.name} is part of ${covering.name}. Split ${covering.name} to bring it back.`
+          : `${comp.name} is hidden`,
+        { details: { reason: "hidden", mergedInto: covering } },
+      );
+    }
     if (comp.rowSpan === 1 && comp.colSpan === 1) {
       throw new ValidationError(
         `${comp.name} is a single cell; nothing to split`,
       );
     }
-    const span: Span = {
+    await assertNoOpenCheck(tx, box, "split");
+    const rect: Span = {
       rowIdx: comp.rowIdx ?? 0,
       colIdx: comp.colIdx ?? 0,
       rowSpan: comp.rowSpan,
       colSpan: comp.colSpan,
     };
-    // The cell names this will write must be free among the box's other compartments.
+    const rangeName = spanName(rect);
+    const layer = await loadLayer(tx, box.id, rect);
+    const kept =
+      layer.cells.length > 0 ? oldSpan(rect, layer.cells) : singleCell(rect);
+    const fresh = cellsNeedingNew(rect, kept, layer.cells);
+    const newName = keptName(comp, kept);
+
+    // The names this will write must be free among the box's other compartments.
     assertNamesFree(
       `Cannot split "${comp.name}"`,
-      spanCells(span).map((cell) => cellName(cell.rowIdx, cell.colIdx)),
-      (await loadCompartments(tx, first.parentId)).filter(
-        (c) => c.id !== comp.id,
-      ),
+      [
+        ...(newName === comp.name ? [] : [newName]),
+        ...fresh.map((cell) => cellName(cell.rowIdx, cell.colIdx)),
+      ],
+      (await siblingNames(tx, box.id)).filter((c) => c.id !== comp.id),
     );
+
+    // What the compartment holds, locked before it is read.
+    const held = await tx
+      .select({ itemId: stock.itemId, qty: stock.qty })
+      .from(stock)
+      .where(eq(stock.locationId, comp.id))
+      .orderBy(asc(stock.itemId))
+      .for("update");
+    const heldBy = new Map(held.map((h) => [h.itemId, h.qty]));
+
+    let placements: readonly SplitPlacement[];
+    if (options.placements) {
+      const names = new Map<string, string>();
+      if (held.length > 0) {
+        for (const row of await tx
+          .select({ id: items.id, name: items.name, spec: items.spec })
+          .from(items)
+          .where(
+            inArray(
+              items.id,
+              held.map((h) => h.itemId),
+            ),
+          )) {
+          names.set(row.id, row.spec ? `${row.name} ${row.spec}` : row.name);
+        }
+      }
+      checkPlacements(
+        comp,
+        heldBy,
+        names,
+        options.placements,
+        new Set([comp.id, ...layer.cells.map((c) => c.id)]),
+      );
+      placements = options.placements;
+    } else {
+      placements = (
+        layer.cells.length === 0
+          ? held.map((h) => ({ itemId: h.itemId, cellId: comp.id, qty: h.qty }))
+          : (await planParts(tx, comp.id, layer.ts, layer.cells, held)).map(
+              (p) => ({ itemId: p.itemId, cellId: p.cellId, qty: p.qty }),
+            )
+      ) satisfies SplitPlacement[];
+    }
+
+    // Unhide first, so a part can go into a cell that was hidden.
+    if (layer.cells.length > 0) {
+      await tx
+        .update(locations)
+        .set({ archivedAt: null })
+        .where(
+          inArray(
+            locations.id,
+            layer.cells.map((c) => c.id),
+          ),
+        );
+    }
     await tx
       .update(locations)
-      .set({
-        rowSpan: 1,
-        colSpan: 1,
-        name: cellName(span.rowIdx, span.colIdx),
-      })
+      .set({ rowSpan: kept.rowSpan, colSpan: kept.colSpan, name: newName })
       .where(eq(locations.id, comp.id));
-    const result: Location[] = [await requireLocation(tx, comp.id)];
-    for (const cell of spanCells(span).slice(1)) {
-      result.push(
-        await insertCell(tx, first.parentId, cell.rowIdx, cell.colIdx),
+    const created: Location[] = [];
+    for (const cell of fresh) {
+      created.push(await insertCell(tx, box.id, cell.rowIdx, cell.colIdx));
+    }
+
+    // The parts: moves out of the compartment, then the 0 homes, then the
+    // compartment's own row goes when no placement names it.
+    for (const p of placements) {
+      if (p.cellId === comp.id || p.qty === 0) continue;
+      await moveStock(
+        tx,
+        {
+          itemId: p.itemId,
+          fromLocationId: comp.id,
+          toLocationId: p.cellId,
+          quantity: p.qty,
+          note: `Split from ${rangeName}`,
+        },
+        actor,
       );
     }
-    return result;
+    for (const p of placements) {
+      if (p.cellId === comp.id || p.qty !== 0) continue;
+      await tx
+        .insert(stock)
+        .values({ itemId: p.itemId, locationId: p.cellId, qty: 0 })
+        .onConflictDoNothing();
+    }
+    for (const h of held) {
+      if (
+        placements.some((p) => p.itemId === h.itemId && p.cellId === comp.id)
+      ) {
+        continue;
+      }
+      await tx
+        .delete(stock)
+        .where(
+          and(
+            eq(stock.itemId, h.itemId),
+            eq(stock.locationId, comp.id),
+            eq(stock.qty, 0),
+          ),
+        );
+    }
+
+    const restoredRows = await Promise.all(
+      layer.cells.map((c) => requireLocation(tx, c.id)),
+    );
+    const everything = [
+      await requireLocation(tx, comp.id),
+      ...restoredRows,
+      ...created,
+    ].sort(
+      (a, b) =>
+        (a.rowIdx ?? 0) - (b.rowIdx ?? 0) || (a.colIdx ?? 0) - (b.colIdx ?? 0),
+    );
+    return {
+      compartments: everything,
+      restored: layer.cells.map((c) => ({
+        id: c.id,
+        code: c.code,
+        name: c.name,
+      })),
+      created: created.map((c) => ({ id: c.id, code: c.code, name: c.name })),
+      moved: placements.filter((p) => p.cellId !== comp.id && p.qty > 0),
+      undo: { merge: rect },
+    };
   });
 }
 
@@ -999,6 +1896,13 @@ export async function resizeBox(
     }
 
     const existing = await loadCompartments(tx, boxId);
+    // The cells a merge hid lie inside the compartment that covers them, so
+    // they go past the new edge exactly when it does. They count with it: a
+    // merged compartment is removed only when none of them was ever used.
+    const hidden = await loadHiddenCompartments(tx, boxId);
+    const hiddenOutside = hidden.filter(
+      (c) => c.rowIdx >= rows || c.colIdx >= cols,
+    );
     const outside = existing.filter(
       (c) => c.rowIdx >= rows || c.colIdx >= cols,
     );
@@ -1013,9 +1917,11 @@ export async function resizeBox(
     }
     const occupancy = await occupancyOf(
       tx,
-      outside.map((c) => c.id),
+      [...outside, ...hiddenOutside].map((c) => c.id),
     );
-    const blocking = outside.filter((c) => occupancy.has(c.id));
+    const blocking = [...outside, ...hiddenOutside].filter((c) =>
+      occupancy.has(c.id),
+    );
     if (blocking.length > 0) {
       throw new ConflictError(
         `Cannot shrink "${box.name}" to ${rows} x ${cols}: ${blocking
@@ -1041,6 +1947,7 @@ export async function resizeBox(
     // Cells added by growing are named from their position; refuse up front,
     // naming the compartment, when a kept one has been renamed to that name.
     const keptCells = existing.filter((c) => !outside.includes(c));
+    const goingIds = new Set([...outside, ...hiddenOutside].map((c) => c.id));
     assertNamesFree(
       `Cannot resize "${box.name}" to ${rows} x ${cols}`,
       layoutGrid(rows, cols, keptCells)
@@ -1048,15 +1955,10 @@ export async function resizeBox(
           (cell) => cell.rowIdx >= oldRows || cell.colIdx >= oldCols,
         )
         .map((cell) => cellName(cell.rowIdx, cell.colIdx)),
-      keptCells,
+      (await siblingNames(tx, boxId)).filter((c) => !goingIds.has(c.id)),
     );
-    if (outside.length > 0) {
-      await tx.delete(locations).where(
-        inArray(
-          locations.id,
-          outside.map((c) => c.id),
-        ),
-      );
+    if (goingIds.size > 0) {
+      await tx.delete(locations).where(inArray(locations.id, [...goingIds]));
     }
     await tx
       .update(locations)
@@ -1101,7 +2003,35 @@ export async function updateLocation(
   return inTransaction(
     db,
     async (tx) => {
-      await requireLocation(tx, id);
+      const loc = await requireLocation(tx, id);
+      if (
+        patch.name !== undefined &&
+        loc.kind === "compartment" &&
+        loc.parentId
+      ) {
+        // A hidden cell keeps its name, and names are unique in a box: say which
+        // hidden cell has it, since it is not on the map.
+        const wanted = patch.name.toLowerCase();
+        const clash = (await siblingNames(tx, loc.parentId)).find(
+          (c) =>
+            c.id !== id &&
+            c.hiddenIn !== null &&
+            c.name.toLowerCase() === wanted,
+        );
+        if (clash) {
+          throw new ConflictError(
+            `${patch.name} is already the name of ${clash.position}, hidden in ${clash.hiddenIn}. Choose another name.`,
+            {
+              details: {
+                reason: "name-hidden",
+                position: clash.position,
+                hiddenIn: clash.hiddenIn,
+                constraint: "locations_sibling_name_uq",
+              },
+            },
+          );
+        }
+      }
       if (Object.keys(patch).length > 0) {
         await tx.update(locations).set(patch).where(eq(locations.id, id));
       }
@@ -1143,10 +2073,32 @@ export async function moveLocation(
       }
       await assertCanContain(tx, newParentId, loc.kind);
     }
+    // A place that moves leaves its spot on the old grid: positions are set
+    // only by the bin services. A box brought onto a bin grid from a place that
+    // is not one takes the footprint of one unit (the arrival rule).
+    const oldParent = loc.parentId
+      ? await requireLocation(tx, loc.parentId)
+      : null;
+    const newParent = newParentId
+      ? await requireLocation(tx, newParentId)
+      : null;
+    const arrives =
+      loc.kind === "box" &&
+      loc.rowSpan === 1 &&
+      loc.colSpan === 1 &&
+      newParent !== null &&
+      isBinGrid(newParent) &&
+      !(oldParent !== null && isBinGrid(oldParent));
     try {
       await tx
         .update(locations)
-        .set({ parentId: newParentId })
+        .set({
+          parentId: newParentId,
+          ...(loc.rowIdx !== null || loc.colIdx !== null
+            ? { rowIdx: null, colIdx: null }
+            : {}),
+          ...(arrives ? { rowSpan: 2, colSpan: 2 } : {}),
+        })
         .where(eq(locations.id, id));
     } catch (error) {
       // Name the place that was moved, not "that".
@@ -1225,15 +2177,27 @@ export async function archiveLocation(
         },
       );
     }
+    // An archived place has no spot on a map: a bin's position is cleared with it.
     await tx
       .update(locations)
-      .set({ archivedAt: new Date() })
+      .set({
+        archivedAt: new Date(),
+        ...(loc.rowIdx !== null || loc.colIdx !== null
+          ? { rowIdx: null, colIdx: null }
+          : {}),
+      })
       .where(eq(locations.id, id));
     return requireLocation(tx, id);
   });
 }
 
-/** Brings an archived location back. Its parent must not be archived. */
+/**
+ * Brings an archived location back. Its parent must not be archived. A hidden
+ * compartment is refused: only a split of the compartment that covers it brings
+ * it back. A box returns off the grid (its position was cleared when it was
+ * archived), with the footprint of one unit when it is on a bin grid and has
+ * only one cell's.
+ */
 export async function unarchiveLocation(
   db: Database,
   id: string,
@@ -1241,6 +2205,15 @@ export async function unarchiveLocation(
   return inTransaction(db, async (tx) => {
     const loc = await requireLocation(tx, id);
     if (!loc.archivedAt) return loc;
+    if (loc.kind === "compartment") {
+      const covering = await coveringCompartment(tx, loc);
+      throw new ConflictError(
+        covering
+          ? `${loc.name} is part of ${covering.name}. Split ${covering.name} to bring it back.`
+          : `${loc.name} is a hidden compartment and cannot be brought back on its own`,
+        { details: { id, reason: "hidden", mergedInto: covering } },
+      );
+    }
     const chain = await ancestorsOf(tx, id);
     const archivedParent = chain.slice(1).find((node) => node.archived);
     if (archivedParent) {
@@ -1249,9 +2222,21 @@ export async function unarchiveLocation(
         { details: { id: archivedParent.id } },
       );
     }
+    const parent = loc.parentId
+      ? await requireLocation(tx, loc.parentId)
+      : null;
     await tx
       .update(locations)
-      .set({ archivedAt: null })
+      .set({
+        archivedAt: null,
+        ...(loc.kind === "box" &&
+        loc.rowSpan === 1 &&
+        loc.colSpan === 1 &&
+        parent !== null &&
+        isBinGrid(parent)
+          ? { rowSpan: 2, colSpan: 2 }
+          : {}),
+      })
       .where(eq(locations.id, id));
     return requireLocation(tx, id);
   });
@@ -1542,6 +2527,47 @@ export async function getRemovalState(
 }
 
 /**
+ * A compartment that covers hidden cells, or that is hidden itself, cannot be
+ * deleted: it would leave cells nothing covers, and a label of a hidden cell
+ * would open nothing. Split the merged compartment first.
+ */
+async function assertCompartmentCanGo(
+  tx: Database,
+  loc: Location,
+): Promise<void> {
+  if (loc.archivedAt) {
+    const covering = await coveringCompartment(tx, loc);
+    throw new ConflictError(
+      covering
+        ? `${loc.name} is part of ${covering.name}. Split ${covering.name} first.`
+        : `${loc.name} is a hidden compartment`,
+      { details: { reason: "hidden", mergedInto: covering } },
+    );
+  }
+  if (loc.parentId === null || (loc.rowSpan === 1 && loc.colSpan === 1)) return;
+  const span: Span = {
+    rowIdx: loc.rowIdx ?? 0,
+    colIdx: loc.colIdx ?? 0,
+    rowSpan: loc.rowSpan,
+    colSpan: loc.colSpan,
+  };
+  const under = (await loadHiddenCompartments(tx, loc.parentId)).filter((c) =>
+    spansOverlap(span, {
+      rowIdx: c.rowIdx,
+      colIdx: c.colIdx,
+      rowSpan: 1,
+      colSpan: 1,
+    }),
+  );
+  if (under.length > 0) {
+    throw new ConflictError(
+      `${loc.name} covers the hidden cells ${joinNames(under.map((c) => c.name))}. Split it first.`,
+      { details: { reason: "covers-hidden", names: under.map((c) => c.name) } },
+    );
+  }
+}
+
+/**
  * Deletes a location and everything under it, but only when nothing in the
  * subtree has a stock row or ledger history. Otherwise archive it instead.
  * Returns how many locations were removed.
@@ -1552,6 +2578,7 @@ export async function deleteLocation(
 ): Promise<{ deleted: number }> {
   return inTransaction(db, async (tx) => {
     const loc = await requireLocation(tx, id);
+    if (loc.kind === "compartment") await assertCompartmentCanGo(tx, loc);
     const state = await removalStateOf(tx, loc);
     if (!state.canDelete && state.sentences.refusal) {
       throw new ConflictError(state.sentences.refusal, {
@@ -1584,6 +2611,11 @@ export async function deleteLocation(
 // --- Reads -------------------------------------------------------------------
 
 export type LocationDetail = Location & {
+  /**
+   * For a compartment a merge hid: the compartment that covers it now (the one
+   * on the map). Left out for every other place.
+   */
+  mergedInto?: CoveringCompartment | null;
   /** From the top of the tree down to this location, inclusive. */
   path: PathNode[];
   /** Same, without this location. */
@@ -1612,8 +2644,10 @@ export async function getLocation(
   }
   if (!found) return null;
   const path = (await getPaths(db, [found.id])).get(found.id) ?? [];
+  const hidden = found.kind === "compartment" && found.archivedAt !== null;
   return {
     ...found,
+    ...(hidden ? { mergedInto: await coveringCompartment(db, found) } : {}),
     path,
     ancestors: path.slice(0, -1),
     pathText: formatPath(path),
@@ -1734,6 +2768,7 @@ export async function getTree(
     select l.id, l.parent_id, l.kind, l.name, l.notes, c.code, l.sort,
            l.archived_at is not null as archived,
            l.grid_rows, l.grid_cols, l.row_idx, l.col_idx, l.row_span, l.col_span,
+           l.height_units,
            coalesce(a.item_count, 0) as item_count,
            coalesce(a.total_qty, 0) as total_qty,
            coalesce(a.low_or_out, 0) as low_or_out,
@@ -1764,12 +2799,15 @@ export async function getTree(
       colIdx: num(r.col_idx),
       rowSpan: Number(r.row_span),
       colSpan: Number(r.col_span),
+      heightUnits: num(r.height_units),
+      cellsPerUnit: null,
       itemCount: Number(r.item_count),
       totalQty: Number(r.total_qty),
       lowOrOutCount: Number(r.low_or_out),
       outCount: Number(r.out_count),
       children: [],
     };
+    node.cellsPerUnit = cellsPerUnit(node);
     nodes.set(node.id, node);
     order.push(node);
   }
@@ -1874,6 +2912,7 @@ export async function getBoxGrid(
     byLocation.set(row.locationId, list);
   }
   const layout = layoutGrid(box.gridRows, box.gridCols, comps);
+  const hidden = await loadHiddenStamped(db, boxId);
   return {
     id: box.id,
     name: box.name,
@@ -1883,6 +2922,7 @@ export async function getBoxGrid(
     compartments: layout.cells.map((c) => ({
       ...c,
       items: byLocation.get(c.id) ?? [],
+      mergedFrom: mergedFromOf(c, hidden),
     })),
     uncovered: layout.uncovered,
     items: byLocation.get(boxId) ?? [],

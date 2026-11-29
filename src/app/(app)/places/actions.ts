@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { type ActionResult, runAction } from "@/server/actions";
 import {
+  addCompartmentHandler,
+  addCompartmentSchema,
   archivePlaceHandler,
   assignHomeHandler,
   assignHomeSchema,
@@ -23,6 +25,8 @@ import {
   searchItemsHandler,
   searchItemsSchema,
   splitHandler,
+  splitPlanHandler,
+  splitPlanSchema,
   splitSchema,
   takeOutHandler,
   takeOutSchema,
@@ -97,12 +101,23 @@ export async function resizeBox(input: unknown) {
   return changed(await runAction(resizeBoxSchema, input, resizeBoxHandler));
 }
 
+export async function addCompartment(input: unknown) {
+  return changed(
+    await runAction(addCompartmentSchema, input, addCompartmentHandler),
+  );
+}
+
 export async function mergeCompartments(input: unknown) {
   return changed(await runAction(mergeSchema, input, mergeHandler));
 }
 
 export async function splitCompartment(input: unknown) {
   return changed(await runAction(splitSchema, input, splitHandler));
+}
+
+/** What a split would do and where each part would go: a read, so nothing is refreshed. */
+export async function splitPlan(input: unknown) {
+  return runAction(splitPlanSchema, input, splitPlanHandler);
 }
 
 export async function takeOut(input: unknown) {

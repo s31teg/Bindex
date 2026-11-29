@@ -66,15 +66,19 @@ test("places: room, shelf, box with merged cells, cabinet with a drawer", async 
   await expect(page.getByText(`${room} / ${shelf}`).first()).toBeVisible();
   await expect(mapCells(page)).toHaveCount(24);
 
-  // Merge E3 to F4 into one compartment.
+  // Merge E3 to F4 into one compartment, from the button under the map (the grid page).
   await app.hydrated();
-  await page.getByRole("button", { name: "Edit box" }).click();
-  const editing = page.getByRole("group", { name: /compartments, editing/ });
-  await editing.getByRole("button", { name: /^E3/ }).click();
-  await editing.getByRole("button", { name: /^F4/ }).click();
+  await page.getByRole("link", { name: "Merge or split compartments" }).click();
+  await app.hydrated();
+  const choosing = page.getByRole("group", { name: /compartments, choosing/ });
+  await choosing.getByRole("button", { name: /^E3, / }).click();
+  await choosing.getByRole("button", { name: /^F4, / }).click();
   await page.getByRole("button", { name: "Merge E3-F4" }).click();
-  await expect(toast(page, "Merged into E3-F4.")).toBeVisible();
-  await page.getByRole("button", { name: "Done editing" }).click();
+  await expect(toast(page, "Merged E3-F4.")).toBeVisible();
+  await page
+    .getByRole("link", { name: /^Back|Box/ })
+    .first()
+    .click();
   await expect(mapCells(page)).toHaveCount(21);
   await expect(
     page.getByRole("group", { name: /compartments$/ }).getByRole("button", {

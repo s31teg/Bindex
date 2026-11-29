@@ -122,6 +122,20 @@ function summaryToScanItem(item: ItemSummary): ScanItem {
 }
 
 function toScanPlace(place: LocationDetail): ScanPlace {
+  const covering = place.mergedInto;
+  if (place.kind === "compartment" && place.archivedAt && covering) {
+    // The label of a cell a merge hid still opens its box, at the compartment
+    // that covers it: that is the place named. The scanner goes to `href`, and
+    // the box page says why the compartment is chosen (frame A7).
+    const above = place.path.slice(0, -1).map((node) => node.name);
+    return {
+      id: place.id,
+      name: covering.name,
+      path: [...above, covering.name].join(" / "),
+      code: place.code,
+      href: placeHref(place),
+    };
+  }
   return {
     id: place.id,
     name: place.name,

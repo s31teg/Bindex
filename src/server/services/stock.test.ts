@@ -16,7 +16,12 @@ import {
 } from "../errors";
 import { allocateCode } from "./codes";
 import { createItem, searchItems } from "./items";
-import { archiveLocation, createLocation } from "./locations";
+import {
+  archiveLocation,
+  createBox,
+  createLocation,
+  mergeCompartments,
+} from "./locations";
 import {
   adjustStock,
   assertActiveLocation,
@@ -1678,6 +1683,103 @@ describe("listMovements undone flag", () => {
     expect(movements.filter((m) => m.isUndo)).toHaveLength(2);
     await expect(undoMovement(t.db, two.movement.id, actor)).rejects.toThrow(
       /already undone/,
+    );
+  });
+});
+
+describe("stock into a cell a merge hid", () => {
+  /** Box 01 (1 x 2) with A1 and B1 merged into A1-B1; B1 is hidden. */
+  async function mergedBox() {
+    const { box } = await createBox(t.db, { name: "Box 01", rows: 1, cols: 2 });
+    const [a1, b1] = await t.db
+      .select()
+      .from(locations)
+      .where(eq(locations.parentId, box.id))
+      .orderBy(locations.colIdx);
+    if (!a1 || !b1) throw new Error("no cells");
+    return { box, a1, b1 };
+  }
+
+  it("names the compartment that covers a hidden cell, in place of the generic archived sentence", async () => {
+    const { box, a1, b1 } = await mergedBox();
+    const item = await makeItem(t.db);
+    await mergeCompartments(t.db, box.id, {
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 1,
+      colSpan: 2,
+    });
+    const sentence =
+      "B1 is part of A1-B1 now. Put it in A1-B1, or split A1-B1 first.";
+    const receive = await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: b1.id, delta: 3, reason: "receive" },
+      actor,
+    ).catch((e) => e);
+    expect(receive).toBeInstanceOf(ConflictError);
+    expect(receive.message).toBe(sentence);
+    expect(receive.details).toMatchObject({
+      mergedInto: { id: a1.id, name: "A1-B1" },
+    });
+    await expect(assignLocation(t.db, item.id, b1.id)).rejects.toThrow(
+      sentence,
+    );
+    await expect(assertActiveLocation(t.db, b1.id)).rejects.toThrow(sentence);
+    await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: a1.id, delta: 5, reason: "receive" },
+      actor,
+    );
+    await expect(
+      moveStock(
+        t.db,
+        {
+          itemId: item.id,
+          fromLocationId: a1.id,
+          toLocationId: b1.id,
+          quantity: 1,
+        },
+        actor,
+      ),
+    ).rejects.toThrow(sentence);
+  });
+
+  it("says it too when the undo of a take-out would put stock back into the hidden cell", async () => {
+    const { box, b1 } = await mergedBox();
+    const item = await makeItem(t.db);
+    await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: b1.id, delta: 4, reason: "receive" },
+      actor,
+    );
+    const taken = await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: b1.id, delta: -1, reason: "consume" },
+      actor,
+    );
+    await mergeCompartments(t.db, box.id, {
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 1,
+      colSpan: 2,
+    });
+    const error = await undoMovement(t.db, taken.movement.id, actor).catch(
+      (e) => e,
+    );
+    expect(error).toBeInstanceOf(ConflictError);
+    expect(error.message).toBe(
+      "B1 is part of A1-B1 now. Put it in A1-B1, or split A1-B1 first.",
+    );
+  });
+
+  it("keeps the generic sentence for a place that is archived on its own", async () => {
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    await archiveLocation(t.db, shelf.id);
+    await expect(assertActiveLocation(t.db, shelf.id)).rejects.toThrow(
+      '"Shelf A" is archived; unarchive it before putting stock in it',
     );
   });
 });

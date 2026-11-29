@@ -141,14 +141,26 @@ export const locations = pgTable(
     name: text("name").notNull(),
     sort: integer("sort").notNull().default(0),
     notes: text("notes"),
-    /** Grid of a box: both set or both null. */
+    /**
+     * Grid of an organiser box (counted in compartments) or of a bin grid on a
+     * drawer, shelf or other place (counted in cells of 21 mm, half a
+     * Gridfinity unit): both set or both null.
+     */
     gridRows: smallint("grid_rows"),
     gridCols: smallint("grid_cols"),
-    /** Position of a compartment inside its box (0-based). */
+    /**
+     * Position of a compartment in its box, or of a bin on its bin grid in
+     * cells (0-based).
+     */
     rowIdx: smallint("row_idx"),
     colIdx: smallint("col_idx"),
     rowSpan: smallint("row_span").notNull().default(1),
     colSpan: smallint("col_span").notNull().default(1),
+    /**
+     * A bin's height in Gridfinity units of 7 mm (6 is 42 mm, without the
+     * stacking lip). Only a box has one; null when it is not recorded.
+     */
+    heightUnits: smallint("height_units"),
     photoId: uuid("photo_id").references((): AnyPgColumn => photos.id, {
       onDelete: "set null",
     }),
@@ -185,6 +197,10 @@ export const locations = pgTable(
     check(
       "locations_span_positive",
       sql`${t.rowSpan} >= 1 and ${t.colSpan} >= 1`,
+    ),
+    check(
+      "locations_height_units_check",
+      sql`${t.heightUnits} is null or (${t.kind} = 'box' and ${t.heightUnits} between 1 and 30)`,
     ),
     index("locations_parent_id_idx").on(t.parentId),
     // Sibling names are unique case-insensitively. Two partial indexes because

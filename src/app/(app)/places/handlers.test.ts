@@ -5,6 +5,7 @@ import { ConflictError, ValidationError } from "@/server/errors";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
 import { makeItem, makeMovement } from "../../../../test/helpers/factories";
 import {
+  addCompartmentHandler,
   archivePlaceHandler,
   assignHomeHandler,
   assignHomeSchema,
@@ -20,6 +21,7 @@ import {
   resizeBoxHandler,
   searchItemsHandler,
   splitHandler,
+  splitPlanHandler,
   takeOutHandler,
   takeOutSchema,
   unarchivePlaceHandler,
@@ -173,26 +175,117 @@ describe("editing a box", () => {
       { boxId: made.id, rowIdx: 0, colIdx: 0, rowSpan: 2, colSpan: 2 },
       ctx(),
     );
-    expect(merged.name).toBe("A1-B2");
-    expect(await splitHandler({ compartmentId: merged.id }, ctx())).toEqual({
-      cells: 4,
+    expect(merged).toMatchObject({
+      name: "A1-B2",
+      rowSpan: 2,
+      colSpan: 2,
+    });
+    expect(merged.hidden.map((h) => h.name)).toEqual(["B1", "A2", "B2"]);
+    const split = await splitHandler({ compartmentId: merged.id }, ctx());
+    expect(split.cells.map((c) => c.name)).toEqual(["A1", "A2", "B1", "B2"]);
+    expect(split.restored.map((c) => c.name)).toEqual(["B1", "A2", "B2"]);
+    expect(split.created).toEqual([]);
+    expect(split.undo).toEqual({
+      merge: { rowIdx: 0, colIdx: 0, rowSpan: 2, colSpan: 2 },
     });
   });
 
-  it("refuses a merge of two cells that both hold stock, with the service's message", async () => {
+  it("merges two cells that both hold parts and answers with the undo that puts each back", async () => {
     const { made, grid } = await box();
     const [a1, b1] = grid.compartments;
     if (!a1 || !b1) throw new Error("no cells");
     const one = await makeItem(t.db);
     const two = await makeItem(t.db);
     await makeMovement(t.db, one.id, a1.id, 3);
-    await makeMovement(t.db, two.id, b1.id, 3);
+    await makeMovement(t.db, two.id, b1.id, 7);
+    const merged = await mergeHandler(
+      { boxId: made.id, rowIdx: 0, colIdx: 0, rowSpan: 1, colSpan: 2 },
+      ctx(),
+    );
+    expect(merged.undo.split.compartmentId).toBe(a1.id);
+    expect(merged.undo.split.placements).toHaveLength(2);
+    expect(merged.undo.split.placements).toEqual(
+      expect.arrayContaining([
+        { itemId: one.id, cellId: a1.id, qty: 3 },
+        { itemId: two.id, cellId: b1.id, qty: 7 },
+      ]),
+    );
+    // The undo, as the grid page sends it: exact, and nothing moved but the second part.
+    const undone = await splitHandler(
+      {
+        compartmentId: merged.undo.split.compartmentId,
+        placements: merged.undo.split.placements,
+      },
+      ctx(),
+    );
+    expect(undone.moved).toEqual([{ itemId: two.id, cellId: b1.id, qty: 7 }]);
+    expect(undone.cells.map((c) => c.name)).toEqual(["A1", "B1"]);
+  });
+
+  it("splits with the sheet's placements, and refuses placements that no longer add up", async () => {
+    const { made, grid } = await box();
+    const [a1, b1] = grid.compartments;
+    if (!a1 || !b1) throw new Error("no cells");
+    const item = await makeItem(t.db);
+    await makeMovement(t.db, item.id, a1.id, 5);
+    await makeMovement(t.db, item.id, b1.id, 3);
+    const merged = await mergeHandler(
+      { boxId: made.id, rowIdx: 0, colIdx: 0, rowSpan: 1, colSpan: 2 },
+      ctx(),
+    );
+    const plan = await splitPlanHandler({ compartmentId: merged.id }, ctx());
+    expect(plan.cells.map((c) => c.name)).toEqual(["A1", "B1"]);
+    expect(plan.parts[0]?.asBefore).toEqual([
+      { cellId: a1.id, qty: 5 },
+      { cellId: b1.id, qty: 3 },
+    ]);
     await expect(
-      mergeHandler(
-        { boxId: made.id, rowIdx: 0, colIdx: 0, rowSpan: 1, colSpan: 2 },
+      splitHandler(
+        {
+          compartmentId: merged.id,
+          placements: [{ itemId: item.id, cellId: b1.id, qty: 7 }],
+        },
         ctx(),
       ),
-    ).rejects.toThrow(/Cannot merge A1-B1/);
+    ).rejects.toMatchObject({ details: { reason: "placements" } });
+    const done = await splitHandler(
+      {
+        compartmentId: merged.id,
+        placements: [{ itemId: item.id, cellId: b1.id, qty: 8 }],
+      },
+      ctx(),
+    );
+    expect(done.moved).toEqual([{ itemId: item.id, cellId: b1.id, qty: 8 }]);
+  });
+
+  it("names the cells of a split the way the toast does: itself, the cells that came back down each column, then the new ones", async () => {
+    const { made } = await box(4, 6);
+    // E3-F4 is merged first; D3, D4 and E3-F4 then merge into D3-F4.
+    await mergeHandler(
+      { boxId: made.id, rowIdx: 2, colIdx: 4, rowSpan: 2, colSpan: 2 },
+      ctx(),
+    );
+    const outer = await mergeHandler(
+      { boxId: made.id, rowIdx: 2, colIdx: 3, rowSpan: 2, colSpan: 3 },
+      ctx(),
+    );
+    const split = await splitHandler({ compartmentId: outer.id }, ctx());
+    expect(split.cells.map((c) => c.name)).toEqual(["D3", "D4", "E3-F4"]);
+  });
+
+  it("adds a compartment for a cell that has none", async () => {
+    const { made, grid } = await box(2, 2);
+    const last = grid.compartments.find(
+      (c) => c.rowIdx === 1 && c.colIdx === 1,
+    );
+    if (!last) throw new Error("no cell");
+    await deletePlaceHandler({ id: last.id }, ctx());
+    const added = await addCompartmentHandler(
+      { boxId: made.id, rowIdx: 1, colIdx: 1 },
+      ctx(),
+    );
+    expect(added.name).toBe("B2");
+    expect(added.code).toMatch(/^[0-9A-Z]{6}$/);
   });
 
   it("asks for at least two cells", async () => {

@@ -1,17 +1,22 @@
 import "server-only";
 import { z } from "zod";
 import { PLACE_KINDS, toMapCompartments } from "@/components/places/model";
+import type { Span } from "@/lib/grid";
 import type { ActionContext } from "@/server/actions";
 import { searchItems } from "@/server/services/items";
 import {
   archiveLocation,
   createBox,
+  createCompartment,
   createLocation,
   deleteLocation,
   getBoxGrid,
+  getSplitPlan,
   mergeCompartments,
   moveLocation,
   resizeBox,
+  type SplitPlacement,
+  type SplitPlan,
   splitCompartment,
   unarchiveLocation,
   updateLocation,
@@ -154,6 +159,21 @@ export async function resizeBoxHandler(
   return { added: result.added.length, removed: result.removed.length };
 }
 
+export const addCompartmentSchema = z.object({
+  boxId: id,
+  rowIdx: z.number().int(),
+  colIdx: z.number().int(),
+});
+
+/** A compartment for a cell the box has none for (one was deleted through the API). */
+export async function addCompartmentHandler(
+  data: z.output<typeof addCompartmentSchema>,
+  { db }: ActionContext,
+): Promise<Made> {
+  const { boxId, ...cell } = data;
+  return made(await createCompartment(db, boxId, cell));
+}
+
 export const mergeSchema = z.object({
   boxId: id,
   rowIdx: z.number().int(),
@@ -162,22 +182,92 @@ export const mergeSchema = z.object({
   colSpan: z.number().int(),
 });
 
+/** What the screen needs of a merge: the compartment it made, what it hid, and its undo. */
+export type MergeAnswer = Made & {
+  rowIdx: number;
+  colIdx: number;
+  rowSpan: number;
+  colSpan: number;
+  hidden: Made[];
+  undo: { split: { compartmentId: string; placements: SplitPlacement[] } };
+};
+
 export async function mergeHandler(
   data: z.output<typeof mergeSchema>,
-  { db }: ActionContext,
-): Promise<Made> {
+  { db, actor }: ActionContext,
+): Promise<MergeAnswer> {
   const { boxId, ...rect } = data;
-  return made(await mergeCompartments(db, boxId, rect));
+  const result = await mergeCompartments(db, boxId, rect, actor);
+  const c = result.compartment;
+  return {
+    ...made(c),
+    rowIdx: c.rowIdx ?? rect.rowIdx,
+    colIdx: c.colIdx ?? rect.colIdx,
+    rowSpan: c.rowSpan,
+    colSpan: c.colSpan,
+    hidden: result.hidden.map(made),
+    undo: result.undo,
+  };
 }
 
-export const splitSchema = z.object({ compartmentId: id });
+const placementSchema = z.object({
+  itemId: id,
+  cellId: id,
+  qty: z.number().int().min(0),
+});
+
+export const splitSchema = z.object({
+  compartmentId: id,
+  /** Where each part goes; left out, each goes whole to the cell it mostly came from. */
+  placements: z.array(placementSchema).max(500).optional(),
+});
+
+export type SplitAnswer = {
+  /** Compartments after the split: the one split, the cells brought back and the new ones. */
+  cells: Made[];
+  restored: Made[];
+  created: Made[];
+  moved: SplitPlacement[];
+  undo: { merge: Span };
+};
 
 export async function splitHandler(
   data: z.output<typeof splitSchema>,
+  { db, actor }: ActionContext,
+): Promise<SplitAnswer> {
+  const result = await splitCompartment(db, data.compartmentId, {
+    ...(data.placements ? { placements: data.placements } : {}),
+    actor,
+  });
+  // The compartment itself first, then the cells that came back (down each
+  // column, left to right) and the new ones row by row: how the toast names them.
+  const restoredIds = new Set(result.restored.map((r) => r.id));
+  const createdIds = new Set(result.created.map((c) => c.id));
+  const self = result.compartments.filter((c) => c.id === data.compartmentId);
+  const back = result.compartments
+    .filter((c) => restoredIds.has(c.id))
+    .sort(
+      (a, b) =>
+        (a.colIdx ?? 0) - (b.colIdx ?? 0) || (a.rowIdx ?? 0) - (b.rowIdx ?? 0),
+    );
+  const fresh = result.compartments.filter((c) => createdIds.has(c.id));
+  return {
+    cells: [...self, ...back, ...fresh].map(made),
+    restored: result.restored.map(made),
+    created: result.created.map(made),
+    moved: result.moved,
+    undo: result.undo,
+  };
+}
+
+export const splitPlanSchema = z.object({ compartmentId: id });
+
+/** What the split sheet shows before anything is changed. */
+export async function splitPlanHandler(
+  data: z.output<typeof splitPlanSchema>,
   { db }: ActionContext,
-): Promise<{ cells: number }> {
-  const cells = await splitCompartment(db, data.compartmentId);
-  return { cells: cells.length };
+): Promise<SplitPlan> {
+  return getSplitPlan(db, data.compartmentId);
 }
 
 // --- A compartment's stock ------------------------------------------------------------------

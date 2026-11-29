@@ -1,8 +1,9 @@
 import "server-only";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import type { StockCheckStatus } from "@/lib/domain";
 import { STOCK_CHECK_STATUSES } from "@/lib/domain";
-import { spanName } from "@/lib/grid";
+import { isGridSpace, spanName } from "@/lib/grid";
 import {
   items,
   locations,
@@ -18,11 +19,15 @@ import {
   assertActiveLocation,
   isUuid,
   locationInfo,
+  lockLocationTreeShared,
   MAX_QUANTITY,
   rowsOf,
   setCount,
   translateServiceError,
 } from "./stock";
+
+/** The place a line's place is in, for the map position of a compartment or a bin. */
+const parentPlace = alias(locations, "parent_place");
 
 /**
  * Stock checks: a counting session over one place and everything inside it.
@@ -487,6 +492,10 @@ export async function startCheck(
   }
   try {
     return await transact(db, async (tx) => {
+      // The shared side of the tree lock, before any other lock: a merge, a
+      // split or a move holds the exclusive side while it looks for open checks
+      // and changes the places, so a check cannot start in the middle of one.
+      await lockLocationTreeShared(tx);
       const [scope] = await tx
         .select({ id: locations.id })
         .from(locations)
@@ -584,10 +593,14 @@ export async function getCheck(db: Database, id: string): Promise<CheckDetail> {
       colIdx: locations.colIdx,
       rowSpan: locations.rowSpan,
       colSpan: locations.colSpan,
+      parentKind: parentPlace.kind,
+      parentGridRows: parentPlace.gridRows,
+      parentGridCols: parentPlace.gridCols,
     })
     .from(stockCheckLines)
     .innerJoin(items, eq(items.id, stockCheckLines.itemId))
     .innerJoin(locations, eq(locations.id, stockCheckLines.locationId))
+    .leftJoin(parentPlace, eq(parentPlace.id, locations.parentId))
     .leftJoin(publicCodes, eq(publicCodes.itemId, stockCheckLines.itemId))
     .leftJoin(
       stock,
@@ -616,8 +629,20 @@ export async function getCheck(db: Database, id: string): Promise<CheckDetail> {
   for (const r of lineRows) {
     let entry = entries.get(r.locationId);
     if (!entry) {
+      // A compartment, or a box standing on a bin grid, has a place on its map.
       const isCell =
-        r.kind === "compartment" && r.rowIdx !== null && r.colIdx !== null;
+        r.rowIdx !== null &&
+        r.colIdx !== null &&
+        isGridSpace(
+          { kind: r.kind, rowIdx: r.rowIdx },
+          r.parentKind === null
+            ? null
+            : {
+                kind: r.parentKind,
+                gridRows: r.parentGridRows,
+                gridCols: r.parentGridCols,
+              },
+        );
       entry = {
         group: {
           locationId: r.locationId,

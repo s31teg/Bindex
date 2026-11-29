@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import type { PlaceOption } from "@/lib/place-options";
 import type { RemovalState } from "@/server/services/locations";
-import { EditMap, editCellLabel } from "./edit-map";
+import { EditMap, gridCellLabel } from "./edit-map";
 import { clampSize, GridPreview } from "./grid-preview";
 import { KindIcon } from "./kind-icon";
 import type { BoxCompartment, PlaceTreeNode } from "./model";
@@ -230,15 +230,15 @@ describe("EditMap", () => {
     },
   ];
 
-  it("has axis labels and a toggle per cell, selected ones in ink with aria-pressed", () => {
+  it("has axis labels and a toggle per cell, chosen ones in ink with aria-pressed, in the words of the box map", () => {
     const html = render(
       <EditMap
         rows={1}
         cols={2}
-        compartments={cells}
+        cells={cells}
         rect={{ rowIdx: 0, colIdx: 1, rowSpan: 1, colSpan: 1 }}
         onTap={() => {}}
-        label="Box 01 compartments, editing"
+        label="Box 01 compartments, choosing"
       />,
     );
     expect(html).toContain(">A</span>");
@@ -246,17 +246,76 @@ describe("EditMap", () => {
     expect(html).toContain(">1</span>");
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
     expect(html).toContain("bg-inverse");
-    expect(html).toContain('aria-label="B1, holds stock, selected"');
+    // 60 px rows, as on the box page.
+    expect(html).toContain("auto-rows-[60px]");
+    expect(html).toContain('aria-label="B1, Nut, 1 left, chosen"');
     expect(html).toContain('aria-label="A1, empty"');
   });
 
-  it("says merged in the spoken label", () => {
+  it("shows an empty cell's name, muted, and a held part's words", () => {
+    const html = render(
+      <EditMap
+        rows={1}
+        cols={2}
+        cells={cells}
+        rect={null}
+        onTap={() => {}}
+        label="x"
+      />,
+    );
+    expect(html).toMatch(/text-muted[^>]*>A1<\/span>/);
+    expect(html).toContain("Nut");
+  });
+
+  it("speaks a merged cell by its range and a cell with no compartment by what it lacks", () => {
+    const merged = {
+      ...cells[0],
+      rowSpan: 2,
+      colSpan: 2,
+      name: "E3-F4",
+    } as BoxCompartment;
+    expect(gridCellLabel(merged, undefined, false)).toBe("E3-F4");
     expect(
-      editCellLabel(
-        { name: "E3-F4", items: [], rowSpan: 2, colSpan: 2 },
-        false,
+      gridCellLabel(
+        {
+          id: "u",
+          name: "A3",
+          rowIdx: 2,
+          colIdx: 0,
+          rowSpan: 1,
+          colSpan: 1,
+          uncovered: true,
+        },
+        undefined,
+        true,
       ),
-    ).toBe("E3-F4, merged, empty");
+    ).toBe("A3, no compartment, chosen");
+  });
+
+  it("draws a cell with no compartment as a dashed toggle that can be chosen", () => {
+    const html = render(
+      <EditMap
+        rows={2}
+        cols={2}
+        cells={[
+          ...cells,
+          {
+            id: "u",
+            name: "A2",
+            rowIdx: 1,
+            colIdx: 0,
+            rowSpan: 1,
+            colSpan: 1,
+            uncovered: true,
+          },
+        ]}
+        rect={null}
+        onTap={() => {}}
+        label="x"
+      />,
+    );
+    expect(html).toContain('aria-label="A2, no compartment"');
+    expect(html).toContain("border-dashed");
   });
 });
 

@@ -295,6 +295,20 @@ describe("hideTabBarForPath", () => {
     }
   });
 
+  it("the grid page of a box hides the tab bar, and a box page does not", () => {
+    for (const path of ["/places/BQQW6D/grid", "/places/BQQW6D/grid/"]) {
+      expect(hideTabBarForPath(path)).toBe(true);
+    }
+    for (const path of [
+      "/places/BQQW6D",
+      "/places/BQQW6D/other",
+      "/places/grid",
+      "/places/BQQW6D/grid/more",
+    ]) {
+      expect(hideTabBarForPath(path)).toBe(false);
+    }
+  });
+
   it("keeps it everywhere else", () => {
     for (const path of [
       "/check",

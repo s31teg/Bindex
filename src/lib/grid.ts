@@ -234,3 +234,123 @@ export function formatPath(
 ): string {
   return path.map((step) => step.name).join(separator);
 }
+
+// --- Which kind of grid a place has ----------------------------------------------
+
+/** What `gridKind` reads from a place. */
+export type GridPlace = {
+  kind: string;
+  gridRows: number | null;
+  gridCols: number | null;
+};
+
+/**
+ * Which kind of grid a place has, from its kind and its grid alone:
+ * "organiser" for a box with a grid (its cells are compartments, counted one
+ * each), "bins" for a drawer, shelf or other place with a grid (a Gridfinity
+ * grid, counted in cells of 21 mm), null for a place with no grid. A place's
+ * kind never changes, so neither does its answer.
+ */
+export function gridKind(place: GridPlace): "organiser" | "bins" | null {
+  if (place.gridRows === null || place.gridCols === null) return null;
+  if (place.kind === "box") return "organiser";
+  if (
+    place.kind === "drawer" ||
+    place.kind === "shelf" ||
+    place.kind === "other"
+  ) {
+    return "bins";
+  }
+  return null;
+}
+
+/** A drawer, shelf or other place with a grid. */
+export function isBinGrid(place: GridPlace): boolean {
+  return gridKind(place) === "bins";
+}
+
+/**
+ * How many cells make one unit on this place's grid: 2 on a bin grid (a cell is
+ * 21 mm, half a 42 mm Gridfinity unit), 1 on an organiser box (a cell is a
+ * compartment), null when the place has no grid.
+ */
+export function cellsPerUnit(place: GridPlace): 1 | 2 | null {
+  const kind = gridKind(place);
+  return kind === "bins" ? 2 : kind === "organiser" ? 1 : null;
+}
+
+/** Whether the place's page and pickers draw a map of it. */
+export function hasMap(place: GridPlace): boolean {
+  return gridKind(place) !== null;
+}
+
+/**
+ * A space on a map: a compartment, or a box with a position in a bin grid (a
+ * bin). `parent` is the place it is in.
+ */
+export function isGridSpace(
+  place: { kind: string; rowIdx: number | null },
+  parent: GridPlace | null | undefined,
+): boolean {
+  if (place.kind === "compartment") return true;
+  return (
+    place.kind === "box" &&
+    place.rowIdx !== null &&
+    parent !== null &&
+    parent !== undefined &&
+    isBinGrid(parent)
+  );
+}
+
+// --- Taking a merge apart ---------------------------------------------------------
+
+/**
+ * The span a merged compartment goes back to when a split brings back `restored`
+ * (the compartments that merge hid), inside the rectangle `rect` it covers: from
+ * its top-left cell, the columns along its row and then the rows down its column
+ * that no restored compartment covers. This is what it was before that merge,
+ * because the rectangle was exactly the compartment and what it hid. When the
+ * shape found would overlap a restored one (data that was edited by hand), it
+ * is one cell.
+ */
+export function oldSpan(rect: Span, restored: readonly Span[]): Span {
+  const taken = (rowIdx: number, colIdx: number) =>
+    restored.some((s) =>
+      spansOverlap(s, { rowIdx, colIdx, rowSpan: 1, colSpan: 1 }),
+    );
+  let colSpan = 0;
+  while (colSpan < rect.colSpan && !taken(rect.rowIdx, rect.colIdx + colSpan)) {
+    colSpan++;
+  }
+  let rowSpan = 0;
+  while (rowSpan < rect.rowSpan && !taken(rect.rowIdx + rowSpan, rect.colIdx)) {
+    rowSpan++;
+  }
+  const span = {
+    rowIdx: rect.rowIdx,
+    colIdx: rect.colIdx,
+    rowSpan: Math.max(1, rowSpan),
+    colSpan: Math.max(1, colSpan),
+  };
+  return restored.some((s) => spansOverlap(s, span))
+    ? { ...span, rowSpan: 1, colSpan: 1 }
+    : span;
+}
+
+/**
+ * The cells of `rect` that neither `kept` nor any of `restored` covers: what a
+ * split has to make new compartments for. Row by row.
+ */
+export function cellsNeedingNew(
+  rect: Span,
+  kept: Span,
+  restored: readonly Span[],
+): Cell[] {
+  return spanCells(rect).filter(
+    (cell) =>
+      !spansOverlap(kept, { ...cell, rowSpan: 1, colSpan: 1 }) &&
+      !restored.some((s) =>
+        spansOverlap(s, { ...cell, rowSpan: 1, colSpan: 1 }),
+      ),
+  );
+}

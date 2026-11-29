@@ -1,0 +1,2 @@
+ALTER TABLE "locations" ADD COLUMN "height_units" smallint;--> statement-breakpoint
+ALTER TABLE "locations" ADD CONSTRAINT "locations_height_units_check" CHECK ("locations"."height_units" is null or ("locations"."kind" = 'box' and "locations"."height_units" between 1 and 30));

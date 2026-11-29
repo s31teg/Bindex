@@ -122,14 +122,16 @@ function isRunPath(pathname: string): boolean {
 
 /**
  * Whether the phone tab bar is left out. The full-screen flows (the stock-check
- * session and its review, add part from a photo, and a run of sizes with its
- * done page) carry their own action bar in its place, so the tab bar is not rendered, rather than covered, which keeps
+ * session and its review, add part from a photo, a run of sizes with its done
+ * page, and the grid page of an organiser box) carry their own action bar in
+ * its place, so the tab bar is not rendered, rather than covered, which keeps
  * it out of the tab order and away from screen readers.
  */
 export function hideTabBarForPath(pathname: string): boolean {
   const check = /^\/check\/([^/]+)(?:\/review)?\/?$/.exec(pathname);
   if (check) return check[1] !== "start";
   if (isRunPath(pathname)) return true;
+  if (/^\/places\/[^/]+\/grid\/?$/.test(pathname)) return true;
   return /^\/add\/[^/]+\/?$/.test(pathname);
 }
 

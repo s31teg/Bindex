@@ -13,7 +13,10 @@ export const metadata: Metadata = { title: "Places" };
 
 type Props = {
   params: Promise<{ code: string }>;
-  searchParams: Promise<{ cell?: string | string[] }>;
+  searchParams: Promise<{
+    cell?: string | string[];
+    hidden?: string | string[];
+  }>;
 };
 
 export default function Page({ params, searchParams }: Props) {
@@ -38,13 +41,14 @@ function PlaceSkeleton() {
 
 /**
  * /places/<code>: a place by its short code. A compartment's code goes to its
- * box with that cell selected; a box shows its map; everything else lists
- * what is inside and what is kept there.
+ * box with that cell selected; the code of a cell a merge hid goes to its box
+ * with the compartment that covers it selected, and says so; a box shows its
+ * map; everything else lists what is inside and what is kept there.
  */
 async function PlaceContent({ params, searchParams }: Props) {
   await requireUserOrRedirect();
   const { code } = await params;
-  const { cell } = await searchParams;
+  const { cell, hidden } = await searchParams;
   const db = getDb();
   const place = await getLocation(db, decodeURIComponent(code));
   if (!place) notFound();
@@ -52,6 +56,15 @@ async function PlaceContent({ params, searchParams }: Props) {
   if (place.kind === "compartment") {
     const box = place.parentId ? await getLocation(db, place.parentId) : null;
     if (!box) notFound();
+    if (place.archivedAt) {
+      // A cell a merge hid: its label still opens the box, at the compartment
+      // that covers it, and the page says why.
+      const covering = place.mergedInto;
+      const target = covering
+        ? `?cell=${encodeURIComponent(covering.code ?? covering.id)}&hidden=${encodeURIComponent(place.code ?? place.id)}`
+        : "";
+      redirect(`/places/${box.code ?? box.id}${target}` as Route);
+    }
     redirect(
       `/places/${box.code ?? box.id}?cell=${encodeURIComponent(place.code ?? place.id)}` as Route,
     );
@@ -62,6 +75,7 @@ async function PlaceContent({ params, searchParams }: Props) {
       <BoxView
         place={place}
         cell={Array.isArray(cell) ? (cell[0] ?? null) : (cell ?? null)}
+        hidden={Array.isArray(hidden) ? (hidden[0] ?? null) : (hidden ?? null)}
       />
     );
   }

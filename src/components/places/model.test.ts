@@ -6,16 +6,27 @@ import {
   boxSummary,
   compartmentState,
   compartmentsIn,
+  describeChoice,
   findCompartment,
+  type GridCell,
   growSelection,
+  hiddenCellNotice,
   holdingText,
   itemHref,
   itemLabel,
   keepTogether,
+  mergedFromText,
+  mergeToast,
   placeHref,
   rectName,
+  splitToast,
+  tapCell,
   tileCode,
   toMapCompartments,
+  uncoveredCell,
+  undoLineText,
+  undoneMergeToast,
+  undoneSplitToast,
   unionSpan,
 } from "./model";
 
@@ -334,5 +345,404 @@ describe("keepTogether", () => {
 
   it("leaves a dash that is not between two code characters", () => {
     expect(keepTogether("- x -")).toBe("- x -");
+  });
+});
+
+// --- The grid page: choosing, and what the choice says -------------------------------
+
+describe("choosing cells on the grid page", () => {
+  // A 3 x 4 box: A1-D1 across the top, and E3-F4 style merge at C2-D3.
+  const grid = (): GridCell[] => {
+    const cells: GridCell[] = [];
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 4; c++) {
+        if (r >= 1 && c >= 2) continue;
+        cells.push(cell(`${"ABCD"[c]}${r + 1}`, r, c));
+      }
+    }
+    cells.push(cell("C2-D3", 1, 2, [], 2, 2));
+    return cells;
+  };
+  const at = (cells: GridCell[], name: string) => {
+    const found = cells.find((c) => c.name === name);
+    if (!found) throw new Error(name);
+    return found;
+  };
+
+  it("the first tap chooses a cell, a second tap grows the rectangle, a tap on the only chosen cell clears", () => {
+    const cells = grid();
+    const first = tapCell(null, at(cells, "A1"), cells);
+    expect(first).toEqual({ rowIdx: 0, colIdx: 0, rowSpan: 1, colSpan: 1 });
+    const second = tapCell(first, at(cells, "B2"), cells);
+    expect(second).toEqual({ rowIdx: 0, colIdx: 0, rowSpan: 2, colSpan: 2 });
+    expect(tapCell(first, at(cells, "A1"), cells)).toBeNull();
+  });
+
+  it("takes in a merged compartment the rectangle cuts through", () => {
+    const cells = grid();
+    // From A1 to C2 cuts C2-D3: the rectangle grows to hold all of it.
+    expect(
+      tapCell(tapCell(null, at(cells, "A1"), cells), at(cells, "C2-D3"), cells),
+    ).toEqual({
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 3,
+      colSpan: 4,
+    });
+  });
+
+  it("a tap on a chosen cell while two or more are chosen starts again from that cell", () => {
+    const cells = grid();
+    const chosen = { rowIdx: 0, colIdx: 0, rowSpan: 2, colSpan: 2 };
+    expect(tapCell(chosen, at(cells, "B1"), cells)).toEqual({
+      rowIdx: 0,
+      colIdx: 1,
+      rowSpan: 1,
+      colSpan: 1,
+    });
+    // A tap on a cell outside the choice grows it, as before (here taking in C2-D3 on the way).
+    expect(tapCell(chosen, at(cells, "D1"), cells)).toEqual({
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 3,
+      colSpan: 4,
+    });
+  });
+
+  it("a tap on the one merged compartment chosen clears it too", () => {
+    const cells = grid();
+    const chosen = { rowIdx: 1, colIdx: 2, rowSpan: 2, colSpan: 2 };
+    expect(tapCell(chosen, at(cells, "C2-D3"), cells)).toBeNull();
+  });
+});
+
+describe("what a choice says", () => {
+  const nut = (
+    name: string,
+    itemId: string,
+    state: "ok" | "low" | "out" = "ok",
+  ) => ({
+    ...item(state, 20, itemId),
+    name,
+  });
+  const cells: GridCell[] = [
+    cell("A3", 2, 0),
+    cell("B3", 2, 1),
+    cell("A4", 3, 0),
+    cell("B4", 3, 1),
+    cell("B1", 0, 1, [nut("Insert", "i1")]),
+    cell("B2", 1, 1, [nut("Washer", "i2")]),
+    { ...cell("E3-F4", 2, 4, [], 2, 2), mergedFrom: null },
+    {
+      ...cell("A1-B2x", 0, 6, [], 2, 2),
+      name: "D3-F4",
+      mergedFrom: ["D3", "D4", "E3-F4"],
+    },
+    uncoveredCell({ rowIdx: 5, colIdx: 0 }),
+    uncoveredCell({ rowIdx: 5, colIdx: 1 }),
+  ];
+  const rect = (
+    rowIdx: number,
+    colIdx: number,
+    rowSpan: number,
+    colSpan: number,
+  ) => ({
+    rowIdx,
+    colIdx,
+    rowSpan,
+    colSpan,
+  });
+
+  it("says nothing is chosen, and has no primary", () => {
+    expect(describeChoice(null, cells)).toMatchObject({
+      strip: "Nothing chosen.",
+      action: "none",
+      label: "Merge",
+    });
+  });
+
+  it("asks for the opposite corner after one cell", () => {
+    expect(describeChoice(rect(2, 1, 1, 1), cells)).toMatchObject({
+      strip: "B3 chosen. Tap the opposite corner to choose more.",
+      action: "none",
+    });
+  });
+
+  it("names the rectangle and how many compartments are empty, and makes the primary Merge A3-B4", () => {
+    expect(describeChoice(rect(2, 0, 2, 2), cells)).toMatchObject({
+      strip: "A3-B4 chosen: 4 compartments, all empty.",
+      action: "merge",
+      label: "Merge A3-B4",
+    });
+  });
+
+  it("counts the compartments that hold parts", () => {
+    expect(describeChoice(rect(0, 1, 2, 1), cells)).toMatchObject({
+      strip: "B1-B2 chosen: 2 compartments, both hold parts.",
+      action: "merge",
+    });
+    expect(describeChoice(rect(0, 1, 3, 1), cells).strip).toBe(
+      "B1-B3 chosen: 3 compartments, 2 hold parts.",
+    );
+  });
+
+  it("makes one merged compartment a Split, and says what it was merged from", () => {
+    expect(describeChoice(rect(2, 4, 2, 2), cells)).toMatchObject({
+      strip: "E3-F4 chosen: merged from 4 cells.",
+      action: "split",
+      label: "Split E3-F4",
+    });
+    expect(describeChoice(rect(0, 6, 2, 2), cells).strip).toBe(
+      "G1-H2 chosen: merged from D3, D4 and E3-F4.",
+    );
+  });
+
+  it("offers to add a cell with no compartment, alone, and says to add several first", () => {
+    expect(describeChoice(rect(5, 0, 1, 1), cells)).toMatchObject({
+      strip: "A6 has no compartment.",
+      action: "add",
+      label: "Add compartment A6",
+    });
+    expect(describeChoice(rect(5, 0, 1, 2), cells)).toMatchObject({
+      strip:
+        "A6-B6 has cells with no compartment. Add them first, or choose others.",
+      action: "blocked",
+    });
+  });
+
+  it("tells a merged compartment's parts by count or, when one was merged itself, by name", () => {
+    expect(mergedFromText({ rowSpan: 2, colSpan: 2, mergedFrom: null })).toBe(
+      "4 cells",
+    );
+    expect(
+      mergedFromText({
+        rowSpan: 2,
+        colSpan: 2,
+        mergedFrom: ["A3", "B3", "A4", "B4"],
+      }),
+    ).toBe("4 cells");
+    expect(
+      mergedFromText({
+        rowSpan: 2,
+        colSpan: 3,
+        mergedFrom: ["D3", "D4", "E3-F4"],
+      }),
+    ).toBe("D3, D4 and E3-F4");
+  });
+});
+
+describe("the words after a change", () => {
+  const compartment = (name: string, items: BoxCompartment["items"]) =>
+    cell(name, 0, 0, items);
+  const part = (id: string, name: string, spec: string) => ({
+    ...item("ok", 5, id),
+    name,
+    spec,
+  });
+
+  it("merged: plain, or how many parts share the compartment when several cells held parts", () => {
+    expect(
+      mergeToast("A3-B4", [compartment("A3", []), compartment("B3", [])]),
+    ).toBe("Merged A3-B4.");
+    expect(
+      mergeToast("B1-B2", [
+        compartment("B1", [part("i1", "Insert", "M3×5×4")]),
+        compartment("B2", [part("i2", "Washer", "M3")]),
+      ]),
+    ).toBe("Merged B1-B2. 2 parts share it now.");
+    expect(
+      mergeToast("B1-B2", [
+        compartment("B1", [part("i1", "Insert", "M3×5×4")]),
+        compartment("B2", []),
+      ]),
+    ).toBe("Merged B1-B2.");
+  });
+
+  it("merged: one part that was in two of the cells is named, since nothing shares", () => {
+    expect(
+      mergeToast("A3-B4", [
+        compartment("A3", [part("i1", "Hex nut", "M4")]),
+        compartment("B3", [part("i1", "Hex nut", "M4")]),
+        compartment("A4", []),
+        compartment("B4", []),
+      ]),
+    ).toBe("Merged A3-B4. Hex nut M4 is in one compartment now.");
+  });
+
+  const said = (over: Partial<Parameters<typeof splitToast>[1]> = {}) => ({
+    cells: [{ name: "B1" }, { name: "B2" }],
+    restored: [{ name: "B2" }],
+    created: [],
+    moved: [],
+    names: new Map([["c2", "B2"]]),
+    ...over,
+  });
+  const parts = new Map([
+    ["i1", { name: "Heat-set insert", spec: "M3×5×4" }],
+    ["i2", { name: "Washer", spec: null }],
+  ]);
+
+  it("split: how many cells, which cells are back, or which are new", () => {
+    expect(
+      splitToast(
+        "A3-B4",
+        said({
+          cells: [
+            { name: "A3" },
+            { name: "B3" },
+            { name: "A4" },
+            { name: "B4" },
+          ],
+        }),
+        parts,
+      ),
+    ).toBe("Split A3-B4 into 4 cells.");
+    expect(
+      splitToast(
+        "D3-F4",
+        said({ cells: [{ name: "D3" }, { name: "D4" }, { name: "E3-F4" }] }),
+        parts,
+      ),
+    ).toBe("Split D3-F4: D3, D4 and E3-F4 are back.");
+    expect(
+      splitToast(
+        "E3-F4",
+        said({
+          cells: [
+            { name: "E3" },
+            { name: "F3" },
+            { name: "E4" },
+            { name: "F4" },
+          ],
+          restored: [],
+          created: [{ name: "F3" }, { name: "E4" }, { name: "F4" }],
+        }),
+        parts,
+      ),
+    ).toBe("Split E3-F4 into 4 cells. F3, E4 and F4 are new, with new codes.");
+  });
+
+  it("split with parts: names the one that moved and where, or counts the parts", () => {
+    expect(
+      splitToast(
+        "B1-B2",
+        said({ moved: [{ itemId: "i1", cellId: "c2", qty: 20 }] }),
+        parts,
+      ),
+    ).toBe(
+      "Split B1-B2. Heat-set insert M3×5×4 is in B2 now: put it on that side.",
+    );
+    expect(
+      splitToast(
+        "B1-B2",
+        said({
+          moved: [
+            { itemId: "i1", cellId: "c2", qty: 20 },
+            { itemId: "i2", cellId: "c2", qty: 4 },
+          ],
+        }),
+        parts,
+      ),
+    ).toBe(
+      "Split B1-B2. 2 parts are back in their own cells: put them on their sides.",
+    );
+  });
+
+  it("split with a part sent back as before, into two cells: not told to move it to one side", () => {
+    // Hex nut M4: 12 in A3 (the compartment's own cell) and 8 in B3.
+    const nut = new Map([["i1", { name: "Hex nut", spec: "M4", qty: 20 }]]);
+    const four = {
+      cells: [{ name: "A3" }, { name: "B3" }, { name: "A4" }, { name: "B4" }],
+      restored: [{ name: "B3" }, { name: "A4" }, { name: "B4" }],
+      names: new Map([
+        ["c1", "A3"],
+        ["c2", "B3"],
+        ["c3", "A4"],
+        ["c4", "B4"],
+      ]),
+    };
+    expect(
+      splitToast(
+        "A3-B4",
+        said({
+          ...four,
+          own: "A3",
+          moved: [{ itemId: "i1", cellId: "c2", qty: 8 }],
+        }),
+        nut,
+      ),
+    ).toBe(
+      "Split A3-B4. Hex nut M4 is back in A3 and B3: put it on their sides.",
+    );
+    // In three cells, none of it left in the compartment's own cell.
+    expect(
+      splitToast(
+        "A3-B4",
+        said({
+          ...four,
+          own: "A3",
+          moved: [
+            { itemId: "i1", cellId: "c4", qty: 5 },
+            { itemId: "i1", cellId: "c2", qty: 8 },
+            { itemId: "i1", cellId: "c3", qty: 7 },
+          ],
+        }),
+        nut,
+      ),
+    ).toBe(
+      "Split A3-B4. Hex nut M4 is back in B3, A4 and B4: put it on their sides.",
+    );
+    // Without the own cell's name, or without the part, it still reads right.
+    expect(
+      splitToast(
+        "A3-B4",
+        said({ ...four, moved: [{ itemId: "i1", cellId: "c2", qty: 8 }] }),
+        nut,
+      ),
+    ).toBe(
+      "Split A3-B4. Hex nut M4 is back in its own cells: put it on their sides.",
+    );
+    expect(
+      splitToast(
+        "A3-B4",
+        said({
+          ...four,
+          own: "A3",
+          moved: [
+            { itemId: "gone", cellId: "c2", qty: 8 },
+            { itemId: "gone", cellId: "c3", qty: 2 },
+          ],
+        }),
+        nut,
+      ),
+    ).toBe("Split A3-B4. A part is back in B3 and A4: put it on their sides.");
+    // The whole part sent to B2 is still the one-sided sentence.
+    expect(
+      splitToast(
+        "A3-B4",
+        said({ moved: [{ itemId: "i1", cellId: "c2", qty: 20 }] }),
+        nut,
+      ),
+    ).toBe("Split A3-B4. Hex nut M4 is in B2 now: put it on that side.");
+  });
+
+  it("undone: the cells that are back, or the compartment that is one again", () => {
+    expect(undoneMergeToast(["B1", "B2"])).toBe(
+      "Undone: B1 and B2 are back as they were.",
+    );
+    expect(undoneMergeToast(["A3", "B3", "A4", "B4"])).toBe(
+      "Undone: A3, B3, A4 and B4 are back as they were.",
+    );
+    expect(undoneSplitToast("B1-B2")).toBe(
+      "Undone: B1-B2 is one compartment again.",
+    );
+  });
+
+  it("the undo line and the notice for a hidden cell", () => {
+    expect(undoLineText("merged", "A3-B4")).toBe("Undo: merged A3-B4");
+    expect(undoLineText("split", "D3-F4")).toBe("Undo: split D3-F4");
+    expect(hiddenCellNotice("B3", "A3-B4")).toBe(
+      "B3 is part of A3-B4 now. Split A3-B4 to bring B3 back.",
+    );
   });
 });

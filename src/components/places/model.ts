@@ -6,7 +6,13 @@
 
 import type { MapCompartment } from "@/components/compartment-map";
 import type { LocationKind } from "@/lib/domain";
-import { type Span, spanName, spansOverlap } from "@/lib/grid";
+import {
+  type Cell,
+  cellName,
+  type Span,
+  spanName,
+  spansOverlap,
+} from "@/lib/grid";
 import type { StockState } from "@/lib/stock-state";
 
 /** The kinds a person can add from the "Add place" form. */
@@ -50,6 +56,8 @@ export type PlaceTreeNode = {
   name: string;
   /** The first line of its notes ("Screws & Nuts"), shown after the name; null when none. */
   description: string | null;
+  /** What kind of grid it has, when it has one: "organiser" (compartments) or "bins" (a Gridfinity grid). */
+  gridKind?: "organiser" | "bins" | null;
   /** Distinct items held in it or anything inside it. */
   itemCount: number;
   /** Of those, how many are low (above 0, at or under their minimum). */
@@ -129,6 +137,12 @@ export type BoxCompartment = Span & {
   code: string | null;
   name: string;
   items: CompartmentItem[];
+  /**
+   * What its split gives back ("D3", "D4", "E3-F4"), when it was merged from
+   * cells that are hidden now; null for a single cell and for a compartment
+   * merged before cells were hidden.
+   */
+  mergedFrom?: string[] | null;
 };
 
 /** How a compartment shows on the map: empty, occupied, low or out. */
@@ -254,7 +268,14 @@ export function growSelection(
   cell: Span,
   compartments: readonly Span[],
 ): Span {
-  let rect = current ? unionSpan(current, cell) : { ...cell };
+  let rect = current
+    ? unionSpan(current, cell)
+    : {
+        rowIdx: cell.rowIdx,
+        colIdx: cell.colIdx,
+        rowSpan: cell.rowSpan,
+        colSpan: cell.colSpan,
+      };
   for (let pass = 0; pass <= compartments.length; pass++) {
     let grown = rect;
     for (const c of compartments) {
@@ -285,4 +306,347 @@ export function compartmentsIn<T extends Span>(
 /** "B2-C3" for a rectangle; "B2" for one cell. */
 export function rectName(rect: Span): string {
   return spanName(rect);
+}
+
+// --- The grid page: choosing, and what the choice says ------------------------------
+
+/** A cell nothing covers (a compartment was deleted through the API): it can be chosen alone and added. */
+export type UncoveredCell = Span & {
+  id: string;
+  name: string;
+  uncovered: true;
+};
+
+/** What the grid page lets a tap choose: a compartment, or a cell with none. */
+export type GridCell = (BoxCompartment & { uncovered?: false }) | UncoveredCell;
+
+/** A cell with no compartment, as the page chooses it. */
+export function uncoveredCell(cell: Cell): UncoveredCell {
+  return {
+    id: `uncovered-${cell.rowIdx}-${cell.colIdx}`,
+    name: cellName(cell.rowIdx, cell.colIdx),
+    rowIdx: cell.rowIdx,
+    colIdx: cell.colIdx,
+    rowSpan: 1,
+    colSpan: 1,
+    uncovered: true,
+  };
+}
+
+/**
+ * What a tap on a cell does to the choice. The first tap chooses it; a later
+ * tap grows the smallest rectangle that holds the choice and the cell, taking
+ * in any merged compartment it cuts through. A tap on the only chosen
+ * compartment clears the choice; a tap on a chosen cell while two or more are
+ * chosen starts again from that cell.
+ */
+export function tapCell(
+  rect: Span | null,
+  tapped: GridCell,
+  cells: readonly GridCell[],
+): Span | null {
+  const covered = compartmentsIn(rect, cells);
+  const chosen = covered.some((c) => c.id === tapped.id);
+  if (rect && covered.length === 1 && chosen) return null;
+  if (rect && covered.length >= 2 && chosen) {
+    return growSelection(null, tapped, cells);
+  }
+  return growSelection(rect, tapped, cells);
+}
+
+/** "B1", "B1 and B2", "B1, B2 and C1". */
+export function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/** Whether a compartment is merged (it covers more than one cell). */
+export function isMerged(c: Pick<Span, "rowSpan" | "colSpan">): boolean {
+  return c.rowSpan > 1 || c.colSpan > 1;
+}
+
+/**
+ * What a merged compartment was merged from: "4 cells", or, when one of the
+ * parts was itself merged, their names ("D3, D4 and E3-F4").
+ */
+export function mergedFromText(
+  c: Pick<BoxCompartment, "rowSpan" | "colSpan" | "mergedFrom">,
+): string {
+  const parts = c.mergedFrom;
+  if (parts && parts.length > 0 && parts.some((name) => name.includes("-"))) {
+    return joinNames(parts);
+  }
+  return `${parts && parts.length > 0 ? parts.length : c.rowSpan * c.colSpan} cells`;
+}
+
+/** What the primary button of the grid page does. */
+export type GridAction = "none" | "merge" | "split" | "add" | "blocked";
+
+export type GridChoice = {
+  /** The strip's sentence. */
+  strip: string;
+  action: GridAction;
+  /** The primary's label: "Merge", "Merge A3-B4", "Split A3-B4", "Add compartment A3". */
+  label: string;
+  /** The compartments chosen. */
+  covered: GridCell[];
+  /** The chosen compartments that hold an item (a stock row, even at 0). */
+  holders: BoxCompartment[];
+  /** The rectangle chosen, or null. */
+  rect: Span | null;
+};
+
+/**
+ * The strip and the primary for a choice (design/screens.md M14). Two or more
+ * compartments make "Merge A3-B4"; one merged compartment makes "Split A3-B4";
+ * only cells with no compartment make "Add compartment A3"; anything else is
+ * said in the strip and leaves the primary off.
+ */
+export function describeChoice(
+  rect: Span | null,
+  cells: readonly GridCell[],
+): GridChoice {
+  const covered = compartmentsIn(rect, cells);
+  const real = covered.filter((c): c is BoxCompartment => !c.uncovered);
+  const holders = real.filter((c) => c.items.length > 0);
+  const none = (strip: string, action: GridAction = "none"): GridChoice => ({
+    strip,
+    action,
+    label: "Merge",
+    covered,
+    holders,
+    rect,
+  });
+  if (!rect || covered.length === 0) return none("Nothing chosen.");
+  const range = rectName(rect);
+  const missing = covered.filter((c) => c.uncovered);
+  if (missing.length > 0) {
+    if (covered.length === 1 && missing[0]) {
+      return {
+        ...none(`${missing[0].name} has no compartment.`, "add"),
+        label: `Add compartment ${missing[0].name}`,
+      };
+    }
+    return none(
+      `${range} has cells with no compartment. Add them first, or choose others.`,
+      "blocked",
+    );
+  }
+  if (covered.length === 1) {
+    const only = real[0];
+    if (!only) return none("Nothing chosen.");
+    if (isMerged(only)) {
+      return {
+        ...none(
+          `${range} chosen: merged from ${mergedFromText(only)}.`,
+          "split",
+        ),
+        label: `Split ${range}`,
+      };
+    }
+    return none(`${only.name} chosen. Tap the opposite corner to choose more.`);
+  }
+  const parts = `${covered.length} compartments`;
+  let holding: string;
+  if (holders.length === 0) holding = "all empty";
+  else if (holders.length === covered.length && covered.length === 2) {
+    holding = "both hold parts";
+  } else if (holders.length === covered.length) holding = "all hold parts";
+  else holding = `${holders.length} hold parts`;
+  return {
+    ...none(`${range} chosen: ${parts}, ${holding}.`, "merge"),
+    label: `Merge ${range}`,
+  };
+}
+
+/** The distinct parts in some compartments. */
+function distinctParts(compartments: readonly BoxCompartment[]): number {
+  return new Set(compartments.flatMap((c) => c.items.map((i) => i.itemId)))
+    .size;
+}
+
+/**
+ * The toast after a merge: "Merged A3-B4." and, when several cells held parts,
+ * how many now share it. One part that was in several of the cells shares
+ * nothing: it is named, "Hex nut M4 is in one compartment now."
+ */
+export function mergeToast(
+  rangeText: string,
+  merged: readonly BoxCompartment[],
+): string {
+  const holders = merged.filter((c) => c.items.length > 0);
+  const base = `Merged ${rangeText}.`;
+  if (holders.length < 2) return base;
+  const parts = distinctParts(holders);
+  if (parts === 1) {
+    const only = holders[0]?.items[0];
+    return only ? `${base} ${partText(only)} is in one compartment now.` : base;
+  }
+  return `${base} ${parts} parts share it now.`;
+}
+
+/** What a split's answer says (the parts of the answer a toast needs). */
+export type SplitSaid = {
+  cells: readonly { name: string }[];
+  restored: readonly { name: string }[];
+  created: readonly { name: string }[];
+  moved: readonly { itemId: string; cellId: string; qty: number }[];
+  /** The id and name of every cell of the answer, to say where a part went. */
+  names: ReadonlyMap<string, string>;
+  /** The name the compartment's own cell has after the split, where a part that did not move still is. */
+  own?: string | undefined;
+};
+
+/** "Heat-set insert M3×5×4": the name and the size of a part. */
+export function partText(item: Pick<CompartmentItem, "name" | "spec">): string {
+  return item.spec?.trim() ? `${item.name} ${item.spec.trim()}` : item.name;
+}
+
+/**
+ * The toast after a split. Parts that moved come first: "Split B1-B2. Heat-set
+ * insert M3×5×4 is in B2 now: put it on that side." for one part, or "Split
+ * B1-B2. 2 parts are back in their own cells: put them on their sides." for
+ * several. One part that is in several cells again (sent back "as before") is
+ * named with them: "Split A3-B4. Hex nut M4 is back in A3 and B3: put it on
+ * their sides." Without a part that moved: "Split A3-B4 into 4 cells." (or, when the
+ * merge hid a merged compartment, "Split D3-F4: D3, D4 and E3-F4 are back.");
+ * a compartment with nothing to bring back says which cells are new.
+ */
+export function splitToast(
+  rangeText: string,
+  said: SplitSaid,
+  parts: ReadonlyMap<
+    string,
+    Pick<CompartmentItem, "name" | "spec"> & { qty?: number }
+  >,
+): string {
+  const range = rangeText;
+  const movedItems = [...new Set(said.moved.map((m) => m.itemId))];
+  if (movedItems.length > 0) {
+    const first = movedItems[0];
+    const where = said.moved.filter((m) => m.itemId === first);
+    const item = first ? parts.get(first) : undefined;
+    const cell = where[0] ? said.names.get(where[0].cellId) : undefined;
+    // `moved` lists only what left the compartment's own cell. A part that
+    // also stays in it (gone back "as before", in two cells) is in two places.
+    const movedQty = where.reduce((sum, m) => sum + m.qty, 0);
+    const staysToo = item?.qty !== undefined && item.qty > movedQty;
+    if (
+      movedItems.length === 1 &&
+      where.length === 1 &&
+      !staysToo &&
+      item &&
+      cell
+    ) {
+      return `Split ${range}. ${partText(item)} is in ${cell} now: put it on that side.`;
+    }
+    const n = movedItems.length;
+    if (n > 1) {
+      return `Split ${range}. ${n} parts are back in their own cells: put them on their sides.`;
+    }
+    // One part in several cells: name it, and the cells when they are known,
+    // in the order the map reads them.
+    const inCells = new Set<string>();
+    if (staysToo && said.own) inCells.add(said.own);
+    for (const m of where) {
+      const name = said.names.get(m.cellId);
+      if (name) inCells.add(name);
+    }
+    const known = inCells.size === where.length + (staysToo ? 1 : 0);
+    const ordered = [
+      ...said.cells.map((c) => c.name).filter((name) => inCells.has(name)),
+      ...[...inCells].filter(
+        (name) => !said.cells.some((c) => c.name === name),
+      ),
+    ];
+    const what = item ? partText(item) : "A part";
+    return known && ordered.length > 1
+      ? `Split ${range}. ${what} is back in ${joinNames(ordered)}: put it on their sides.`
+      : `Split ${range}. ${what} is back in its own cells: put it on their sides.`;
+  }
+  if (said.created.length > 0) {
+    const fresh = said.created.map((c) => c.name);
+    return `Split ${range} into ${said.cells.length} cells. ${joinNames(fresh)} ${fresh.length === 1 ? "is" : "are"} new, with new codes.`;
+  }
+  if (said.cells.every((c) => !c.name.includes("-"))) {
+    return `Split ${range} into ${said.cells.length} cells.`;
+  }
+  return `Split ${range}: ${joinNames(said.cells.map((c) => c.name))} are back.`;
+}
+
+/** The toast after an Undo of a merge (a split with the merge's own placements). */
+export function undoneMergeToast(names: readonly string[]): string {
+  return `Undone: ${joinNames(names)} ${names.length === 1 ? "is" : "are"} back as they were.`;
+}
+
+/** The toast after an Undo of a split (a merge of the same rectangle). */
+export function undoneSplitToast(rangeText: string): string {
+  return `Undone: ${rangeText} is one compartment again.`;
+}
+
+/** What the undo line says: "Undo: merged A3-B4". */
+export function undoLineText(kind: "merged" | "split", rangeText: string) {
+  return `Undo: ${kind} ${rangeText}`;
+}
+
+/** The line above the map for a hidden cell whose label was scanned. */
+export function hiddenCellNotice(hidden: string, covering: string): string {
+  return `${hidden} is part of ${covering} now. Split ${covering} to bring ${hidden} back.`;
+}
+
+// --- Undoing the last change ------------------------------------------------------------
+
+/**
+ * The last change on the grid page, kept as "Undo: ..." until the page is left
+ * or a newer change replaces it. It holds what takes the change back: the
+ * placements a merge answered with (an exact undo), the rectangle a split
+ * answered with (a merge of it), or the size before a resize.
+ */
+export type GridChange =
+  | {
+      kind: "merge";
+      text: string;
+      compartmentId: string;
+      placements: { itemId: string; cellId: string; qty: number }[];
+      /** The compartments that were merged, for "B1 and B2 are back as they were". */
+      names: string[];
+    }
+  | { kind: "split"; text: string; rect: Span; rangeText: string }
+  | { kind: "resize"; text: string; rows: number; cols: number };
+
+/** The server action an undo calls, with its input. */
+export type UndoCall =
+  | {
+      action: "split";
+      input: {
+        compartmentId: string;
+        placements: { itemId: string; cellId: string; qty: number }[];
+      };
+    }
+  | { action: "merge"; input: Span & { boxId: string } }
+  | { action: "resize"; input: { id: string; rows: number; cols: number } };
+
+/**
+ * What an undo does. An undo of a merge is the split of that compartment with
+ * the placements the merge returned: every part goes back to the cell it came
+ * from, in the quantity it came with. An undo of a split is the merge of the
+ * same rectangle, and an undo of a resize is the resize back.
+ */
+export function undoCall(change: GridChange, boxId: string): UndoCall {
+  if (change.kind === "merge") {
+    return {
+      action: "split",
+      input: {
+        compartmentId: change.compartmentId,
+        placements: change.placements,
+      },
+    };
+  }
+  if (change.kind === "split") {
+    return { action: "merge", input: { boxId, ...change.rect } };
+  }
+  return {
+    action: "resize",
+    input: { id: boxId, rows: change.rows, cols: change.cols },
+  };
 }

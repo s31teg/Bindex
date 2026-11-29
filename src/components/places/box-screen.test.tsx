@@ -66,7 +66,11 @@ function compartment(
   };
 }
 
-function render(compartments: BoxCompartment[], loose: CompartmentItem[] = []) {
+function render(
+  compartments: BoxCompartment[],
+  loose: CompartmentItem[] = [],
+  props: Partial<React.ComponentProps<typeof BoxScreen>> = {},
+) {
   return renderToStaticMarkup(
     <ToastProvider>
       <BoxScreen
@@ -89,6 +93,7 @@ function render(compartments: BoxCompartment[], loose: CompartmentItem[] = []) {
         checkHref="/check/start?place=BQQW6D"
         labelSlot={null}
         visionEnabled={false}
+        {...props}
       />
     </ToastProvider>,
   );
@@ -181,5 +186,85 @@ describe("the card of the selected compartment and the box's own items", () => {
     const html = render([compartment(0, [DRAWN(1)])], [PLAIN(3), PLAIN(4)]);
     const card = html.slice(html.indexOf("Kept in the box itself"));
     expect(card).not.toContain("data-picture-space");
+  });
+});
+
+describe("the way in to merging and splitting", () => {
+  it("puts the button 'Merge or split compartments' directly under the key, above the list", () => {
+    const html = render([compartment(0, [DRAWN(1)]), compartment(1, [])]);
+    const key = html.indexOf('aria-label="Key"');
+    const button = html.indexOf("Merge or split compartments");
+    const list = html.indexOf("In the compartments");
+    expect(key).toBeGreaterThan(0);
+    expect(button).toBeGreaterThan(key);
+    expect(list).toBeGreaterThan(button);
+    // A link to the grid page of this box, not a button that swaps the map.
+    expect(html).toMatch(/<a[^>]*href="\/places\/BQQW6D\/grid"[^>]*>/);
+  });
+
+  it("keeps the map in place: Edit no longer swaps it for an editing view", () => {
+    const html = render([compartment(0, [DRAWN(1)])]);
+    expect(html).toContain('aria-label="Box 06 compartments"');
+    expect(html).not.toContain("compartments, editing");
+    expect(html).not.toContain("compartments, choosing");
+    // The Edit button is still the last place action and opens the panel only.
+    expect(html).toContain('aria-label="Edit box"');
+  });
+
+  it("ends a single cell's card with 'Merge with other cells', and a merged one's with 'Split A3-B4'", () => {
+    const single = render([compartment(0, [])], [], { initialCell: "CELL00" });
+    expect(single).toContain("Merge with other cells");
+    expect(single).toMatch(/href="\/places\/BQQW6D\/grid\?cell=CELL00"/);
+    const merged = { ...compartment(1, [], "A3-B4"), rowSpan: 2, colSpan: 2 };
+    const html = render([merged], [], { initialCell: "CELL01" });
+    expect(html).toContain("Split A3-B4");
+    expect(html).not.toContain("Merge with other cells");
+    expect(html).toMatch(/href="\/places\/BQQW6D\/grid\?cell=CELL01"/);
+  });
+
+  it("says what a merged compartment was merged from, empty or not", () => {
+    const empty = {
+      ...compartment(1, [], "A3-B4"),
+      rowSpan: 2,
+      colSpan: 2,
+      mergedFrom: ["A3", "B3", "A4", "B4"],
+    };
+    expect(render([empty], [], { initialCell: "CELL01" })).toContain(
+      "Empty · merged from 4 cells",
+    );
+    const held = { ...empty, items: [DRAWN(1)] };
+    expect(render([held], [], { initialCell: "CELL01" })).toContain(
+      "Merged from 4 cells",
+    );
+    // A compartment merged before cells were hidden counts its span.
+    const old = { ...empty, mergedFrom: null };
+    expect(render([old], [], { initialCell: "CELL01" })).toContain(
+      "Empty · merged from 4 cells",
+    );
+  });
+
+  it("shows the line for a scanned hidden cell above the map (in view on arrival, not below the fold), and only then", () => {
+    const notice = {
+      coverId: "c0c0c0c0-0000-4000-8000-000000000001",
+      text: "B3 is part of A3-B4 now. Split A3-B4 to bring B3 back.",
+    };
+    const merged = { ...compartment(1, [], "A3-B4"), rowSpan: 2, colSpan: 2 };
+    const shown = render([compartment(0, []), merged], [], {
+      initialCell: "CELL01",
+      hiddenNotice: notice,
+    });
+    expect(shown).toContain(notice.text);
+    expect(shown.indexOf(notice.text)).toBeLessThan(
+      shown.indexOf('compartments"'),
+    );
+    expect(shown.indexOf(notice.text)).toBeLessThan(
+      shown.indexOf("Merge or split compartments"),
+    );
+    // Another compartment is selected: no line.
+    const other = render([compartment(0, []), merged], [], {
+      initialCell: "CELL00",
+      hiddenNotice: notice,
+    });
+    expect(other).not.toContain(notice.text);
   });
 });

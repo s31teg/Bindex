@@ -1,11 +1,12 @@
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { BoxScreen } from "@/components/places/box-screen";
-import { placeHref } from "@/components/places/model";
+import { hiddenCellNotice, placeHref } from "@/components/places/model";
 import { Card, InverseBar, Skeleton } from "@/components/ui";
 import { getDb } from "@/server/db/client";
 import {
   getBoxGrid,
+  getLocation,
   getRemovalState,
   type LocationDetail,
 } from "@/server/services/locations";
@@ -14,13 +15,43 @@ import { LabelPanel } from "../_components/label-panel";
 import { containerOptions, loadBoxView, loadTree } from "./_data";
 import { barTitle, firstLine, parentOf } from "./_view";
 
+/**
+ * The line above the map for the compartment that covers a hidden cell whose
+ * label was scanned: "B3 is part of A3-B4 now. Split A3-B4 to bring B3 back."
+ * Only for a cell of this box that is hidden; anything else shows no line.
+ */
+async function noticeFor(
+  db: ReturnType<typeof getDb>,
+  boxId: string,
+  hiddenCode: string | null,
+): Promise<{ coverId: string; text: string } | null> {
+  if (!hiddenCode) return null;
+  const hidden = await getLocation(db, hiddenCode);
+  if (
+    !hidden ||
+    hidden.kind !== "compartment" ||
+    hidden.parentId !== boxId ||
+    !hidden.archivedAt ||
+    !hidden.mergedInto
+  ) {
+    return null;
+  }
+  return {
+    coverId: hidden.mergedInto.id,
+    text: hiddenCellNotice(hidden.name, hidden.mergedInto.name),
+  };
+}
+
 /** An organiser box with its compartment map (design/screens.md M5, D2). */
 export async function BoxView({
   place,
   cell,
+  hidden = null,
 }: {
   place: LocationDetail;
   cell: string | null;
+  /** The code of a hidden cell whose label was scanned, when that is how the page was reached. */
+  hidden?: string | null;
 }) {
   const db = getDb();
   const [grid, tree, removal] = await Promise.all([
@@ -29,6 +60,7 @@ export async function BoxView({
     getRemovalState(db, place.id),
   ]);
   const view = await loadBoxView(db, grid);
+  const hiddenNotice = await noticeFor(db, place.id, hidden);
   const parent = parentOf(place);
   const parentHref = parent ? placeHref(parent) : "/places";
   const code = place.code ?? place.id;
@@ -68,6 +100,7 @@ export async function BoxView({
           compartments={view.compartments}
           loose={view.loose}
           initialCell={cell}
+          hiddenNotice={hiddenNotice}
           moveOptions={containerOptions(tree, place.id)}
           checkHref={`/check/start?place=${encodeURIComponent(code)}`}
           // Whether "Put something here" may promise that a photo is read.

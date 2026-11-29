@@ -740,7 +740,7 @@ curl -X POST https://bindex.example.com/api/v1/availability \
 
 ## Locations
 
-One tree of places covers rooms, furniture, organiser boxes and their compartments. A **box** has a grid (`gridRows` by `gridCols`) whose cells are child places of kind `compartment`, named like a spreadsheet: column letter, then row number (`A1`, `B1`, `C2`). Merged cells have a span and a range name (`A3-C4`). A place's `kind` is one of `room`, `cabinet`, `drawer`, `shelf`, `box`, `compartment`, `other`.
+One tree of places covers rooms, furniture, organiser boxes and their compartments. A **box** has a grid (`gridRows` by `gridCols`) whose cells are child places of kind `compartment`, named like a spreadsheet: column letter, then row number (`A1`, `B1`, `C2`). Merged cells have a span and a range name (`A3-C4`). A merge **hides** the cells it covers instead of deleting them: a hidden cell is a compartment with `archivedAt` set. It keeps its code, name and history, holds no stock, and is covered by the merged compartment (the one on the map). `GET /locations/{idOrCode}` of a hidden cell carries `mergedInto` (`{ id, code, name }` of the compartment that covers it), and a place's `children` list hidden cells as archived compartments only with `includeArchived=true`. A box's `grid.compartments` leave them out; each merged one carries `mergedFrom`, what a split would bring back (`["D3", "D4", "E3-F4"]`; `null` for a single cell and for a compartment merged before cells were hidden). Every tree node and place also carries `heightUnits` (null: nothing records a height yet) and, in the tree, `cellsPerUnit` (1 for a box with a grid, null for a place with none). A place's `kind` is one of `room`, `cabinet`, `drawer`, `shelf`, `box`, `compartment`, `other`.
 
 ### `GET /locations` (read)
 
@@ -864,7 +864,7 @@ curl -X PATCH https://bindex.example.com/api/v1/locations/19T337 \
 
 ### `DELETE /locations/{idOrCode}` (write)
 
-Deletes a place and everything beneath it, but only when nothing in that subtree has a stock row, any stock history or a stock check. Otherwise `409`. The `message` names what blocks it, the place's own reasons first and then the places inside it, and ends with the next step that works:
+Deletes a place and everything beneath it, but only when nothing in that subtree has a stock row, any stock history or a stock check (the cells a merge hid count: a used one blocks deleting its box). Otherwise `409`. A compartment that covers hidden cells (`A3-B4 covers the hidden cells B3, A4 and B4. Split it first.`) and a hidden cell itself (`B3 is part of A3-B4. Split A3-B4 first`) are refused with `409`. The `message` names what blocks it, the place's own reasons first and then the places inside it, and ends with the next step that works:
 
 - A blocker is described as "it holds stock" (a quantity above 0), "it has an item assigned to it" (a stock row at quantity 0), "it has stock history" or "it has a stock check". The place itself is not counted among the places inside it: `it has a stock check, and 1 place in it has stock history (Box 05 / A1)`.
 - The places inside are listed by path, the first 5, then `; ...`. When they differ, the message names every reason found: `3 places in it hold stock, have stock history or have an item assigned to them (Office / A; Office / B; Office / C)`.
@@ -905,11 +905,18 @@ curl -X POST https://bindex.example.com/api/v1/locations/19T337/move \
 
 ### `POST /locations/{idOrCode}/archive` and `/unarchive` (write)
 
-Archiving hides a place and everything under it from default views. It is refused (`409`) while anything in the subtree holds stock (a quantity above 0; a row at 0 does not count), and for a compartment (`400`: archive its box, which is possible once no place in the box holds stock). The `409` message names the places that hold the stock and ends with a full stop and the next step: `Cannot archive "<name>": <reasons>. Move the stock out first.` For example `Cannot archive "Office": 1 place in it holds stock (Office / Box 01 / B2). Move the stock out first.` A reason is `it holds stock` (when the place itself holds it), `1 place in it holds stock (<path>)` or `N places in it hold stock (<path>; <path>; ...)`, joined with `, and `; at most 5 paths are named. `details.locations` holds the ids of up to 20 places that hold stock, **in the same order as the places the message names**: this place first when it holds stock itself, then the places beneath it sorted by path. Unarchiving needs the parent not to be archived. Both answer with the place; `archivedAt` is set or `null`.
+Archiving hides a place and everything under it from default views. It is refused (`409`) while anything in the subtree holds stock (a quantity above 0; a row at 0 does not count), and for a compartment (`400`: archive its box, which is possible once no place in the box holds stock). The `409` message names the places that hold the stock and ends with a full stop and the next step: `Cannot archive "<name>": <reasons>. Move the stock out first.` For example `Cannot archive "Office": 1 place in it holds stock (Office / Box 01 / B2). Move the stock out first.` A reason is `it holds stock` (when the place itself holds it), `1 place in it holds stock (<path>)` or `N places in it hold stock (<path>; <path>; ...)`, joined with `, and `; at most 5 paths are named. `details.locations` holds the ids of up to 20 places that hold stock, **in the same order as the places the message names**: this place first when it holds stock itself, then the places beneath it sorted by path. Unarchiving needs the parent not to be archived, and a hidden compartment cannot be unarchived (`409`: `B3 is part of A3-B4. Split A3-B4 to bring it back.`). Both answer with the place; `archivedAt` is set or `null`.
 
 ### `POST /locations/{boxIdOrCode}/merge` (write)
 
-Merges a rectangle of cells into one compartment. At most one of the cells may have been used; that one survives with its code, otherwise the top-left one does. It is renamed to the range.
+Merges a rectangle of cells into one compartment: `{"rowIdx", "colIdx", "rowSpan", "colSpan"}`. The top-left compartment survives with its code, takes the rectangle's span and is renamed to the range (a name you typed is kept). The others are **hidden, not deleted**: they keep their codes, names and history, are marked archived at the database's `now()` (the time of the merge's stock movements, which is how a split finds the cells one merge hid) and no longer hold stock. Whatever they held moves into the survivor with ledger moves (reason `move`, note `Merged into A3-B4`), whole, so a part held in two of the cells is one row there; a 0 row ("lives here, empty") moves as a 0 row. Cells that both hold parts are merged like any other. A merged compartment inside the rectangle is hidden with its span, and its own hidden cells stay hidden.
+
+The answer is the merged compartment's fields (as before) plus two:
+
+- `hidden`: the compartments this merge hid, `[{ "id", "code", "name" }]`.
+- `undo`: what takes the merge back while nothing in the compartment has changed, `{ "split": { "compartmentId", "placements": [{ "itemId", "cellId", "qty" }] } }`. Per part it says what the top-left compartment held before (to it), what each other cell gave (to that cell) and every 0 home (qty 0, in the cell it was in). Send it to the split below as it is.
+
+Refused with `409` while an open stock check covers the box (its scope is the box, a place above it or one of its compartments, or it has a line on one of them): `A stock check of Shelf A is open and covers Box 01. Finish or abandon it, then merge.` (`details.checkId` is the check). Also `409` for an archived box or a box inside an archived place (`Box 01 is archived. Unarchive it before changing its compartments.`), a merged compartment the rectangle cuts through, a cell with no compartment, a new name that a hidden cell already has, and (very rarely) another change to the box saved at the same moment (`Another change to Box 01 was saved at the same moment. Try again.`, `details.reason` `clock`; nothing was changed); `400` for fewer than two cells, a rectangle outside the grid and a place that is not an organiser box with a grid.
 
 ```sh
 curl -X POST https://bindex.example.com/api/v1/locations/19T337/merge \
@@ -918,20 +925,45 @@ curl -X POST https://bindex.example.com/api/v1/locations/19T337/merge \
 ```
 
 ```json
-{ "id": "d14112d4-...", "name": "A1-B1", "rowIdx": 0, "colIdx": 0, "rowSpan": 1, "colSpan": 2, "...": "..." }
+{
+  "id": "d14112d4-...", "name": "A1-B1", "rowIdx": 0, "colIdx": 0, "rowSpan": 1, "colSpan": 2, "...": "...",
+  "hidden": [ { "id": "7c0e2a51-...", "code": "B7QK2M", "name": "B1" } ],
+  "undo": { "split": { "compartmentId": "d14112d4-...", "placements": [
+    { "itemId": "3f2b8c1a-...", "cellId": "d14112d4-...", "qty": 20 },
+    { "itemId": "9a6d4e07-...", "cellId": "7c0e2a51-...", "qty": 132 }
+  ] } }
+}
 ```
 
 ### `POST /locations/{compartmentIdOrCode}/split` (write)
 
-Splits a merged compartment back into single cells. The original keeps its stock and code at the top-left cell.
+Splits a merged compartment. The body may be empty or carry `placements`: `[{ "itemId", "cellId", "qty" }]`, where each part goes. The compartment goes back to the span it had before the latest merge that made it, and the cells that merge hid are unhidden at their own spans, with their own codes and names (a merge over a merged compartment comes back as it was: splitting D3-F4 gives D3, D4 and E3-F4, and splitting E3-F4 then gives its own cells). A cell no compartment covers after that gets a new compartment with a new code. A compartment merged before cells were hidden has none to bring back: it becomes its top-left cell and the others are new, with new codes, as it always did.
+
+What the compartment holds goes to the cells the split brings back (itself and the ones it unhides; never a new cell). With `placements`, each part goes where they say: every part in the compartment must be placed, once per cell, in whole numbers of 0 or more, and a part's quantities must add up to what the compartment holds of it (`400` with `details.reason: "placements"` and the part's name otherwise, and nothing changes: this is also how an undo is refused after a part changed). Without `placements`, each part goes whole to the cell that gave most of it (the top-left cell counts with what it held before the merge), and a part nothing moved stays in the top-left cell. Parts leave with ledger moves (note `Split from A3-B4`) and a 0 placement inserts a 0 row.
+
+The answer:
+
+- `compartments`: everything the split left, row by row (the compartment itself, the cells brought back and the new ones).
+- `restored`: the hidden cells it brought back, `[{ "id", "code", "name" }]`.
+- `created`: the cells that got a new compartment and a new code, same shape.
+- `moved`: the parts that left the compartment, `[{ "itemId", "cellId", "qty" }]`.
+- `undo`: `{ "merge": { "rowIdx", "colIdx", "rowSpan", "colSpan" } }`, a merge of the same rectangle.
+
+The same `409` refusals as the merge apply (an open check says `... then split.`), and a hidden cell cannot be split (`409`, naming the compartment that covers it).
 
 ```json
-{ "compartments": [ { "name": "A1", "...": "..." }, { "name": "B1", "...": "..." } ] }
+{
+  "compartments": [ { "name": "A1", "...": "..." }, { "name": "B1", "...": "..." } ],
+  "restored": [ { "id": "7c0e2a51-...", "code": "B7QK2M", "name": "B1" } ],
+  "created": [],
+  "moved": [ { "itemId": "9a6d4e07-...", "cellId": "7c0e2a51-...", "qty": 132 } ],
+  "undo": { "merge": { "rowIdx": 0, "colIdx": 0, "rowSpan": 1, "colSpan": 2 } }
+}
 ```
 
 ### `POST /locations/{boxIdOrCode}/resize` (write)
 
-Changes a box's grid: `{"rows": 3, "cols": 3}`. Growing adds compartments; shrinking removes those past the edge, but only if none has been used and no merged compartment straddles the edge.
+Changes a box's grid: `{"rows": 3, "cols": 3}`. Growing adds compartments; shrinking removes those past the edge, but only if none has been used and no merged compartment straddles the edge. A merged compartment counts with the cells it hid: past the new edge it is removed (with them) only when none of them was ever used, and one that straddles the edge is refused (`Split it first`).
 
 ```json
 {
@@ -943,7 +975,7 @@ Changes a box's grid: `{"rows": 3, "cols": 3}`. Growing adds compartments; shrin
 
 ### `POST /locations/{boxIdOrCode}/compartments` (write)
 
-Adds a compartment where a cell has none (for example after one was deleted). `rowIdx` and `colIdx` are required; `rowSpan` and `colSpan` default to 1; `name` and `notes` are optional. `409` if it overlaps another compartment. `201` with the new place.
+Adds a compartment where a cell has none (for example after one was deleted). `rowIdx` and `colIdx` are required; `rowSpan` and `colSpan` default to 1; `name` and `notes` are optional. `409` if it overlaps another compartment or the box is archived (or inside an archived place). `201` with the new place.
 
 ### `GET /locations/{idOrCode}/contents` (read)
 

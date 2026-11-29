@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   archiveWouldWork,
+  gridRefusal,
   listNames,
   mergeRefusal,
   removalRefusal,
   resizeRefusal,
   sentence,
+  splitSheetRefusal,
+  undoRefusal,
 } from "./refusals";
 
 const cell = (name: string, over: Record<string, unknown> = {}) => ({
@@ -23,39 +26,95 @@ describe("refusal copy", () => {
     expect(listNames(["A1", "B1", "C2"])).toBe("A1, B1 and C2");
   });
 
-  it("says which cells block a merge, in one short sentence and one action", () => {
-    const text = mergeRefusal({
+  it("names the check that is open and links to it", () => {
+    const line = gridRefusal({
       message:
-        "Cannot merge A1-B1: A1 holds stock and has stock history, B1 holds stock and has stock history. A merge keeps at most one cell that has been used; move the stock out of the others, but note that a cell with stock history cannot be removed, because its history stays in the ledger",
+        "A stock check of Shelf A is open and covers Box 01. Finish or abandon it, then merge.",
       code: "conflict",
-      details: { compartments: [cell("A1"), cell("B1")] },
+      details: { reason: "open-check", checkId: "c0c0-1234" },
     });
-    expect(text).toBe(
-      "A1 and B1 have both held stock, so they cannot be merged. Merge only one of them.",
+    expect(line.text).toBe(
+      "A stock check of Shelf A is open and covers Box 01. Finish or abandon it, then merge.",
     );
-    expect(text).not.toMatch(/ledger|move the stock/i);
+    expect(line.link).toEqual({
+      href: "/check/c0c0-1234",
+      label: "Open the check",
+    });
   });
 
-  it("says 'all' for three cells and 'used' when no stock was ever held", () => {
+  it("says to choose all of a merged compartment the choice cuts, or split it first", () => {
+    expect(
+      gridRefusal({
+        message: "C3-D4 reaches outside A1-D4. Include all of it",
+        details: { reason: "straddles", names: ["C3-D4"] },
+      }).text,
+    ).toBe(
+      "C3-D4 reaches outside your choice. Choose all of it, or split it first.",
+    );
+    expect(
+      gridRefusal({
+        message: "x",
+        details: { reason: "straddles", names: ["C3-D4", "E1-E2"] },
+      }).text,
+    ).toBe(
+      "C3-D4 and E1-E2 reach outside your choice. Choose all of them, or split them first.",
+    );
+  });
+
+  it("says how to add the cell with no compartment, or to add several first", () => {
+    expect(
+      gridRefusal({
+        message: "x",
+        details: { reason: "uncovered", names: ["A3"], range: "A3-B3" },
+      }).text,
+    ).toBe(
+      "A3 has no compartment. Choose it alone and press Add compartment A3.",
+    );
+    expect(
+      gridRefusal({
+        message: "x",
+        details: { reason: "uncovered", names: ["A3", "B3"], range: "A3-B4" },
+      }).text,
+    ).toBe(
+      "A3-B4 has cells with no compartment. Add them first, or choose others.",
+    );
+  });
+
+  it("words a name clash with a hidden cell in the service's own sentence", () => {
     expect(
       mergeRefusal({
-        message: "x",
-        details: {
-          compartments: [cell("A1"), cell("B1"), cell("C1")],
-        },
+        message:
+          "Cannot merge A1-B2: B2, hidden in A1-C2, is called A1-B2. Rename it first.",
+        details: { reason: "name-hidden" },
       }),
-    ).toContain("have all held stock");
+    ).toBe(
+      "Cannot merge A1-B2: B2, hidden in A1-C2, is called A1-B2. Rename it first.",
+    );
+  });
+
+  it("refuses an undo whose part changed, naming the part and the compartment", () => {
     expect(
-      mergeRefusal({
-        message: "x",
+      undoRefusal({
+        message: "The placements do not match what B1-B2 holds",
+        code: "validation_error",
         details: {
-          compartments: [
-            cell("A1", { stock: false, history: false, check: true }),
-            cell("B1", { stock: false, history: false, check: true }),
-          ],
+          reason: "placements",
+          itemName: "Heat-set insert M3×5×4",
+          compartment: "B1-B2",
         },
-      }),
-    ).toContain("have both been used");
+      }).text,
+    ).toBe(
+      "Cannot undo: Heat-set insert M3×5×4 changed in B1-B2 since the merge. Split B1-B2 to choose where each part goes.",
+    );
+  });
+
+  it("tells a split sheet that its compartment changed meanwhile", () => {
+    expect(
+      splitSheetRefusal({
+        message: "x",
+        details: { reason: "placements", compartment: "B1-B2" },
+      }).text,
+    ).toBe("B1-B2 changed while the sheet was open. Close it and try again.");
   });
 
   it("ends any other refusal with a full stop", () => {

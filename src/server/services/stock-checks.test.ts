@@ -234,6 +234,60 @@ describe("startCheck", () => {
   });
 });
 
+describe("startCheck and the tree lock", () => {
+  it("waits for a change that holds the exclusive tree lock, then starts (the shared lock is taken before stock_check_start)", async (ctx) => {
+    if (t.kind !== "postgres") return ctx.skip();
+    const place = await makeLocation(t.db, { kind: "shelf" });
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked: () => void = () => {};
+    const isLocked = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    // A merge, split or move in the middle of its work: it holds the lock.
+    const change = t.db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('bindex.locations.tree'))`,
+      );
+      locked();
+      await held;
+    });
+    await isLocked;
+    let started = false;
+    const start = startCheck(t.db, { scopeLocationId: place.id }, actor).then(
+      (check) => {
+        started = true;
+        return check;
+      },
+    );
+    start.catch(() => {});
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(started).toBe(false);
+    } finally {
+      // Whatever the assertion said, the held transaction ends, so a broken
+      // lock fails this test instead of hanging the run.
+      release();
+      await change;
+    }
+    const check = await start;
+    expect(check.status).toBe("open");
+  });
+
+  it("does not wait for another check starting: the shared sides of the lock do not block each other", async (ctx) => {
+    if (t.kind !== "postgres") return ctx.skip();
+    const first = await makeLocation(t.db, { kind: "shelf" });
+    const second = await makeLocation(t.db, { kind: "shelf" });
+    const results = await Promise.all([
+      startCheck(t.db, { scopeLocationId: first.id }, actor),
+      startCheck(t.db, { scopeLocationId: second.id }, actor),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["open", "open"]);
+  });
+});
+
 describe("getCheck", () => {
   it("groups lines by place with paths, grid positions, current stock and progress", async () => {
     const s = await setup();
@@ -292,6 +346,58 @@ describe("getCheck", () => {
       differences: 1,
       changedSinceSnapshot: 1,
     });
+  });
+
+  it("gives a box standing on a bin grid its position, and a box in a plain place none", async () => {
+    const drawer = await makeLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+      gridRows: 12,
+      gridCols: 18,
+    });
+    const bin = await makeLocation(t.db, {
+      kind: "box",
+      name: "Bin 1",
+      parentId: drawer.id,
+      rowIdx: 0,
+      colIdx: 4,
+      rowSpan: 10,
+      colSpan: 2,
+    });
+    const loose = await makeLocation(t.db, {
+      kind: "box",
+      name: "Loose",
+      parentId: drawer.id,
+    });
+    const shelf = await makeLocation(t.db, { kind: "shelf", name: "Shelf" });
+    const plain = await makeLocation(t.db, {
+      kind: "box",
+      name: "Plain",
+      parentId: shelf.id,
+      rowIdx: 1,
+      colIdx: 1,
+    });
+    for (const place of [bin, loose, plain]) {
+      const item = await makeItem(t.db);
+      await makeMovement(t.db, item.id, place.id, 2);
+    }
+    const root = await startCheck(t.db, { scopeLocationId: drawer.id }, actor);
+    const drawerCheck = await getCheck(t.db, root.id);
+    const grid = (name: string) =>
+      drawerCheck.groups.find((g) => g.path.endsWith(`/ ${name}`))?.grid;
+    expect(grid("Bin 1")).toMatchObject({
+      rowIdx: 0,
+      colIdx: 4,
+      rowSpan: 10,
+      colSpan: 2,
+    });
+    expect(grid("Loose")).toBeNull();
+    await abandonCheck(t.db, root.id);
+    const other = await startCheck(t.db, { scopeLocationId: shelf.id }, actor);
+    const shelfCheck = await getCheck(t.db, other.id);
+    expect(
+      shelfCheck.groups.find((g) => g.path.endsWith("/ Plain"))?.grid,
+    ).toBeNull();
   });
 
   it("orders compartments in grid order, not by name", async () => {

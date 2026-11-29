@@ -29,6 +29,13 @@
       "when": 1795774487298,
       "tag": "0003_item_label_qty",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795973845933,
+      "tag": "0004_location_height_units",
+      "breakpoints": true
     }
   ]
 }

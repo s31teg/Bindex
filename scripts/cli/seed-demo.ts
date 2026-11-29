@@ -1,9 +1,15 @@
-import { count, eq } from "drizzle-orm";
+import { count, eq, inArray } from "drizzle-orm";
 import { generateCode } from "@/lib/codes";
 import { passwordSchema, usernameSchema } from "@/server/auth/credentials";
 import { hashPassword } from "@/server/auth/passwords";
 import { isSetupRequired } from "@/server/auth/setup";
-import { items, publicCodes, stockMovements, users } from "@/server/db/schema";
+import {
+  items,
+  locations,
+  publicCodes,
+  stockMovements,
+  users,
+} from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { ConflictError, validationFromZod } from "@/server/errors";
 import { createItem } from "@/server/services/items";
@@ -293,13 +299,23 @@ export async function seedDemo(
       "Box 02": await box("Box 02", "M3 screws", 6, 4, shelfA.id),
       "Box 03": await box("Box 03", "Magnets & bearings", 4, 3, shelfA.id),
     };
-    // Box 01 keeps one large compartment, E3-F4 (columns E-F, rows 3-4).
-    await mergeCompartments(tx, boxes["Box 01"].box.id, {
-      rowIdx: 2,
-      colIdx: 4,
-      rowSpan: 2,
-      colSpan: 2,
-    });
+    // Box 01 keeps one large compartment, E3-F4 (columns E-F, rows 3-4), made
+    // the way a box was merged before cells were hidden: the other three cells
+    // are deleted with their codes. That is the case design-spec amendment 36
+    // (section 3.6) and screens.md frame A8 draw: splitting it makes new cells
+    // with new codes. The merge itself hides them, so they are removed here,
+    // while nothing has ever used them.
+    const merged = await mergeCompartments(
+      tx,
+      boxes["Box 01"].box.id,
+      { rowIdx: 2, colIdx: 4, rowSpan: 2, colSpan: 2 },
+      ACTOR,
+    );
+    const hiddenIds = merged.hidden.map((cell) => cell.id);
+    await tx
+      .delete(publicCodes)
+      .where(inArray(publicCodes.locationId, hiddenIds));
+    await tx.delete(locations).where(inArray(locations.id, hiddenIds));
     places -= 3;
 
     const garage = await room("Garage");

@@ -1,5 +1,8 @@
 "use client";
 
+import { Info, Merge } from "lucide-react";
+import type { Route } from "next";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { CompartmentMap } from "@/components/compartment-map";
@@ -16,20 +19,22 @@ import {
   Card,
   Chip,
   EmptyState,
+  Icon,
   Qty,
   StockGlyph,
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { runHref } from "@/lib/item-run";
 import type { PlaceOption } from "@/lib/place-options";
-import { GridTools } from "./grid-tools";
 import { ItemLine } from "./item-line";
 import {
   type BoxCompartment,
   boxSummary,
   type CompartmentItem,
   findCompartment,
+  isMerged,
   keepTogether,
+  mergedFromText,
   toMapCompartments,
 } from "./model";
 import {
@@ -60,7 +65,16 @@ export type BoxScreenProps = {
   labelSlot: ReactNode;
   /** Whether packaging photos are read on this server: what "Put something here" promises. */
   visionEnabled: boolean;
+  /**
+   * A scanned label of a cell a merge hid: the compartment that covers it now
+   * and the sentence that says so, shown above the map, where it is in view on arrival, with that compartment chosen.
+   */
+  hiddenNotice?: { coverId: string; text: string } | null;
 };
+
+/** A link-style action in a card (amendment 20): Index Blue, underlined, 44 px tall. */
+const LINK_ACTION =
+  "type-button inline-flex min-h-11 items-center self-start text-accent underline underline-offset-4";
 
 /** The picture before an item's name in the list under the map: 40 px square. */
 const LIST_PICTURE = { width: 40, height: 40 } as const;
@@ -181,6 +195,7 @@ export function BoxScreen({
   checkHref,
   labelSlot,
   visionEnabled,
+  hiddenNotice = null,
 }: BoxScreenProps) {
   const pathname = usePathname();
   const [editing, setEditing] = useState(false);
@@ -218,80 +233,96 @@ export function BoxScreen({
   }
 
   const selectedName = selected ? keepTogether(selected.name) : null;
+  const gridHref = `/places/${box.code ?? box.id}/grid`;
+  const gridHrefFor = (c: BoxCompartment) =>
+    `${gridHref}?cell=${encodeURIComponent(c.code ?? c.name)}`;
 
   return (
     <div className="flex flex-col gap-4 min-[90rem]:grid min-[90rem]:grid-cols-[minmax(0,1fr)_24rem] min-[90rem]:items-start">
       <div className="flex min-w-0 flex-col gap-3">
-        {editing ? (
-          <GridTools
-            boxId={box.id}
-            boxName={box.name}
-            rows={box.rows}
-            cols={box.cols}
-            compartments={compartments}
-          />
-        ) : (
-          <>
-            <CompartmentMap
-              rows={box.rows}
-              cols={box.cols}
-              compartments={mapCells}
-              selectedId={selectedId}
-              onSelect={select}
-              label={`${box.name} compartments`}
-            />
-            <CompartmentMapKey />
-            <ContentsList
-              compartments={compartments}
-              selectedId={selectedId}
-              onSelect={select}
-            />
-          </>
+        {hiddenNotice && selected?.id === hiddenNotice.coverId && (
+          <output
+            data-hidden-notice=""
+            className="type-small m-0 flex items-start gap-2 text-ink"
+          >
+            <Icon icon={Info} size={20} className="flex-none" />
+            <span className="min-w-0">{hiddenNotice.text}</span>
+          </output>
         )}
+        <CompartmentMap
+          rows={box.rows}
+          cols={box.cols}
+          compartments={mapCells}
+          selectedId={selectedId}
+          onSelect={select}
+          label={`${box.name} compartments`}
+        />
+        <CompartmentMapKey />
+        <Button href={gridHref} icon={Merge} block>
+          Merge or split compartments
+        </Button>
+        <ContentsList
+          compartments={compartments}
+          selectedId={selectedId}
+          onSelect={select}
+        />
       </div>
 
       <div className="flex min-w-0 flex-col gap-4">
-        {!editing && (
-          <Card
-            eyebrow={selected ? `Compartment ${selectedName}` : "Compartment"}
-            headingLevel={2}
-          >
-            {selected ? (
-              selected.items.length === 0 ? (
+        <Card
+          eyebrow={selected ? `Compartment ${selectedName}` : "Compartment"}
+          headingLevel={2}
+        >
+          {selected && isMerged(selected) && (
+            <p className="type-body m-0 text-muted">
+              {selected.items.length === 0 ? "Empty · merged" : "Merged"} from{" "}
+              {mergedFromText(selected)}
+            </p>
+          )}
+          {selected ? (
+            selected.items.length === 0 ? (
+              isMerged(selected) ? null : (
                 <p className="type-body m-0 text-muted">
                   {selectedName} is empty.
                 </p>
-              ) : (
-                <div className="flex flex-col gap-4 divide-y divide-line [&>*:not(:first-child)]:pt-4">
-                  {selected.items.map((item) => (
-                    <ItemLine
-                      key={item.itemId}
-                      item={item}
-                      alignPictures={selectedAligned}
-                      locationId={selected.id}
-                      placeName={`${box.name} / ${selectedName}`}
-                    />
-                  ))}
-                </div>
               )
             ) : (
-              <p className="type-body m-0 text-muted">
-                Tap a compartment to see what is in it.
-              </p>
-            )}
-            {selected && (
-              <PutHere
-                locationId={selected.id}
-                placeName={`${box.name} / ${selectedName}`}
-                placeCode={selected.code}
-                newItemHref={newItemHref(selected.code, selected.id)}
-                visionEnabled={visionEnabled}
-              />
-            )}
-          </Card>
-        )}
+              <div className="flex flex-col gap-4 divide-y divide-line [&>*:not(:first-child)]:pt-4">
+                {selected.items.map((item) => (
+                  <ItemLine
+                    key={item.itemId}
+                    item={item}
+                    alignPictures={selectedAligned}
+                    locationId={selected.id}
+                    placeName={`${box.name} / ${selectedName}`}
+                  />
+                ))}
+              </div>
+            )
+          ) : (
+            <p className="type-body m-0 text-muted">
+              Tap a compartment to see what is in it.
+            </p>
+          )}
+          {selected && (
+            <PutHere
+              locationId={selected.id}
+              placeName={`${box.name} / ${selectedName}`}
+              placeCode={selected.code}
+              newItemHref={newItemHref(selected.code, selected.id)}
+              visionEnabled={visionEnabled}
+            />
+          )}
+          {selected && (
+            <a href={gridHrefFor(selected)} className={LINK_ACTION}>
+              {isMerged(selected)
+                ? `Split ${selected.name}`
+                : "Merge with other cells"}
+            </a>
+          )}
+        </Card>
 
-        {!editing && loose.length > 0 && (
+        {loose.length > 0 && (
           <Card eyebrow="Kept in the box itself" headingLevel={2}>
             <div className="flex flex-col gap-4 divide-y divide-line [&>*:not(:first-child)]:pt-4">
               {loose.map((item) => (
@@ -341,7 +372,13 @@ export function BoxScreen({
           />
         </PlaceActions>
 
-        {editing && <PlaceEditPanel place={box} moveOptions={moveOptions} />}
+        {editing && (
+          <PlaceEditPanel place={box} moveOptions={moveOptions}>
+            <Link href={gridHref as Route} className={LINK_ACTION}>
+              Merge or split compartments, and the grid size
+            </Link>
+          </PlaceEditPanel>
+        )}
 
         {compartments.length === 0 && (
           <EmptyState title="This box has no compartments">

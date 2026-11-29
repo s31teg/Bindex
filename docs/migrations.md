@@ -20,6 +20,10 @@ Migrations are numbered files in `drizzle/` plus a journal and one snapshot per 
 - `bindex_spec_norm(text)`: the canonical form of a size specification. It removes whitespace, lower-cases **ASCII letters only**, and maps `×`, `X` and `*` to `x`. It must stay in step with `normaliseSpec()` in `src/lib/spec.ts`. The spec column itself holds the display form (`M3×8`, made by `formatSpec()` in the same file, whoever writes it); `spec_norm` is generated from it. The lower-casing is ASCII-only because PostgreSQL's `lower()` follows the database's `LC_CTYPE` while JavaScript's `toLowerCase()` does not; on a `C`-locale database they disagree on `Ø` and `Ä`. `src/server/db/spec-norm.test.ts` checks the two agree, including on a `C`-locale database when `TEST_DATABASE_URL` is set.
 - `bindex_array_text(text[])`: an `IMMUTABLE` wrapper over `array_to_string`, which is only `STABLE`.
 
+## Adding a column to a live table
+
+`0004_location_height_units.sql` adds `locations.height_units`: nullable, no default, so PostgreSQL changes only the catalogue (no rewrite, checked by `relfilenode`), and no backfill, because null means "not recorded". Its check is validated at once, which is safe because every existing row is null. Add later columns the same way; a check that existing rows could fail goes in as `NOT VALID`, then `VALIDATE CONSTRAINT`, in a migration of its own.
+
 ## The stock ledger
 
 `0002_ledger_trigger_and_drift_view.sql` holds the trigger that keeps `stock` equal to the sum of `stock_movements`:
@@ -31,7 +35,7 @@ Migrations are numbered files in `drizzle/` plus a journal and one snapshot per 
 
 ## Constraints a service must still enforce
 
-- `locations`: cell indices are non-negative and a compartment must have a parent (database checks). Whether a cell lies inside the parent's `grid_rows` x `grid_cols`, and whether spans overlap, is for the locations service to check.
+- `locations`: cell indices are non-negative and a compartment must have a parent (database checks). An organiser box counts compartments, one cell each. The columns are meant to serve a second kind of grid once Gridfinity drawers are built: a drawer, shelf or other place with a grid (a bin grid) will count its grid and the positions and spans of its children in cells of 21 mm, half a Gridfinity unit, so a 9 × 6 drawer would store 18 × 12. Nothing makes a bin grid yet and there is no bins service. The database cannot tell the two apart: `cellsPerUnit` in `src/lib/grid.ts` decides by kind, and a place's kind never changes. Whether a cell lies inside its box's grid and whether spans overlap are for the locations service to check (the bins service, when it exists, will check the same for bins), and so is that `row_idx` and `col_idx` are set together. `height_units` is checked by the database (a box only, 1 to 30). A merge hides compartments with `archived_at` set to the database's `now()`, the same time as the merge's stock movements; nothing else archives a compartment, because a split finds a merge's cells by that time.
 - `supplier_links.is_primary` defaults to `false`, and at most one link per item may be primary. The suppliers service makes an item's first link primary and moves the flag when asked; it must never rely on the default.
 - `api_tokens.scopes` must be a non-empty subset of `read`, `write`, `print`, `admin`.
 - `PUBLIC_BASE_URL` and the `publicBaseUrl` setting share one validator, `baseUrlSchema` in `src/lib/base-url.ts`: an http(s) origin with no path.

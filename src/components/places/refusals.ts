@@ -47,18 +47,101 @@ function usedWords(cells: readonly UsedCell[]): string {
   return held ? `have ${both} held stock` : `have ${both} been used`;
 }
 
+/** A refusal as the grid page shows it: a sentence and, sometimes, the one way out as a link. */
+export type RefusalLine = {
+  text: string;
+  link?: { href: string; label: string };
+};
+
+function detailNames(refusal: Refusal): string[] {
+  const names = refusal.details?.names;
+  return Array.isArray(names) ? names.map(String) : [];
+}
+
 /**
- * Merging cells that have been used. "A1 and B1 have both held stock, so they
- * cannot be merged. Merge only one of them." Anything else is the service's
+ * A refused merge or split, in the grid page's words (design/design-spec.md,
+ * amendment 36). A check that is open names itself and links to it; a
+ * compartment that reaches outside the choice says to choose all of it; a cell
+ * with no compartment says how to add it. Anything else is the service's own
  * message, ending in a full stop.
  */
-export function mergeRefusal(refusal: Refusal): string {
-  const cells = usedCells(refusal);
-  const names = namesOf(cells);
-  if (cells.length >= 2 && names.length === cells.length) {
-    return `${listNames(names)} ${usedWords(cells)}, so they cannot be merged. Merge only one of them.`;
+export function gridRefusal(refusal: Refusal): RefusalLine {
+  const reason = refusal.details?.reason;
+  const names = detailNames(refusal);
+  if (reason === "open-check" && typeof refusal.details?.checkId === "string") {
+    return {
+      text: sentence(refusal.message),
+      link: {
+        href: `/check/${refusal.details.checkId}`,
+        label: "Open the check",
+      },
+    };
   }
-  return sentence(refusal.message);
+  if (reason === "straddles" && names.length > 0) {
+    return {
+      text:
+        names.length === 1
+          ? `${names[0]} reaches outside your choice. Choose all of it, or split it first.`
+          : `${listNames(names)} reach outside your choice. Choose all of them, or split them first.`,
+    };
+  }
+  if (reason === "uncovered" && names.length > 0) {
+    return {
+      text:
+        names.length === 1
+          ? `${names[0]} has no compartment. Choose it alone and press Add compartment ${names[0]}.`
+          : `${String(refusal.details?.range ?? listNames(names))} has cells with no compartment. Add them first, or choose others.`,
+    };
+  }
+  return { text: sentence(refusal.message) };
+}
+
+/**
+ * The line the grid page shows on arrival for an archived box, or one inside an
+ * archived place, with its way out: the page of the archived place, where it
+ * can be unarchived. The words are the service's own, so the page and a
+ * refused merge say the same.
+ */
+export function archivedLine(archived: {
+  name: string;
+  href: string;
+}): RefusalLine {
+  return {
+    text: `${archived.name} is archived. Unarchive it before changing its compartments.`,
+    link: { href: archived.href, label: `Open ${archived.name}` },
+  };
+}
+
+/** The text of `gridRefusal`, for places that show no link. */
+export function mergeRefusal(refusal: Refusal): string {
+  return gridRefusal(refusal).text;
+}
+
+/**
+ * A refused Undo. A part that changed since the merge is named: "Cannot undo:
+ * Heat-set insert M3×5×4 changed in B1-B2 since the merge. Split B1-B2 to
+ * choose where each part goes." Nothing half-happened, and the line says why.
+ */
+export function undoRefusal(refusal: Refusal): RefusalLine {
+  if (refusal.details?.reason === "placements") {
+    const part = String(refusal.details.itemName ?? "A part");
+    const where = String(refusal.details.compartment ?? "the compartment");
+    return {
+      text: `Cannot undo: ${part} changed in ${where} since the merge. Split ${where} to choose where each part goes.`,
+    };
+  }
+  return gridRefusal(refusal);
+}
+
+/** A split whose sheet was open while its compartment changed. */
+export function splitSheetRefusal(refusal: Refusal): RefusalLine {
+  if (refusal.details?.reason === "placements") {
+    const where = String(refusal.details.compartment ?? "The compartment");
+    return {
+      text: `${where} changed while the sheet was open. Close it and try again.`,
+    };
+  }
+  return gridRefusal(refusal);
 }
 
 /**

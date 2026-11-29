@@ -1,24 +1,46 @@
 "use client";
 
-import { Merge, Split } from "lucide-react";
-import { useState } from "react";
+import { Merge, Plus, Split } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  addCompartment,
   mergeCompartments,
   resizeBox,
   splitCompartment,
+  splitPlan,
 } from "@/app/(app)/places/actions";
+import type { MergeAnswer, SplitAnswer } from "@/app/(app)/places/handlers";
+import { ActionBar } from "@/components/action-bar";
 import { Button, Card, TextField, useToast } from "@/components/ui";
-import { GRID_LIMITS, type Span } from "@/lib/grid";
+import { type Cell, GRID_LIMITS, type Span, spanName } from "@/lib/grid";
+import type { SplitPlan } from "@/server/services/locations";
 import { EditMap } from "./edit-map";
+import { MergeSheet, SplitSheet } from "./grid-sheets";
 import {
   type BoxCompartment,
-  compartmentsIn,
+  describeChoice,
+  type GridCell,
+  type GridChange,
   growSelection,
-  itemsPhrase,
-  rectName,
+  mergeToast,
+  splitToast,
+  tapCell,
+  uncoveredCell,
+  undoCall,
+  undoLineText,
+  undoneMergeToast,
+  undoneSplitToast,
 } from "./model";
-import { mergeRefusal, resizeRefusal } from "./refusals";
-import { FormError, useRunner } from "./use-runner";
+import {
+  archivedLine,
+  gridRefusal,
+  type RefusalLine,
+  resizeRefusal,
+  splitSheetRefusal,
+  undoRefusal,
+} from "./refusals";
+import { UndoLine } from "./undo-line";
+import { type Failure, useRunner } from "./use-runner";
 
 export type GridToolsProps = {
   boxId: string;
@@ -26,12 +48,53 @@ export type GridToolsProps = {
   rows: number;
   cols: number;
   compartments: readonly BoxCompartment[];
+  /** Cells no compartment covers (a compartment was deleted through the API). */
+  uncovered: readonly Cell[];
+  /** A compartment (code, name or id) to start with chosen: the card's "Split" and "Merge with other cells" open the page with it. */
+  initialCell?: string | null;
+  /** The archived place (the box or one above it) that stops every change; the page says so on arrival. */
+  archivedBy?: { name: string; href: string } | null;
 };
 
+/** A refusal or failure as a line: the sentence, and its way out as a link. */
+function RefusalView({ line }: { line: RefusalLine | null }) {
+  return (
+    <div aria-live="polite" className="empty:hidden">
+      {line && (
+        <p
+          role="alert"
+          className="type-small m-0 flex flex-col items-start gap-1 font-semibold text-danger-text"
+        >
+          <span>{line.text}</span>
+          {line.link && (
+            <a
+              href={line.link.href}
+              className="type-button inline-flex min-h-11 items-center text-accent underline underline-offset-4"
+            >
+              {line.link.label}
+            </a>
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function lineFor(
+  failure: Failure | null,
+  say: (refusal: Failure) => RefusalLine = gridRefusal,
+): RefusalLine | null {
+  return failure ? say(failure) : null;
+}
+
 /**
- * Box editing: the editable map (tap cells to grow a rectangle), Merge and
- * Split for it, and the grid size. A refusal is shown as short copy that
- * names the cells (see refusals.ts).
+ * The grid page of an organiser box (design/screens.md M14): two taps on
+ * opposite corners choose a rectangle, a strip says what is chosen, and the one
+ * primary under the thumb says what will happen: Merge, Split or Add. Every
+ * change saves at once and comes with Undo, in its toast and in a line that
+ * stays on the page. Two or more compartments holding parts ask first (the
+ * merge sheet); a compartment holding parts asks where each part goes (the
+ * split sheet). The Grid size card lives here too.
  */
 export function GridTools({
   boxId,
@@ -39,108 +102,322 @@ export function GridTools({
   rows,
   cols,
   compartments,
+  uncovered,
+  initialCell,
+  archivedBy = null,
 }: GridToolsProps) {
   const toast = useToast();
-  const [rect, setRect] = useState<Span | null>(null);
+  const cells = useMemo<GridCell[]>(
+    () => [...compartments, ...uncovered.map(uncoveredCell)],
+    [compartments, uncovered],
+  );
+  const [rect, setRect] = useState<Span | null>(() => {
+    const wanted = initialCell?.trim().toUpperCase();
+    const start = wanted
+      ? compartments.find(
+          (c) =>
+            c.id === initialCell ||
+            c.code?.toUpperCase() === wanted ||
+            c.name.toUpperCase() === wanted,
+        )
+      : undefined;
+    return start
+      ? {
+          rowIdx: start.rowIdx,
+          colIdx: start.colIdx,
+          rowSpan: start.rowSpan,
+          colSpan: start.colSpan,
+        }
+      : null;
+  });
+  const [last, setLast] = useState<GridChange | null>(null);
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [splitSheet, setSplitSheet] = useState<{
+    compartment: BoxCompartment;
+    plan: SplitPlan;
+  } | null>(null);
+  const stripRef = useRef<HTMLOutputElement>(null);
   const [rowsText, setRowsText] = useState(String(rows));
   const [colsText, setColsText] = useState(String(cols));
   const merge = useRunner();
   const split = useRunner();
+  const plan = useRunner();
+  const add = useRunner();
+  const undo = useRunner();
   const resize = useRunner();
 
-  const covered = compartmentsIn(rect, compartments);
-  const only = covered.length === 1 ? covered[0] : undefined;
-  const splittable = only && (only.rowSpan > 1 || only.colSpan > 1);
-  const withStock = covered.filter((c) => c.items.length > 0).length;
+  // After an undo or a refresh the page has another size: show it.
+  useEffect(() => {
+    setRowsText(String(rows));
+    setColsText(String(cols));
+  }, [rows, cols]);
 
-  function tap(compartment: BoxCompartment) {
+  const choice = describeChoice(rect, cells);
+  const chosenCompartments = choice.covered.filter(
+    (c): c is BoxCompartment => !c.uncovered,
+  );
+  const busy = merge.pending || split.pending || plan.pending || add.pending;
+  const refusal: RefusalLine | null =
+    lineFor(undo.failure, undoRefusal) ??
+    lineFor(merge.failure) ??
+    lineFor(split.failure) ??
+    lineFor(plan.failure) ??
+    lineFor(add.failure);
+
+  function clearFailures() {
     merge.clear();
     split.clear();
-    if (rect && covered.length === 1 && covered[0]?.id === compartment.id) {
-      setRect(null);
-      return;
-    }
-    setRect(growSelection(rect, compartment, compartments));
+    plan.clear();
+    add.clear();
+    undo.clear();
   }
 
-  return (
-    <div className="flex flex-col gap-4">
-      <Card eyebrow="Compartments" headingLevel={3}>
-        <p className="type-body m-0 text-muted">
-          Tap cells to select a rectangle, then merge them into one compartment.
-          A merged compartment can be split again.
-        </p>
-        <EditMap
-          rows={rows}
-          cols={cols}
-          compartments={compartments}
-          rect={rect}
-          onTap={tap}
-          label={`${boxName} compartments, editing`}
-        />
-        <p className="type-small m-0" aria-live="polite">
-          {rect
-            ? `Selected ${rectName(rect)}: ${itemsPhrase(covered.length, "compartment")}${withStock > 0 ? `, ${withStock} holding stock` : ""}.`
-            : "Nothing selected."}
-        </p>
-        <FormError
-          failure={merge.failure ?? split.failure}
-          message={merge.failure ? mergeRefusal(merge.failure) : undefined}
-        />
-        <div className="flex flex-wrap gap-2">
-          <Button
-            icon={Merge}
-            disabled={!rect || covered.length < 2}
-            busy={merge.pending}
-            busyLabel="Merging…"
-            onClick={() =>
-              rect &&
-              merge.run(
-                () => mergeCompartments({ boxId, ...rect }),
-                (made) => {
-                  setRect(null);
-                  toast.show({ message: `Merged into ${made.name}.` });
-                },
-              )
-            }
-          >
-            {rect && covered.length >= 2 ? `Merge ${rectName(rect)}` : "Merge"}
-          </Button>
-          <Button
-            icon={Split}
-            disabled={!splittable}
-            busy={split.pending}
-            busyLabel="Splitting…"
-            onClick={() =>
-              only &&
-              split.run(
-                () => splitCompartment({ compartmentId: only.id }),
-                (result) => {
-                  setRect(null);
-                  toast.show({
-                    message: `Split ${only.name} into ${result.cells} cells.`,
-                  });
-                },
-              )
-            }
-          >
-            {splittable ? `Split ${only?.name}` : "Split"}
-          </Button>
-          <Button
-            variant="ghost"
-            disabled={!rect}
-            onClick={() => setRect(null)}
-          >
-            Clear selection
-          </Button>
-        </div>
-      </Card>
+  function choose(cell: GridCell) {
+    clearFailures();
+    setRect((current) => tapCell(current, cell, cells));
+  }
 
-      <Card eyebrow="Grid size" headingLevel={3}>
+  /** Undoes the last change; the toast's Undo and the line's do the same. */
+  function undoLast(entry: GridChange) {
+    clearFailures();
+    const call = undoCall(entry, boxId);
+    const done = (message: string) => () => {
+      setLast(null);
+      setRect(null);
+      // The Undo that was pressed (in the line or in the toast) goes away: keep
+      // the keyboard's place on the page, at the strip, instead of losing it.
+      stripRef.current?.focus();
+      toast.show({ message });
+    };
+    if (call.action === "split") {
+      undo.run(
+        () => splitCompartment(call.input),
+        done(undoneMergeToast(entry.kind === "merge" ? entry.names : [])),
+      );
+    } else if (call.action === "merge") {
+      undo.run(
+        () => mergeCompartments(call.input),
+        done(undoneSplitToast(entry.kind === "split" ? entry.rangeText : "")),
+      );
+    } else {
+      undo.run(() => resizeBox(call.input), done("Undone."));
+    }
+  }
+
+  function remember(entry: GridChange, message: string) {
+    setLast(entry);
+    toast.show({
+      message,
+      action: { label: "Undo", onAction: () => undoLast(entry) },
+    });
+  }
+
+  function doMerge() {
+    if (!rect) return;
+    const merged = rect;
+    const covered = chosenCompartments;
+    const range = spanName(merged);
+    merge.run(
+      () => mergeCompartments({ boxId, ...merged }),
+      (made: MergeAnswer) => {
+        setMergeOpen(false);
+        // The new compartment stays chosen, so Split is under the thumb too.
+        setRect(merged);
+        remember(
+          {
+            kind: "merge",
+            text: undoLineText("merged", range),
+            compartmentId: made.undo.split.compartmentId,
+            placements: made.undo.split.placements,
+            names: covered.map((c) => c.name),
+          },
+          mergeToast(range, covered),
+        );
+      },
+    );
+  }
+
+  function finishSplit(
+    compartment: BoxCompartment,
+    answer: SplitAnswer,
+    rangeText: string,
+  ) {
+    setSplitSheet(null);
+    setRect(null);
+    const names = new Map(answer.cells.map((c) => [c.id, c.name]));
+    const parts = new Map(
+      compartment.items.map((i) => [
+        i.itemId,
+        { name: i.name, spec: i.spec, qty: i.qty },
+      ]),
+    );
+    remember(
+      {
+        kind: "split",
+        text: undoLineText("split", rangeText),
+        rect: answer.undo.merge,
+        rangeText,
+      },
+      splitToast(
+        rangeText,
+        {
+          cells: answer.cells,
+          restored: answer.restored,
+          created: answer.created,
+          moved: answer.moved,
+          names,
+          own: names.get(compartment.id),
+        },
+        parts,
+      ),
+    );
+  }
+
+  function doSplit(
+    compartment: BoxCompartment,
+    placements?: { itemId: string; cellId: string; qty: number }[],
+  ) {
+    split.run(
+      () =>
+        splitCompartment({
+          compartmentId: compartment.id,
+          ...(placements ? { placements } : {}),
+        }),
+      (answer: SplitAnswer) =>
+        finishSplit(compartment, answer, compartment.name),
+    );
+  }
+
+  function startMerge() {
+    if (choice.holders.length >= 2) {
+      clearFailures();
+      setMergeOpen(true);
+    } else doMerge();
+  }
+
+  function startSplit() {
+    const only = chosenCompartments[0];
+    if (!only) return;
+    // Nothing in it: it splits at once. Parts in it: the sheet asks where each goes.
+    if (only.items.length === 0) {
+      doSplit(only);
+      return;
+    }
+    plan.run(
+      () => splitPlan({ compartmentId: only.id }),
+      (found: SplitPlan) => {
+        // Nothing to bring back (merged before cells were hidden): the parts
+        // stay in the top-left cell, as they always did, and there is no choice.
+        if (found.cells.length < 2) doSplit(only);
+        else setSplitSheet({ compartment: only, plan: found });
+      },
+    );
+  }
+
+  function startAdd() {
+    const only = choice.covered[0];
+    if (!only?.uncovered) return;
+    add.run(
+      () => addCompartment({ boxId, rowIdx: only.rowIdx, colIdx: only.colIdx }),
+      (made) => {
+        setRect(null);
+        toast.show({ message: `Added compartment ${made.name}.` });
+      },
+    );
+  }
+
+  const primaryAction = choice.action;
+  const canAct =
+    primaryAction !== "none" && primaryAction !== "blocked" && !archivedBy;
+  const primaryIcon =
+    primaryAction === "split" ? Split : primaryAction === "add" ? Plus : Merge;
+  const busyLabel =
+    primaryAction === "split"
+      ? "Splitting…"
+      : primaryAction === "add"
+        ? "Adding…"
+        : "Merging…";
+
+  return (
+    <div className="flex flex-col gap-4 lg:max-w-[720px]">
+      <p className="type-small m-0 text-muted">
+        Tap a cell, then the opposite corner, to choose a rectangle. Merge it
+        into one compartment, or choose a merged one to split it. Every change
+        is saved at once and can be undone.
+      </p>
+
+      {archivedBy && <RefusalView line={archivedLine(archivedBy)} />}
+
+      <EditMap
+        rows={rows}
+        cols={cols}
+        cells={cells}
+        rect={rect}
+        onTap={choose}
+        onExtend={(cell) =>
+          setRect((current) => growSelection(current, cell, cells))
+        }
+        onClear={() => setRect(null)}
+        label={`${boxName} compartments, choosing`}
+      />
+
+      <output
+        ref={stripRef}
+        tabIndex={-1}
+        aria-live="polite"
+        className="type-small sticky bottom-[var(--action-bar-offset,0px)] z-10 box-border block rounded-md bg-inverse px-3 py-3 text-on-inverse lg:static"
+      >
+        {choice.strip}
+      </output>
+
+      {/* Fixed to the bottom on a phone (so where it stands here changes nothing); from 1024 px it is an inline row, directly under the strip. */}
+      <ActionBar placement="flow" label="Merge or split actions">
+        <Button
+          size="lg"
+          variant="secondary"
+          disabled={rect === null}
+          onClick={() => {
+            clearFailures();
+            setRect(null);
+          }}
+        >
+          Clear
+        </Button>
+        <Button
+          size="lg"
+          variant="primary"
+          icon={primaryIcon}
+          disabled={!canAct}
+          busy={busy}
+          busyLabel={busyLabel}
+          onClick={() => {
+            if (primaryAction === "merge") startMerge();
+            else if (primaryAction === "split") startSplit();
+            else if (primaryAction === "add") startAdd();
+          }}
+        >
+          {choice.label}
+        </Button>
+      </ActionBar>
+
+      {last && (
+        <UndoLine
+          text={last.text}
+          busy={undo.pending}
+          onUndo={() => undoLast(last)}
+        />
+      )}
+
+      <RefusalView line={refusal} />
+
+      <Card eyebrow="Grid size" headingLevel={2}>
         <form
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
+            // An archived box changes nothing: the line above says what to do.
+            if (archivedBy) return;
+            const before = { rows, cols };
             resize.run(
               () =>
                 resizeBox({
@@ -150,9 +427,21 @@ export function GridTools({
                 }),
               (result) => {
                 setRect(null);
-                toast.show({
-                  message: `Resized to ${colsText} × ${rowsText}. Added ${result.added}, removed ${result.removed}.`,
-                });
+                const message = `Resized to ${colsText} × ${rowsText}. Added ${result.added}, removed ${result.removed}.`;
+                // Only a resize that removed nothing can be taken back: a removed cell's code is gone.
+                if (result.removed === 0 && result.added > 0) {
+                  remember(
+                    {
+                      kind: "resize",
+                      text: `Undo: resized to ${colsText} × ${rowsText}`,
+                      ...before,
+                    },
+                    message,
+                  );
+                } else {
+                  setLast(null);
+                  toast.show({ message });
+                }
               },
             );
           }}
@@ -183,23 +472,56 @@ export function GridTools({
             Growing adds empty compartments. Shrinking removes the compartments
             past the new edge, only when they never held stock.
           </p>
-          <FormError
-            failure={
-              resize.failure &&
-              !resize.failure.fields.cols &&
-              !resize.failure.fields.rows
-                ? resize.failure
-                : null
-            }
-            message={resize.failure ? resizeRefusal(resize.failure) : undefined}
-          />
+          {resize.failure &&
+            !resize.failure.fields.cols &&
+            !resize.failure.fields.rows && (
+              <p
+                role="alert"
+                className="type-small m-0 font-semibold text-danger-text"
+              >
+                {resizeRefusal(resize.failure)}
+              </p>
+            )}
           <div>
-            <Button type="submit" busy={resize.pending} busyLabel="Resizing…">
+            <Button
+              type="submit"
+              busy={resize.pending}
+              busyLabel="Resizing…"
+              disabled={Boolean(archivedBy)}
+            >
               Resize grid
             </Button>
           </div>
         </form>
       </Card>
+
+      <MergeSheet
+        open={mergeOpen}
+        onClose={() => setMergeOpen(false)}
+        onConfirm={doMerge}
+        busy={merge.pending}
+        range={rect ? spanName(rect) : ""}
+        holders={choice.holders}
+        error={
+          mergeOpen && merge.failure ? gridRefusal(merge.failure).text : null
+        }
+      />
+      <SplitSheet
+        open={splitSheet !== null}
+        onClose={() => setSplitSheet(null)}
+        onConfirm={(placements) =>
+          splitSheet && doSplit(splitSheet.compartment, placements)
+        }
+        busy={split.pending}
+        range={splitSheet?.compartment.name ?? ""}
+        compartment={splitSheet?.compartment ?? { name: "", items: [] }}
+        plan={splitSheet?.plan ?? null}
+        error={
+          splitSheet && split.failure
+            ? splitSheetRefusal(split.failure).text
+            : null
+        }
+      />
     </div>
   );
 }

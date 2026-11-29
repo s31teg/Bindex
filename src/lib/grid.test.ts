@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   cellName,
+  cellsNeedingNew,
+  cellsPerUnit,
   columnIndex,
   columnLetters,
   formatPath,
   GRID_LIMITS,
+  gridKind,
+  hasMap,
+  isBinGrid,
+  isGridSpace,
   layoutGrid,
+  oldSpan,
   parseCellName,
   parseSpanName,
   spanCells,
@@ -250,5 +257,119 @@ describe("GRID_LIMITS", () => {
       minCols: 1,
       maxCols: 24,
     });
+  });
+});
+
+describe("which kind of grid a place has", () => {
+  const box = { kind: "box", gridRows: 4, gridCols: 6 };
+  const drawer = { kind: "drawer", gridRows: 12, gridCols: 18 };
+
+  it("tells an organiser box from a bin grid by kind, and no grid from both", () => {
+    expect(gridKind(box)).toBe("organiser");
+    for (const kind of ["drawer", "shelf", "other"]) {
+      expect(gridKind({ kind, gridRows: 2, gridCols: 2 })).toBe("bins");
+    }
+    expect(
+      gridKind({ kind: "box", gridRows: null, gridCols: null }),
+    ).toBeNull();
+    expect(
+      gridKind({ kind: "drawer", gridRows: null, gridCols: null }),
+    ).toBeNull();
+    // Only a drawer, shelf, other place or box carries a grid.
+    expect(gridKind({ kind: "cabinet", gridRows: 2, gridCols: 2 })).toBeNull();
+    expect(
+      gridKind({ kind: "compartment", gridRows: 2, gridCols: 2 }),
+    ).toBeNull();
+  });
+
+  it("counts a cell as one compartment in a box and as 21 mm on a bin grid", () => {
+    expect(cellsPerUnit(box)).toBe(1);
+    expect(cellsPerUnit(drawer)).toBe(2);
+    expect(
+      cellsPerUnit({ kind: "shelf", gridRows: null, gridCols: null }),
+    ).toBeNull();
+    expect(isBinGrid(box)).toBe(false);
+    expect(isBinGrid(drawer)).toBe(true);
+  });
+
+  it("draws a map for any place with a grid", () => {
+    expect(hasMap(box)).toBe(true);
+    expect(hasMap(drawer)).toBe(true);
+    expect(hasMap({ kind: "drawer", gridRows: null, gridCols: null })).toBe(
+      false,
+    );
+  });
+
+  it("calls a compartment, and a positioned box on a bin grid, a grid space", () => {
+    expect(isGridSpace({ kind: "compartment", rowIdx: 0 }, box)).toBe(true);
+    expect(isGridSpace({ kind: "box", rowIdx: 2 }, drawer)).toBe(true);
+    // Off the grid, in a plain place, in an organiser box, or not a box at all.
+    expect(isGridSpace({ kind: "box", rowIdx: null }, drawer)).toBe(false);
+    expect(
+      isGridSpace(
+        { kind: "box", rowIdx: 2 },
+        { kind: "shelf", gridRows: null, gridCols: null },
+      ),
+    ).toBe(false);
+    expect(isGridSpace({ kind: "box", rowIdx: 2 }, box)).toBe(false);
+    expect(isGridSpace({ kind: "box", rowIdx: 2 }, null)).toBe(false);
+    expect(isGridSpace({ kind: "drawer", rowIdx: 2 }, drawer)).toBe(false);
+  });
+});
+
+describe("the span a split gives back (the old-span rule)", () => {
+  const rect = (
+    rowIdx: number,
+    colIdx: number,
+    rowSpan: number,
+    colSpan: number,
+  ) => ({
+    rowIdx,
+    colIdx,
+    rowSpan,
+    colSpan,
+  });
+
+  it("is one cell when a merge hid every other cell of its rectangle", () => {
+    const restored = [rect(0, 1, 1, 1), rect(1, 0, 1, 1), rect(1, 1, 1, 1)];
+    expect(oldSpan(rect(0, 0, 2, 2), restored)).toEqual(rect(0, 0, 1, 1));
+  });
+
+  it("keeps the columns along its row and the rows down its column that nothing restored covers", () => {
+    // D3-D4 (a column of two) merged with E3-F4: D3-F4. The merge hid E3-F4.
+    expect(oldSpan(rect(2, 3, 2, 3), [rect(2, 4, 2, 2)])).toEqual(
+      rect(2, 3, 2, 1),
+    );
+    // A 2 x 2 compartment merged with the two cells to its right.
+    expect(oldSpan(rect(0, 0, 2, 4), [rect(0, 2, 2, 2)])).toEqual(
+      rect(0, 0, 2, 2),
+    );
+    // A pair across (A1-B1) merged with the row under it.
+    expect(
+      oldSpan(rect(0, 0, 2, 2), [rect(1, 0, 1, 1), rect(1, 1, 1, 1)]),
+    ).toEqual(rect(0, 0, 1, 2));
+  });
+
+  it("is the whole rectangle when nothing was restored", () => {
+    expect(oldSpan(rect(1, 1, 2, 3), [])).toEqual(rect(1, 1, 2, 3));
+  });
+
+  it("falls back to one cell rather than overlap a restored compartment", () => {
+    // Edited by hand: a restored cell sits inside the shape the rule finds.
+    expect(oldSpan(rect(0, 0, 3, 3), [rect(1, 1, 1, 1)])).toEqual(
+      rect(0, 0, 1, 1),
+    );
+  });
+
+  it("names the cells that neither it nor a restored compartment covers", () => {
+    const restored = [rect(2, 4, 2, 2)];
+    const kept = oldSpan(rect(2, 3, 2, 3), restored);
+    expect(cellsNeedingNew(rect(2, 3, 2, 3), kept, restored)).toEqual([]);
+    expect(
+      cellsNeedingNew(rect(0, 0, 2, 2), rect(0, 0, 1, 1), [rect(0, 1, 1, 1)]),
+    ).toEqual([
+      { rowIdx: 1, colIdx: 0 },
+      { rowIdx: 1, colIdx: 1 },
+    ]);
   });
 });

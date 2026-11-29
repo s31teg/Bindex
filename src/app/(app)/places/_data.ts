@@ -98,6 +98,7 @@ export async function loadBoxView(
     code: c.code,
     name: c.name,
     items: c.items.map(link),
+    mergedFrom: c.mergedFrom,
   }));
   const loose = grid.items.map(link);
   return {

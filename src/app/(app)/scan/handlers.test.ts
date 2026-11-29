@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { runAction } from "@/server/actions";
 import { getCodeFor } from "@/server/services/codes";
 import { createItem } from "@/server/services/items";
-import { createBox } from "@/server/services/locations";
+import { createBox, mergeCompartments } from "@/server/services/locations";
 import { adjustStock, listMovements } from "@/server/services/stock";
 import { startCheck } from "@/server/services/stock-checks";
 import { addSupplierLink } from "@/server/services/suppliers";
@@ -227,6 +227,37 @@ describe("lookupHandler", () => {
       kind: "place",
       place: { name: "Box 01", href: `/places/${code}` },
     });
+  });
+
+  it("opens the label of a cell a merge hid as the compartment that covers it, with the line that says why", async () => {
+    const { box, b1 } = await world();
+    await mergeCompartments(t.db, box.id, {
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 1,
+      colSpan: 2,
+    });
+    const hiddenCode = (await getCodeFor(t.db, {
+      locationId: b1.id,
+    })) as string;
+    const found = await look(`https://bindex.example.com/I/${hiddenCode}`);
+    expect(found).toMatchObject({
+      kind: "place",
+      place: {
+        name: "A1-B1",
+        path: "Box 01 / A1-B1",
+        // The label's own address: the page redirects to the box with the covering compartment chosen.
+        href: `/places/${hiddenCode}`,
+      },
+    });
+    // The names of a photo's labels say the same.
+    const names = await namesHandler(
+      namesSchema.parse({
+        texts: [`https://bindex.example.com/I/${hiddenCode}`],
+      }),
+      ctx(),
+    );
+    expect(names.names[0]).toMatchObject({ name: "A1-B1", kind: "place" });
   });
 
   it("says a label link nothing carries is unknown", async () => {

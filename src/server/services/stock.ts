@@ -15,6 +15,7 @@ import {
   translateDbError,
   ValidationError,
 } from "@/server/errors";
+import { coveringCompartment } from "./hidden-cells";
 import { sizeKey } from "./size-order";
 
 /**
@@ -218,22 +219,53 @@ export async function assertActiveLocation(
     throw new NotFoundError("Location not found", { details: { locationId } });
   }
   await lockLocationTreeShared(db);
-  const chain = rowsOf<{ id: string; name: string; archived: boolean }>(
+  const chain = rowsOf<{
+    id: string;
+    name: string;
+    archived: boolean;
+    kind: string;
+    parent_id: string | null;
+    row_idx: number | null;
+    col_idx: number | null;
+  }>(
     await db.execute(sql`
       with recursive up as (
-        select id, parent_id, name, archived_at is not null as archived, 0 as depth
+        select id, parent_id, name, kind, row_idx, col_idx,
+               archived_at is not null as archived, 0 as depth
           from locations where id = ${locationId}
         union all
-        select p.id, p.parent_id, p.name, p.archived_at is not null, u.depth + 1
+        select p.id, p.parent_id, p.name, p.kind, p.row_idx, p.col_idx,
+               p.archived_at is not null, u.depth + 1
           from locations p join up u on p.id = u.parent_id
       )
-      select id, name, archived from up order by depth
+      select id, name, archived, kind, parent_id, row_idx, col_idx
+        from up order by depth
     `),
   );
   if (chain.length === 0) {
     throw new NotFoundError("Location not found", { details: { locationId } });
   }
   const archived = chain.find((node) => node.archived);
+  if (archived?.id === locationId && archived.kind === "compartment") {
+    // A cell a merge hid: name the compartment that took its place.
+    const covering = await coveringCompartment(db, {
+      parentId: archived.parent_id,
+      rowIdx: archived.row_idx === null ? null : Number(archived.row_idx),
+      colIdx: archived.col_idx === null ? null : Number(archived.col_idx),
+    });
+    if (covering) {
+      throw new ConflictError(
+        `${archived.name} is part of ${covering.name} now. Put it in ${covering.name}, or split ${covering.name} first.`,
+        {
+          details: {
+            locationId,
+            archivedId: archived.id,
+            mergedInto: covering,
+          },
+        },
+      );
+    }
+  }
   if (archived) {
     throw new ConflictError(
       `"${archived.name}" is archived; unarchive it before putting stock in it`,
