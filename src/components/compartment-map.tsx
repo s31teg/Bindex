@@ -7,6 +7,12 @@ import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
 import { columnLetters, layoutGrid, spanName } from "@/lib/grid";
 import {
+  cutVariants,
+  type SizeRole,
+  sizeCut,
+  sizeLevels,
+} from "@/lib/size-lines";
+import {
   hiddenColumnsHint,
   isNavKey,
   nextCompartment,
@@ -179,6 +185,173 @@ export function fitClasses(chars: number, minPx: number = NAME_MIN_PX) {
   return step === undefined ? null : FIT_STEPS[step];
 }
 
+/**
+ * The classes that show a level of the size from an inner width and hide the
+ * level after it, one pair for each step of SIZE_STEPS_PX. Written out whole,
+ * because Tailwind only generates classes it finds in the source.
+ */
+export const SIZE_STEP_CLASSES: Record<number, readonly [string, string]> = {
+  42: ["@min-[42px]:block", "@min-[42px]:hidden"],
+  43.2: ["@min-[43.2px]:block", "@min-[43.2px]:hidden"],
+  48: ["@min-[48px]:block", "@min-[48px]:hidden"],
+  50.4: ["@min-[50.4px]:block", "@min-[50.4px]:hidden"],
+  54: ["@min-[54px]:block", "@min-[54px]:hidden"],
+  57.6: ["@min-[57.6px]:block", "@min-[57.6px]:hidden"],
+  60: ["@min-[60px]:block", "@min-[60px]:hidden"],
+  64.8: ["@min-[64.8px]:block", "@min-[64.8px]:hidden"],
+  66: ["@min-[66px]:block", "@min-[66px]:hidden"],
+  72: ["@min-[72px]:block", "@min-[72px]:hidden"],
+  78: ["@min-[78px]:block", "@min-[78px]:hidden"],
+  79.2: ["@min-[79.2px]:block", "@min-[79.2px]:hidden"],
+  84: ["@min-[84px]:block", "@min-[84px]:hidden"],
+  86.4: ["@min-[86.4px]:block", "@min-[86.4px]:hidden"],
+  90: ["@min-[90px]:block", "@min-[90px]:hidden"],
+  93.6: ["@min-[93.6px]:block", "@min-[93.6px]:hidden"],
+  96: ["@min-[96px]:block", "@min-[96px]:hidden"],
+  100.8: ["@min-[100.8px]:block", "@min-[100.8px]:hidden"],
+  102: ["@min-[102px]:block", "@min-[102px]:hidden"],
+  108: ["@min-[108px]:block", "@min-[108px]:hidden"],
+  114: ["@min-[114px]:block", "@min-[114px]:hidden"],
+  115.2: ["@min-[115.2px]:block", "@min-[115.2px]:hidden"],
+  120: ["@min-[120px]:block", "@min-[120px]:hidden"],
+  122.4: ["@min-[122.4px]:block", "@min-[122.4px]:hidden"],
+  126: ["@min-[126px]:block", "@min-[126px]:hidden"],
+  129.6: ["@min-[129.6px]:block", "@min-[129.6px]:hidden"],
+  132: ["@min-[132px]:block", "@min-[132px]:hidden"],
+  136.8: ["@min-[136.8px]:block", "@min-[136.8px]:hidden"],
+  138: ["@min-[138px]:block", "@min-[138px]:hidden"],
+  144: ["@min-[144px]:block", "@min-[144px]:hidden"],
+  150: ["@min-[150px]:block", "@min-[150px]:hidden"],
+  151.2: ["@min-[151.2px]:block", "@min-[151.2px]:hidden"],
+  156: ["@min-[156px]:block", "@min-[156px]:hidden"],
+  158.4: ["@min-[158.4px]:block", "@min-[158.4px]:hidden"],
+  162: ["@min-[162px]:block", "@min-[162px]:hidden"],
+  165.6: ["@min-[165.6px]:block", "@min-[165.6px]:hidden"],
+  168: ["@min-[168px]:block", "@min-[168px]:hidden"],
+  172.8: ["@min-[172.8px]:block", "@min-[172.8px]:hidden"],
+  174: ["@min-[174px]:block", "@min-[174px]:hidden"],
+  180: ["@min-[180px]:block", "@min-[180px]:hidden"],
+};
+
+const SIZE_ROLE_CLASS: Record<SizeRole, string> = {
+  code: "type-code font-bold",
+  stack: "type-code-stack",
+  small: "type-code-small",
+};
+
+/**
+ * The lines of one level, each a block of its own that never wraps. What sits
+ * beside the size (a "+1") goes on the first line and is never cut.
+ */
+function SizeLineSet({
+  lines,
+  face,
+  beside,
+}: {
+  lines: readonly string[];
+  face: SizeRole;
+  /** A "+n", set in the size's own type. */
+  beside?: string;
+}) {
+  return lines.map((line, index) => {
+    const text = cx("whitespace-nowrap", SIZE_ROLE_CLASS[face]);
+    return index === 0 && beside ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one size, in order
+      <span key={index} className="flex min-w-0 justify-center">
+        <span className={cx("block", text)}>{line}</span>
+        <span
+          className={cx(
+            "flex-none",
+            SIZE_ROLE_CLASS[face],
+            face !== "small" && "pl-0.5",
+          )}
+        >
+          {beside}
+        </span>
+      </span>
+    ) : (
+      // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one size, in order
+      <span key={index} className={cx("block", text)}>
+        {line}
+      </span>
+    );
+  });
+}
+
+/**
+ * A line that is cut: its text is set by cutVariants, one for each width the
+ * cell passes, so the cut drops whole parts ("M3…") and is never left to the
+ * browser's ellipsis.
+ */
+function CutLine({ line, beside }: { line: string; beside: string }) {
+  const variants = cutVariants(line, beside);
+  return variants.map((variant, index) => {
+    const next = variants[index + 1];
+    return (
+      <span
+        key={variant.text}
+        className={cx(
+          index === 0 ? "block" : "hidden",
+          index > 0 && SIZE_STEP_CLASSES[variant.fromPx]?.[0],
+        )}
+      >
+        <span
+          className={cx("block", next && SIZE_STEP_CLASSES[next.fromPx]?.[1])}
+        >
+          <SizeLineSet lines={[variant.text]} face="small" beside={beside} />
+        </span>
+      </span>
+    );
+  });
+}
+
+/**
+ * A held part's size (design-spec amendment 27(b)): each level of sizeLevels
+ * shows from its own inner width, and below it the next one does; a size no
+ * level holds in the narrowest cells ends with sizeCut. `beside` is a "+n",
+ * which stands on the first line.
+ */
+function SizeLines({ size, beside = "" }: { size: string; beside?: string }) {
+  const levels = sizeLevels(size, beside);
+  const from = (level: number): React.ReactNode => {
+    const here = levels[level];
+    if (!here) {
+      return (sizeCut(size, beside) ?? []).map((line, index) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: the lines of one size, in order
+          key={index}
+          className={cx(
+            "block",
+            line.fromPx > 0 && "hidden",
+            line.fromPx > 0 && SIZE_STEP_CLASSES[line.fromPx]?.[0],
+          )}
+        >
+          <CutLine line={line.line} beside={index === 0 ? beside : ""} />
+        </span>
+      ));
+    }
+    if (here.fromPx === 0) {
+      return (
+        <SizeLineSet lines={here.lines} face={here.role} beside={beside} />
+      );
+    }
+    const [show, hide] = SIZE_STEP_CLASSES[here.fromPx] ?? [];
+    return (
+      <>
+        <span className={cx("hidden", show)}>
+          <SizeLineSet lines={here.lines} face={here.role} beside={beside} />
+        </span>
+        <span className={cx("block", hide)}>{from(level + 1)}</span>
+      </>
+    );
+  };
+  return (
+    <span data-cell-size="" className="block min-w-0">
+      {from(0)}
+    </span>
+  );
+}
+
 /** A size that may break onto a second line before a × sign ("M2×3.5" / "×4"), never inside a number. */
 function SizeText({
   size,
@@ -224,6 +397,7 @@ function QuantityLine({
         <StockGlyph
           state="out"
           size={20}
+          className="-my-0.5"
           tone={selected ? "current" : "state"}
         />
         <span className="type-code font-bold">0</span>
@@ -234,14 +408,14 @@ function QuantityLine({
     // Several items: no one number. A low one still says so.
     return c.state === "low" ? (
       <span className="flex items-center justify-center">
-        <StockGlyph state="low" size={20} tone="current" />
+        <StockGlyph state="low" size={20} tone="current" className="-my-0.5" />
       </span>
     ) : null;
   }
   if (c.state === "low") {
     return (
       <span className="flex items-center justify-center gap-0.5">
-        <StockGlyph state="low" size={20} tone="current" />
+        <StockGlyph state="low" size={20} tone="current" className="-my-0.5" />
         <span className="type-code font-bold">{c.quantity}</span>
       </span>
     );
@@ -361,14 +535,7 @@ function CellContent({
     return (
       <>
         <span className="flex min-w-0 items-start justify-center">
-          <span
-            className={cx(
-              "type-code line-clamp-2 min-w-0 font-bold [overflow-wrap:anywhere]",
-              pictureFit?.size,
-            )}
-          >
-            <SizeText size={size} />
-          </span>
+          <SizeLines size={size} />
         </span>
         <span
           aria-hidden="true"
@@ -401,15 +568,7 @@ function CellContent({
   return (
     <>
       <span className="flex min-w-0 items-start justify-center">
-        <span
-          className={cx(
-            "type-code line-clamp-2 min-w-0 font-bold [overflow-wrap:anywhere]",
-            fit?.size,
-          )}
-        >
-          <SizeText size={size} />
-        </span>
-        {plusMark}
+        <SizeLines size={size} beside={plus} />
       </span>
       <span
         className={cx(

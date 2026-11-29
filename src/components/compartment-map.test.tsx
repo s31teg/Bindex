@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { SIZE_STEPS_PX, sizeLevels } from "@/lib/size-lines";
 import {
   CompartmentMap,
   compartmentLabel,
   compartmentName,
   fitClasses,
   type MapCompartment,
+  SIZE_STEP_CLASSES,
 } from "./compartment-map";
 import { CompartmentMapKey } from "./compartment-map-key";
 
@@ -335,6 +337,21 @@ const one = (
   return html.slice(html.indexOf('<div role="img" data-map-cell'));
 };
 
+/** One line of a size, as the cell draws it (a block that never wraps). */
+const sizeLine = (text: string, face = "type-code font-bold") =>
+  `<span class="block whitespace-nowrap ${face}">${text}</span>`;
+
+/** The size of a cell: everything inside its data-cell-size span, to the span's end. */
+const sizeOf = (html: string) => {
+  const start = html.indexOf("<span data-cell-size");
+  expect(start).toBeGreaterThanOrEqual(0);
+  return html.slice(start);
+};
+
+/** The classes of the wrapper that shows a level from its step. */
+const showFrom = (px: number) => `<span class="hidden @min-[${px}px]:block">`;
+const hideFrom = (px: number) => `<span class="block @min-[${px}px]:hidden">`;
+
 const hexNut: Partial<MapCompartment> = {
   state: "occupied",
   quantity: 20,
@@ -381,32 +398,109 @@ describe("a cell with words", () => {
     expect(html).not.toContain('aria-label="In stock"');
   });
 
-  it("takes one line for the size from its step, and two lines below it, with the name hidden until the step", () => {
+  it("sets a short size once, on one line that never wraps, with the name hidden until its step", () => {
     const html = one(hexNut);
-    expect(html).toMatch(
-      /class="type-code line-clamp-2 min-w-0 font-bold \[overflow-wrap:anywhere\] @min-\[48px\]:line-clamp-1"/,
+    expect(html).toContain(
+      `<span data-cell-size="" class="block min-w-0">${sizeLine("M3")}</span>`,
     );
+    // One copy of the text: no level is hidden behind another.
+    expect(html.match(/>M3</g)).toHaveLength(1);
+    expect(html).not.toContain("line-clamp");
     expect(html).toMatch(
       /class="type-caption-condensed hidden truncate @min-\[48px\]:block text-muted"/,
     );
   });
 
-  it("uses the step a longer size needs", () => {
+  it("uses the step a longer size needs, for the name and for the one line", () => {
     const html = one({
       ...hexNut,
       words: { size: "M3×10×5", name: "Screw" },
     });
-    expect(html).toContain("@min-[56px]:line-clamp-1");
+    // Seven characters: one line from 50.4 px, the name from the 56 px step.
+    expect(html).toContain(
+      `${showFrom(50.4)}${sizeLine("M3×10×5")}</span>${hideFrom(50.4)}${sizeLine("M3×10")}${sizeLine("×5")}</span>`,
+    );
     expect(html).toContain("@min-[56px]:block");
   });
 
-  it("breaks a size only before a ×, with a <wbr>", () => {
+  it("sets M2×3.5×4 as three levels, each in a nowrap block of its own and none left to the browser", () => {
     const html = one({
       ...hexNut,
       words: { size: "M2×3.5×4", name: "Screw" },
     });
-    expect(html).toContain("M2<wbr/>×3.5<wbr/>×4");
-    expect(html).not.toMatch(/<wbr\/>[^×]/);
+    expect(sizeOf(html)).toContain(
+      `<span data-cell-size="" class="block min-w-0">${showFrom(57.6)}${sizeLine("M2×3.5×4")}</span>` +
+        `${hideFrom(57.6)}${showFrom(43.2)}${sizeLine("M2×3.5")}${sizeLine("×4")}</span>` +
+        `${hideFrom(43.2)}${sizeLine("M2", "type-code-stack")}${sizeLine("×3.5", "type-code-stack")}${sizeLine("×4", "type-code-stack")}</span></span></span>`,
+    );
+    expect(html).not.toContain("<wbr");
+    expect(html).not.toContain("line-clamp");
+    expect(html).not.toContain("overflow-wrap");
+    // The last level has no step: every cell holds it.
+    expect(html).not.toContain("…");
+  });
+
+  it("breaks only between parts: before a ×, at a space, after a hyphen, never inside a number", () => {
+    const lines = (size: string) =>
+      sizeLevels(size).flatMap((level) => level.lines);
+    for (const size of [
+      "M10×100",
+      "M2.5×12",
+      "M3×5.7×10.5",
+      "0.75 mm²",
+      "221-413",
+      "1/4-20×1",
+    ]) {
+      for (const line of lines(size)) {
+        expect(line).not.toMatch(/^\.|\.$/u);
+        expect(line.trim()).toBe(line);
+      }
+    }
+    expect(lines("M10×100")).toContain("M10");
+    expect(lines("M2.5×12")).toContain("M2.5");
+    expect(lines("M3×5.7×10.5")).toContain("×10.5");
+    expect(lines("0.75 mm²")).toEqual(["0.75 mm²", "0.75", "mm²"]);
+    expect(lines("221-413")).toEqual(["221-413", "221-", "413"]);
+  });
+
+  it("falls to 10 px type only after every 12 px level, and cuts only a part no level holds", () => {
+    const diode = one({ ...hexNut, words: { size: "1N4007", name: "Diode" } });
+    expect(diode).toContain(
+      `${showFrom(43.2)}${sizeLine("1N4007")}</span>${hideFrom(43.2)}${sizeLine("1N4007", "type-code-small")}`,
+    );
+    // A code that breaks between letters and digits is held whole, never cut.
+    const chip = one({
+      ...hexNut,
+      words: { size: "SN74HC595N", name: "Shift register" },
+    });
+    expect(chip).not.toContain("…");
+    expect(chip).toContain(sizeLine("SN74HC", "type-code-small"));
+    // The cut is the one place an ellipsis is drawn: at the end of a line, set
+    // in code, a text for each step of the cell, never by the browser.
+    const cut = one({
+      ...hexNut,
+      words: { size: "ABCDEFGHIJ", name: "Part" },
+    });
+    expect(cut).toContain(sizeLine("ABCDE…", "type-code-small"));
+    expect(cut).toContain(sizeLine("ABCDEFG…", "type-code-small"));
+    expect(cut).not.toContain("text-ellipsis");
+    // No size that fits whole is cut.
+    expect(one(hexNut)).not.toContain("text-ellipsis");
+    expect(
+      one({ ...hexNut, words: { size: "M2×3.5×4", name: "Insert" } }),
+    ).not.toContain("text-ellipsis");
+  });
+
+  it("has a class for every step, written whole, and no step without one", () => {
+    expect(
+      Object.keys(SIZE_STEP_CLASSES)
+        .map(Number)
+        .sort((a, b) => a - b),
+    ).toEqual([...SIZE_STEPS_PX]);
+    for (const [px, [show, hide]] of Object.entries(SIZE_STEP_CLASSES)) {
+      expect(show).toBe(`@min-[${px}px]:block`);
+      expect(hide).toBe(`@min-[${px}px]:hidden`);
+    }
   });
 
   it("shows the name from the 48 px step in a cell two rows tall, whatever the size", () => {
@@ -415,7 +509,8 @@ describe("a cell with words", () => {
       rowSpan: 2,
       words: { size: "M3×10×5", name: "Screw" },
     });
-    expect(html).toContain("@min-[56px]:line-clamp-1");
+    // The size keeps its own levels; the name is not tied to them.
+    expect(html).toContain(showFrom(50.4));
     expect(html).toMatch(/hidden truncate @min-\[48px\]:block/);
     expect(html).not.toContain("@min-[56px]:block");
   });
@@ -471,14 +566,34 @@ describe("a cell with words", () => {
       words: { size: "M5", name: "Nyloc nut" },
       itemCount: 2,
     });
+    // The "+1" stands at the end of the size's first line, in its own type.
     expect(html).toContain(
-      '<span class="type-code flex-none pl-0.5 font-bold">+1</span>',
+      `<span class="flex min-w-0 justify-center">${sizeLine("M5")}<span class="flex-none type-code font-bold pl-0.5">+1</span></span>`,
     );
     expect(html).toMatch(
       /hidden truncate @min-\[48px\]:block text-muted">2 items</,
     );
     expect(html).not.toContain(">Nyloc nut<");
     expect(html).not.toContain("type-code block");
+  });
+
+  it("a '+1' stays on the first line of a size on three lines, and in 10 px type has no gap", () => {
+    const stack = one({
+      state: "occupied",
+      words: { size: "M2×3.5×4", name: "Insert" },
+      itemCount: 2,
+    });
+    expect(stack).toContain(
+      `<span class="flex min-w-0 justify-center">${sizeLine("M2", "type-code-stack")}<span class="flex-none type-code-stack pl-0.5">+1</span></span>${sizeLine("×3.5", "type-code-stack")}${sizeLine("×4", "type-code-stack")}`,
+    );
+    const small = one({
+      state: "occupied",
+      words: { size: "M2.5×12", name: "Screw" },
+      itemCount: 2,
+    });
+    expect(small).toContain(
+      `<span class="flex min-w-0 justify-center">${sizeLine("M2.5", "type-code-small")}<span class="flex-none type-code-small">+1</span></span>${sizeLine("×12", "type-code-small")}`,
+    );
   });
 
   it("several items without a size put the '+n' beside the first word", () => {
@@ -534,6 +649,38 @@ describe("a cell's quantity line", () => {
     const html = one({ ...hexNut, quantity: 0 });
     expect(html).toContain('<span class="type-code block text-muted">0</span>');
     expect(html).not.toContain("<svg");
+  });
+
+  it("the glyph keeps its 20 px box and takes 2 px of the line above and below, so the line is 16 px", () => {
+    for (const html of [
+      one({ ...hexNut, state: "low", quantity: 6 }),
+      one({ ...hexNut, state: "out", quantity: undefined }),
+      one({ ...hexNut, state: "low", quantity: undefined, itemCount: 2 }),
+      one({ ...hexNut, state: "low", quantity: 6 }, { selectedId: "x" }),
+    ]) {
+      expect(html).toMatch(/<svg[^>]*-my-0\.5/);
+    }
+    // In stock there is no glyph to adjust.
+    expect(one(hexNut)).not.toContain("-my-0.5");
+  });
+
+  it("shows the glyph and the number of a low or out cell under a size on three lines", () => {
+    const insert = { size: "M2×3.5×4", name: "Heat-set insert" };
+    const low = one({ ...hexNut, state: "low", quantity: 5, words: insert });
+    expect(low).toContain('aria-label="Low stock"');
+    expect(low).toMatch(
+      /type-code-stack">×4<\/span>[\s\S]*Low stock[\s\S]*>5<\/span>/,
+    );
+    const out = one({
+      ...hexNut,
+      state: "out",
+      quantity: undefined,
+      words: insert,
+    });
+    expect(out).toContain('aria-label="Out of stock"');
+    expect(out).toMatch(/Out of stock[\s\S]*>0<\/span>/);
+    const stocked = one({ ...hexNut, quantity: 120, words: insert });
+    expect(stocked).toMatch(/type-code-stack">×4<\/span>[\s\S]*>120<\/span>/);
   });
 
   it("several items, low: the low glyph alone; out: the out glyph with 0", () => {
@@ -668,7 +815,9 @@ describe("a cell with a picture", () => {
     expect(html).toMatch(
       /data-cell-picture="" class="hidden @min-\[36px\]:block"/,
     );
-    expect(html).toContain("@min-[36px]:line-clamp-1");
+    // Where the strip shows the size is on one line, whole, in every cell.
+    expect(sizeOf(html)).toContain(sizeLine("M3"));
+    expect(html).not.toContain("line-clamp");
   });
 
   it("waits for the room a longer size needs, as the name does", () => {
@@ -684,7 +833,7 @@ describe("a cell with a picture", () => {
     expect(html).toMatch(
       /data-cell-picture="" class="hidden @min-\[56px\]:block"/,
     );
-    expect(html).toContain("@min-[56px]:line-clamp-1");
+    expect(html).toContain(showFrom(50.4));
   });
 
   it("shows the strip in the one line of a selected or low cell, with their colours unchanged", () => {
@@ -805,7 +954,10 @@ describe("a run mark", () => {
   });
 
   it("a map with no run field renders exactly as before", () => {
-    // The hash is of this markup made by the component as it was before the run mark was added.
+    // The hash is of this markup as the component makes it now. It was recomputed when the held part's
+    // size became lines the component sets itself (amendment 27(b)): that markup changed on purpose.
+    // What stays pinned is everything else, and the next test says a map without a run field is the
+    // same as one whose run is absent.
     const cells: MapCompartment[] = [
       c("a1", 0, 0, { state: "occupied" }),
       c("b2", 1, 1, {
@@ -859,8 +1011,29 @@ describe("a run mark", () => {
       render(<CompartmentMapKey />),
     ].join("\n");
     expect(createHash("sha256").update(markup).digest("hex")).toBe(
-      "7bee7f8b907d11c18e2bc9d17227902fe00e2b6d8c028d87213a0c42727861f0",
+      "0771bc063125f9513a9f9c5b5dc16d086f1fa8d0a8cc8897ce98d0060f6c4aea",
     );
+  });
+
+  it("a cell whose run is absent renders the same as a cell with no run field", () => {
+    const held = c("a1", 0, 0, {
+      state: "low",
+      quantity: 5,
+      itemName: "Heat-set insert",
+      words: { size: "M2×3.5×4", name: "Heat-set insert", kind: "part" },
+      itemCount: 1,
+    });
+    const without = render(
+      <CompartmentMap rows={2} cols={6} compartments={[held]} />,
+    );
+    const absent = render(
+      <CompartmentMap
+        rows={2}
+        cols={6}
+        compartments={[{ ...held, run: undefined }]}
+      />,
+    );
+    expect(absent).toBe(without);
   });
 
   it("the key of a run's map says In this run, in ink, in place of Selected", () => {

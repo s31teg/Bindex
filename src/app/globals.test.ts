@@ -147,3 +147,45 @@ describe("components carry no raw colours or palette classes (amendment 1)", () 
     }
   });
 });
+
+describe("the type roles of a map cell's size against design/tokens.json", () => {
+  const roles = JSON.parse(
+    readFileSync(join(root, "design/tokens.json"), "utf8"),
+  ).type as Record<
+    string,
+    {
+      size: number;
+      lineHeight: number;
+      weight: number;
+      width: number;
+      tracking: number;
+      numeric: string;
+    }
+  >;
+  const utility = (name: string) =>
+    new RegExp(`@utility ${name}\\s*{([^}]*)}`).exec(css)?.[1] ?? "";
+
+  it.each([
+    ["codeStack", "type-code-stack"],
+    ["codeSmall", "type-code-small"],
+  ])("%s is the utility %s, with the token's values", (token, name) => {
+    const role = roles[token];
+    expect(role).toBeDefined();
+    const body = utility(name);
+    expect(body).toContain(`font-size: ${role?.size}px;`);
+    expect(body).toContain(`line-height: ${role?.lineHeight}px;`);
+    expect(body).toContain(`font-weight: ${role?.weight};`);
+    expect(body).toContain(`font-stretch: ${role?.width}%;`);
+    expect(body).toContain("letter-spacing: 0;");
+    expect(body).toContain("font-variant-numeric: tabular-nums;");
+    expect(role?.tracking).toBe(0);
+    expect(role?.numeric).toBe("tabular-nums");
+  });
+
+  it("keeps 12 px as the minimum for every role but codeSmall", () => {
+    for (const [name, role] of Object.entries(roles)) {
+      if (name === "codeSmall") expect(role.size).toBe(10);
+      else expect(role.size, name).toBeGreaterThanOrEqual(12);
+    }
+  });
+});

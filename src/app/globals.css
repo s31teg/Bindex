@@ -348,6 +348,24 @@
   font-stretch: 75%;
   letter-spacing: 0;
 }
+@utility type-code-stack {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 12px;
+  font-weight: 700;
+  font-stretch: 75%;
+  letter-spacing: 0;
+}
+@utility type-code-small {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  line-height: 12px;
+  font-weight: 700;
+  font-stretch: 75%;
+  letter-spacing: 0;
+}
 @utility type-qty-sm {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
