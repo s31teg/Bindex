@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { KIND_IDS } from "@/lib/part-kind/kinds";
+import { RUN_KIND_IDS } from "@/lib/item-run";
 import { runInputSchema } from "@/server/services/item-runs";
 
 /**
@@ -11,7 +11,7 @@ export const runActionSchema = runInputSchema;
 
 export const runGridSchema = z
   .object({
-    kind: z.enum(KIND_IDS),
+    kind: z.enum(RUN_KIND_IDS),
     split: z
       .object({
         thread: z.string().max(8).optional(),

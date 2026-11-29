@@ -1,20 +1,33 @@
 import {
+  BT_DIAMETERS,
+  BT_LENGTH_RANGE,
+  DOWEL_DIAMETERS,
+  dowelLengthRange,
   fhcsMinLength,
   INSERT_LENGTH_RANGE,
   insertOdRange,
+  isBtDiameter,
+  isDowelDiameter,
   isThreadSize,
+  MAGNET_RANGE,
+  magnetThicknessRange,
+  PLUNGER_BODY,
+  plungerKey,
   SCREW_LENGTH_RANGE,
-  type ThreadSize,
+  WASHER_DIM_RANGE,
 } from "./dimensions";
 import {
   clamp,
   PART_MATERIALS,
-  PART_TYPES,
   type PartDrawing,
   type PartMaterial,
-  type PartType,
   roundTo,
 } from "./drawing";
+import {
+  PICTURE_TYPES,
+  type PictureDrawing,
+  type PictureType,
+} from "./picture-drawing";
 
 /**
  * The address of a part's picture, and the rules a request for one must meet.
@@ -92,52 +105,215 @@ export function pictureRatioFor(ratio: number | undefined): PictureRatio {
  * inside their limits), the size, the ratio and the colour scheme.
  */
 export type PictureRequest = {
-  drawing: PartDrawing;
+  drawing: PictureDrawing;
   size: PictureSize;
   ratio: PictureRatio;
   scheme: ColourScheme;
 };
 
 /** The same drawing with every number clamped and rounded to the grid the address uses. */
-export function canonicalDrawing(drawing: PartDrawing): PartDrawing {
-  const { type, thread, material } = drawing;
-  if (type === "nut" || type === "washer") {
-    return { type, thread, length: null, outerDiameter: null, material };
-  }
-  if (type === "insert") {
-    const range = insertOdRange(thread);
-    return {
-      type,
-      thread,
-      length: roundTo(
-        clamp(
-          drawing.length ?? INSERT_LENGTH_RANGE.min,
-          INSERT_LENGTH_RANGE.min,
-          INSERT_LENGTH_RANGE.max,
+export function canonicalDrawing(drawing: PartDrawing): PartDrawing;
+export function canonicalDrawing(drawing: PictureDrawing): PictureDrawing;
+export function canonicalDrawing(drawing: PictureDrawing): PictureDrawing {
+  switch (drawing.type) {
+    case "nut":
+    case "washer": {
+      const { type, thread, material } = drawing;
+      return { type, thread, length: null, outerDiameter: null, material };
+    }
+    case "insert": {
+      const { type, thread, material } = drawing;
+      const range = insertOdRange(thread);
+      return {
+        type,
+        thread,
+        length: roundTo(
+          clamp(
+            drawing.length ?? INSERT_LENGTH_RANGE.min,
+            INSERT_LENGTH_RANGE.min,
+            INSERT_LENGTH_RANGE.max,
+          ),
+          0.5,
         ),
-        0.5,
-      ),
-      outerDiameter: roundTo(
-        clamp(drawing.outerDiameter ?? range.min, range.min, range.max),
+        outerDiameter: roundTo(
+          clamp(drawing.outerDiameter ?? range.min, range.min, range.max),
+          0.1,
+        ),
+        material,
+      };
+    }
+    case "bhcs":
+    case "shcs":
+    case "fhcs": {
+      const { type, thread, material } = drawing;
+      return {
+        type,
+        thread,
+        length: roundTo(
+          clamp(
+            drawing.length ?? SCREW_LENGTH_RANGE.min,
+            type === "fhcs" ? fhcsMinLength(thread) : SCREW_LENGTH_RANGE.min,
+            SCREW_LENGTH_RANGE.max,
+          ),
+          0.5,
+        ),
+        outerDiameter: null,
+        material,
+      };
+    }
+    case "squarenut": {
+      const { type, thread, material } = drawing;
+      return { type, thread, length: null, outerDiameter: null, material };
+    }
+    case "washerdim": {
+      const { type, thread, material } = drawing;
+      const range = WASHER_DIM_RANGE[thread];
+      return {
+        type,
+        thread,
+        length: roundTo(clamp(drawing.length, range.h.min, range.h.max), 0.1),
+        outerDiameter: roundTo(
+          clamp(drawing.outerDiameter, range.od.min, range.od.max),
+          0.1,
+        ),
+        material,
+      };
+    }
+    case "dowel": {
+      const { type, material } = drawing;
+      const od = roundTo(drawing.outerDiameter, 0.1);
+      const range = dowelLengthRange(od);
+      return {
+        type,
+        thread: null,
+        length: roundTo(clamp(drawing.length, range.min, range.max), 0.5),
+        outerDiameter: od,
+        material,
+      };
+    }
+    case "magnet": {
+      const { type, material } = drawing;
+      const od = roundTo(
+        clamp(
+          drawing.outerDiameter,
+          MAGNET_RANGE.diameter.min,
+          MAGNET_RANGE.diameter.max,
+        ),
         0.1,
-      ),
-      material,
-    };
+      );
+      const range = magnetThicknessRange(od);
+      return {
+        type,
+        thread: null,
+        length: roundTo(clamp(drawing.length, range.min, range.max), 0.1),
+        outerDiameter: od,
+        material,
+      };
+    }
+    case "plunger": {
+      const { type, material } = drawing;
+      return {
+        type,
+        thread: null,
+        length: roundTo(drawing.length, 0.1),
+        outerDiameter: roundTo(drawing.outerDiameter, 0.1),
+        material,
+      };
+    }
+    case "btbhcs":
+    case "btshcs": {
+      const { type, material } = drawing;
+      return {
+        type,
+        thread: null,
+        length: roundTo(
+          clamp(drawing.length, BT_LENGTH_RANGE.min, BT_LENGTH_RANGE.max),
+          0.5,
+        ),
+        outerDiameter: roundTo(drawing.outerDiameter, 0.1),
+        material,
+      };
+    }
   }
-  return {
-    type,
-    thread,
-    length: roundTo(
-      clamp(
-        drawing.length ?? SCREW_LENGTH_RANGE.min,
-        type === "fhcs" ? fhcsMinLength(thread) : SCREW_LENGTH_RANGE.min,
-        SCREW_LENGTH_RANGE.max,
-      ),
-      0.5,
-    ),
-    outerDiameter: null,
-    material,
-  };
+}
+
+/**
+ * Which parameters an address of each type carries: "thread", "length" and
+ * "od" are each required or refused. `length` is a thickness for a magnet and
+ * a sized washer; `od` is the diameter of a dowel, magnet, plunger body and BT
+ * screw.
+ */
+const PARAMS_OF: Record<
+  PictureType,
+  { thread: boolean; length: boolean; od: boolean }
+> = {
+  bhcs: { thread: true, length: true, od: false },
+  shcs: { thread: true, length: true, od: false },
+  fhcs: { thread: true, length: true, od: false },
+  nut: { thread: true, length: false, od: false },
+  washer: { thread: true, length: false, od: false },
+  insert: { thread: true, length: true, od: true },
+  squarenut: { thread: true, length: false, od: false },
+  washerdim: { thread: true, length: true, od: true },
+  dowel: { thread: false, length: true, od: true },
+  magnet: { thread: false, length: true, od: true },
+  plunger: { thread: false, length: true, od: true },
+  btbhcs: { thread: false, length: true, od: true },
+  btshcs: { thread: false, length: true, od: true },
+};
+
+/** The materials an address of each type may name: a magnet or a plunger is drawn steel only, a BT screw steel or black. */
+const MATERIALS_OF: Record<PictureType, readonly PartMaterial[]> = {
+  bhcs: PART_MATERIALS,
+  shcs: PART_MATERIALS,
+  fhcs: PART_MATERIALS,
+  nut: PART_MATERIALS,
+  washer: PART_MATERIALS,
+  insert: PART_MATERIALS,
+  squarenut: PART_MATERIALS,
+  washerdim: PART_MATERIALS,
+  dowel: PART_MATERIALS,
+  magnet: ["steel"],
+  plunger: ["steel"],
+  btbhcs: ["steel", "black"],
+  btshcs: ["steel", "black"],
+};
+
+/** The materials an address of a type may name. */
+export function materialsOf(type: PictureType): readonly PartMaterial[] {
+  return MATERIALS_OF[type];
+}
+
+/** What makes a canonical drawing one that cannot exist: a size outside the table of its type. */
+function sizeRefusal(
+  drawing: PictureDrawing,
+): { field: string; message: string } | null {
+  switch (drawing.type) {
+    case "dowel":
+      return isDowelDiameter(drawing.outerDiameter)
+        ? null
+        : {
+            field: "od",
+            message: `The diameter of a dowel pin must be one of ${DOWEL_DIAMETERS.join(", ")}.`,
+          };
+    case "plunger":
+      return plungerKey(drawing.outerDiameter, drawing.length) in PLUNGER_BODY
+        ? null
+        : {
+            field: "od",
+            message: `The size of a plunger must be one of ${Object.keys(PLUNGER_BODY).join(", ")}.`,
+          };
+    case "btbhcs":
+    case "btshcs":
+      return isBtDiameter(drawing.outerDiameter)
+        ? null
+        : {
+            field: "od",
+            message: `The diameter of a BT screw must be one of ${BT_DIAMETERS.join(", ")}.`,
+          };
+    default:
+      return null;
+  }
 }
 
 function number(value: number): string {
@@ -150,14 +326,14 @@ function number(value: number): string {
  * `size` is a listed size (see pictureSizeFor for choosing one).
  */
 export function partPictureUrl(
-  drawing: PartDrawing,
+  drawing: PictureDrawing,
   options: { size: PictureSize; ratio?: number; scheme: ColourScheme },
 ): string {
   const d = canonicalDrawing(drawing);
   const params = new URLSearchParams();
   params.set("v", String(PICTURE_VERSION));
   params.set("type", d.type);
-  params.set("thread", d.thread);
+  if (d.thread !== null) params.set("thread", d.thread);
   if (d.length !== null) params.set("length", number(d.length));
   if (d.outerDiameter !== null) params.set("od", number(d.outerDiameter));
   params.set("material", d.material);
@@ -184,7 +360,7 @@ export type PartPictureSet = {
 };
 
 export function partPictureSet(
-  drawing: PartDrawing,
+  drawing: PictureDrawing,
   slot: { width: number; height: number },
 ): PartPictureSet {
   const size = pictureSizeFor(slot.width, slot.height);
@@ -247,18 +423,30 @@ export function parsePictureQuery(query: RawPictureQuery): PictureQueryResult {
     return fail("v", `The picture version must be ${PICTURE_VERSION}.`);
   }
   const type = single(query.type);
-  if (!type || !(PART_TYPES as readonly string[]).includes(type)) {
-    return fail("type", `The type must be one of ${PART_TYPES.join(", ")}.`);
+  if (!type || !(PICTURE_TYPES as readonly string[]).includes(type)) {
+    return fail("type", `The type must be one of ${PICTURE_TYPES.join(", ")}.`);
   }
+  const params = PARAMS_OF[type as PictureType];
   const thread = single(query.thread);
-  if (!isThreadSize(thread)) {
-    return fail("thread", "The thread is not one that Bindex draws.");
+  if (params.thread) {
+    if (!isThreadSize(thread)) {
+      return fail("thread", "The thread is not one that Bindex draws.");
+    }
+  } else if (query.thread !== undefined) {
+    return fail("thread", `A ${type} has no thread.`);
   }
   const material = single(query.material);
   if (!material || !(PART_MATERIALS as readonly string[]).includes(material)) {
     return fail(
       "material",
       `The material must be one of ${PART_MATERIALS.join(", ")}.`,
+    );
+  }
+  const allowed = MATERIALS_OF[type as PictureType];
+  if (!(allowed as readonly string[]).includes(material)) {
+    return fail(
+      "material",
+      `The material of a ${type} must be ${allowed.join(" or ")}.`,
     );
   }
   const size = single(query.size)
@@ -273,30 +461,30 @@ export function parsePictureQuery(query: RawPictureQuery): PictureQueryResult {
     return fail("scheme", "The scheme must be light or dark.");
   }
 
-  const wantsLength = type !== "nut" && type !== "washer";
-  const wantsOd = type === "insert";
   const lengthText = single(query.length);
   const odText = single(query.od);
-  if (query.length !== undefined && !wantsLength) {
+  if (query.length !== undefined && !params.length) {
     return fail("length", `A ${type} has no length.`);
   }
-  if (query.od !== undefined && !wantsOd) {
+  if (query.od !== undefined && !params.od) {
     return fail("od", `A ${type} has no outside diameter.`);
   }
-  if (wantsLength && (!lengthText || !DECIMAL.test(lengthText))) {
+  if (params.length && (!lengthText || !DECIMAL.test(lengthText))) {
     return fail("length", "The length must be a number of millimetres.");
   }
-  if (wantsOd && (!odText || !DECIMAL.test(odText))) {
+  if (params.od && (!odText || !DECIMAL.test(odText))) {
     return fail("od", "The outside diameter must be a number of millimetres.");
   }
 
   const drawing = canonicalDrawing({
-    type: type as PartType,
-    thread: thread as ThreadSize,
-    length: wantsLength ? Number(lengthText) : null,
-    outerDiameter: wantsOd ? Number(odText) : null,
-    material: material as PartMaterial,
-  });
+    type,
+    thread: params.thread ? thread : null,
+    length: params.length ? Number(lengthText) : null,
+    outerDiameter: params.od ? Number(odText) : null,
+    material,
+  } as PictureDrawing);
+  const refusal = sizeRefusal(drawing);
+  if (refusal) return fail(refusal.field, refusal.message);
   return { ok: true, request: { drawing, size, ratio, scheme } };
 }
 
@@ -306,7 +494,7 @@ export function pictureKey(request: PictureRequest): string {
   const parts = [
     `v${PICTURE_VERSION}`,
     drawing.type,
-    drawing.thread,
+    drawing.thread ?? "-",
     drawing.length === null ? "-" : number(drawing.length),
     drawing.outerDiameter === null ? "-" : number(drawing.outerDiameter),
     drawing.material,

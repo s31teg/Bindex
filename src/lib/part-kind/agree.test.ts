@@ -1,14 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { type PartDrawing, partDrawing } from "@/lib/part-picture";
+import { type PictureDrawing, partDrawing } from "@/lib/part-picture";
 import {
   GOLDEN_KINDS,
   GOLDEN_MATERIALS,
   GOLDEN_NAMES,
   GOLDEN_SPECS,
 } from "@/lib/part-picture/golden-corpus";
+import {
+  NEW_KINDS_KINDS,
+  NEW_KINDS_MATERIALS,
+  NEW_KINDS_NAMES,
+  NEW_KINDS_SPECS,
+} from "@/lib/part-picture/new-kinds-corpus";
 import { stripNoise } from "./noise";
 import { type PartReading, readPart } from "./read";
-import { ALLOWED, COMMON, SCREW_ALLOWED, STEEL_WORDS, wordsOf } from "./words";
+import {
+  ALLOWED,
+  COMMON,
+  DOWEL_WORDS,
+  MAGNET_WORDS,
+  PLUNGER_WORDS,
+  SCREW_ALLOWED,
+  SQUARE_NUT_WORDS,
+  STEEL_WORDS,
+  TAPPING_WORDS,
+  wordsOf,
+} from "./words";
 
 /** Allowed difference (a): a name with a refusing word reads as nothing (2.10). */
 function hasRefusingWord(name: string): boolean {
@@ -46,7 +63,7 @@ const SINGLE_LENGTH_SPECS: ReadonlySet<string> = new Set(
   ),
 );
 
-const FINISH: Record<PartDrawing["material"], string> = {
+const FINISH: Record<PictureDrawing["material"], string> = {
   steel: "plain",
   black: "black",
   brass: "brass",
@@ -65,19 +82,44 @@ function disagreement(input: {
   const reading = readPart(input);
   if (!reading) return "not read";
   const blank = (input.spec ?? "").trim() === "";
-  const wantKind =
-    drawing.type === "nut" ||
-    drawing.type === "washer" ||
-    drawing.type === "insert"
-      ? drawing.type
-      : "machine-screw";
+  const wantKind = (() => {
+    switch (drawing.type) {
+      case "nut":
+      case "squarenut":
+        return "nut";
+      case "washer":
+      case "washerdim":
+        return "washer";
+      case "insert":
+        return "insert";
+      case "bhcs":
+      case "shcs":
+      case "fhcs":
+        return "machine-screw";
+      case "btbhcs":
+      case "btshcs":
+        return "self-tapping-screw";
+      case "dowel":
+        return "dowel-pin";
+      case "magnet":
+        return "magnet";
+      case "plunger":
+        return "spring-plunger";
+    }
+  })();
   if (reading.kind !== wantKind) return `kind ${reading.kind}`;
   if (reading.kind === "machine-screw" && reading.head !== drawing.type) {
     return `head ${reading.head}`;
   }
-  if (reading.kind === "nut" && reading.style !== "hex") return "nut style";
-  if (reading.kind === "washer" && reading.style !== "flat") {
-    return "washer style";
+  if (reading.kind === "nut") {
+    const style = drawing.type === "squarenut" ? "square" : "hex";
+    if (reading.style !== style) return `nut style ${reading.style}`;
+  }
+  if (reading.kind === "washer") {
+    if (reading.style !== "flat") return "washer style";
+    if (drawing.type === "washerdim" && !blank && !reading.sits) {
+      return "washer does not sit";
+    }
   }
   if (
     reading.kind === "machine-screw" ||
@@ -104,6 +146,42 @@ function disagreement(input: {
         ? "plain"
         : FINISH[drawing.material];
     if (reading.finish !== finish) return `finish ${reading.finish}`;
+  }
+  if (reading.kind === "dowel-pin") {
+    if (reading.diameter !== drawing.outerDiameter) {
+      return `diameter ${reading.diameter}`;
+    }
+    if (reading.length !== drawing.length) return `length ${reading.length}`;
+    if (reading.finish !== FINISH[drawing.material]) {
+      return `finish ${reading.finish}`;
+    }
+  }
+  if (reading.kind === "magnet") {
+    if (!reading.disc) return "not a disc";
+    if (reading.diameter !== drawing.outerDiameter) {
+      return `diameter ${reading.diameter}`;
+    }
+    if (reading.thickness !== drawing.length) {
+      return `thickness ${reading.thickness}`;
+    }
+  }
+  if (reading.kind === "spring-plunger") {
+    if (!reading.smooth) return "not smooth";
+    if (reading.diameter !== drawing.outerDiameter) {
+      return `diameter ${reading.diameter}`;
+    }
+    if (reading.length !== drawing.length) return `length ${reading.length}`;
+  }
+  if (reading.kind === "self-tapping-screw") {
+    const head = drawing.type === "btbhcs" ? "bhcs" : "shcs";
+    if (reading.head !== head) return `head ${reading.head}`;
+    if (reading.size !== `BT${drawing.outerDiameter}`) {
+      return `size ${reading.size}`;
+    }
+    if (reading.length !== drawing.length) return `length ${reading.length}`;
+    if (reading.finish !== FINISH[drawing.material]) {
+      return `finish ${reading.finish}`;
+    }
   }
   return null;
 }
@@ -138,20 +216,31 @@ describe("the reader and partDrawing", () => {
       ...SCREW_ALLOWED,
       ...Object.values(ALLOWED).flatMap((set) => [...set]),
       ...STEEL_WORDS,
+      ...DOWEL_WORDS,
+      ...MAGNET_WORDS,
+      ...PLUNGER_WORDS,
+      ...SQUARE_NUT_WORDS,
+      ...TAPPING_WORDS,
     ]);
     words.delete("set");
-    const bases: [string, string][] = [
-      ["BHCS Machine Screw", "M3×12"],
-      ["Hex Nut", "M3"],
-      ["Flat Washer", "M3"],
-      ["Heat-set insert", "M3×5×4"],
+    const bases: [string, string, string | null][] = [
+      ["BHCS Machine Screw", "M3×12", null],
+      ["Hex Nut", "M3", null],
+      ["Flat Washer", "M3", null],
+      ["Heat-set insert", "M3×5×4", null],
+      ["D3 Dowel Pin", "3×10", "Stainless"],
+      ["Round Magnet", "10×3", "N52"],
+      ["Smooth Ball Spring Plunger", "3×4", null],
+      ["BHCS Self Tapping Screw", "BT3×8", null],
+      ["Square Nut", "M3", null],
+      ["Flat Washer", "M3×6×0.5", null],
     ];
     const failures: string[] = [];
     let drawn = 0;
-    for (const [base, spec] of bases) {
+    for (const [base, spec, material] of bases) {
       for (const word of words) {
         for (const name of [`${base} ${word}`, `${word} ${base}`]) {
-          const input = { name, spec, material: null, kind: "part" };
+          const input = { name, spec, material, kind: "part" };
           if (partDrawing(input)) drawn++;
           const problem = disagreement(input);
           if (problem) failures.push(`${name}: ${problem}`);
@@ -159,6 +248,30 @@ describe("the reader and partDrawing", () => {
       }
     }
     expect(drawn).toBeGreaterThan(100);
+    expect(failures.slice(0, 20)).toEqual([]);
+  });
+
+  it("agrees with partDrawing for the names of the newer types", () => {
+    const failures: string[] = [];
+    let drawn = 0;
+    for (const kind of NEW_KINDS_KINDS) {
+      for (const name of NEW_KINDS_NAMES) {
+        for (const spec of NEW_KINDS_SPECS) {
+          for (const material of NEW_KINDS_MATERIALS) {
+            const input = { name, spec, material, kind };
+            const drawing = partDrawing(input);
+            if (drawing && drawing.type !== "washer") drawn++;
+            const problem = disagreement(input);
+            if (problem) {
+              failures.push(
+                `${name} | ${spec} | ${material} | ${kind}: ${problem}`,
+              );
+            }
+          }
+        }
+      }
+    }
+    expect(drawn).toBeGreaterThanOrEqual(199);
     expect(failures.slice(0, 20)).toEqual([]);
   });
 

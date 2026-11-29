@@ -102,6 +102,22 @@ describe("InventoryRow", () => {
     expect(html).toContain('aria-label="In stock"');
   });
 
+  it("a dowel pin row keeps the 40 px picture slot", () => {
+    const html = render(
+      <InventoryRow
+        {...part}
+        name="D3 Dowel Pin"
+        spec="3×16 mm"
+        material="Stainless Steel"
+      />,
+    );
+    expect(html).toContain("<picture");
+    expect(html).toContain("type=dowel&amp;length=16&amp;od=3");
+    expect(html).toContain('width="40"');
+    expect(html).toContain('height="40"');
+    expect(html.indexOf("<picture")).toBeLessThan(html.indexOf("D3 Dowel Pin"));
+  });
+
   it("keeps glyphs in one column with a 3ch quantity box", () => {
     expect(render(<InventoryRow {...part} />)).toContain("min-width:3ch");
   });

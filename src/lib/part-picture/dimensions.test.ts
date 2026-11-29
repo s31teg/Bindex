@@ -1,17 +1,31 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   BHCS_HEAD,
+  BT_DIAMETERS,
+  BT_HEAD,
+  BT_LENGTH_RANGE,
+  BT_PITCH,
+  DOWEL_C,
+  DOWEL_DIAMETERS,
+  DOWEL_MAX_RATIO,
+  dowelLengthRange,
   FHCS_HEAD,
   INSERT_TYPICAL,
   insertOdRange,
+  MAGNET_RANGE,
+  magnetThicknessRange,
   NUT_BODY,
+  PLUNGER_BODY,
   SHCS_HEAD,
+  SQUARE_NUT_BODY,
   THREAD_DIAMETER,
   THREAD_PITCH,
   THREAD_SIZES,
   type ThreadSize,
   typicalScrewLength,
   WASHER_BODY,
+  WASHER_DIM_RANGE,
 } from "./dimensions";
 
 const TABLES = {
@@ -21,6 +35,7 @@ const TABLES = {
   NUT_BODY,
   WASHER_BODY,
   INSERT_TYPICAL,
+  SQUARE_NUT_BODY,
 };
 
 describe("the dimension tables", () => {
@@ -55,11 +70,16 @@ describe("the dimension tables", () => {
         .filter((size) => "estimate" in (table[size] as object))
         .map((size) => `${name} ${size}`),
     );
-    // ISO 7380-1 starts at M3; no table was found for a heat-set insert M10.
+    // ISO 7380-1 starts at M3; no table was found for a heat-set insert M10;
+    // DIN 557 has no row below M5, so the square nut's height there is 0.8 d.
     expect(estimates.sort()).toEqual([
       "BHCS_HEAD M2",
       "BHCS_HEAD M2.5",
       "INSERT_TYPICAL M10",
+      "SQUARE_NUT_BODY M2",
+      "SQUARE_NUT_BODY M2.5",
+      "SQUARE_NUT_BODY M3",
+      "SQUARE_NUT_BODY M4",
     ]);
   });
 
@@ -113,6 +133,10 @@ describe("the dimension tables", () => {
       const nut = NUT_BODY[size];
       expect(nut.s).toBeGreaterThan(d);
       expect(nut.m).toBeLessThan(nut.s);
+      const square = SQUARE_NUT_BODY[size];
+      expect(square.s).toBeGreaterThan(d);
+      expect(square.m).toBeLessThan(square.s);
+      expect(square.s).toBe(nut.s);
       const washer = WASHER_BODY[size];
       expect(washer.d1).toBeGreaterThan(d);
       expect(washer.d2).toBeGreaterThan(washer.d1);
@@ -131,6 +155,7 @@ describe("the dimension tables", () => {
       expect(BHCS_HEAD[b].dk).toBeGreaterThan(BHCS_HEAD[a].dk);
       expect(FHCS_HEAD[b].dk).toBeGreaterThan(FHCS_HEAD[a].dk);
       expect(NUT_BODY[b].s).toBeGreaterThan(NUT_BODY[a].s);
+      expect(SQUARE_NUT_BODY[b].s).toBeGreaterThan(SQUARE_NUT_BODY[a].s);
       expect(WASHER_BODY[b].d2).toBeGreaterThan(WASHER_BODY[a].d2);
       expect(INSERT_TYPICAL[b].od).toBeGreaterThan(INSERT_TYPICAL[a].od);
     }
@@ -140,5 +165,167 @@ describe("the dimension tables", () => {
     expect(typicalScrewLength("M3")).toBe(9);
     expect(typicalScrewLength("M2.5")).toBe(7.5);
     expect(typicalScrewLength("M10")).toBe(30);
+  });
+});
+
+const SOURCE = readFileSync(
+  new URL("./dimensions.ts", import.meta.url),
+  "utf8",
+);
+
+/** The comment block directly above `export const <name>` (or above the type or function it shares with). */
+function noteAbove(name: string): string {
+  const at = SOURCE.indexOf(`export const ${name}`);
+  expect(at, name).toBeGreaterThan(0);
+  const before = SOURCE.slice(0, at);
+  // walk back over any declarations that share the note (a type or a guard under the same block)
+  const end = before.lastIndexOf("*/");
+  return before
+    .slice(before.lastIndexOf("/**", end), end)
+    .replace(/\s*\n\s*\*\s*/g, " ");
+}
+
+describe("the tables for the plain parts", () => {
+  it("every new table names a standard or marks its rows estimate", () => {
+    for (const name of [
+      "DOWEL_DIAMETERS",
+      "DOWEL_C",
+      "MAGNET_RANGE",
+      "PLUNGER_BODY",
+      "SQUARE_NUT_BODY",
+      "BT_DIAMETERS",
+      "BT_HEAD",
+      "BT_PITCH",
+      "WASHER_DIM_RANGE",
+    ]) {
+      // DOWEL_C shares the note of the diameters above it, as the type and guard come between
+      const note =
+        name === "DOWEL_C" ? noteAbove("DOWEL_DIAMETERS") : noteAbove(name);
+      expect(note, name).toMatch(/ISO \d+|DIN \d+|no standard/i);
+    }
+    // the estimate list is explicit: the square nut's M2 to M4, every plunger row, every BT head row
+    expect(
+      Object.entries(SQUARE_NUT_BODY)
+        .filter(([, row]) => "estimate" in row)
+        .map(([size]) => size),
+    ).toEqual(["M2", "M2.5", "M3", "M4"]);
+    for (const [key, row] of Object.entries(PLUNGER_BODY)) {
+      expect("estimate" in row, `PLUNGER_BODY ${key}`).toBe(true);
+    }
+    for (const head of ["bhcs", "shcs"] as const) {
+      for (const size of Object.keys(BT_HEAD[head])) {
+        expect(
+          "estimate" in
+            BT_HEAD[head][size as keyof (typeof BT_HEAD)[typeof head]],
+          `BT_HEAD ${head} ${size}`,
+        ).toBe(true);
+      }
+    }
+    // DOWEL_C (ISO 2338) and the washer bounds are not estimates of a size
+    expect(Object.values(DOWEL_C).every((c) => typeof c === "number")).toBe(
+      true,
+    );
+  });
+
+  it("cites no web address, so no supplier is named", () => {
+    expect(SOURCE).not.toMatch(/https?:\/\/|www\./i);
+  });
+
+  it("DOWEL_C has the eight diameters", () => {
+    expect(
+      Object.keys(DOWEL_C)
+        .map(Number)
+        .sort((a, b) => a - b),
+    ).toEqual([2, 2.5, 3, 4, 5, 6, 8, 10]);
+    expect([...DOWEL_DIAMETERS]).toEqual([2, 2.5, 3, 4, 5, 6, 8, 10]);
+    // ISO 2338 table 1, c about
+    expect(DOWEL_C).toEqual({
+      2: 0.35,
+      2.5: 0.4,
+      3: 0.5,
+      4: 0.63,
+      5: 0.8,
+      6: 1.2,
+      8: 1.6,
+      10: 2,
+    });
+    // the end is rounded by less than the pin's radius
+    for (const d of DOWEL_DIAMETERS) expect(DOWEL_C[d]).toBeLessThan(d / 2);
+  });
+
+  it("limits a dowel's length to 25 diameters, and to 2 mm and 100 mm", () => {
+    expect(DOWEL_MAX_RATIO).toBe(25);
+    expect(dowelLengthRange(2)).toEqual({ min: 2, max: 50 });
+    expect(dowelLengthRange(2.5)).toEqual({ min: 2.5, max: 62.5 });
+    expect(dowelLengthRange(3)).toEqual({ min: 3, max: 75 });
+    expect(dowelLengthRange(4)).toEqual({ min: 4, max: 100 });
+    expect(dowelLengthRange(10)).toEqual({ min: 10, max: 100 });
+  });
+
+  it("WASHER_DIM_RANGE holds every ISO 7089 row", () => {
+    for (const size of THREAD_SIZES) {
+      const { d1, d2, h } = WASHER_BODY[size];
+      const range = WASHER_DIM_RANGE[size];
+      expect(d2, size).toBeGreaterThanOrEqual(range.od.min);
+      expect(d2, size).toBeLessThanOrEqual(range.od.max);
+      expect(h, size).toBeGreaterThanOrEqual(range.h.min);
+      expect(h, size).toBeLessThanOrEqual(range.h.max);
+      // and no washer in the range has a hole bigger than its outside
+      expect(range.od.min, size).toBeGreaterThanOrEqual(d1 + 1);
+    }
+    expect(Object.keys(WASHER_DIM_RANGE)).toEqual([...THREAD_SIZES]);
+  });
+
+  it("WASHER_DIM_RANGE is the rule it is made from, rounded to a tenth", () => {
+    const tenth = (x: number) => Math.round(x * 10) / 10;
+    // a minimum is rounded up and a maximum down; the 1e-9 keeps 0.24 from drifting under 0.2.
+    const up = (x: number) => tenth(Math.ceil(x * 10 - 1e-9) / 10);
+    const down = (x: number) => tenth(Math.floor(x * 10 + 1e-9) / 10);
+    for (const size of THREAD_SIZES) {
+      const d = THREAD_DIAMETER[size];
+      const { d1 } = WASHER_BODY[size];
+      expect(WASHER_DIM_RANGE[size], size).toEqual({
+        od: { min: up(Math.max(d1 + 1, 1.6 * d)), max: down(3.2 * d) },
+        h: { min: up(Math.max(0.08 * d, 0.2)), max: down(0.35 * d) },
+      });
+    }
+  });
+
+  it("the magnet's range is a disc: a diameter of 2 to 50 and a thickness up to the diameter", () => {
+    expect(MAGNET_RANGE).toEqual({
+      diameter: { min: 2, max: 50 },
+      thickness: { min: 0.5, max: 20 },
+    });
+    expect(magnetThicknessRange(2)).toEqual({ min: 0.5, max: 2 });
+    expect(magnetThicknessRange(10)).toEqual({ min: 0.5, max: 10 });
+    expect(magnetThicknessRange(50)).toEqual({ min: 0.5, max: 20 });
+  });
+
+  it("keeps the plunger rows inside their bodies, and gives the 2x3 no collar", () => {
+    expect(Object.keys(PLUNGER_BODY)).toEqual(["2x3", "3x4", "4x5", "5x6"]);
+    for (const [key, row] of Object.entries(PLUNGER_BODY)) {
+      const [d1, length] = key.split("x").map(Number) as [number, number];
+      expect(row.d2, key).toBeLessThan(d1);
+      expect(row.p, key).toBeLessThan(row.d2);
+      expect(row.d3, key).toBeGreaterThanOrEqual(d1);
+      expect(row.lc, key).toBeLessThan(length);
+    }
+    // no collar: the lip stays inside the body
+    expect(PLUNGER_BODY["2x3"]).toMatchObject({ d3: 2, lc: 0 });
+  });
+
+  it("gives every BT diameter a head of each kind, a pitch and a length range", () => {
+    expect([...BT_DIAMETERS]).toEqual([2, 2.5, 3]);
+    expect(BT_LENGTH_RANGE).toEqual({ min: 3, max: 25 });
+    for (const d of BT_DIAMETERS) {
+      const size = `BT${d}` as keyof typeof BT_PITCH;
+      expect(BT_PITCH[size]).toBeGreaterThan(0);
+      for (const head of ["bhcs", "shcs"] as const) {
+        const h = BT_HEAD[head][size];
+        expect(h.dk).toBeGreaterThan(d);
+        expect(h.t).toBeLessThan(h.k);
+        expect(h.s * 1.15).toBeLessThan(h.dk);
+      }
+    }
   });
 });

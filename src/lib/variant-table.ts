@@ -52,6 +52,7 @@ export type NotInCell = {
     | "no-size"
     | "no-head"
     | "no-style"
+    | "no-shape"
     | "half"
     | "no-ways"
     | "no-type"
@@ -178,6 +179,59 @@ export function tablePlace(reading: PartReading): TablePlace | NotInCell {
         colKey: reading.colour,
       };
     }
+    case "dowel-pin": {
+      if (reading.diameter === null || reading.length === null) {
+        return { reason: "no-size" };
+      }
+      if (reading.finish === null) return { reason: "finish" };
+      return {
+        kind: "dowel-pin",
+        tableKey: `dowel-pin|${reading.finish}`,
+        split: { finish: reading.finish },
+        rowKey: String(reading.length),
+        colKey: String(reading.diameter),
+      };
+    }
+    case "magnet": {
+      if (!reading.disc) return { reason: "no-shape" };
+      if (reading.diameter === null || reading.thickness === null) {
+        return { reason: "no-size" };
+      }
+      return {
+        kind: "magnet",
+        tableKey: "magnet",
+        split: {},
+        rowKey: String(reading.diameter),
+        colKey: String(reading.thickness),
+      };
+    }
+    case "spring-plunger": {
+      if (!reading.smooth) return { reason: "no-shape" };
+      if (reading.diameter === null || reading.length === null) {
+        return { reason: "no-size" };
+      }
+      return {
+        kind: "spring-plunger",
+        tableKey: "spring-plunger",
+        split: {},
+        rowKey: `${reading.diameter}x${reading.length}`,
+        colKey: "smooth",
+      };
+    }
+    case "self-tapping-screw": {
+      if (reading.head === "other") return { reason: "no-head" };
+      if (reading.size === null || reading.length === null) {
+        return { reason: "no-size" };
+      }
+      if (reading.finish === null) return { reason: "finish" };
+      return {
+        kind: "self-tapping-screw",
+        tableKey: `self-tapping-screw|${reading.size}|${reading.finish}`,
+        split: { thread: reading.size, finish: reading.finish },
+        rowKey: String(reading.length),
+        colKey: reading.head ?? "none",
+      };
+    }
   }
 }
 
@@ -193,6 +247,15 @@ const HEAD_COLUMNS: Record<string, { label: string; spoken: string }> = {
   shcs: { label: "SHCS", spoken: "Socket head (SHCS)" },
   fhcs: { label: "FHCS", spoken: "Flat head (FHCS)" },
 };
+/** The columns of a table of self-tapping screws: "none" is the screws whose name states no head. */
+const TAPPING_COLUMNS: Record<string, { label: string; spoken: string }> = {
+  bhcs: { label: "BHCS", spoken: "Button head (BHCS)" },
+  shcs: { label: "SHCS", spoken: "Socket head (SHCS)" },
+  none: { label: "Unnamed", spoken: "Head not named in the item's name" },
+};
+/** Under a table that has an Unnamed column. */
+export const UNNAMED_HINT =
+  "Unnamed: the item's name does not say which head. Add BHCS or SHCS to the name to draw it.";
 const NUT_COLUMNS = [
   "hex",
   "nyloc",
@@ -273,6 +336,19 @@ function rowAxis(place: TablePlace, insertSize: string | null): Axis {
           }
         : { key, label, spoken: label };
     }
+    case "dowel-pin":
+    case "self-tapping-screw":
+      return { key, label: `×${key}`, spoken: `${key} mm long` };
+    case "magnet":
+      return { key, label: `Ø${key}`, spoken: `${key} mm across` };
+    case "spring-plunger": {
+      const [d, length] = key.split("x");
+      return {
+        key,
+        label: `${d}×${length} mm`,
+        spoken: `${d} by ${length} mm`,
+      };
+    }
     case "crimp-terminal": {
       const type = place.split.type;
       if (type === "butt") return { key, label: "Splice", spoken: "Splice" };
@@ -303,6 +379,16 @@ function colAxis(kind: KindId, key: string): Axis {
       return { key, label: capital(key), spoken: capital(key) };
     case "crimp-terminal":
       return { key, label: capital(key), spoken: capital(key) };
+    case "dowel-pin":
+      return { key, label: `Ø${key}`, spoken: `${key} mm diameter` };
+    case "magnet":
+      return { key, label: `×${key}`, spoken: `${key} mm thick` };
+    case "spring-plunger":
+      return { key, label: "Smooth", spoken: "Smooth body" };
+    case "self-tapping-screw": {
+      const head = TAPPING_COLUMNS[key];
+      return { key, label: head?.label ?? key, spoken: head?.spoken ?? key };
+    }
   }
 }
 
@@ -318,6 +404,8 @@ function colOrder(kind: KindId): readonly string[] | null {
       return ["single", "twin"];
     case "crimp-terminal":
       return CRIMP_COLUMNS;
+    case "self-tapping-screw":
+      return Object.keys(TAPPING_COLUMNS);
     default:
       return null;
   }
@@ -352,6 +440,15 @@ function compareRows(kind: KindId, a: string, b: string): number {
     }
     case "crimp-terminal":
       return numberIn(a) - numberIn(b) || a.localeCompare(b);
+    case "dowel-pin":
+    case "magnet":
+    case "self-tapping-screw":
+      return numberIn(a) - numberIn(b) || a.localeCompare(b);
+    case "spring-plunger": {
+      const [dA, lA] = a.split("x").map(Number);
+      const [dB, lB] = b.split("x").map(Number);
+      return (dA ?? 0) - (dB ?? 0) || (lA ?? 0) - (lB ?? 0);
+    }
   }
 }
 
@@ -370,7 +467,14 @@ function compareSplits(a: TablePlace, b: TablePlace): number {
         CRIMP_TYPES.indexOf(a.split.type ?? "ring") -
         CRIMP_TYPES.indexOf(b.split.type ?? "ring")
       );
+    case "self-tapping-screw":
+      return (
+        numberIn(a.split.thread ?? "") - numberIn(b.split.thread ?? "") ||
+        finish
+      );
     case "lever-connector":
+    case "magnet":
+    case "spring-plunger":
       return 0;
     default:
       return finish;
@@ -401,6 +505,14 @@ function titleOf(place: TablePlace): string {
         female: "Female blades",
         male: "Male blades",
       }[place.split.type ?? "ring"];
+    case "dowel-pin":
+      return `Dowel pins${suffix}`;
+    case "magnet":
+      return "Magnets";
+    case "spring-plunger":
+      return "Spring plungers";
+    case "self-tapping-screw":
+      return `${place.split.thread} self-tapping screws${suffix}`;
   }
 }
 
@@ -438,6 +550,17 @@ export function variantShort(place: TablePlace, rowLabel: string): string {
       const type = place.split.type ?? "ring";
       const name = `${capital(col)} ${CRIMP_NAMES[type]}`;
       return type === "butt" ? name : `${name} ${rowLabel}`;
+    }
+    case "dowel-pin":
+      return `Dowel pin ${col}${rowLabel}`;
+    case "magnet":
+      return `Magnet ${place.rowKey}×${col}`;
+    case "spring-plunger":
+      return `Spring plunger ${place.rowKey.replace("x", "×")}`;
+    case "self-tapping-screw": {
+      const size = `${place.split.thread}${rowLabel}`;
+      if (col === "none") return `Self-tapping screw ${size}, head not named`;
+      return `Self-tapping ${col.toUpperCase()} ${size}`;
     }
   }
 }
@@ -528,8 +651,15 @@ export type VariantTable = {
   cols: Axis[];
   /** [row][col] */
   cells: VariantCell[][];
-  /** Per column: the first member (in row order) that `partDrawing` draws, or null. */
+  /**
+   * Per column: the first member (in row order) that `partDrawing` draws, or
+   * null. A table of dowel pins takes every column's head from one row (the
+   * first in which all columns have a drawn member), since two diameters of
+   * one proportion draw the same picture.
+   */
   picture: (TableMember | null)[];
+  /** A line under the table, or null. */
+  hint: string | null;
   majorityBox: string | null;
 };
 
@@ -628,15 +758,27 @@ export function buildTables(
       }),
     );
 
+    const drawnIn = (r: number, c: number): TableMember | null => {
+      const cell = cells[r]?.[c];
+      if (cell?.type !== "items") return null;
+      return cell.members.find((m) => partDrawing(m) !== null) ?? null;
+    };
     const picture = cols.map((_, c) => {
       for (let r = 0; r < rows.length; r++) {
-        const cell = cells[r]?.[c];
-        if (cell?.type !== "items") continue;
-        const drawn = cell.members.find((m) => partDrawing(m) !== null);
+        const drawn = drawnIn(r, c);
         if (drawn) return drawn;
       }
       return null;
     });
+    if (kind === "dowel-pin") {
+      for (let r = 0; r < rows.length; r++) {
+        const row = cols.map((_, c) => drawnIn(r, c));
+        if (row.every((member) => member !== null)) {
+          picture.splice(0, picture.length, ...row);
+          break;
+        }
+      }
+    }
 
     const boxes = entries.map((e) => e.member.place?.box ?? null);
     const nonNull = boxes.filter((b): b is string => b !== null);
@@ -656,6 +798,10 @@ export function buildTables(
         cols,
         cells,
         picture,
+        hint:
+          kind === "self-tapping-screw" && colKeys.includes("none")
+            ? UNNAMED_HINT
+            : null,
         majorityBox: majority(nonNull),
       },
     });

@@ -22,13 +22,14 @@ import {
   proposeNames,
   RUN_STEPS,
   type RunIssue,
+  type RunKindId,
   type RunLine,
   type RunStep,
   runHref,
   tickGrid,
   toRunInput,
 } from "@/lib/item-run";
-import { KIND_LABELS, type KindId } from "@/lib/part-kind/kinds";
+import { KIND_LABELS } from "@/lib/part-kind/kinds";
 import type { PlaceOption } from "@/lib/place-options";
 import type { RunGrid, RunSetup } from "@/server/services/item-runs";
 import { RunCheck } from "./run-check";
@@ -52,7 +53,7 @@ import { RunWhere } from "./run-where";
 import { type GridView, RunWhich } from "./run-which";
 
 /** The title of each step's header. */
-function titleOf(step: RunStep, kind: KindId | null): string {
+function titleOf(step: RunStep, kind: RunKindId | null): string {
   switch (step) {
     case "what":
       return "Add a run";
@@ -211,7 +212,7 @@ function RunSession({
   }, [step, address.step, address.kind, placeParam]);
 
   const go = useCallback(
-    (next: RunStep, forKind: KindId | null = kind) => {
+    (next: RunStep, forKind: RunKindId | null = kind) => {
       window.history.pushState(
         { bindexRun: token },
         "",

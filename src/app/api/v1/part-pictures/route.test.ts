@@ -158,6 +158,42 @@ describe("GET /api/v1/part-pictures", () => {
     expect(answer.status).toBe(200);
   });
 
+  it("answers 200 image/webp for type=dowel&length=16&od=3&material=steel&size=40x40&ratio=3&scheme=light", async () => {
+    const answer = await get(
+      `v=${PICTURE_VERSION}&type=dowel&length=16&od=3&material=steel&size=40x40&ratio=3&scheme=light`,
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("content-type")).toBe("image/webp");
+    expect(answer.headers.get("etag")).toBe(
+      `"v${PICTURE_VERSION}_dowel_-_16_3_steel_40x40_r3_light"`,
+    );
+    const meta = await sharp(
+      Buffer.from(await answer.arrayBuffer()),
+    ).metadata();
+    expect([meta.format, meta.width, meta.height, meta.hasAlpha]).toEqual([
+      "webp",
+      120,
+      120,
+      true,
+    ]);
+  });
+
+  it("answers a picture of every other new type", async () => {
+    const base = `v=${PICTURE_VERSION}&material=steel&size=40x40&ratio=1&scheme=dark`;
+    for (const query of [
+      "type=magnet&length=3&od=10",
+      "type=plunger&length=4&od=3",
+      "type=btbhcs&length=8&od=3",
+      "type=btshcs&length=12&od=2.5",
+      "type=squarenut&thread=M3",
+      "type=washerdim&thread=M3&length=0.5&od=6",
+    ]) {
+      const answer = await get(`${query}&${base}`);
+      expect(answer.status, query).toBe(200);
+      expect(answer.headers.get("content-type")).toBe("image/webp");
+    }
+  });
+
   it("does not draw again for a second request of the same picture", async () => {
     const query = `v=${PICTURE_VERSION}&type=washer&thread=M4&material=steel&size=96x96&ratio=1&scheme=light`;
     const service = partPictures();
@@ -296,6 +332,26 @@ describe("GET /api/v1/part-pictures", () => {
       "scheme",
     ],
     ["a parameter nobody knows", `${GOOD}&file=..%2Fx`, ""],
+    [
+      "a plunger size that is not in the table",
+      `v=${PICTURE_VERSION}&type=plunger&od=6&length=7&material=steel&size=64x64&ratio=1&scheme=light`,
+      "od",
+    ],
+    [
+      "a dowel with a thread",
+      `v=${PICTURE_VERSION}&type=dowel&thread=M3&od=3&length=16&material=steel&size=64x64&ratio=1&scheme=light`,
+      "thread",
+    ],
+    [
+      "a magnet in black",
+      `v=${PICTURE_VERSION}&type=magnet&od=10&length=3&material=black&size=64x64&ratio=1&scheme=light`,
+      "material",
+    ],
+    [
+      "a dowel of a diameter ISO 2338 does not list",
+      `v=${PICTURE_VERSION}&type=dowel&od=3.2&length=16&material=steel&size=64x64&ratio=1&scheme=light`,
+      "od",
+    ],
   ];
   it.each(
     BAD,
@@ -329,7 +385,7 @@ describe("GET /api/v1/part-pictures", () => {
     expect(await readdir(mediaDir)).toEqual([PICTURE_DIR_NAME]);
     for (const file of await readdir(path.join(mediaDir, PICTURE_DIR_NAME))) {
       expect(file).toMatch(
-        /^v\d+_[a-z]+_M[\d.]+_[\d.-]+_[\d.-]+_[a-z]+_\d+x\d+_r\d_(light|dark)\.webp$/,
+        /^v\d+_[a-z]+_(?:M[\d.]+|-)_[\d.-]+_[\d.-]+_[a-z]+_\d+x\d+_r\d_(light|dark)\.webp$/,
       );
     }
   });

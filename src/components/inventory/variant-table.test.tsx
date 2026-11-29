@@ -201,6 +201,40 @@ describe("VariantTable", () => {
     expect(levers).toContain("3-way");
   });
 
+  it("the Unnamed column's visible label is 'Unnamed' and its hint line is shown", () => {
+    const out = html(
+      tableOf([
+        { name: "Self Tapping Screw", spec: "BT3×8", step: "A1" },
+        { name: "Self Tapping Screw", spec: "BT3×10", step: "B1" },
+      ]),
+    );
+    expect(out).toContain(">Unnamed<");
+    expect(out).toContain("Head not named in the item&#x27;s name");
+    expect(out).toContain(
+      "Unnamed: the item&#x27;s name does not say which head. Add BHCS or SHCS to the name to draw it.",
+    );
+    // No head picture for the Unnamed column.
+    expect(out).not.toContain("<picture");
+  });
+
+  it("a table with no Unnamed column has no hint line", () => {
+    expect(html(tableOf(SCREWS))).not.toContain("does not say which head");
+  });
+
+  it("the head of a table of dowel pins is a picture of a dowel", () => {
+    const out = html(
+      tableOf(
+        [10, 20].flatMap((length) => [
+          { name: "D3 Dowel Pin", spec: `3×${length} mm`, material: "Steel" },
+          { name: "D5 Dowel Pin", spec: `5×${length} mm`, material: "Steel" },
+        ]),
+      ),
+    );
+    expect(out.match(/<picture/g)).toHaveLength(2);
+    expect(out).toContain("type=dowel&amp;length=10&amp;od=3");
+    expect(out).toContain("type=dowel&amp;length=10&amp;od=5");
+  });
+
   it("the sideways line shows only above five data columns", () => {
     const nut = (word: string): Seed => ({
       name: `${word} Nut`,

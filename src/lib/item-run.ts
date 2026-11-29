@@ -2,7 +2,6 @@ import { parseCode } from "@/lib/codes";
 import {
   type CrimpType,
   FERRULE_MM2,
-  KIND_IDS,
   type KindId,
   LEVER_NUMBERS,
 } from "@/lib/part-kind/kinds";
@@ -40,6 +39,23 @@ import {
 
 // --- The address ---------------------------------------------------------------------
 
+/**
+ * The kinds "Add a run" offers, in the order of `KIND_IDS`. The kinds added
+ * after these (self-tapping screws, dowel pins, magnets, spring plungers) are
+ * not offered: a run adds sizes of one kind to a table of sizes, and those
+ * kinds have no such choice yet.
+ */
+export const RUN_KIND_IDS = [
+  "machine-screw",
+  "nut",
+  "washer",
+  "insert",
+  "lever-connector",
+  "ferrule",
+  "crimp-terminal",
+] as const satisfies readonly KindId[];
+export type RunKindId = (typeof RUN_KIND_IDS)[number];
+
 export type RunStep = "what" | "which" | "where" | "check";
 export const RUN_STEPS: readonly RunStep[] = [
   "what",
@@ -49,7 +65,7 @@ export const RUN_STEPS: readonly RunStep[] = [
 ];
 export type RunParams = {
   place: string | null;
-  kind: KindId | null;
+  kind: RunKindId | null;
   step: RunStep;
 };
 
@@ -78,8 +94,8 @@ export function parseRunParams(
   const step = firstOf(params.step)?.trim();
   return {
     place: placeParam(firstOf(params.place)),
-    kind: (KIND_IDS as readonly string[]).includes(kind ?? "")
-      ? (kind as KindId)
+    kind: (RUN_KIND_IDS as readonly string[]).includes(kind ?? "")
+      ? (kind as RunKindId)
       : null,
     step: (RUN_STEPS as readonly string[]).includes(step ?? "")
       ? (step as RunStep)
@@ -90,7 +106,7 @@ export function parseRunParams(
 /** "/inventory/run?place=…&kind=…&step=…", only what is given, in that order; step "what" is left out. */
 export function runHref(params: {
   place?: string | null;
-  kind?: KindId | null;
+  kind?: RunKindId | null;
   step?: RunStep;
 }): string {
   const query = new URLSearchParams();
@@ -147,7 +163,7 @@ export function parseDoneParams(
 
 const FINISHES = ["plain", "black", "brass", "nylon"] as const;
 /** The finishes each kind's chips offer (4.10). */
-export function finishesOf(kind: KindId): readonly string[] {
+export function finishesOf(kind: RunKindId): readonly string[] {
   switch (kind) {
     case "machine-screw":
       return ["plain", "black", "brass"];
@@ -167,7 +183,10 @@ const CRIMP_TYPES: readonly CrimpType[] = [
 ];
 
 /** The split with every part it needs, and nothing it does not: the defaults of 4.10 fill what is missing. */
-export function normaliseSplit(kind: KindId, split: RunSplit = {}): RunSplit {
+export function normaliseSplit(
+  kind: RunKindId,
+  split: RunSplit = {},
+): RunSplit {
   const finish = (): string =>
     split.finish !== undefined && finishesOf(kind).includes(split.finish)
       ? split.finish
@@ -197,7 +216,7 @@ export function normaliseSplit(kind: KindId, split: RunSplit = {}): RunSplit {
 }
 
 /** The `tableKey` of the table a split names: what `tablePlace` gives the items that sit in it. */
-export function tableKeyOf(kind: KindId, split: RunSplit = {}): string {
+export function tableKeyOf(kind: RunKindId, split: RunSplit = {}): string {
   const s = normaliseSplit(kind, split);
   switch (kind) {
     case "machine-screw":
@@ -216,7 +235,7 @@ export function tableKeyOf(kind: KindId, split: RunSplit = {}): string {
 }
 
 function placeOf(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   rowKey: string,
   colKey: string,
@@ -256,7 +275,7 @@ const CRIMP_COLOURS = ["red", "blue", "yellow"] as const;
 export const LEVER_RUN_ROWS = ["221-4", "221-6", "222", "none"] as const;
 const LEVER_COUNTS = ["2", "3", "5"];
 
-function colAxis(kind: KindId, key: string): Axis {
+function colAxis(kind: RunKindId, key: string): Axis {
   switch (kind) {
     case "machine-screw":
       return {
@@ -279,7 +298,7 @@ function colAxis(kind: KindId, key: string): Axis {
 }
 
 function rowAxis(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   key: string,
   insertLabel?: string,
@@ -321,7 +340,7 @@ function rowAxis(
   }
 }
 
-function compareRows(kind: KindId, a: string, b: string): number {
+function compareRows(kind: RunKindId, a: string, b: string): number {
   switch (kind) {
     case "insert":
       return (
@@ -349,7 +368,7 @@ type ParsedRow = {
 };
 
 function parseRow(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   text: string,
 ): ParsedRow | { error: string } {
@@ -436,7 +455,7 @@ function parseRow(
  * the sentence for the field.
  */
 export function addRow(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   text: string,
 ): { rowKey: string } | { error: string } {
@@ -465,7 +484,7 @@ export type TickCell = {
   have?: { code: string | null; quantity: number };
 };
 export type TickGrid = {
-  kind: KindId;
+  kind: RunKindId;
   split: RunSplit;
   rows: Axis[];
   cols: Axis[];
@@ -481,7 +500,7 @@ const SIMPLE_NUMBER = /^\d+(?:\.\d+)?$/;
  * made (a numbered lever row under another count of conductors).
  */
 export function tickGrid(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   existing: readonly RunExisting[],
   added: readonly string[],
@@ -671,7 +690,7 @@ const CRIMP_DEFAULT_NAMES: Record<CrimpType, string> = {
 
 /** The name group of a cell (4.10): the column; "insert" for inserts; "numbered" or "none" for levers. */
 export function nameGroupOf(
-  kind: KindId,
+  kind: RunKindId,
   rowKey: string,
   colKey: string,
 ): string {
@@ -683,7 +702,7 @@ export function nameGroupOf(
 
 /** Bindex's usual name for a name group (the table of 4.10). */
 export function defaultName(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   group: string,
 ): string {
@@ -708,7 +727,10 @@ export function defaultName(
 }
 
 /** The material written on every line when the field is empty (4.10): the finish's word. */
-export function defaultMaterial(kind: KindId, split: RunSplit): string | null {
+export function defaultMaterial(
+  kind: RunKindId,
+  split: RunSplit,
+): string | null {
   const s = normaliseSplit(kind, split);
   switch (kind) {
     case "machine-screw":
@@ -730,7 +752,7 @@ export function defaultMaterial(kind: KindId, split: RunSplit): string | null {
 
 /** The Size field a line is written with (4.10), or null (a butt splice). `rowLabel` is the row head (an insert's size as written). */
 export function lineSpec(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   rowKey: string,
   colKey: string,
@@ -779,7 +801,7 @@ export type RunLine = {
 };
 
 function buildLine(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   cell: { rowKey: string; colKey: string; key: string },
   rowLabel: string,
@@ -853,7 +875,7 @@ function commonName(names: readonly string[]): string | null {
  * name is used only when every ticked line of the group reads back with it.
  */
 export function proposeNames(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   ticked: readonly TickCell[],
   siblings: readonly Sibling[],
@@ -938,7 +960,7 @@ export function proposeNames(
   return result;
 }
 
-function rowLabelOf(kind: KindId, split: RunSplit, rowKey: string): string {
+function rowLabelOf(kind: RunKindId, split: RunSplit, rowKey: string): string {
   return rowAxis(kind, split, rowKey).label;
 }
 
@@ -995,7 +1017,7 @@ function mostCommon(values: readonly string[]): string | null {
  * The finish is Plain, the crimp type Ring and the ferrule form Insulated.
  */
 export function chooseSplit(
-  kind: KindId,
+  kind: RunKindId,
   siblings: readonly (Sibling & { boxId: string | null })[],
   boxId: string | null,
 ): RunSplit {

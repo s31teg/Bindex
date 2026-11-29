@@ -1,6 +1,13 @@
 import "server-only";
 import sharp from "sharp";
-import { THREAD_DIAMETER, THREAD_PITCH } from "@/lib/part-picture/dimensions";
+import {
+  BT_PITCH,
+  btSize,
+  isBtDiameter,
+  THREAD_DIAMETER,
+  THREAD_PITCH,
+} from "@/lib/part-picture/dimensions";
+import type { PictureDrawing } from "@/lib/part-picture/picture-drawing";
 import type { PictureRequest } from "@/lib/part-picture/url";
 import { tessellate } from "./geometry";
 import { lookFor } from "./materials";
@@ -23,6 +30,65 @@ const MAX_SAMPLES = 2_600_000;
 /** The thread should be at least about this many pixels from crest to crest, or it turns to grey. */
 const MIN_PITCH_PIXELS = 3;
 
+/** The types that stand (seen from above); every other type lies, like a screw on a bench. */
+const STANDING: ReadonlySet<string> = new Set([
+  "nut",
+  "washer",
+  "insert",
+  "magnet",
+  "squarenut",
+  "washerdim",
+]);
+
+/** The thread pitch that decides how coarse the thread is drawn; null for a part with no thread. */
+function pitchOf(drawing: PictureDrawing): number | null {
+  switch (drawing.type) {
+    case "dowel":
+    case "magnet":
+    case "plunger":
+      return null;
+    case "btbhcs":
+    case "btshcs": {
+      // the address and the decision both keep to the diameters of BT_PITCH
+      if (!isBtDiameter(drawing.outerDiameter)) {
+        throw new Error("no BT screw of that diameter");
+      }
+      return BT_PITCH[btSize(drawing.outerDiameter)];
+    }
+    case "bhcs":
+    case "shcs":
+    case "fhcs":
+    case "nut":
+    case "washer":
+    case "insert":
+    case "squarenut":
+    case "washerdim":
+      return THREAD_PITCH[drawing.thread];
+  }
+}
+
+/** The diameter that sets the depth step at which an edge is drawn. */
+function nominalDiameter(drawing: PictureDrawing): number {
+  switch (drawing.type) {
+    case "dowel":
+    case "plunger":
+    case "btbhcs":
+    case "btshcs":
+      return drawing.outerDiameter;
+    case "magnet":
+      return Math.min(drawing.outerDiameter, 6);
+    case "bhcs":
+    case "shcs":
+    case "fhcs":
+    case "nut":
+    case "washer":
+    case "insert":
+    case "squarenut":
+    case "washerdim":
+      return THREAD_DIAMETER[drawing.thread];
+  }
+}
+
 export type DrawSettings = {
   options: RasteriseOptions;
   pitchScale: number;
@@ -35,10 +101,7 @@ export function settingsFor(request: PictureRequest): DrawSettings {
   const width = size.width * ratio;
   const height = size.height * ratio;
   const px = Math.max(width, height);
-  const standing =
-    drawing.type === "nut" ||
-    drawing.type === "washer" ||
-    drawing.type === "insert";
+  const standing = STANDING.has(drawing.type);
 
   let ss = px >= 600 ? 2 : px >= 300 ? 3 : px >= 90 ? 4 : 6;
   while (ss > 1 && width * height * ss * ss > MAX_SAMPLES) ss--;
@@ -49,8 +112,11 @@ export function settingsFor(request: PictureRequest): DrawSettings {
   // Pixels per mm the picture will have, to see how fine the true thread would be.
   const pixelsPerMm =
     (0.8 * Math.min(width, 1.7 * height)) / longestDimension(drawing);
-  const pitchPixels = THREAD_PITCH[drawing.thread] * pixelsPerMm;
-  const pitchScale = Math.min(3.5, Math.max(1, MIN_PITCH_PIXELS / pitchPixels));
+  const pitch = pitchOf(drawing);
+  const pitchScale =
+    pitch === null
+      ? 1
+      : Math.min(3.5, Math.max(1, MIN_PITCH_PIXELS / (pitch * pixelsPerMm)));
 
   return {
     pitchScale,
@@ -65,7 +131,7 @@ export function settingsFor(request: PictureRequest): DrawSettings {
       look: lookFor(drawing.material, scheme),
       line: big ? 1.6 : mid ? 0.9 : 0.6,
       edgeAlpha: big ? 0.8 : mid ? 0.6 : 0.45,
-      depthJump: Math.max(0.25, (0.5 * THREAD_DIAMETER[drawing.thread]) / 3),
+      depthJump: Math.max(0.25, (0.5 * nominalDiameter(drawing)) / 3),
       // A shadow is part of the look of a picture shown large (160 CSS pixels and up).
       shadow: Math.max(size.width, size.height) >= 160,
       shadowAlpha: 0.3,

@@ -239,14 +239,47 @@ describe("PictureService", () => {
       await expect(service.get(req(4))).resolves.toBeDefined();
     });
 
+    /**
+     * A queue that says when it has been asked for a given number of jobs. A
+     * request reaches the queue after reading the disk, an I/O that finishes in
+     * no fixed order, so a test that needs one request ahead of another waits
+     * for the queue to have it, and does not poll or guess how long it takes.
+     */
+    class WatchedQueue extends RenderQueue {
+      private asked = 0;
+      private readonly watchers: { count: number; resolve: () => void }[] = [];
+
+      override run<T>(
+        job: () => T | Promise<T>,
+        options: { skip?: () => boolean } = {},
+      ): Promise<T> {
+        const result = super.run(job, options);
+        this.asked += 1;
+        for (const watcher of this.watchers) {
+          if (this.asked >= watcher.count) watcher.resolve();
+        }
+        return result;
+      }
+
+      /** Resolves when `run` has been called `count` times. */
+      whenAsked(count: number): Promise<void> {
+        if (this.asked >= count) return Promise.resolve();
+        return new Promise((resolve) => this.watchers.push({ count, resolve }));
+      }
+    }
+
     it("does not draw a waiting picture whose request was cancelled", async () => {
       const { draw, release } = gated();
-      const service = new PictureService({ mediaDir: root, draw });
+      const queue = new WatchedQueue();
+      const service = new PictureService({ mediaDir: root, draw, queue });
+      // The first request is in the line before the second is made, whichever
+      // disk read would have finished first: the second waits behind it.
       const first = service.get(req(2));
+      await queue.whenAsked(1);
       const controller = new AbortController();
       const second = service.get(req(3), controller.signal);
       const secondResult = second.catch((error: unknown) => error);
-      await vi.waitFor(() => expect(service.queue.pending).toBe(2));
+      await queue.whenAsked(2);
       controller.abort();
       release();
       await first;

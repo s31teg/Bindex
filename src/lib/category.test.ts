@@ -118,6 +118,56 @@ describe("shownCategory", () => {
     expect(shownCategory({ ...base, category: "" })?.key).toBe("machine-screw");
   });
 
+  it("the four newer kinds are built-in categories, read from the name", () => {
+    for (const [name, spec, material, key, label] of [
+      ["D3 Dowel Pin", "3×10 mm", "Steel", "dowel-pin", "Dowel pins"],
+      ["Round Magnet", "10×3 mm", "N52", "magnet", "Magnets"],
+      [
+        "Smooth Ball Spring Plunger",
+        "3×4 mm",
+        null,
+        "spring-plunger",
+        "Spring plungers",
+      ],
+      [
+        "Self Tapping Screw",
+        "BT3×8",
+        null,
+        "self-tapping-screw",
+        "Self-tapping screws",
+      ],
+    ] as const) {
+      expect(shownCategory(item(name, { spec, material }))).toEqual({
+        key,
+        label,
+        source: "read",
+      });
+    }
+  });
+
+  it("typed Dowel pins, Magnets and Spring plungers join the built-ins", () => {
+    for (const [typed, key, label] of [
+      ["dowel pins", "dowel-pin", "Dowel pins"],
+      ["Magnets", "magnet", "Magnets"],
+      ["spring plunger", "spring-plunger", "Spring plungers"],
+      ["Self-tapping screws", "self-tapping-screw", "Self-tapping screws"],
+    ] as const) {
+      expect(shownCategory(item("Widget", { category: typed }))).toEqual({
+        key,
+        label,
+        source: "typed",
+      });
+    }
+  });
+
+  it("a typed Screws stays a category of its own", () => {
+    expect(
+      shownCategory(
+        item("Self Tapping Screw", { spec: "BT3×8", category: "Screws" }),
+      ),
+    ).toEqual({ key: "screw", label: "Screws", source: "typed" });
+  });
+
   it("a typed Inserts joins the read inserts; a typed Heat-set inserts is its own key", () => {
     const read = shownCategory(item("Heat-set insert", { spec: "M3×5×4" }));
     const typed = shownCategory(item("Widget", { category: "Inserts" }));

@@ -41,9 +41,9 @@ describe("categories and tables of variants: what the documents say is what the 
     }
   });
 
-  it("lists the seven built-in categories by the labels the code gives them", async () => {
+  it("lists the eleven built-in categories by the labels the code gives them", async () => {
     const { KIND_IDS, KIND_LABELS } = await import("@/lib/part-kind/kinds");
-    expect(KIND_IDS).toHaveLength(7);
+    expect(KIND_IDS).toHaveLength(11);
     const readme = read("README.md");
     const section = readme.slice(
       readme.indexOf("\n## Categories and tables of sizes\n"),
@@ -52,6 +52,20 @@ describe("categories and tables of variants: what the documents say is what the 
     for (const id of KIND_IDS) {
       expect(section, id).toContain(`- ${KIND_LABELS[id]}\n`);
     }
+    expect(section).toContain("Bindex reads eleven categories:");
+    // The four newer ones are bullets, in the order of the code.
+    for (const label of [
+      "Self-tapping screws",
+      "Dowel pins",
+      "Magnets",
+      "Spring plungers",
+    ]) {
+      expect(section).toContain(`- ${label}\n`);
+    }
+    // "Add a run" offers only the first seven.
+    expect(section).toContain(
+      "it does not offer self-tapping screws, dowel pins, magnets or spring plungers",
+    );
     // Plain bullets: no backticked ids and no table.
     expect(section).not.toMatch(
       /`(machine-screw|lever-connector|crimp-terminal)`/,

@@ -10,6 +10,7 @@ import { partPictures } from "@/server/part-pictures/service";
 
 /**
  * GET /api/v1/part-pictures?v=&type=&thread=&length=&od=&material=&size=&ratio=&scheme=
+ * (`thread` is left out for a dowel pin, magnet, plunger or BT screw, which have none)
  *
  * A picture of a standard part, drawn by Bindex from the published dimensions
  * of the standard (docs/architecture.md, "Pictures of parts"), as a WebP image

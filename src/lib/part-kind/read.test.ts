@@ -132,7 +132,6 @@ const NOT_FASTENERS: Row[] = [
   row("Screw", "", null, null),
   row("Allen bolt", "M3×10", null, null),
   row("Wood screw", "M4×30", null, null),
-  row("Self Tapping Screw", "M3×12", null, null),
   row("Grub screw", "M3×4", null, null),
   row("Set screw", "M3×4", null, null),
   row("Phillips Pan Head Screw", "M3×8", null, null),
@@ -841,5 +840,229 @@ describe("readPart, the rules", () => {
       expect(readPartMemo(fact)).toEqual(once);
       expect(readPartMemo(fact)).toEqual(once);
     }
+  });
+});
+
+const dowel = (
+  diameter: number | null,
+  length: number | null,
+  finish: string | null = "plain",
+) => ({ kind: "dowel-pin", diameter, length, finish });
+const magnet = (
+  disc: boolean,
+  diameter: number | null,
+  thickness: number | null,
+) => ({ kind: "magnet", disc, diameter, thickness });
+const plunger = (
+  smooth: boolean,
+  diameter: number | null,
+  length: number | null,
+) => ({ kind: "spring-plunger", smooth, diameter, length });
+const tapping = (
+  head: string | null,
+  size: string | null,
+  length: number | null,
+  finish: string | null = "plain",
+) => ({ kind: "self-tapping-screw", head, size, length, finish });
+
+const read = (
+  name: string,
+  spec: string | null = null,
+  material: string | null = null,
+) => readPart({ kind: "part", name, spec, material });
+
+describe("readPart, the dowel pins, magnets, plungers and self-tapping screws", () => {
+  it("reads the thirty sample items", () => {
+    for (const length of [6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 50]) {
+      expect(read("D3 Dowel Pin", `3×${length} mm`, "Stainless Steel")).toEqual(
+        dowel(3, length),
+      );
+    }
+    for (const length of [10, 20, 30, 40, 50]) {
+      expect(read("D5 Dowel Pin", `5×${length} mm`, "Stainless Steel")).toEqual(
+        dowel(5, length),
+      );
+    }
+    for (const diameter of [5, 6, 10, 20, 25]) {
+      expect(read("Round Magnet", `${diameter}×3 mm`, "Neodymium N52")).toEqual(
+        magnet(true, diameter, 3),
+      );
+    }
+    for (const length of [8, 10, 12]) {
+      expect(read("Self Tapping Screw", `BT3×${length}`)).toEqual(
+        tapping(null, "BT3", length),
+      );
+    }
+    for (const [d, length] of [
+      [2, 3],
+      [3, 4],
+      [4, 5],
+    ]) {
+      expect(read("Smooth Ball Spring Plunger", `${d}×${length} mm`)).toEqual(
+        plunger(true, d as number, length as number),
+      );
+    }
+    expect(read("Flat Washer", "M3×6×0.5", "Carbon Steel")).toEqual(
+      washer("flat", "M3"),
+    );
+    expect(read("Square Nut", "M3", "Carbon Steel")).toEqual(
+      nut("square", "M3", true),
+    );
+    expect(read("Self Locking Nut", "M3", "Carbon Steel")).toEqual(
+      nut(null, "M3", true),
+    );
+  });
+
+  it("reads a dowel pin from the name, the tolerance class and the standard", () => {
+    expect(read("D3 Dowel Pin 3x16", "", "Stainless")).toEqual(dowel(3, 16));
+    expect(read("Parallel pin ISO 2338", "6 x 30", "A2")).toEqual(dowel(6, 30));
+    expect(read("Dowel Pin 6 m6 x 30", "", "Steel")).toEqual(dowel(6, 30));
+    expect(read("Dowel Pin", "6m6×30", "Steel")).toEqual(dowel(6, 30));
+    expect(read("Dowel Pin", "3×10", "Black oxide")).toEqual(
+      dowel(3, 10, "black"),
+    );
+  });
+
+  it("gives a dowel pin no size when the name and the size disagree, and keeps the kind", () => {
+    expect(read("D3 Dowel Pin", "5×10 mm", "Stainless")).toEqual(
+      dowel(null, null),
+    );
+    expect(read("Dowel Pin", "3 mm", "Stainless")).toEqual(dowel(null, null));
+  });
+
+  it("does not read Dowel Screw, Spring Pin, a roll pin or a wooden dowel as a dowel pin", () => {
+    for (const [name, spec] of [
+      ["Dowel Screw", "6×40"],
+      ["Spring Pin", "3×10"],
+      ["Roll Pin Dowel", "3×10"],
+      ["Wooden Dowel Pin", "8×30"],
+      ["Grooved dowel pin", "3×10"],
+      ["Dowel Pin ISO 8735", "6×20"],
+      ['Dowel Pin 1/8" x 1"', ""],
+    ] as const) {
+      expect(read(name, spec, "Steel"), name).toBeNull();
+    }
+  });
+
+  it("reads Ring Magnet as a magnet that is not a disc, and a magnet with a hole too", () => {
+    expect(read("Ring Magnet", "10×5×3", "N52")).toEqual(
+      magnet(false, null, null),
+    );
+    expect(read("Disc Countersunk Hole Magnet", "10×3", "N35")).toEqual(
+      magnet(false, 10, 3),
+    );
+    expect(read("Magnet", "10×3 mm", "N52")).toEqual(magnet(false, 10, 3));
+    expect(read("Round Magnet", "5×10 mm", "N52")).toEqual(
+      magnet(false, 5, 10),
+    );
+    expect(read("Round Magnet", "20×5")).toEqual(magnet(true, 20, 5));
+    expect(read("Disk Magnet N42", "12.7×3.2")).toEqual(
+      magnet(true, 12.7, 3.2),
+    );
+  });
+
+  it("does not read a hook, screw or stud magnet, or a magnetic sticker", () => {
+    expect(read("Round Magnet with screw", "16×5")).toBeNull();
+    expect(read("Magnet Hook", "")).toBeNull();
+    expect(read("Round Magnetic Sticker", "20×1")).toBeNull();
+  });
+
+  it("reads a plunger as smooth only when the name says smooth", () => {
+    expect(read("Press-Fit Ball Plunger", "4×5")).toEqual(plunger(true, 4, 5));
+    expect(read("Ball Spring Plunger", "3×4")).toEqual(plunger(false, 3, 4));
+    expect(read("Smooth threaded ball plunger", "3×4")).toEqual(
+      plunger(false, 3, 4),
+    );
+    expect(read("Threaded Ball Plunger", "M5×12")).toEqual(
+      plunger(false, null, null),
+    );
+    expect(read("Smooth Ball Spring Plunger", "6×7 mm")).toEqual(
+      plunger(true, 6, 7),
+    );
+  });
+
+  it("reads Indexing Plunger as nothing", () => {
+    expect(read("Indexing Plunger", "8×20")).toBeNull();
+    expect(read("Retractable Plunger", "")).toBeNull();
+  });
+
+  it("reads the head of a self-tapping screw only as the name states it", () => {
+    expect(read("BHCS Self Tapping Screw", "BT3×8", "Black")).toEqual(
+      tapping("bhcs", "BT3", 8, "black"),
+    );
+    expect(read("Socket Cap Self Tapping Screw", "BT3×25")).toEqual(
+      tapping("shcs", "BT3", 25),
+    );
+    expect(read("Hex Socket Button Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("bhcs", "BT3", 8),
+    );
+    expect(read("Self Tapping Screw", "BT2.5×6")).toEqual(
+      tapping(null, "BT2.5", 6),
+    );
+    expect(read("Self Tapping Screw M3×12", "M3×12")).toEqual(
+      tapping(null, null, null),
+    );
+    expect(read("BT3x8 BHCS Self Tapping Screw", "")).toEqual(
+      tapping("bhcs", "BT3", 8),
+    );
+  });
+
+  it("reads Hex Head Cap Self Tapping Screw with the head other", () => {
+    expect(read("Hex Head Cap Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("other", "BT3", 8),
+    );
+    expect(read("Pan Head Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("other", "BT3", 8),
+    );
+    expect(read("Countersunk Self Tapping Screw", "BT3×10")).toEqual(
+      tapping("other", "BT3", 10),
+    );
+  });
+
+  it("does not read two heads, a head and another head, or a self-tapping screw with unknown words", () => {
+    expect(read("BHCS SHCS Self Tapping Screw", "BT3×8")).toBeNull();
+    expect(read("Pan Head BHCS Self Tapping Screw", "BT3×8")).toBeNull();
+    expect(read("Self Tapping Insert", "M3")).toBeNull();
+    expect(read("Self Tapping Anchor Screw", "BT3×8")).toBeNull();
+  });
+
+  it("reads nothing for a name that triggers two kinds, or a standard that is not the kind's", () => {
+    expect(read("Dowel Pin Magnet", "3×10", "Steel")).toBeNull();
+    expect(read("Magnet Plunger", "")).toBeNull();
+    expect(read("Round Magnet DIN 912", "10×3")).toBeNull();
+  });
+
+  it("keeps the readings of the older kinds", () => {
+    expect(read("Hex Nut", "M3")).toEqual(nut("hex", "M3", true));
+    expect(read("Square Nut", "M3")).toEqual(nut("square", "M3", true));
+    expect(read("BHCS Machine Screw", "M3×8")).toEqual(screw("bhcs", "M3", 8));
+  });
+
+  it("sits the sample items in their tables", () => {
+    expect(
+      tablePlace(
+        read("D3 Dowel Pin", "3×6 mm", "Stainless Steel") as PartReading,
+      ),
+    ).toEqual({
+      kind: "dowel-pin",
+      tableKey: "dowel-pin|plain",
+      split: { finish: "plain" },
+      rowKey: "6",
+      colKey: "3",
+    });
+    expect(
+      tablePlace(read("Round Magnet", "10×3 mm", "N52") as PartReading),
+    ).toEqual({
+      kind: "magnet",
+      tableKey: "magnet",
+      split: {},
+      rowKey: "10",
+      colKey: "3",
+    });
+    expect(
+      tablePlace(read("Ring Magnet", "10×5×3", "N52") as PartReading),
+    ).toEqual({
+      reason: "no-shape",
+    });
   });
 });

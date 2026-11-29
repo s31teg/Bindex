@@ -457,6 +457,10 @@ test("at 320 px every target is 44 px, a wide table scrolls inside its card and 
   const table = tableNamed(page, `Nuts · Box ${id}`);
   await expect(table).toBeVisible();
   await expect(table.getByRole("columnheader")).toHaveCount(styles.length);
+  // The Square column's head has a picture now that a square nut is drawn.
+  await expect(
+    table.getByRole("columnheader").nth(2).locator("img[data-part-picture]"),
+  ).toHaveCount(1);
   await expect(
     page.getByText("Swipe sideways for more columns."),
   ).toBeVisible();

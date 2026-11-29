@@ -827,3 +827,235 @@ describe("the tables", () => {
     expect(buildTables([], NOT_NARROWED)).toEqual([]);
   });
 });
+
+/** The sample dowel pins: eleven lengths of D3, five of D5. */
+function dowelSeeds(): Seed[] {
+  return [
+    ...[6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 50].map((length) => ({
+      name: "D3 Dowel Pin",
+      spec: `3×${length} mm`,
+      material: "Stainless Steel",
+    })),
+    ...[10, 20, 30, 40, 50].map((length) => ({
+      name: "D5 Dowel Pin",
+      spec: `5×${length} mm`,
+      material: "Stainless Steel",
+    })),
+  ];
+}
+
+describe("the tables of dowel pins, magnets, plungers and self-tapping screws", () => {
+  it("the sample dowel pins make one table of 11 rows by Ø3 and Ø5, with 16 cells filled", () => {
+    const tables = tableOf(dowelSeeds());
+    expect(tables).toHaveLength(1);
+    const [table] = tables;
+    expect(table?.title).toBe("Dowel pins");
+    expect(labels(table?.rows ?? [])).toEqual([
+      "×6",
+      "×8",
+      "×10",
+      "×12",
+      "×16",
+      "×20",
+      "×25",
+      "×30",
+      "×35",
+      "×40",
+      "×50",
+    ]);
+    expect(labels(table?.cols ?? [])).toEqual(["Ø3", "Ø5"]);
+    expect(table?.rows[0]?.spoken).toBe("6 mm long");
+    expect(table?.cols[0]?.spoken).toBe("3 mm diameter");
+    const cells = table?.cells.flat() ?? [];
+    expect(cells).toHaveLength(22);
+    expect(cells.filter((c) => c.type === "items")).toHaveLength(16);
+    expect(cells.filter((c) => c.type === "none")).toHaveLength(6);
+    // The Ø5 column has a dash at 6, 8, 12, 16, 25 and 35.
+    expect(table?.cells.map((row) => row[1]?.type)).toEqual([
+      "none",
+      "none",
+      "items",
+      "none",
+      "none",
+      "items",
+      "none",
+      "items",
+      "none",
+      "items",
+      "items",
+    ]);
+  });
+
+  it("the dowel column heads are 3×10 and 5×10", () => {
+    const [table] = tableOf(dowelSeeds());
+    expect(table?.picture.map((m) => m?.spec)).toEqual(["3×10 mm", "5×10 mm"]);
+    expect(table?.picture.map((m) => m && partDrawing(m)?.type)).toEqual([
+      "dowel",
+      "dowel",
+    ]);
+  });
+
+  it("a table of dowel pins with no row that every column fills keeps the first drawn member of each column", () => {
+    const [table] = tableOf([
+      { name: "D3 Dowel Pin", spec: "3×6 mm", material: "Steel" },
+      { name: "D3 Dowel Pin", spec: "3×12 mm", material: "Steel" },
+      { name: "D5 Dowel Pin", spec: "5×20 mm", material: "Steel" },
+      { name: "D5 Dowel Pin", spec: "5×30 mm", material: "Steel" },
+    ]);
+    expect(table?.picture.map((m) => m?.spec)).toEqual(["3×6 mm", "5×20 mm"]);
+  });
+
+  it("every other kind keeps the first drawn member of each column, even from different rows", () => {
+    const [table] = tableOf([
+      { name: "BHCS Machine Screw", spec: "M3×6" },
+      { name: "BHCS Machine Screw", spec: "M3×10" },
+      { name: "SHCS Machine Screw", spec: "M3×10" },
+    ]);
+    expect(table?.picture.map((m) => m?.spec)).toEqual(["M3×6", "M3×10"]);
+    expect(table?.hint).toBeNull();
+  });
+
+  it("a black dowel pin makes its own table, titled with the finish", () => {
+    const tables = tableOf([
+      { name: "Dowel Pin", spec: "3×10", material: "Black oxide" },
+      { name: "Dowel Pin", spec: "3×20", material: "Black oxide" },
+      { name: "Dowel Pin", spec: "3×10", material: "Steel" },
+      { name: "Dowel Pin", spec: "3×20", material: "Steel" },
+    ]);
+    expect(tables.map((t) => t.title)).toEqual([
+      "Dowel pins",
+      "Dowel pins, black",
+    ]);
+  });
+
+  it("magnets: five rows by one column ×3", () => {
+    const [table] = tableOf(
+      [5, 6, 10, 20, 25].map((diameter) => ({
+        name: "Round Magnet",
+        spec: `${diameter}×3 mm`,
+        material: "Neodymium N52",
+      })),
+    );
+    expect(table?.title).toBe("Magnets");
+    expect(labels(table?.rows ?? [])).toEqual([
+      "Ø5",
+      "Ø6",
+      "Ø10",
+      "Ø20",
+      "Ø25",
+    ]);
+    expect(labels(table?.cols ?? [])).toEqual(["×3"]);
+    expect(table?.rows[2]?.spoken).toBe("10 mm across");
+    expect(table?.cols[0]?.spoken).toBe("3 mm thick");
+    expect(table?.picture[0]?.spec).toBe("5×3 mm");
+    expect(table?.hint).toBeNull();
+  });
+
+  it("plungers: three rows by Smooth", () => {
+    const [table] = tableOf(
+      ["4×5 mm", "2×3 mm", "3×4 mm"].map((spec) => ({
+        name: "Smooth Ball Spring Plunger",
+        spec,
+      })),
+    );
+    expect(table?.title).toBe("Spring plungers");
+    expect(labels(table?.rows ?? [])).toEqual(["2×3 mm", "3×4 mm", "4×5 mm"]);
+    expect(table?.rows[0]?.spoken).toBe("2 by 3 mm");
+    expect(labels(table?.cols ?? [])).toEqual(["Smooth"]);
+    expect(table?.cols[0]?.spoken).toBe("Smooth body");
+  });
+
+  it("BT3 screws with no head sit in the Unnamed column, with a hint line and no head picture", () => {
+    const [table] = tableOf(
+      [8, 10, 12].map((length) => ({
+        name: "Self Tapping Screw",
+        spec: `BT3×${length}`,
+      })),
+    );
+    expect(table?.title).toBe("BT3 self-tapping screws");
+    expect(labels(table?.rows ?? [])).toEqual(["×8", "×10", "×12"]);
+    expect(labels(table?.cols ?? [])).toEqual(["Unnamed"]);
+    expect(table?.cols[0]?.spoken).toBe("Head not named in the item's name");
+    expect(table?.picture).toEqual([null]);
+    expect(table?.hint).toBe(
+      "Unnamed: the item's name does not say which head. Add BHCS or SHCS to the name to draw it.",
+    );
+  });
+
+  it("a table of self-tapping screws puts BHCS, SHCS and Unnamed in that order, one table per size and finish", () => {
+    const tables = tableOf([
+      { name: "Self Tapping Screw", spec: "BT3×8" },
+      { name: "SHCS Self Tapping Screw", spec: "BT3×8", material: "Black" },
+      { name: "BHCS Self Tapping Screw", spec: "BT3×8" },
+      { name: "BHCS Self Tapping Screw", spec: "BT3×10" },
+      { name: "BHCS Self Tapping Screw", spec: "BT2×6" },
+    ]);
+    expect(tables.map((t) => t.title)).toEqual([
+      "BT2 self-tapping screws",
+      "BT3 self-tapping screws",
+      "BT3 self-tapping screws, black",
+    ]);
+    const bt3 = tables[1];
+    expect(labels(bt3?.cols ?? [])).toEqual(["BHCS", "Unnamed"]);
+    expect(bt3?.picture.map((m) => m?.name ?? null)).toEqual([
+      "BHCS Self Tapping Screw",
+      null,
+    ]);
+    expect(bt3?.hint).not.toBeNull();
+    expect(tables[0]?.hint).toBeNull();
+  });
+
+  it("a ring magnet sits in no cell, reason no-shape; a metric self-tapping screw has no size", () => {
+    const place = (name: string, spec: string | null, material?: string) => {
+      const reading = readPart({ name, spec, material });
+      if (!reading) throw new Error(`not read: ${name}`);
+      return tablePlace(reading);
+    };
+    expect(place("Ring Magnet", "10×5×3", "N52")).toEqual({
+      reason: "no-shape",
+    });
+    expect(place("Ball Spring Plunger", "3×4")).toEqual({ reason: "no-shape" });
+    expect(place("Hex Head Cap Self Tapping Screw", "BT3×8")).toEqual({
+      reason: "no-head",
+    });
+    expect(place("Self Tapping Screw M3×12", "M3×12")).toEqual({
+      reason: "no-size",
+    });
+    expect(place("Dowel Pin", "3 mm", "Steel")).toEqual({ reason: "no-size" });
+    const ring = seed({ name: "Ring Magnet", spec: "10×5×3" }).member;
+    const disc = [5, 6].map(
+      (d) => seed({ name: "Round Magnet", spec: `${d}×3 mm` }).member,
+    );
+    const [table] = buildTables([ring, ...disc], NOT_NARROWED);
+    expect(table?.cells.flat()).toHaveLength(2);
+  });
+
+  it("names a variant: Dowel pin 3×16, Magnet 10×3, Spring plunger 3×4, Self-tapping BHCS BT3×8", () => {
+    const short = (
+      name: string,
+      spec: string | null,
+      rowLabel: string,
+      material?: string,
+    ) => {
+      const reading = readPart({ name, spec, material });
+      if (!reading) throw new Error(name);
+      return variantShort(tablePlace(reading) as TablePlace, rowLabel);
+    };
+    expect(short("D3 Dowel Pin", "3×16 mm", "×16", "Steel")).toBe(
+      "Dowel pin 3×16",
+    );
+    expect(short("Round Magnet", "10×3 mm", "Ø10", "N52")).toBe("Magnet 10×3");
+    expect(short("Smooth Ball Spring Plunger", "3×4 mm", "3×4 mm")).toBe(
+      "Spring plunger 3×4",
+    );
+    expect(short("BHCS Self Tapping Screw", "BT3×8", "×8")).toBe(
+      "Self-tapping BHCS BT3×8",
+    );
+    expect(short("SHCS Self Tapping Screw", "BT2.5×6", "×6")).toBe(
+      "Self-tapping SHCS BT2.5×6",
+    );
+    expect(short("Self Tapping Screw", "BT3×8", "×8")).toBe(
+      "Self-tapping screw BT3×8, head not named",
+    );
+  });
+});

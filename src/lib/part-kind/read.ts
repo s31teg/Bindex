@@ -1,12 +1,25 @@
 import {
   COMMON,
+  DOWEL_WORDS,
+  dWordsAgree,
   GRADE,
+  inchMark,
   isSizeWord,
+  knownWords,
+  MAGNET_WORDS,
+  N_GRADE,
+  newKindOf,
   onlyKnownWords,
   type PartType,
+  PLUNGER_WORDS,
+  readBtSize,
+  readPlainSize,
   STANDARDS,
   STEEL_WORDS,
+  smoothMark,
   splitStandards,
+  TAPPING_WORDS,
+  threadedMark,
   typeOf,
   wordsOf,
 } from "@/lib/part-kind/words";
@@ -22,6 +35,7 @@ import {
   type Head,
   type LeverLine,
   type NutStyle,
+  type TappingHead,
   type WasherStyle,
 } from "./kinds";
 import { stripNoise } from "./noise";
@@ -93,6 +107,33 @@ export type PartReading =
       stud: string | null;
       tab: number | null;
       colour: CrimpColour | null;
+    }
+  | {
+      kind: "dowel-pin";
+      diameter: number | null;
+      length: number | null;
+      finish: Finish | null;
+    }
+  | {
+      kind: "magnet";
+      disc: boolean;
+      diameter: number | null;
+      thickness: number | null;
+    }
+  | {
+      kind: "spring-plunger";
+      smooth: boolean;
+      diameter: number | null;
+      length: number | null;
+    }
+  | {
+      kind: "self-tapping-screw";
+      /** The head the name states; null when it names none. */
+      head: TappingHead | null;
+      /** "BT3" when the size is a BT size, else null. */
+      size: string | null;
+      length: number | null;
+      finish: Finish | null;
     };
 
 // --- Small helpers ----------------------------------------------------------------
@@ -861,6 +902,212 @@ function readCrimp(name: string, size: string): PartReading | null | undefined {
   };
 }
 
+// --- Dowel pins, round magnets, smooth ball plungers, self-tapping screws -----------
+
+/** Words that make a name another part than a plain dowel pin. */
+const DOWEL_REFUSING = wordSet(
+  "spring roll slotted grooved taper threaded internal screw wood wooden head headed shoulder ball lock quick release hollow clevis cotter",
+);
+/** A tolerance class written after the diameter: "6 m6", "6m6", "8 h8". */
+const DOWEL_TOLERANCE = /(?<=\d)\s*(?:m6|h8)(?![a-z0-9])/gi;
+const DOWEL_STANDARDS: readonly number[] = [2338, 8734, 6325];
+
+const MAGNET_EXTRA = wordSet(
+  "ring countersunk countersink hole block bar rectangular cube sphere cylinder rod sticker adhesive ferrite ceramic",
+);
+/** Words that make a magnet something else than a plain disc. */
+const MAGNET_NOT_DISC = wordSet(
+  "ring countersunk countersink hole block bar rectangular cube sphere cylinder rod sticker adhesive",
+);
+const MAGNET_REFUSING = wordSet("hook screw stud");
+
+const PLUNGER_EXTRA = wordSet("thread threaded slotted hex");
+const PLUNGER_REFUSING = wordSet("indexing index retractable knob lock pin");
+
+const TAPPING_EXTRA = wordSet(
+  "pan phillips cross pozi torx countersunk csk flat wafer truss flange sheet metal wood",
+);
+/** Words that name a head that is not drawn. */
+const TAPPING_OTHER_HEADS = wordSet(
+  "pan phillips cross pozi torx countersunk csk flat wafer truss flange",
+);
+
+const round1 = (value: number): number => Number(value.toFixed(1));
+
+function readDowel(input: PartFacts, cleaned: string): PartReading | null {
+  const split = splitStandards(wordsOf(cleaned.replace(DOWEL_TOLERANCE, "")));
+  if (!split) return null;
+  const { words, numbers } = split;
+  if (numbers.some((n) => !DOWEL_STANDARDS.includes(n))) return null;
+  if (words.some((word) => DOWEL_REFUSING.has(word))) return null;
+  if (inchMark(cleaned, input.spec)) return null;
+  if (!knownWords(words, DOWEL_WORDS, { metals: true, grade: true })) {
+    return null;
+  }
+  const size = readPlainSize(
+    words,
+    (input.spec ?? "").replace(DOWEL_TOLERANCE, ""),
+  );
+  const first = size?.[0];
+  const ok =
+    size !== null && size.length === 2 && first !== undefined
+      ? dWordsAgree(words, first)
+      : false;
+  return {
+    kind: "dowel-pin",
+    diameter: ok ? (first ?? null) : null,
+    length: ok ? (size?.[1] ?? null) : null,
+    finish: finishOf(input.material, words, { nameNylon: true }),
+  };
+}
+
+function readMagnet(input: PartFacts, cleaned: string): PartReading | null {
+  const split = splitStandards(wordsOf(cleaned));
+  if (!split) return null;
+  const { words, numbers } = split;
+  if (numbers.length > 0) return null;
+  if (words.some((word) => MAGNET_REFUSING.has(word))) return null;
+  if (inchMark(cleaned, input.spec)) return null;
+  if (
+    !knownWords(
+      words,
+      MAGNET_WORDS,
+      { metals: false, grade: false },
+      (word) => N_GRADE.test(word) || MAGNET_EXTRA.has(word),
+    )
+  ) {
+    return null;
+  }
+  const size = readPlainSize(words, input.spec);
+  const first = size?.[0];
+  const two =
+    size !== null && size.length === 2 && first !== undefined
+      ? dWordsAgree(words, first)
+      : false;
+  const diameter = two && first !== undefined ? round1(first) : null;
+  const thickness = two && size?.[1] !== undefined ? round1(size[1]) : null;
+  const shape = words.some(
+    (word) => word === "round" || word === "disc" || word === "disk",
+  );
+  const plain = !words.some((word) => MAGNET_NOT_DISC.has(word));
+  return {
+    kind: "magnet",
+    disc:
+      shape &&
+      plain &&
+      diameter !== null &&
+      thickness !== null &&
+      thickness <= diameter,
+    diameter,
+    thickness,
+  };
+}
+
+function readPlunger(input: PartFacts, cleaned: string): PartReading | null {
+  const split = splitStandards(wordsOf(cleaned));
+  if (!split) return null;
+  const { words, numbers } = split;
+  if (numbers.length > 0) return null;
+  if (words.some((word) => PLUNGER_REFUSING.has(word))) return null;
+  if (inchMark(cleaned, input.spec)) return null;
+  if (
+    !knownWords(
+      words,
+      PLUNGER_WORDS,
+      { metals: false, grade: false },
+      (word) => PLUNGER_EXTRA.has(word) || STEEL_WORDS.has(word),
+    )
+  ) {
+    return null;
+  }
+  const size = readPlainSize(words, input.spec);
+  const first = size?.[0];
+  const two =
+    size !== null && size.length === 2 && first !== undefined
+      ? dWordsAgree(words, first)
+      : false;
+  return {
+    kind: "spring-plunger",
+    smooth: smoothMark(words) && !threadedMark(words),
+    diameter: two ? (first ?? null) : null,
+    length: two ? (size?.[1] ?? null) : null,
+  };
+}
+
+function readTapping(input: PartFacts, cleaned: string): PartReading | null {
+  const split = splitStandards(wordsOf(cleaned));
+  if (!split) return null;
+  const { words, numbers } = split;
+  if (numbers.length > 0) return null;
+  if (!words.includes("screw")) return null;
+  if (inchMark(cleaned, input.spec)) return null;
+  if (
+    !knownWords(
+      words,
+      TAPPING_WORDS,
+      { metals: false, grade: false },
+      (word) =>
+        /^bt\d(?:\.\d)?$/.test(word) ||
+        STEEL_WORDS.has(word) ||
+        word === "black" ||
+        TAPPING_EXTRA.has(word),
+    )
+  ) {
+    return null;
+  }
+  const has = (word: string) => words.includes(word);
+  const at = (a: string, b: string) =>
+    words.some((word, i) => word === a && words[i + 1] === b);
+  const button = has("bhcs") || has("button");
+  const socket = has("shcs") || at("socket", "cap") || at("socket", "head");
+  if (button && socket) return null;
+  // "Hex Head ...": a hex head, not a socket, unless the socket is named.
+  const hex =
+    (has("hex") || has("hexagon") || has("hexagonal")) &&
+    !has("socket") &&
+    !has("allen") &&
+    !has("shcs") &&
+    !has("bhcs");
+  const other = hex || words.some((word) => TAPPING_OTHER_HEADS.has(word));
+  let head: TappingHead | null = null;
+  if (button || socket) {
+    // A named head beside another head's word names two heads.
+    if (other) return null;
+    head = button ? "bhcs" : "shcs";
+  } else if (other) {
+    head = "other";
+  }
+  const size = readBtSize(words, input.spec);
+  return {
+    kind: "self-tapping-screw",
+    head,
+    size: size ? `BT${size.d}` : null,
+    length: size ? size.length : null,
+    finish: finishOf(input.material, words, { nameNylon: true }),
+  };
+}
+
+/** undefined: no new kind's trigger fired. null: one did (or two did), but it is not read. */
+function readNewKind(
+  input: PartFacts,
+  cleaned: string,
+): PartReading | null | undefined {
+  const kind = newKindOf(wordsOf(cleaned));
+  if (kind === null) return undefined;
+  switch (kind) {
+    case "conflict":
+      return null;
+    case "dowel":
+      return readDowel(input, cleaned);
+    case "magnet":
+      return readMagnet(input, cleaned);
+    case "plunger":
+      return readPlunger(input, cleaned);
+    case "self-tapping":
+      return readTapping(input, cleaned);
+  }
+}
+
 // --- The reader ---------------------------------------------------------------------
 
 const REFUSING = wordSet(
@@ -884,13 +1131,14 @@ function readBody(input: PartFacts): PartReading | null {
   }
   const spec = (input.spec ?? "").toLowerCase();
   const lower = cleaned.toLowerCase();
-  const electrical = [
+  const triggered = [
     readLever(`${lower} ${spec}`),
     readFerrule(lower, spec),
     readCrimp(lower, spec),
+    readNewKind(input, cleaned),
   ].filter((result) => result !== undefined);
-  if (electrical.length > 1) return null;
-  if (electrical.length === 1) return electrical[0] ?? null;
+  if (triggered.length > 1) return null;
+  if (triggered.length === 1) return triggered[0] ?? null;
   return readFastener(input, cleaned);
 }
 

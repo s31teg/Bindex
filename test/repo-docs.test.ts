@@ -1651,14 +1651,14 @@ describe("pictures of parts: what the documents say is what the code does", () =
   );
 
   it("names every part type the engine supports, by the code it has there", async () => {
-    const { PART_TYPES } = await import("@/lib/part-picture");
-    expect(PART_TYPES.length).toBeGreaterThan(0);
-    for (const type of PART_TYPES) {
+    const { PICTURE_TYPES } = await import("@/lib/part-picture");
+    expect(PICTURE_TYPES.length).toBeGreaterThan(0);
+    for (const type of PICTURE_TYPES) {
       expect(section, `the type ${type}`).toContain(`\`${type}\``);
     }
     // ... and no code that the engine does not have.
     const named = [...section.matchAll(/\| `([a-z]+)` \|/g)].map((m) => m[1]);
-    expect(named.sort()).toEqual([...PART_TYPES].sort());
+    expect(named.sort()).toEqual([...PICTURE_TYPES].sort());
   });
 
   it("names every thread size the engine draws, and no other", async () => {
@@ -1673,6 +1673,11 @@ describe("pictures of parts: what the documents say is what the code does", () =
     expect(section).toContain("dimensions the standards publish");
     expect(section).toContain("No supplier's CAD file or picture is used");
     expect(section).toContain("A part Bindex cannot recognise gets no picture");
+    // The two parts that look drawable and are not, and why.
+    expect(section).toContain(
+      'A "Self Tapping Screw" whose name does not say the head gets no picture',
+    );
+    expect(section).toContain('A "Self Locking Nut" gets none either');
     expect(readme).toContain("The labels do not change");
   });
 
@@ -1681,6 +1686,14 @@ describe("pictures of parts: what the documents say is what the code does", () =
     expect(status).toContain("not for engineering");
     expect(status).toContain("checked in Chrome only");
     expect(status).toContain("estimates");
+  });
+
+  it("is on the design side as amendments 30 and 33", () => {
+    const spec = read("design/design-spec.md");
+    expect(spec).toMatch(/^33\. \*\*Pictures and categories of dowel pins/m);
+    expect(spec).toContain("`PICTURE_VERSION` stays 2");
+    expect(read("docs/api.md")).toContain("`squarenut`");
+    expect(read("docs/architecture.md")).toContain("**Dowel pin** (`dowel`");
   });
 
   it("is on the design side as amendment 30, in screens.md and in the architecture page", () => {

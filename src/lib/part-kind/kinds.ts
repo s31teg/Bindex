@@ -12,6 +12,10 @@ export const KIND_IDS = [
   "lever-connector",
   "ferrule",
   "crimp-terminal",
+  "self-tapping-screw",
+  "dowel-pin",
+  "magnet",
+  "spring-plunger",
 ] as const;
 export type KindId = (typeof KIND_IDS)[number];
 
@@ -24,6 +28,10 @@ export const KIND_LABELS: Readonly<Record<KindId, string>> = {
   "lever-connector": "Lever connectors",
   ferrule: "Ferrules",
   "crimp-terminal": "Crimp terminals",
+  "self-tapping-screw": "Self-tapping screws",
+  "dowel-pin": "Dowel pins",
+  magnet: "Magnets",
+  "spring-plunger": "Spring plungers",
 };
 
 export type Head = "bhcs" | "shcs" | "fhcs";
@@ -39,6 +47,8 @@ export type WasherStyle = "flat" | "spring" | "large" | "serrated";
 export type LeverLine = "221-4" | "221-6" | "222" | "221";
 export type CrimpType = "ring" | "fork" | "butt" | "female" | "male";
 export type CrimpColour = "red" | "blue" | "yellow";
+/** The head a self-tapping screw's name states: "other" is a head that is not drawn (pan, countersunk, hex ...). */
+export type TappingHead = "bhcs" | "shcs" | "other";
 export const FERRULE_COLOURS = [
   "white",
   "grey",

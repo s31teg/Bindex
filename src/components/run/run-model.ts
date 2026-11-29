@@ -6,6 +6,7 @@ import {
   placeReducer,
   RUN_LINES_MAX,
   type RunIssue,
+  type RunKindId,
   type RunLine,
   readsBack,
   runLines,
@@ -14,7 +15,7 @@ import {
   toggleColumn,
   toggleTick,
 } from "@/lib/item-run";
-import { KIND_LABELS, type KindId } from "@/lib/part-kind/kinds";
+import { KIND_LABELS } from "@/lib/part-kind/kinds";
 import { FASTENER_THREADS } from "@/lib/part-kind/sizes";
 import type { RunSplit } from "@/lib/variant-table";
 
@@ -61,7 +62,7 @@ const byNumber = (a: string, b: string) =>
  * nuts and washers Finish; ferrules Form; crimp terminals Type; the others none.
  */
 export function splitControls(
-  kind: KindId,
+  kind: RunKindId,
   split: RunSplit,
   ownThreads: readonly string[] = [],
 ): SplitControl[] {
@@ -249,7 +250,7 @@ export type LineProblems = {
 };
 
 /** The label of the finish chosen, lower case ("plain"), or the kind's own words for a kind with no finish chips. */
-function finishWords(kind: KindId, split: RunSplit): string {
+function finishWords(kind: RunKindId, split: RunSplit): string {
   if (kind === "machine-screw" || kind === "nut" || kind === "washer") {
     return (FINISH_LABELS[split.finish ?? "plain"] ?? "plain").toLowerCase();
   }
@@ -333,7 +334,7 @@ export function nameProblem(problem: {
 export type LineIssue = { key: string; issue: RunIssue };
 
 export type RunState = {
-  kind: KindId | null;
+  kind: RunKindId | null;
   /** The split the owner chose with the chips; undefined until then (the grid's own default applies). */
   split: RunSplit | undefined;
   ticked: ReadonlySet<string>;
@@ -366,7 +367,7 @@ export type RunState = {
   compartmentNames: Readonly<Record<string, string>>;
 };
 
-export function initialRunState(kind: KindId | null): RunState {
+export function initialRunState(kind: RunKindId | null): RunState {
   return {
     kind,
     split: undefined,
@@ -398,7 +399,7 @@ export function placingFor(
 }
 
 export type RunAction =
-  | { type: "kind"; kind: KindId | null }
+  | { type: "kind"; kind: RunKindId | null }
   | { type: "split"; split: RunSplit }
   | { type: "tick"; key: string; grid: TickGrid }
   | { type: "tick-column"; col: number; grid: TickGrid }

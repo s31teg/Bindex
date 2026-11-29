@@ -16,9 +16,11 @@ import {
   parseRunParams,
   placeReducer,
   proposeNames,
+  RUN_KIND_IDS,
   RUN_STEPS,
   type RunCompartment,
   type RunExisting,
+  type RunKindId,
   type RunLine,
   readsBack,
   runHref,
@@ -33,7 +35,7 @@ import {
   toggleTick,
   toRunInput,
 } from "@/lib/item-run";
-import { KIND_IDS, type KindId } from "@/lib/part-kind/kinds";
+import { KIND_IDS } from "@/lib/part-kind/kinds";
 import { readPart } from "@/lib/part-kind/read";
 import { formatSpec } from "@/lib/spec";
 import {
@@ -102,7 +104,7 @@ function cellOf(grid: TickGrid, rowKey: string, colKey: string) {
 }
 
 /** Every split of every kind that a run offers (chips and defaults). */
-function allSplits(kind: KindId): RunSplit[] {
+function allSplits(kind: RunKindId): RunSplit[] {
   const finishes = finishesOf(kind);
   switch (kind) {
     case "machine-screw":
@@ -161,9 +163,25 @@ describe("the address", () => {
     });
   });
 
+  it("RUN_KIND_IDS is KIND_IDS.slice(0, 7)", () => {
+    expect([...RUN_KIND_IDS]).toEqual(KIND_IDS.slice(0, 7));
+  });
+
+  it("parseRunParams refuses a kind that is not offered", () => {
+    for (const kind of KIND_IDS.slice(7)) {
+      expect(parseRunParams({ kind }).kind).toBeNull();
+    }
+    expect(parseRunParams({ kind: "dowel-pin" }).kind).toBeNull();
+    expect(parseRunParams({ kind: "magnet", step: "which" })).toEqual({
+      place: null,
+      kind: null,
+      step: "which",
+    });
+  });
+
   it("parseRunParams(runHref(x)) gives x back, for every kind and step", () => {
     const place = "AB12CD";
-    for (const kind of KIND_IDS) {
+    for (const kind of RUN_KIND_IDS) {
       for (const step of RUN_STEPS) {
         for (const p of [place, null]) {
           const href = runHref({ place: p, kind, step });
@@ -404,7 +422,7 @@ describe("the tick grid", () => {
   });
 
   it("the axes are those the table shows for the same variants", () => {
-    for (const kind of KIND_IDS) {
+    for (const kind of RUN_KIND_IDS) {
       for (const split of allSplits(kind)) {
         const grid = tickGrid(
           kind,
@@ -610,7 +628,7 @@ describe("addRow", () => {
   });
 
   it("a row it accepts is one the grid offers and every line of it reads back", () => {
-    const cases: [KindId, RunSplit, string][] = [
+    const cases: [RunKindId, RunSplit, string][] = [
       ["machine-screw", { thread: "M4", finish: "plain" }, "14"],
       ["machine-screw", { thread: "M12", finish: "black" }, "75"],
       ["nut", { finish: "plain" }, "M12"],
@@ -641,7 +659,11 @@ describe("addRow", () => {
 
 describe("names", () => {
   const m4 = { thread: "M4", finish: "plain" };
-  const ticks = (kind: KindId, split: RunSplit, keys: [string, string][]) => {
+  const ticks = (
+    kind: RunKindId,
+    split: RunSplit,
+    keys: [string, string][],
+  ) => {
     const grid = tickGrid(kind, split, [], []);
     return keys.map(([r, c]) => cellOf(grid, r, c));
   };
@@ -837,7 +859,7 @@ describe("names", () => {
   });
 
   it("the default of every kind and column", () => {
-    const expected: [KindId, RunSplit, string, string][] = [
+    const expected: [RunKindId, RunSplit, string, string][] = [
       ["machine-screw", {}, "bhcs", "BHCS Machine Screw"],
       ["machine-screw", {}, "shcs", "SHCS Machine Screw"],
       ["machine-screw", {}, "fhcs", "FHCS Machine Screw"],
@@ -880,7 +902,12 @@ describe("names", () => {
     expect(defaultMaterial("ferrule", { form: "bare" })).toBeNull();
     expect(defaultMaterial("lever-connector", {})).toBeNull();
     // and the sizes written (4.10 "Size text written")
-    const spec = (kind: KindId, split: RunSplit, row: string, col: string) => {
+    const spec = (
+      kind: RunKindId,
+      split: RunSplit,
+      row: string,
+      col: string,
+    ) => {
       const grid = tickGrid(kind, split, [], kind === "insert" ? [row] : []);
       const line = runLines(
         grid,
@@ -917,7 +944,7 @@ describe("names", () => {
 describe("every offered cell reads back", () => {
   it("every offered cell of every kind and split reads back as its variant", () => {
     let count = 0;
-    for (const kind of KIND_IDS) {
+    for (const kind of RUN_KIND_IDS) {
       for (const split of allSplits(kind)) {
         const added =
           kind === "insert"

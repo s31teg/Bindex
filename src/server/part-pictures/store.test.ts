@@ -100,6 +100,101 @@ describe("PictureStore paths", () => {
   });
 });
 
+describe("PictureStore keys of the new types", () => {
+  const dowelKey = pictureKey({
+    drawing: {
+      type: "dowel",
+      thread: null,
+      length: 16,
+      outerDiameter: 3,
+      material: "steel",
+    },
+    size: PICTURE_SIZES[0],
+    ratio: 3,
+    scheme: "light",
+  });
+
+  it("a plain part's key has '-' for its thread and passes the pattern", () => {
+    expect(dowelKey).toBe(
+      `v${PICTURE_VERSION}_dowel_-_16_3_steel_40x40_r3_light`,
+    );
+    const store = new PictureStore(root);
+    expect(() => store.pathFor(dowelKey)).not.toThrow();
+    for (const drawing of [
+      { type: "magnet", length: 3, outerDiameter: 10 },
+      { type: "plunger", length: 4, outerDiameter: 3 },
+      { type: "btbhcs", length: 8, outerDiameter: 2.5 },
+      { type: "btshcs", length: 25, outerDiameter: 3 },
+    ] as const) {
+      const key = pictureKey({
+        drawing: { ...drawing, thread: null, material: "steel" },
+        size: PICTURE_SIZES[1],
+        ratio: 2,
+        scheme: "dark",
+      });
+      expect(() => store.pathFor(key), key).not.toThrow();
+    }
+    for (const type of ["squarenut", "washerdim"] as const) {
+      const key = pictureKey({
+        drawing:
+          type === "squarenut"
+            ? {
+                type,
+                thread: "M2.5",
+                length: null,
+                outerDiameter: null,
+                material: "brass",
+              }
+            : {
+                type,
+                thread: "M10",
+                length: 3.5,
+                outerDiameter: 32,
+                material: "black",
+              },
+        size: PICTURE_SIZES[6],
+        ratio: 1,
+        scheme: "light",
+      });
+      expect(() => store.pathFor(key), key).not.toThrow();
+    }
+  });
+
+  it("old keys still pass", () => {
+    const store = new PictureStore(root);
+    for (const key of [
+      "v2_bhcs_M3_8_-_steel_64x64_r2_dark",
+      "v2_insert_M2.5_4_3.5_brass_40x40_r1_light",
+      "v2_nut_M10_-_-_black_256x256_r3_dark",
+      "v1_washer_M4_-_-_steel_44x24_r2_light",
+    ]) {
+      expect(() => store.pathFor(key), key).not.toThrow();
+    }
+  });
+
+  it("refuses a dash where a thread is not allowed to be, and a thread with nothing in it", () => {
+    const store = new PictureStore(root);
+    for (const key of [
+      "v2_dowel_--_16_3_steel_40x40_r3_light",
+      "v2_dowel_M_16_3_steel_40x40_r3_light",
+      "v2_dowel__16_3_steel_40x40_r3_light",
+      "v2_dowel_x_16_3_steel_40x40_r3_light",
+    ]) {
+      expect(() => store.pathFor(key), key).toThrow("invalid picture key");
+    }
+  });
+
+  it("stores and prunes a plain part's picture like any other", async () => {
+    const store = new PictureStore(root);
+    await store.put(dowelKey, Buffer.from("pin"));
+    expect((await store.get(dowelKey))?.toString()).toBe("pin");
+    expect(await store.prune(PICTURE_VERSION)).toBe(0);
+    expect(await store.get(dowelKey)).not.toBeNull();
+    // a picture of another drawing version goes, whatever its type
+    expect(await store.prune(PICTURE_VERSION + 1)).toBe(1);
+  });
+});
+
 describe("PictureStore files", () => {
   it("stores and returns bytes, and answers null for a picture it does not hold", async () => {
     const store = new PictureStore(root);

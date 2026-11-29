@@ -268,6 +268,7 @@ export function VariantTable({
           Swipe sideways for more columns.
         </p>
       )}
+      {table.hint && <p className="type-small m-0 text-muted">{table.hint}</p>}
       {legend.map((line) => (
         <p key={line} className="type-small m-0 text-muted">
           <LegendLine line={line} />

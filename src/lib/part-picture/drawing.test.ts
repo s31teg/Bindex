@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { type PartDrawing, partDrawing } from "./drawing";
+import { type PartDrawing, partDrawing, todayDrawing } from "./drawing";
+import {
+  GOLDEN_KINDS,
+  GOLDEN_MATERIALS,
+  GOLDEN_NAMES,
+  GOLDEN_SPECS,
+} from "./golden-corpus";
+import { PICTURE_TYPES } from "./picture-drawing";
 
 type Row = {
   name: string;
@@ -668,7 +675,13 @@ const ROWS: Row[] = [
   row("Nylon Lock Nut", "M4", "Steel", null, "lock nut"),
   row("Flange Nut", "M5", "Steel", null, "flange nut"),
   row("Wing Nut", "M4", "Steel", null, "wing nut"),
-  row("Square Nut", "M3", "Steel", null, "square nut"),
+  row(
+    "Square Nut",
+    "M3",
+    "Steel",
+    ["squarenut", "M3", null, null, "steel"],
+    "a square nut is drawn since the newer types",
+  ),
   row("T Nut", "M5", "Steel", null, "T nut"),
   row("T-Slot Nut", "M5", "Steel", null, "T-slot nut"),
   row("Thin Hex Nut", "M3", "Steel", null, "thin nut is not ISO 4032"),
@@ -792,6 +805,227 @@ const ROWS: Row[] = [
   ),
 ];
 
+const NEW_ROWS: Record<string, [string, string, string | null, string][]> = {
+  dowel: [
+    ["D3 Dowel Pin", "3×6 mm", "Stainless Steel", "dowel null 6 3 steel"],
+    ["D3 Dowel Pin", "3×25 mm", "Stainless Steel", "dowel null 25 3 steel"],
+    ["D3 Dowel Pin", "3×50 mm", "Stainless Steel", "dowel null 50 3 steel"],
+    ["D5 Dowel Pin", "5×10 mm", "Stainless Steel", "dowel null 10 5 steel"],
+    ["D5 Dowel Pin", "5×50 mm", "Stainless Steel", "dowel null 50 5 steel"],
+    ["Dowel Pins", "3x20mm", "304", "dowel null 20 3 steel"],
+    ["Parallel pin ISO 2338", "6 x 30", "A2", "dowel null 30 6 steel"],
+    ["Dowel pin DIN 6325", "4×12", "Hardened steel", "dowel null 12 4 steel"],
+    ["Stainless Dowel Pin", "Ø3×10", null, "dowel null 10 3 steel"],
+    ["D3 Dowel Pin 3x16", "", "Stainless", "dowel null 16 3 steel"],
+    ["Locating dowel pin", "2×3", "Steel", "dowel null 3 2 steel"],
+    ["Dowel Pin", "2×50", "Steel", "dowel null 50 2 steel"],
+    ["Dowel Pin", "3×10", "Black oxide", "dowel null 10 3 black"],
+    ["Dowel Pin", "Ø3×10", null, "null"],
+    ["Dowel Pins", "8×40", null, "null"],
+    ["Dowel Pin", "3×10", "Black", "null"],
+    ["D3 Dowel Pin", "5×10 mm", "Stainless", "null"],
+    ["Dowel Pin", "3 mm", "Stainless", "null"],
+    ["Dowel Pin", "3.2×10", "Stainless", "null"],
+    ["Dowel Pin", "2×60", "Steel", "null"],
+    ["Dowel Pin", "2×100", "Steel", "null"],
+    ["Spring Pin", "3×10", "Steel", "null"],
+    ["Roll Pin Dowel", "3×10", "Steel", "null"],
+    ["Dowel Screw", "6×40", "Steel", "null"],
+    ["Wooden Dowel Pin", "8×30", null, "null"],
+    ["Taper Pin", "3×20", "Steel", "null"],
+    ["Dowel Pin ISO 8735", "6×20", "Steel", "null"],
+    ["Grooved dowel pin", "3×10", "Steel", "null"],
+    ["M3 x 10 Dowel Pin", "", "Steel", "null"],
+    ["Dowel pin puller", "", null, "null"],
+    ["D3 Dowel Pin", "3×10 mm", "Nylon", "null"],
+    ["Dowel Pin", "5×4", "Steel", "null"],
+    ['Dowel Pin 1/8" x 1"', "", "Steel", "null"],
+    ["Dowel Pin", "3×10×2", "Steel", "null"],
+  ],
+  magnet: [
+    ["Round Magnet", "5×3 mm", "Neodymium N52", "magnet null 3 5 steel"],
+    ["Round Magnet", "6×3 mm", "Neodymium N52", "magnet null 3 6 steel"],
+    ["Round Magnet", "10×3 mm", "Neodymium N52", "magnet null 3 10 steel"],
+    ["Round Magnet", "20×3 mm", "Neodymium N52", "magnet null 3 20 steel"],
+    ["Round Magnet", "25×3 mm", "Neodymium N52", "magnet null 3 25 steel"],
+    ["Disc magnet", "6×3 mm", "N52", "magnet null 3 6 steel"],
+    ["Neodymium Disc Magnets", "D10x3", null, "magnet null 3 10 steel"],
+    ["Round Magnet", "10*3mm", "NdFeB nickel plated", "magnet null 3 10 steel"],
+    [
+      "Super Strong Round Neodymium Magnet 10x3mm",
+      "",
+      null,
+      "magnet null 3 10 steel",
+    ],
+    ["Disk Magnet N42", "12.7×3.2", null, "magnet null 3.2 12.7 steel"],
+    ["D10x3 Neodymium Round Magnet", "", null, "magnet null 3 10 steel"],
+    ["Round Magnet", "20×5", null, "null"],
+    ["Round Magnet", "10×3 mm", "Nickel plated", "null"],
+    ['Neodymium Magnet Disk N42 D1/2" x 1/8"', "", null, "null"],
+    ["Round Magnet 5x3 (CA904)", "", "N52", "null"],
+    ["D12 Round Neodymium Magnet 10x3", "", null, "null"],
+    ["Magnet", "10×3 mm", "N52", "null"],
+    ["Ring Magnet", "10×5×3", "N52", "null"],
+    ["Disc Countersunk Hole Magnet", "10×3", "N35", "null"],
+    ["Round Magnetic Sticker", "20×1", null, "null"],
+    ["Round Magnet", "10×3 mm", "Ferrite", "null"],
+    ["Rectangular Magnet", "20×10×2", "N35", "null"],
+    ["Round Magnet", "5×10 mm", "N52", "null"],
+    ["Round Magnet with screw", "16×5", null, "null"],
+    ["Round Magnet", "10×3 mm", "Black epoxy", "null"],
+    ["Round Magnet", "10 mm", "N52", "null"],
+    ["Round Steel Magnet", "10×3", "N52", "null"],
+  ],
+  tapping: [
+    ["Self Tapping Screw", "BT3×8", null, "null"],
+    ["Self Tapping Screw", "BT3×10", null, "null"],
+    ["Self Tapping Screw", "BT3×12", null, "null"],
+    ["BHCS Self Tapping Screw", "BT3×8", null, "btbhcs null 8 3 steel"],
+    ["BHCS Self Tapping Screw", "BT3×8", "Black", "btbhcs null 8 3 black"],
+    ["BHCS Self Tapping Screw", "BT3×10", "Black", "btbhcs null 10 3 black"],
+    [
+      "SHCS Self Tapping Screw",
+      "BT3×12",
+      "Black zinc nickel",
+      "btshcs null 12 3 black",
+    ],
+    ["BT3x8 BHCS Self Tapping Screw", "", null, "btbhcs null 8 3 steel"],
+    [
+      "Button Head Self-Tapping Screw",
+      "BT2.5×6",
+      null,
+      "btbhcs null 6 2.5 steel",
+    ],
+    [
+      "Socket Head Cap Self Tapping Screws",
+      "BT2×5",
+      null,
+      "btshcs null 5 2 steel",
+    ],
+    ["Socket Cap Self Tapping Screw", "BT3×25", null, "btshcs null 25 3 steel"],
+    [
+      "Hex Socket Button Self Tapping Screw",
+      "BT3×8",
+      null,
+      "btbhcs null 8 3 steel",
+    ],
+    ["Hex Head Cap Self Tapping Screw", "BT3×8", null, "null"],
+    ["Hex Cap Self Tapping Screw", "BT3×10", null, "null"],
+    ["Self Tapping Screw Cap", "BT3×8", null, "null"],
+    ["Cap Self Tapping Screw", "BT3×8", null, "null"],
+    ["Self Tapping Screw (20PCS) - AA901", "BT3×8", null, "null"],
+    ["Pan Head Self Tapping Screw", "BT3×8", null, "null"],
+    ["Self Tapping Screw", "M3×10", "Steel", "null"],
+    ["Phillips Self Tapping Screw", "2.9×13", null, "null"],
+    ["BHCS Self Tapping Screw", "BT4×10", null, "null"],
+    ["BHCS Self Tapping Screw", "BT3×30", null, "null"],
+    ["Self Tapping Sheet Metal Screw", "ST3.5×13", null, "null"],
+    ["BHCS SHCS Self Tapping Screw", "BT3×8", null, "null"],
+    ["BHCS Self Tapping Screw", "BT3×8", "Brass", "null"],
+    ["Countersunk Self Tapping Screw", "BT3×10", null, "null"],
+  ],
+  plunger: [
+    ["Smooth Ball Spring Plunger", "2×3 mm", null, "plunger null 3 2 steel"],
+    ["Smooth Ball Spring Plunger", "3×4 mm", null, "plunger null 4 3 steel"],
+    ["Smooth Ball Spring Plunger", "4×5 mm", null, "plunger null 5 4 steel"],
+    [
+      "Smooth Ball Spring Plunger",
+      "5×6 mm",
+      "304 Stainless",
+      "plunger null 6 5 steel",
+    ],
+    [
+      "Ball spring plunger smooth body",
+      "3×4",
+      "Stainless steel",
+      "plunger null 4 3 steel",
+    ],
+    ["Press-Fit Ball Plunger", "4×5", null, "plunger null 5 4 steel"],
+    [
+      "Push fit spring loaded ball plunger",
+      "3x4mm",
+      "A2",
+      "plunger null 4 3 steel",
+    ],
+    ["Non-threaded ball plunger", "5×6", null, "plunger null 6 5 steel"],
+    ["Smooth Ball Spring Plunger 3x4", "", null, "plunger null 4 3 steel"],
+    ["Smooth Ball Spring Plunger", "6×7 mm", null, "null"],
+    ["Ball Spring Plunger", "3×4", null, "null"],
+    ["Threaded Ball Plunger", "M5×12", null, "null"],
+    ["Smooth threaded ball plunger", "3×4", null, "null"],
+    ["Spring Plunger with slot", "M6", null, "null"],
+    ["Indexing Plunger", "8×20", null, "null"],
+    ["Smooth Ball Spring Plunger", "3×4 mm", "Brass", "null"],
+    ["Compression Spring", "3×10", "Steel", "null"],
+    ["Smooth Ball Spring Plunger, long version", "4×9", null, "null"],
+    ["Smooth Ball Plunger POM ball", "3×4", null, "null"],
+  ],
+  washerdim: [
+    ["Flat Washer", "M3×6×0.5", "Carbon Steel", "washerdim M3 0.5 6 steel"],
+    ["Flat Washer", "M2×5×0.5", "Carbon steel", "washerdim M2 0.5 5 steel"],
+    ["Flat Washer", "M2.5×5×0.5", null, "washerdim M2.5 0.5 5 steel"],
+    ["Flat Washer", "M6×12×1.6", null, "washerdim M6 1.6 12 steel"],
+    ["Washer", "M3x7x0.5", "Stainless A2", "washerdim M3 0.5 7 steel"],
+    ["Plain Washer", "M10×30×2.5", "Black", "washerdim M10 2.5 30 black"],
+    ["Flat Washer", "M3-0.5×6×0.5", null, "washerdim M3 0.5 6 steel"],
+    ["Flat Washer M3x6x0.5", "", null, "washerdim M3 0.5 6 steel"],
+    ["Flat Washer", "M3×4.8×0.5", null, "washerdim M3 0.5 4.8 steel"],
+    ["Flat Washer", "M3×9.6×1", null, "washerdim M3 1 9.6 steel"],
+    ["Flat Washer", "M3", "Carbon Steel", "washer M3 null null steel"],
+    ["Flat Washer", "M3×5×4", null, "null"],
+    ["Flat Washer", "M3 x D5 x L4", null, "null"],
+    ["Flat Washer", "M3×6", null, "null"],
+    ["Flat Washer", "M3×20×0.5", null, "null"],
+    ["Flat Washer", "M3×3.5×0.5", null, "null"],
+    ["Flat Washer", "M3×4.7×0.5", null, "null"],
+    ["Flat Washer", "M3×6×1.1", null, "null"],
+    ["Spring Washer", "M3×6×0.8", null, "null"],
+    ["Washer DIN 433", "M3×6×0.5", null, "null"],
+    ["Fender Washer", "M5×20×1.2", null, "null"],
+    ["Flat Washer", "3.2×7×0.5", null, "null"],
+  ],
+  squarenut: [
+    ["Square Nut", "M3", "Carbon Steel", "squarenut M3 null null steel"],
+    ["Square Nut", "M2", null, "squarenut M2 null null steel"],
+    ["Square Nut", "M5", "Black", "squarenut M5 null null black"],
+    ["Square Nuts", "M4", "Stainless A2", "squarenut M4 null null steel"],
+    ["M3 Square Nut", "", null, "squarenut M3 null null steel"],
+    ["Square Nut", "M3", "Brass", "squarenut M3 null null brass"],
+    ["Square Nut", "M3×5", null, "null"],
+    ["Square Nut DIN 562", "M3", null, "null"],
+    ["Thin Square Nut", "M3", null, "null"],
+    ["Square Weld Nut", "M6", null, "null"],
+    ["Square Hex Nut", "M3", null, "null"],
+    ["Nut DIN 562", "M4", "Steel", "null"],
+    ["Square Nut", "M3", "Nylon", "null"],
+    ["Square Nut", "M12", null, "null"],
+    ["Square Nut (20PCS) - AB902", "M3", null, "null"],
+    ["Square Nut", "", null, "null"],
+  ],
+  locknut: [
+    ["Self Locking Nut", "M3", "Carbon Steel", "null"],
+    ["Self Locking Hex Nut", "M3", null, "null"],
+    ["Self-Locking Nut", "M4", "Steel", "null"],
+    ["Nyloc Nut", "M3", "Steel", "null"],
+    ["Nylock Nut", "M3", null, "null"],
+    ["Nylon Insert Lock Nut", "M4", null, "null"],
+    ["Nut DIN 985", "M3", "Steel", "null"],
+    [
+      "M3 Hexagon Nylon Locking Nuts (DIN 985) - Stainless Steel (A2)",
+      "",
+      null,
+      "null",
+    ],
+    ["Lock Nut", "M5", null, "null"],
+    ["Locknut", "M5", null, "null"],
+    ["All-metal lock nut DIN 980", "M6", null, "null"],
+    ["Stop Nut", "M4", null, "null"],
+    ["Prevailing torque nut ISO 7042", "M6", null, "null"],
+    ["Flange Lock Nut", "M5", null, "null"],
+    ["M3 Carbon Steel Self Locking Hex Nut (20PCS) - AB903", "", null, "null"],
+  ],
+};
+
 const expected = (draws: NonNullable<Row["draws"]>): PartDrawing => ({
   type: draws[0] as PartDrawing["type"],
   thread: draws[1] as PartDrawing["thread"],
@@ -827,14 +1061,12 @@ describe("partDrawing", () => {
 
   it("covers every part type, every material and every rule of the brief", () => {
     const types = new Set(ROWS.flatMap((r) => (r.draws ? [r.draws[0]] : [])));
-    expect([...types].sort()).toEqual([
-      "bhcs",
-      "fhcs",
-      "insert",
-      "nut",
-      "shcs",
-      "washer",
-    ]);
+    for (const group of Object.values(NEW_ROWS)) {
+      for (const [, , , want] of group) {
+        if (want !== "null") types.add(want.split(" ")[0] as string);
+      }
+    }
+    expect([...types].sort()).toEqual([...PICTURE_TYPES].sort());
     const materials = new Set(
       ROWS.flatMap((r) => (r.draws ? [r.draws[4]] : [])),
     );
@@ -880,5 +1112,90 @@ describe("partDrawing", () => {
       material: "Carbon Steel",
     };
     expect(partDrawing(input)).toEqual(partDrawing(input));
+  });
+});
+
+/** A drawing in the golden file's format, or "null". */
+const show = (d: ReturnType<typeof partDrawing>) =>
+  d
+    ? `${d.type} ${d.thread} ${d.length} ${d.outerDiameter} ${d.material}`
+    : "null";
+
+describe("the types added after the six", () => {
+  for (const [group, rows] of Object.entries(NEW_ROWS)) {
+    it.each(rows)(`${group}: %s | %s | %s`, (name, spec, material, want) => {
+      expect(show(partDrawing({ name, spec, material, kind: "part" }))).toBe(
+        want,
+      );
+    });
+  }
+
+  it("a self-locking nut gets no picture, whatever the name", () => {
+    for (const [name, spec, material] of NEW_ROWS.locknut ?? []) {
+      expect(partDrawing({ name, spec, material, kind: "part" })).toBeNull();
+    }
+    expect(NEW_ROWS.locknut).toHaveLength(15);
+  });
+
+  it("the thirty sample items: 26 drawn, 4 not", () => {
+    const items: [string, string, string | null][] = [
+      ...[6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 50].map(
+        (length): [string, string, string | null] => [
+          "D3 Dowel Pin",
+          `3×${length} mm`,
+          "Stainless Steel",
+        ],
+      ),
+      ...[10, 20, 30, 40, 50].map((length): [string, string, string | null] => [
+        "D5 Dowel Pin",
+        `5×${length} mm`,
+        "Stainless Steel",
+      ]),
+      ...[5, 6, 10, 20, 25].map((diameter): [string, string, string | null] => [
+        "Round Magnet",
+        `${diameter}×3 mm`,
+        "Neodymium N52",
+      ]),
+      ["Self Tapping Screw", "BT3×8", null],
+      ["Self Tapping Screw", "BT3×10", null],
+      ["Self Tapping Screw", "BT3×12", null],
+      ["Smooth Ball Spring Plunger", "2×3 mm", null],
+      ["Smooth Ball Spring Plunger", "3×4 mm", null],
+      ["Smooth Ball Spring Plunger", "4×5 mm", null],
+      ["Flat Washer", "M3×6×0.5", "Carbon Steel"],
+      ["Self Locking Nut", "M3", "Carbon Steel"],
+      ["Square Nut", "M3", "Carbon Steel"],
+    ];
+    expect(items).toHaveLength(30);
+    const undrawn = items.filter(
+      ([name, spec, material]) =>
+        partDrawing({ name, spec, material, kind: "part" }) === null,
+    );
+    expect(undrawn.map(([name, spec]) => `${name} ${spec}`)).toEqual([
+      "Self Tapping Screw BT3×8",
+      "Self Tapping Screw BT3×10",
+      "Self Tapping Screw BT3×12",
+      "Self Locking Nut M3",
+    ]);
+    expect(items.length - undrawn.length).toBe(26);
+  });
+
+  it("draws what todayDrawing draws wherever that draws: the newer rules look only where it gave null", () => {
+    let today = 0;
+    for (const kind of GOLDEN_KINDS) {
+      for (const name of GOLDEN_NAMES) {
+        for (const spec of GOLDEN_SPECS) {
+          for (const material of GOLDEN_MATERIALS) {
+            const input = { name, spec, material, kind };
+            const before = todayDrawing(input);
+            if (before) {
+              today++;
+              expect(partDrawing(input)).toEqual(before);
+            }
+          }
+        }
+      }
+    }
+    expect(today).toBeGreaterThan(1000);
   });
 });

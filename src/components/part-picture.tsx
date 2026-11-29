@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import {
-  type PartDrawing,
   type PartInput,
   type PartPictureSet,
+  type PictureDrawing,
   partDrawing,
   partPictureSet,
 } from "@/lib/part-picture";
@@ -12,7 +12,7 @@ import { PartPictureView } from "./part-picture-view";
 export function partPictureFor(
   input: PartInput,
   slot: { width: number; height: number },
-): { drawing: PartDrawing; set: PartPictureSet } | null {
+): { drawing: PictureDrawing; set: PartPictureSet } | null {
   const drawing = partDrawing(input);
   return drawing ? { drawing, set: partPictureSet(drawing, slot) } : null;
 }

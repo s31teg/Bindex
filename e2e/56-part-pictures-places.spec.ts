@@ -257,6 +257,44 @@ test.describe("phone 375, dark: a 6-column box", () => {
   });
 });
 
+test.describe("phone 390, light: a dowel pin's address", () => {
+  test.use({ colorScheme: "light", viewport: { width: 390, height: 844 } });
+
+  test("a dowel picture's address has no thread, and the part's page shows the picture", async ({
+    app,
+    page,
+  }) => {
+    await app.signIn("/inventory");
+    const id = tag();
+    const pin = await createItem(app.api, {
+      name: "D3 Dowel Pin",
+      spec: "3×16 mm",
+      material: "Stainless Steel",
+      tags: [id],
+    });
+    await app.visit(`/inventory?q=${id}`);
+    const row = page
+      .getByRole("list", { name: "Inventory" })
+      .getByRole("listitem")
+      .filter({ hasText: "D3 Dowel Pin" });
+    const img = pictures(row);
+    await expect(img).toHaveCount(1);
+    await loaded(img);
+    const src = await srcOf(img);
+    expect(src).toContain(
+      "type=dowel&length=16&od=3&material=steel&size=40x40",
+    );
+    expect(src).not.toContain("thread=");
+    expect(src).toContain("scheme=light");
+
+    await app.visit(`/i/${pin.code}`);
+    const hero = pictures(page.locator("main"));
+    await expect(hero).toHaveCount(1);
+    await loaded(hero);
+    expect(await srcOf(hero)).not.toContain("thread=");
+  });
+});
+
 test.describe("dark scheme: black reads as black", () => {
   test.use({ colorScheme: "dark", viewport: { width: 390, height: 844 } });
 

@@ -25,8 +25,21 @@ const DRAWN = [
   "Round Threaded Brass Heat-Insert Nut",
   "Socket Head Cap Screw",
   "Hex Nut",
+  "D3 Dowel Pin",
+  "Round Magnet",
+  "Smooth Ball Spring Plunger",
+  "Square Nut",
+  "Plain Washer",
 ];
-const UNDRAWN = ["Deburring Tool", "Kapton Tape", "Compression Spring"];
+const UNDRAWN = [
+  "Deburring Tool",
+  "Kapton Tape",
+  "Compression Spring",
+  "Self Tapping Screw",
+  "Self Locking Nut",
+];
+/** Every item the spec makes: the rows of a list that holds only them. */
+const TOTAL = DRAWN.length + UNDRAWN.length;
 
 type Seed = {
   id: string;
@@ -90,6 +103,38 @@ async function seed(app: Parameters<typeof createBox>[0]): Promise<Seed> {
   codes["Compression Spring"] = await make("Compression Spring", "E3", 12, {
     spec: "8×20",
   });
+  // The newer types: a dowel pin, a magnet, a plunger, a square nut and a washer
+  // with its own size are drawn; a self-tapping screw that names no head and a
+  // self-locking nut are not.
+  codes["D3 Dowel Pin"] = await make("D3 Dowel Pin", "B3", 11, {
+    spec: "3×16 mm",
+    material: "Stainless Steel",
+  });
+  codes["Round Magnet"] = await make("Round Magnet", "C1", 20, {
+    spec: "10×3 mm",
+    material: "Neodymium N52",
+  });
+  codes["Smooth Ball Spring Plunger"] = await make(
+    "Smooth Ball Spring Plunger",
+    "C2",
+    4,
+    { spec: "3×4 mm" },
+  );
+  codes["Square Nut"] = await make("Square Nut", "B4", 30, {
+    spec: "M3",
+    material: "Carbon Steel",
+  });
+  codes["Plain Washer"] = await make("Plain Washer", "B5", 50, {
+    spec: "M3×6×0.5",
+    material: "Carbon Steel",
+  });
+  codes["Self Tapping Screw"] = await make("Self Tapping Screw", "E4", 40, {
+    spec: "BT3×8",
+  });
+  codes["Self Locking Nut"] = await make("Self Locking Nut", "E5", 25, {
+    spec: "M3",
+    material: "Carbon Steel",
+  });
   return { id, box, codes };
 }
 
@@ -146,7 +191,7 @@ test.describe("phone 390, dark: the owner's parts", () => {
               ?.getBoundingClientRect().left ?? -1,
         ),
       );
-    expect(lefts).toHaveLength(8);
+    expect(lefts).toHaveLength(TOTAL);
     expect(new Set(lefts.map((x) => Math.round(x))).size).toBe(1);
 
     // A row is still one link, 80 px or more.
@@ -178,6 +223,36 @@ test.describe("phone 390, dark: the owner's parts", () => {
     expect(response.headers()["cache-control"]).toBe(
       "private, max-age=31536000, immutable",
     );
+  });
+
+  test("the newer types ask for their own addresses: no thread for a dowel pin, a magnet or a plunger", async ({
+    app,
+    page,
+  }) => {
+    await app.signIn("/inventory");
+    const { id } = await seed(app.api);
+    await app.visit(`/inventory?q=${id}`);
+    for (const [name, want] of [
+      ["D3 Dowel Pin", "type=dowel&length=16&od=3&material=steel&size=40x40"],
+      ["Round Magnet", "type=magnet&length=3&od=10&material=steel&size=40x40"],
+      [
+        "Smooth Ball Spring Plunger",
+        "type=plunger&length=4&od=3&material=steel&size=40x40",
+      ],
+      ["Square Nut", "type=squarenut&thread=M3&material=steel&size=40x40"],
+      [
+        "Plain Washer",
+        "type=washerdim&thread=M3&length=0.5&od=6&material=steel&size=40x40",
+      ],
+    ] as const) {
+      const img = pictures(phoneRow(page, name));
+      await loaded(img);
+      const src = await img.evaluate((el: HTMLImageElement) => el.currentSrc);
+      expect(src, name).toContain(want);
+      const response = await page.request.get(src);
+      expect(response.status(), name).toBe(200);
+      expect(response.headers()["content-type"], name).toBe("image/webp");
+    }
   });
 
   test("the box page: the map's cells, the list under it and the compartment's card", async ({
@@ -224,7 +299,7 @@ test.describe("phone 390, dark: the owner's parts", () => {
 
     // The list under the map: a picture in each row of a drawn part, none for the rest.
     const list = page.getByRole("region", { name: "In the compartments" });
-    await expect(list.getByRole("listitem")).toHaveCount(8);
+    await expect(list.getByRole("listitem")).toHaveCount(TOTAL);
     for (const name of DRAWN) {
       const row = list.getByRole("listitem").filter({ hasText: name });
       await expect(pictures(row)).toHaveCount(1);
@@ -340,7 +415,7 @@ test.describe("desktop 1440: the table's picture column and the panel", () => {
     await expect(table.getByRole("columnheader").nth(1)).toHaveText("Picture");
     await expect(table.getByRole("columnheader").nth(2)).toHaveText("Name");
     const rows = table.locator("tbody tr");
-    await expect(rows).toHaveCount(8);
+    await expect(rows).toHaveCount(TOTAL);
     for (const name of DRAWN) {
       const row = rows.filter({ hasText: name });
       await expect(pictures(row)).toHaveCount(1);
@@ -534,7 +609,7 @@ test.describe("phone 320, dark: nothing cut, targets of 44 px", () => {
       .evaluateAll((links) =>
         links.map((a) => a.getBoundingClientRect().height),
       );
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(TOTAL);
     for (const h of rows) expect(h).toBeGreaterThanOrEqual(79.5);
     for (const name of DRAWN) await loaded(pictures(phoneRow(page, name)));
 

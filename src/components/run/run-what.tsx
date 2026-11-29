@@ -2,11 +2,12 @@ import { ChevronRight } from "lucide-react";
 import { PartPicture } from "@/components/part-picture";
 import { RowList } from "@/components/row-list";
 import { Icon } from "@/components/ui";
-import { KIND_IDS, KIND_LABELS, type KindId } from "@/lib/part-kind/kinds";
+import { RUN_KIND_IDS, type RunKindId } from "@/lib/item-run";
+import { KIND_LABELS } from "@/lib/part-kind/kinds";
 
 /** What a row shows in front of its words: a drawn part, or nothing (the room is kept so the words line up). */
 const SAMPLES: Partial<
-  Record<KindId, { name: string; spec: string; material?: string }>
+  Record<RunKindId, { name: string; spec: string; material?: string }>
 > = {
   "machine-screw": { name: "SHCS Machine Screw", spec: "M3×12" },
   nut: { name: "Hex Nut", spec: "M3" },
@@ -27,7 +28,7 @@ export function RunWhat({
 }: {
   /** The box or place named in the address, or null. */
   placeName: string | null;
-  onChoose: (kind: KindId) => void;
+  onChoose: (kind: RunKindId) => void;
 }) {
   return (
     <div className="flex flex-col gap-4 pb-4">
@@ -42,7 +43,7 @@ export function RunWhat({
         )}
       </div>
       <RowList label="Kinds of part">
-        {KIND_IDS.map((kind) => {
+        {RUN_KIND_IDS.map((kind) => {
           const sample = SAMPLES[kind];
           return (
             <li key={kind} className="m-0 flex">

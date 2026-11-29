@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { RUN_KIND_IDS } from "@/lib/item-run";
+import { KIND_IDS } from "@/lib/part-kind/kinds";
 import { type ActionContext, runAction } from "@/server/actions";
 import { labelPrintJobs, printers, stockMovements } from "@/server/db/schema";
 import { createBox, createLocation } from "@/server/services/locations";
@@ -42,6 +44,12 @@ describe("the run's handlers", () => {
         .success,
     ).toBe(true);
     expect(runGridSchema.safeParse({ kind: "bolt" }).success).toBe(false);
+    // a kind a run does not offer is refused, and every kind it offers is not
+    for (const kind of KIND_IDS) {
+      expect(runGridSchema.safeParse({ kind }).success).toBe(
+        (RUN_KIND_IDS as readonly string[]).includes(kind),
+      );
+    }
     expect(
       runGridSchema.safeParse({ kind: "nut", split: { colour: "red" } })
         .success,

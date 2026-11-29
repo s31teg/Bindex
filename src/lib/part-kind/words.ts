@@ -287,3 +287,213 @@ export function onlyKnownWords(words: string[], type: PartType): boolean {
       word === "brass",
   );
 }
+
+// --- Words of the kinds the shared vocabulary above does not know -------------
+//
+// Dowel pins, round magnets, smooth ball spring plungers, self-tapping screws
+// and square nuts. Their words live only in these lists, never in `COMMON`,
+// `ALLOWED`, `SCREW_ALLOWED` or `isSizeWord`: a word that only these kinds know
+// must not make a part of the older kinds draw (the leak test checks it).
+
+const wordSet = (text: string): ReadonlySet<string> => new Set(text.split(" "));
+
+export const DOWEL_WORDS = wordSet(
+  "dowel dowels pin pins parallel cylindrical straight locating ground precision solid chamfered end ends",
+);
+export const MAGNET_WORDS = wordSet(
+  "magnet magnets round disc disk neodymium ndfeb neo rare earth strong super permanent axial axially nickel plated",
+);
+/** A neodymium grade: "N52", "N42SH". */
+export const N_GRADE = /^n(2\d|3\d|4\d|5[0-5])(m|h|sh|uh|eh|ah)?$/;
+export const MAGNET_MATERIAL_WORDS = wordSet(
+  "neodymium ndfeb neo rare earth nickel ni nicuni cu plated grade",
+);
+/** The words that say a magnet is neodymium, in the name or the Material field (an N-grade says it too). */
+export const NEODYMIUM_WORDS = wordSet("neodymium ndfeb neo");
+export const TAPPING_WORDS = wordSet(
+  "self tapping selftapping screw screws bt button head cap socket hex allen bhcs shcs for plastic plastics full thread threaded",
+);
+export const PLUNGER_WORDS = wordSet(
+  "smooth ball balls spring loaded plunger plungers press push fit unthreaded non without body nose light heavy",
+);
+export const SQUARE_NUT_WORDS = wordSet("square nut nuts");
+
+/** The kind of a part the shared vocabulary does not know, by its trigger words. */
+export type NewKind = "self-tapping" | "dowel" | "magnet" | "plunger";
+
+/**
+ * The kind a name's trigger words name: null for none, "conflict" when two
+ * kinds fire at once ("Dowel Pin Magnet").
+ */
+export function newKindOf(words: string[]): NewKind | "conflict" | null {
+  const has = (word: string) => words.includes(word);
+  const found: NewKind[] = [];
+  if (has("tapping") || has("selftapping")) found.push("self-tapping");
+  if ((has("dowel") || has("parallel")) && (has("pin") || has("pins"))) {
+    found.push("dowel");
+  }
+  if (has("magnet") || has("magnets")) found.push("magnet");
+  if (has("plunger") || has("plungers")) found.push("plunger");
+  if (found.length > 1) return "conflict";
+  return found[0] ?? null;
+}
+
+/** "smooth", "unthreaded", "press fit", "push fit", "non threaded", "without thread". */
+export function smoothMark(words: string[]): boolean {
+  return words.some(
+    (word, i) =>
+      word === "smooth" ||
+      word === "unthreaded" ||
+      ((word === "press" || word === "push") && words[i + 1] === "fit") ||
+      ((word === "non" || word === "without") &&
+        (words[i + 1] === "thread" || words[i + 1] === "threaded")),
+  );
+}
+
+/** "thread" or "threaded" not right after "non" or "without", or a metric thread word. */
+export function threadedMark(words: string[]): boolean {
+  return words.some(
+    (word, i) =>
+      ((word === "thread" || word === "threaded") &&
+        words[i - 1] !== "non" &&
+        words[i - 1] !== "without") ||
+      /^m\d/.test(word),
+  );
+}
+
+/**
+ * An inch size: a "/" or a quote mark anywhere in the name or the size, or the
+ * word in, inch or inches. The pictures are of metric parts.
+ */
+export function inchMark(
+  name: string,
+  spec: string | null | undefined,
+): boolean {
+  const raw = `${name} ${spec ?? ""}`;
+  if (/[/"″”]/.test(raw)) return true;
+  return wordsOf(raw).some(
+    (word) => word === "in" || word === "inch" || word === "inches",
+  );
+}
+
+/** "8", "8mm", "d5", "l4": a number after a multiplication sign, above zero. */
+function plainNumber(word: string | undefined): number | null {
+  const match = /^[dl]?(\d+(?:\.\d+)?)(?:mm)?$/.exec(word ?? "");
+  const value = match?.[1] ? Number(match[1]) : Number.NaN;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+const PLAIN_FIRST = /^d?(\d+(?:\.\d+)?)(mm)?$/;
+
+/** A plain size starting at `start`: N or dN, then up to two "x N", then an optional "mm". */
+function plainAt(
+  words: string[],
+  start: number,
+): { numbers: number[]; end: number } | null {
+  const first = PLAIN_FIRST.exec(words[start] ?? "");
+  if (!first?.[1]) return null;
+  const numbers = [Number(first[1])];
+  let i = start + 1;
+  if (!first[2]) {
+    while (words[i] === "x" && numbers.length < 3) {
+      const value = plainNumber(words[i + 1]);
+      if (value === null) break;
+      numbers.push(value);
+      i += 2;
+      if (/mm$/.test(words[i - 1] ?? "")) break;
+    }
+  }
+  if (words[i] === "mm") i++;
+  return { numbers, end: i };
+}
+
+/**
+ * The plain size of a dowel pin, magnet or plunger. From the Size field when it
+ * is not blank: the whole text must be one size. Otherwise from the name: a
+ * number or dN word directly followed by "x" and a number, and not itself
+ * directly after an "x"; the name must hold exactly one such size. So "D3
+ * Dowel Pin 3x16" reads 3 and 16, because "d3" is not followed by "x".
+ */
+export function readPlainSize(
+  words: string[],
+  spec: string | null | undefined,
+): number[] | null {
+  if ((spec ?? "").trim() !== "") {
+    const fromSpec = wordsOf(spec ?? "");
+    const size = plainAt(fromSpec, 0);
+    if (!size || size.end !== fromSpec.length) return null;
+    return size.numbers;
+  }
+  const found: number[][] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (words[i + 1] !== "x" || words[i - 1] === "x") continue;
+    if (!PLAIN_FIRST.test(words[i] ?? "")) continue;
+    const size = plainAt(words, i);
+    if (size && size.numbers.length >= 2) found.push(size.numbers);
+  }
+  return found.length === 1 ? (found[0] ?? null) : null;
+}
+
+/**
+ * "BT3×8": the diameter and length of a self-tapping screw. From the Size
+ * field the whole text must be that size; from the name there must be exactly
+ * one word that starts "bt" and a digit.
+ */
+export function readBtSize(
+  words: string[],
+  spec: string | null | undefined,
+): { d: number; length: number } | null {
+  const readAt = (list: string[], start: number) => {
+    const match = /^bt(\d(?:\.\d)?)$/.exec(list[start] ?? "");
+    if (!match?.[1] || list[start + 1] !== "x") return null;
+    const length = plainNumber(list[start + 2]);
+    if (length === null) return null;
+    let end = start + 3;
+    if (list[end] === "mm") end++;
+    return { d: Number(match[1]), length, end };
+  };
+  if ((spec ?? "").trim() !== "") {
+    const fromSpec = wordsOf(spec ?? "");
+    const size = readAt(fromSpec, 0);
+    return size && size.end === fromSpec.length
+      ? { d: size.d, length: size.length }
+      : null;
+  }
+  const starts = words.flatMap((word, i) => (/^bt\d/.test(word) ? [i] : []));
+  if (starts.length !== 1) return null;
+  const size = readAt(words, starts[0] ?? 0);
+  return size ? { d: size.d, length: size.length } : null;
+}
+
+/**
+ * True when every word of a name is one the kind knows: a number in context, a
+ * neutral word, the kind's own words or a size, plus a strength grade
+ * (`opts.grade`), the plain metals, black and brass (`opts.metals`) and
+ * whatever `extra` accepts for that word.
+ */
+export function knownWords(
+  words: string[],
+  own: ReadonlySet<string>,
+  opts: { metals: boolean; grade: boolean },
+  extra: (word: string, i: number) => boolean = () => false,
+): boolean {
+  return words.every(
+    (word, i) =>
+      extra(word, i) ||
+      isNumberInContext(words, i) ||
+      COMMON.has(word) ||
+      own.has(word) ||
+      isSizeWord(word) ||
+      (opts.grade && GRADE.test(word)) ||
+      (opts.metals &&
+        (STEEL_WORDS.has(word) || word === "black" || word === "brass")),
+  );
+}
+
+/** Every "dN" word of the name equals the first number of the size (a name with no such word agrees). */
+export function dWordsAgree(words: string[], first: number): boolean {
+  return words.every((word) => {
+    const match = /^d(\d+(?:\.\d+)?)$/.exec(word);
+    return !match || Number(match[1]) === first;
+  });
+}

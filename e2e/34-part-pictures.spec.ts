@@ -45,6 +45,63 @@ test("part pictures: a session gets a WebP, a stranger gets 401, a bad address g
   expect(bad.status()).toBe(400);
   expect((await bad.json()).error.code).toBe("validation_error");
 
+  // One request for each type added for plain parts: a WebP of its own, with
+  // no thread in the address of a part that has none.
+  const NEW_TYPES: [string, string, string][] = [
+    ["dowel", "type=dowel&length=16&od=3&material=steel", "dowel_-_16_3_steel"],
+    [
+      "magnet",
+      "type=magnet&length=3&od=10&material=steel",
+      "magnet_-_3_10_steel",
+    ],
+    [
+      "plunger",
+      "type=plunger&length=4&od=3&material=steel",
+      "plunger_-_4_3_steel",
+    ],
+    [
+      "btbhcs",
+      "type=btbhcs&length=8&od=3&material=black",
+      "btbhcs_-_8_3_black",
+    ],
+    [
+      "btshcs",
+      "type=btshcs&length=12&od=2.5&material=steel",
+      "btshcs_-_12_2.5_steel",
+    ],
+    [
+      "squarenut",
+      "type=squarenut&thread=M3&material=brass",
+      "squarenut_M3_-_-_brass",
+    ],
+    [
+      "washerdim",
+      "type=washerdim&thread=M3&length=0.5&od=6&material=steel",
+      "washerdim_M3_0.5_6_steel",
+    ],
+  ];
+  for (const [type, query, key] of NEW_TYPES) {
+    const answer = await page.request.get(
+      `/api/v1/part-pictures?v=2&${query}&size=40x40&ratio=2&scheme=light`,
+    );
+    expect(answer.status(), type).toBe(200);
+    expect(answer.headers()["content-type"], type).toBe("image/webp");
+    expect(answer.headers().etag, type).toBe(`"v2_${key}_40x40_r2_light"`);
+    const body = await answer.body();
+    expect(body.subarray(0, 4).toString(), type).toBe("RIFF");
+    expect(body.subarray(8, 12).toString(), type).toBe("WEBP");
+    expect(body.length, type).toBeGreaterThan(300);
+  }
+  // A plunger of a size that is not in the table and a dowel with a thread are refused.
+  const noPlunger = await page.request.get(
+    "/api/v1/part-pictures?v=2&type=plunger&od=6&length=7&material=steel&size=40x40&ratio=1&scheme=light",
+  );
+  expect(noPlunger.status()).toBe(400);
+  const threaded = await page.request.get(
+    "/api/v1/part-pictures?v=2&type=dowel&thread=M3&od=3&length=16&material=steel&size=40x40&ratio=1&scheme=light",
+  );
+  expect(threaded.status()).toBe(400);
+
   const stranger = await playwright.request.newContext({
     baseURL: e2eEnv("E2E_APP_URL"),
   });

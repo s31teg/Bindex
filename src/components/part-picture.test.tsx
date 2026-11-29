@@ -90,6 +90,79 @@ describe("PartPicture", () => {
   });
 });
 
+describe("PartPicture, the newer types", () => {
+  it("renders a picture for Round Magnet 10×3 Neodymium N52, with no thread in its address", () => {
+    const html = render(
+      <PartPicture
+        name="Round Magnet"
+        spec="10×3 mm"
+        material="Neodymium N52"
+        kind="part"
+        slot={slot}
+      />,
+    );
+    expect(html).toMatch(/^<picture/);
+    expect(html).toContain(
+      "type=magnet&amp;length=3&amp;od=10&amp;material=steel",
+    );
+    expect(html).not.toContain("thread=");
+    expect(html).toContain('alt=""');
+  });
+
+  it("renders a picture for a dowel pin, a smooth plunger, a square nut and a washer with its own size", () => {
+    for (const [name, spec, material, want] of [
+      [
+        "D3 Dowel Pin",
+        "3×16 mm",
+        "Stainless Steel",
+        "type=dowel&amp;length=16&amp;od=3",
+      ],
+      [
+        "Smooth Ball Spring Plunger",
+        "3×4 mm",
+        null,
+        "type=plunger&amp;length=4&amp;od=3",
+      ],
+      ["Square Nut", "M3", "Carbon Steel", "type=squarenut&amp;thread=M3"],
+      [
+        "Flat Washer",
+        "M3×6×0.5",
+        "Carbon Steel",
+        "type=washerdim&amp;thread=M3&amp;length=0.5&amp;od=6",
+      ],
+      [
+        "BHCS Self Tapping Screw",
+        "BT3×8",
+        "Black",
+        "type=btbhcs&amp;length=8&amp;od=3&amp;material=black",
+      ],
+    ] as const) {
+      const html = render(
+        <PartPicture name={name} spec={spec} material={material} slot={slot} />,
+      );
+      expect(html, name).toContain(want);
+    }
+  });
+
+  it("renders nothing for Self Tapping Screw BT3×8, whose head is not named, or for a self-locking nut", () => {
+    expect(
+      render(
+        <PartPicture name="Self Tapping Screw" spec="BT3×8" slot={slot} />,
+      ),
+    ).toBe("");
+    expect(
+      render(
+        <PartPicture
+          name="Self Locking Nut"
+          spec="M3"
+          material="Carbon Steel"
+          slot={slot}
+        />,
+      ),
+    ).toBe("");
+  });
+});
+
 describe("partPictureFor", () => {
   it("gives the drawing and the addresses, or null", () => {
     const found = partPictureFor({ name: "Flat Washer", spec: "M5" }, slot);

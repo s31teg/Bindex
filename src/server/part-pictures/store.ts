@@ -14,8 +14,8 @@ import path from "node:path";
 /**
  * Where drawn pictures are kept: `<MEDIA_DIR>/part-pictures/<key>.webp`, one
  * flat folder of its own, apart from the photos. The key is built by
- * `pictureKey` from a validated request (a version, a type, a thread, numbers
- * on a grid, a material, a size, a ratio, a scheme: letters, digits, dots,
+ * `pictureKey` from a validated request (a version, a type, a thread or a dash
+ * for a part with none, numbers on a grid, a material, a size, a ratio, a scheme: letters, digits, dots,
  * dashes and underscores). It is still checked here against a strict pattern,
  * and the resulting path must lie inside the folder, so no value from a
  * request can name a file anywhere else.
@@ -30,7 +30,7 @@ export const PICTURE_DIR_NAME = "part-pictures";
 export const MAX_STORED_PICTURES = 3000;
 
 const KEY_PATTERN =
-  /^v\d{1,4}_[a-z]{3,10}_M\d{1,2}(?:\.\d)?_[0-9.-]{1,8}_[0-9.-]{1,8}_[a-z]{4,8}_\d{2,3}x\d{2,3}_r[123]_(?:light|dark)$/;
+  /^v\d{1,4}_[a-z]{3,10}_(?:M\d{1,2}(?:\.\d)?|-)_[0-9.-]{1,8}_[0-9.-]{1,8}_[a-z]{4,8}_\d{2,3}x\d{2,3}_r[123]_(?:light|dark)$/;
 const TEMP_PREFIX = ".tmp-";
 const FILE_SUFFIX = ".webp";
 /** Temp files younger than this may belong to a write in progress. */

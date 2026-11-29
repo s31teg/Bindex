@@ -22,10 +22,10 @@ import {
   defaultName,
   lineSpec,
   nameGroupOf,
+  type RunKindId,
   type RunLine,
   type TickGrid,
 } from "@/lib/item-run";
-import type { KindId } from "@/lib/part-kind/kinds";
 import {
   changeQuestion,
   changeSplit,
@@ -45,7 +45,7 @@ const HEAD_PICTURE = { width: 40, height: 40 } as const;
 
 /** What "Add a length" and the like ask for, by kind (4.10); null where a kind has no such field. */
 export function addField(
-  kind: KindId,
+  kind: RunKindId,
   split: { type?: string },
 ): {
   label: string;
@@ -327,7 +327,7 @@ function AddRowField({
   added,
   dispatch,
 }: {
-  kind: KindId;
+  kind: RunKindId;
   grid: TickGrid;
   added: readonly string[];
   dispatch: (action: RunAction) => void;
@@ -476,7 +476,7 @@ export function RunWhich({
   onNext,
   onCheck,
 }: {
-  kind: KindId;
+  kind: RunKindId;
   /** The chips; empty before the grid is loaded and for the kinds with none. */
   controls: SplitControl[];
   gridView: GridView;

@@ -1251,7 +1251,7 @@ The image bytes. A session cookie or a bearer token with the `read` scope is req
 
 ## Part pictures
 
-Bindex draws a picture of each standard fastener it can recognise (see [architecture.md](architecture.md#pictures-of-parts)). The picture comes from the server, which draws it from the published dimensions of the standard, so the dimensions are for drawing and not for engineering.
+Bindex draws a picture of each standard part it can recognise: a screw, nut, washer or heat-set insert, a dowel pin, a round magnet, a smooth ball spring plunger or a self-tapping screw whose head is named (see [architecture.md](architecture.md#pictures-of-parts)). The picture comes from the server, which draws it from the published dimensions of the standard or, where none exists (a magnet, a plunger, a self-tapping screw), from catalogue tables or the size in the name, so the dimensions are for drawing and not for engineering.
 
 ### `GET /part-pictures` (read)
 
@@ -1260,11 +1260,11 @@ One picture, as a WebP image with transparency. A session cookie or a bearer tok
 | Parameter | Meaning |
 |---|---|
 | `v` | The drawing version, currently `2`. Any other value is refused. The page builds the address, so it always has the right one. |
-| `type` | `bhcs` (button head, ISO 7380-1), `shcs` (socket head, ISO 4762), `fhcs` (countersunk, ISO 10642), `nut` (ISO 4032), `washer` (ISO 7089) or `insert` (heat-set insert). |
-| `thread` | `M2`, `M2.5`, `M3`, `M4`, `M5`, `M6`, `M8` or `M10`. |
-| `length` | Screws and inserts, required: millimetres, clamped to 2 to 100 (screws) or 2 to 25 (inserts) and rounded to half a millimetre. Not allowed for `nut` and `washer`. |
-| `od` | Inserts only, required: the outside diameter in millimetres, clamped to the thread plus 0.8 up to three times the thread and rounded to 0.1. |
-| `material` | `steel`, `black` or `brass`. |
+| `type` | `bhcs` (button head, ISO 7380-1), `shcs` (socket head, ISO 4762), `fhcs` (countersunk, ISO 10642), `nut` (ISO 4032), `washer` (ISO 7089), `insert` (heat-set insert), `squarenut` (square nut, DIN 562 and DIN 557), `washerdim` (a flat washer with its own outside diameter and thickness), `dowel` (parallel pin, ISO 2338), `magnet` (round neodymium magnet), `plunger` (smooth ball spring plunger) or `btbhcs` and `btshcs` (a self-tapping screw for plastics with a button head or a low socket cap head). |
+| `thread` | `M2`, `M2.5`, `M3`, `M4`, `M5`, `M6`, `M8` or `M10`. Required for `bhcs`, `shcs`, `fhcs`, `nut`, `washer`, `insert`, `squarenut` and `washerdim`. Not allowed, and refused with `400`, for `dowel`, `magnet`, `plunger`, `btbhcs` and `btshcs`, which have no metric thread. |
+| `length` | Required for every type but `nut`, `washer` and `squarenut`, where it is not allowed. Millimetres. Screws: clamped to 2 to 100 and rounded to half a millimetre. Inserts: 2 to 25. `washerdim`: the thickness, clamped to the thread's range and rounded to 0.1. `dowel`: the length, clamped to the larger of 2 mm and the diameter up to the smaller of 100 mm and 25 diameters, rounded to half a millimetre. `magnet`: the thickness, clamped to 0.5 mm up to the smaller of 20 mm and the diameter, rounded to 0.1. `plunger`: the body length, rounded to 0.1; with `od` it must then be one of the sizes 2x3, 3x4, 4x5 or 5x6 (any other is refused). `btbhcs` and `btshcs`: clamped to 3 to 25 and rounded to half a millimetre. |
+| `od` | Required for `insert`, `washerdim`, `dowel`, `magnet`, `plunger`, `btbhcs` and `btshcs`; not allowed for the rest. Millimetres. Inserts: the outside diameter, clamped to the thread plus 0.8 up to three times the thread and rounded to 0.1. `washerdim`: the outside diameter, clamped to the thread's range and rounded to 0.1. `dowel`: the diameter, rounded to 0.1 and then one of 2, 2.5, 3, 4, 5, 6, 8 or 10 (any other value is refused). `magnet`: the diameter, clamped to 2 to 50 and rounded to 0.1. `plunger`: the body diameter, rounded to 0.1 (with `length` it must then be one of the four sizes). `btbhcs` and `btshcs`: the nominal diameter, rounded to 0.1 and then 2, 2.5 or 3 (any other value is refused). |
+| `material` | `steel`, `black` or `brass`. `magnet` and `plunger` accept `steel` only, and `btbhcs` and `btshcs` accept `steel` or `black`; any other combination is refused. |
 | `size` | One of `40x40`, `44x24`, `64x64`, `96x96`, `120x120`, `160x160`, `256x256`: the size on screen in CSS pixels. `44x24` is the strip in a box map. |
 | `ratio` | The device pixel ratio: `1`, `2` or `3`. The picture is drawn at the size times the ratio. |
 | `scheme` | `light` (drawn for a white surface) or `dark` (for #17181C). |
@@ -1276,7 +1276,7 @@ curl "https://bindex.example.com/api/v1/part-pictures?v=2&type=bhcs&thread=M3&le
 
 The answer is `200` with `Content-Type: image/webp`, `Cache-Control: private, max-age=31536000, immutable` and an `ETag`. A request with a matching `If-None-Match` is answered `304` without any drawing. The first request for a picture draws it (a few milliseconds to a few hundred) and stores it; later requests are served from memory or disk. A parameter that is missing, unknown, not in its list or not a plain number is refused with `400` and the standard error body (`validation_error`, `details.field` names the parameter). New pictures are drawn one at a time in a line of at most 200: when it is full the answer is `503` with `Retry-After: 2` and the standard error body, and a picture still waiting when its request is cancelled is not drawn. Ask again shortly; a picture already drawn is never refused.
 
-The address is built, and a part's type, thread, length and finish are decided, by pure functions in `src/lib/part-picture`: `partDrawing({ name, spec, material, kind })` returns what to draw or `null` (a part that is not recognised gets no picture, never a guess), and `partPictureSet(drawing, { width, height })` returns the displayed size and a `src` and `srcSet` for each colour scheme, for a `<picture>` element.
+The address of a dowel pin, magnet, plunger or self-tapping screw has no `thread`: `type=dowel&length=16&od=3&material=steel` (the parameters follow in the order v, type, thread, length, od, material, size, ratio and scheme). The address is built, and a part's type, thread, length and finish are decided, by pure functions in `src/lib/part-picture`: `partDrawing({ name, spec, material, kind })` returns what to draw or `null` (a part that is not recognised gets no picture, never a guess), and `partPictureSet(drawing, { width, height })` returns the displayed size and a `src` and `srcSet` for each colour scheme, for a `<picture>` element.
 
 ## Labels and printing
 

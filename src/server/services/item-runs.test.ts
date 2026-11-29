@@ -2,12 +2,14 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   placeReducer,
+  RUN_KIND_IDS,
   readsBack,
   runLines,
   startPlacing,
   tickGrid,
   toRunInput,
 } from "@/lib/item-run";
+import { KIND_IDS } from "@/lib/part-kind/kinds";
 import { readPart } from "@/lib/part-kind/read";
 import { resetData, rowsOf, setupTestDb } from "../../../test/helpers/db";
 import { makeItem, makeMovement } from "../../../test/helpers/factories";
@@ -1484,6 +1486,24 @@ describe("runGrid", () => {
     expect(washers.ownSplits.threads).toEqual([]);
     // the tool of the same name is nobody's sibling
     expect(nuts.siblings.map((s) => s.name)).toEqual(["Hex Nut", "Hex Nut"]);
+  });
+
+  it("refuses a kind a run does not offer, with a validation error and not a half answer", async () => {
+    const others = KIND_IDS.filter(
+      (kind) => !(RUN_KIND_IDS as readonly string[]).includes(kind),
+    );
+    expect(others).toEqual([
+      "self-tapping-screw",
+      "dowel-pin",
+      "magnet",
+      "spring-plunger",
+    ]);
+    for (const kind of others) {
+      // `never`: a caller outside the type system, which the type would refuse
+      await expect(
+        runGrid(t.db, { kind: kind as never }),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
   });
 
   it("a tick grid built from it marks what the owner has", async () => {

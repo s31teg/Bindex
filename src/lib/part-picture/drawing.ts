@@ -1,25 +1,51 @@
 import {
+  DOWEL_WORDS,
+  dWordsAgree,
   GRADE,
+  inchMark,
   isSizeWord,
+  knownWords,
+  MAGNET_MATERIAL_WORDS,
+  MAGNET_WORDS,
+  N_GRADE,
+  NEODYMIUM_WORDS,
+  newKindOf,
   onlyKnownWords,
   type PartType,
+  PLUNGER_WORDS,
+  readBtSize,
+  readPlainSize,
+  SQUARE_NUT_WORDS,
   STANDARDS,
   STEEL_WORDS,
+  smoothMark,
   splitStandards,
+  TAPPING_WORDS,
+  threadedMark,
   typeOf,
   wordsOf,
 } from "@/lib/part-kind/words";
 import {
+  BT_LENGTH_RANGE,
+  dowelLengthRange,
   fhcsMinLength,
   INSERT_LENGTH_RANGE,
   INSERT_TYPICAL,
   insertOdRange,
+  isBtDiameter,
+  isDowelDiameter,
+  MAGNET_RANGE,
+  magnetThicknessRange,
+  PLUNGER_BODY,
+  plungerKey,
   SCREW_LENGTH_RANGE,
   THREAD_PITCH,
   THREAD_SIZES,
   type ThreadSize,
   typicalScrewLength,
+  WASHER_DIM_RANGE,
 } from "./dimensions";
+import type { PictureDrawing } from "./picture-drawing";
 
 /**
  * What to draw for an item: decided from its name, spec (size), material and
@@ -167,10 +193,12 @@ function sizeFromName(words: string[]): Spec | null {
 // --- The decision -----------------------------------------------------------------
 
 /**
- * The picture a part gets, or null when Bindex cannot tell what it is.
- * Never throws and never guesses: see the notes at the top of this file.
+ * What the decision of the six types a part's name decides (screws, nuts,
+ * washers and inserts) gave before the other types were added. It is kept as
+ * it was, so that whatever draws today draws the same: `partDrawing` runs it
+ * first.
  */
-export function partDrawing(input: PartInput): PartDrawing | null {
+export function todayDrawing(input: PartInput): PartDrawing | null {
   if (input.kind === "tool") return null;
   const name = input.name?.trim();
   if (!name) return null;
@@ -251,4 +279,289 @@ export function partDrawing(input: PartInput): PartDrawing | null {
     outerDiameter: null,
     material,
   };
+}
+
+// --- The types added after the six: dowel pins, magnets, plungers ------------------
+
+/** The standards a dowel pin may name: parallel pins, ISO 2338, ISO 8734 and DIN 6325. */
+const DOWEL_STANDARDS: readonly number[] = [2338, 8734, 6325];
+
+const hasMWord = (words: string[]) => words.some((word) => /^m\d/.test(word));
+
+/** The size a washer or a square nut named with its thread has, as `partDrawing` reads it. */
+function threadSpec(
+  input: PartInput,
+  words: string[],
+): { thread: ThreadSize; numbers: number[] } | null {
+  const hasSpec = (input.spec ?? "").trim() !== "";
+  return hasSpec ? parseSpec(input.spec) : sizeFromName(words);
+}
+
+function dowelDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  if (standards.some((n) => !DOWEL_STANDARDS.includes(n))) return null;
+  if (!knownWords(words, DOWEL_WORDS, { metals: true, grade: true })) {
+    return null;
+  }
+  const size = readPlainSize(words, input.spec);
+  if (!size || size.length !== 2) return null;
+  const [d, longest] = size as [number, number];
+  if (!isDowelDiameter(d)) return null;
+  const length = roundTo(longest, 0.5);
+  const range = dowelLengthRange(d);
+  if (length < range.min || length > range.max) return null;
+  if (!dWordsAgree(words, d)) return null;
+  // A metal must be named: a bare "Dowel Pins 8×40" is most often wood.
+  const metal = [...wordsOf(input.material ?? ""), ...words].some(
+    (word) => STEEL_WORDS.has(word) || word === "brass",
+  );
+  if (!metal) return null;
+  const material = materialOf(input.material, words);
+  if (!material) return null;
+  return { type: "dowel", thread: null, length, outerDiameter: d, material };
+}
+
+function magnetDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  if (standards.length > 0) return null;
+  if (!words.some((w) => w === "round" || w === "disc" || w === "disk")) {
+    return null;
+  }
+  if (
+    !knownWords(words, MAGNET_WORDS, { metals: false, grade: false }, (word) =>
+      N_GRADE.test(word),
+    )
+  ) {
+    return null;
+  }
+  const materialWords = wordsOf(input.material ?? "");
+  if (
+    !materialWords.every(
+      (word) => MAGNET_MATERIAL_WORDS.has(word) || N_GRADE.test(word),
+    )
+  ) {
+    return null;
+  }
+  // Neodymium must be named (a word or an N-grade): a ferrite disc is dark grey.
+  if (
+    ![...materialWords, ...words].some(
+      (word) => NEODYMIUM_WORDS.has(word) || N_GRADE.test(word),
+    )
+  ) {
+    return null;
+  }
+  const size = readPlainSize(words, input.spec);
+  if (!size || size.length !== 2) return null;
+  const [first, second] = size as [number, number];
+  const diameter = roundTo(first, 0.1);
+  const thickness = roundTo(second, 0.1);
+  if (!dWordsAgree(words, first)) return null;
+  if (
+    diameter < MAGNET_RANGE.diameter.min ||
+    diameter > MAGNET_RANGE.diameter.max
+  ) {
+    return null;
+  }
+  const range = magnetThicknessRange(diameter);
+  if (thickness < range.min || thickness > range.max) return null;
+  return {
+    type: "magnet",
+    thread: null,
+    length: thickness,
+    outerDiameter: diameter,
+    material: "steel",
+  };
+}
+
+function tappingDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  if (standards.length > 0) return null;
+  if (!words.includes("screw")) return null;
+  const has = (word: string) => words.includes(word);
+  const adjacent = (a: string, b: string) =>
+    words.some((word, i) => word === a && words[i + 1] === b);
+  const button = has("bhcs") || has("button");
+  const socket =
+    has("shcs") || adjacent("socket", "cap") || adjacent("socket", "head");
+  // No head named, or two: no picture rather than a guess.
+  if (button === socket) return null;
+  // "Hex Head ...": a hex head, not a socket, unless the socket is named.
+  if (
+    (has("hex") || has("hexagon") || has("hexagonal")) &&
+    !has("socket") &&
+    !has("allen") &&
+    !has("shcs") &&
+    !has("bhcs")
+  ) {
+    return null;
+  }
+  if (
+    !knownWords(
+      words,
+      TAPPING_WORDS,
+      { metals: false, grade: false },
+      (word) =>
+        /^bt\d(\.\d)?$/.test(word) || STEEL_WORDS.has(word) || word === "black",
+    )
+  ) {
+    return null;
+  }
+  const size = readBtSize(words, input.spec);
+  if (!size || !isBtDiameter(size.d)) return null;
+  const length = roundTo(size.length, 0.5);
+  if (length < BT_LENGTH_RANGE.min || length > BT_LENGTH_RANGE.max) {
+    return null;
+  }
+  const material = materialOf(input.material, words);
+  if (material !== "steel" && material !== "black") return null;
+  return {
+    type: button ? "btbhcs" : "btshcs",
+    thread: null,
+    length,
+    outerDiameter: size.d,
+    material,
+  };
+}
+
+function plungerDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  if (standards.length > 0) return null;
+  if (!words.includes("ball")) return null;
+  if (!smoothMark(words) || threadedMark(words)) return null;
+  if (
+    !knownWords(
+      words,
+      PLUNGER_WORDS,
+      { metals: false, grade: false },
+      (word, i) =>
+        ((word === "thread" || word === "threaded") &&
+          (words[i - 1] === "non" || words[i - 1] === "without")) ||
+        STEEL_WORDS.has(word),
+    )
+  ) {
+    return null;
+  }
+  const size = readPlainSize(words, input.spec);
+  if (!size || size.length !== 2) return null;
+  const [d, longest] = size as [number, number];
+  if (!(plungerKey(d, longest) in PLUNGER_BODY)) return null;
+  if (!dWordsAgree(words, d)) return null;
+  if (materialOf(input.material, words) !== "steel") return null;
+  return {
+    type: "plunger",
+    thread: null,
+    length: longest,
+    outerDiameter: d,
+    material: "steel",
+  };
+}
+
+/** A square nut, which the nut's own decision does not know ("Square" is not one of its words). */
+function squareNutDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  // DIN 562 is the thin square nut, which is not drawn.
+  if (standards.length > 0) return null;
+  if (!knownWords(words, SQUARE_NUT_WORDS, { metals: true, grade: true })) {
+    return null;
+  }
+  const material = materialOf(input.material, words);
+  if (!material) return null;
+  const spec = threadSpec(input, words);
+  if (!spec || spec.numbers.length > 0) return null;
+  return {
+    type: "squarenut",
+    thread: spec.thread,
+    length: null,
+    outerDiameter: null,
+    material,
+  };
+}
+
+/** A flat washer whose name gives its own outside diameter and thickness ("M3×6×0.5"). */
+function sizedWasherDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  if (standards.length > 0) return null;
+  if (!onlyKnownWords(words, "washer")) return null;
+  const material = materialOf(input.material, words);
+  if (!material) return null;
+  const spec = threadSpec(input, words);
+  if (!spec || spec.numbers.length !== 2) return null;
+  const od = roundTo(spec.numbers[0] as number, 0.1);
+  const h = roundTo(spec.numbers[1] as number, 0.1);
+  const range = WASHER_DIM_RANGE[spec.thread];
+  if (od < range.od.min || od > range.od.max) return null;
+  if (h < range.h.min || h > range.h.max) return null;
+  return {
+    type: "washerdim",
+    thread: spec.thread,
+    length: h,
+    outerDiameter: od,
+    material,
+  };
+}
+
+/**
+ * The rules for the types `todayDrawing` does not know, run only where it gave
+ * null. A name that triggers one of the four new kinds (dowel pin, magnet,
+ * plunger, self-tapping screw) is decided by that kind's rules alone; a name
+ * that triggers none may still be a square nut or a washer with its own size.
+ */
+function newDrawing(input: PartInput): PictureDrawing | null {
+  if (input.kind === "tool") return null;
+  const name = input.name?.trim();
+  if (!name) return null;
+  const split = splitStandards(wordsOf(name));
+  if (!split) return null;
+  const { words, numbers: standards } = split;
+  const kind = newKindOf(words);
+  if (kind === "conflict") return null;
+  if (kind !== null) {
+    if (hasMWord(words) || inchMark(name, input.spec)) return null;
+    switch (kind) {
+      case "dowel":
+        return dowelDrawing(input, words, standards);
+      case "magnet":
+        return magnetDrawing(input, words, standards);
+      case "self-tapping":
+        return tappingDrawing(input, words, standards);
+      case "plunger":
+        return plungerDrawing(input, words, standards);
+    }
+  }
+  const type = typeOf(words);
+  if (type === "nut" && words.includes("square")) {
+    return squareNutDrawing(input, words, standards);
+  }
+  if (type === "washer") return sizedWasherDrawing(input, words, standards);
+  return null;
+}
+
+/**
+ * The picture a part gets, or null when Bindex cannot tell what it is.
+ * Never throws and never guesses: see the notes at the top of this file.
+ *
+ * Today's decision runs first and is final wherever it draws; the rules for the
+ * newer types look only where it gave null. So no part that drew before draws
+ * differently.
+ */
+export function partDrawing(input: PartInput): PictureDrawing | null {
+  return todayDrawing(input) ?? newDrawing(input);
 }

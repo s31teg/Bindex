@@ -1,10 +1,20 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
+  BT_DIAMETERS,
   canonicalDrawing,
+  DOWEL_DIAMETERS,
+  materialsOf,
+  PART_TYPES,
   type PartDrawing,
   type PartMaterial,
   type PartType,
+  PICTURE_TYPES,
+  type PictureDrawing,
+  type PictureType,
+  PLUNGER_BODY,
+  THREAD_SIZES,
+  WASHER_DIM_RANGE,
 } from "@/lib/part-picture";
 import {
   type ColourScheme,
@@ -44,8 +54,68 @@ const drawing = (
     material,
   });
 
+/** One drawing of each type, at a size every picture size shows well. */
+function sample(
+  type: PictureType,
+  material: PartMaterial = "steel",
+): PictureDrawing {
+  switch (type) {
+    case "squarenut":
+      return canonicalDrawing({
+        type,
+        thread: "M3",
+        length: null,
+        outerDiameter: null,
+        material,
+      });
+    case "washerdim":
+      return canonicalDrawing({
+        type,
+        thread: "M3",
+        length: 0.5,
+        outerDiameter: 6,
+        material,
+      });
+    case "dowel":
+      return canonicalDrawing({
+        type,
+        thread: null,
+        length: 16,
+        outerDiameter: 3,
+        material,
+      });
+    case "magnet":
+      return canonicalDrawing({
+        type,
+        thread: null,
+        length: 3,
+        outerDiameter: 10,
+        material,
+      });
+    case "plunger":
+      return canonicalDrawing({
+        type,
+        thread: null,
+        length: 4,
+        outerDiameter: 3,
+        material,
+      });
+    case "btbhcs":
+    case "btshcs":
+      return canonicalDrawing({
+        type,
+        thread: null,
+        length: 10,
+        outerDiameter: 3,
+        material,
+      });
+    default:
+      return drawing(type, material);
+  }
+}
+
 const request = (
-  d: PartDrawing,
+  d: PictureDrawing,
   w = 64,
   h = 64,
   ratio: PictureRatio = 1,
@@ -97,13 +167,17 @@ function measure(req: PictureRequest): Measure {
   };
 }
 
-const TYPES: PartType[] = ["bhcs", "shcs", "fhcs", "nut", "washer", "insert"];
+/** The six types a name decides today, and every type that can be drawn. */
+const OLD_TYPES: readonly PartType[] = PART_TYPES;
+const TYPES: readonly PictureType[] = PICTURE_TYPES;
+/** The types an address may ask for in black: a magnet and a plunger are drawn steel only. */
+const BLACK_TYPES = TYPES.filter((t) => materialsOf(t).includes("black"));
 
 describe("a drawn picture", () => {
   it.each(
     TYPES.flatMap((type) => [64, 120].map((px) => [type, px] as const)),
   )("%s at %i px covers a sensible part of a picture of the asked size", (type, px) => {
-    const m = measure(request(drawing(type), px, px));
+    const m = measure(request(sample(type), px, px));
     expect([m.width, m.height]).toEqual([px, px]);
     expect(m.coverage).toBeGreaterThan(0.06);
     expect(m.coverage).toBeLessThan(0.7);
@@ -168,12 +242,12 @@ describe("a drawn picture", () => {
   it("draws a black part clearly darker than a steel one in the dark scheme too", () => {
     // The black finish is lifted only by a rim light and light edges, not by a grey body:
     // on the dark surface it must still read as black next to steel.
-    for (const type of TYPES) {
+    for (const type of BLACK_TYPES) {
       const black = measure(
-        request(drawing(type, "black"), 120, 120, 1, "dark"),
+        request(sample(type, "black"), 120, 120, 1, "dark"),
       ).brightness;
       const steel = measure(
-        request(drawing(type, "steel"), 120, 120, 1, "dark"),
+        request(sample(type, "steel"), 120, 120, 1, "dark"),
       ).brightness;
       expect(black, type).toBeLessThan(steel * 0.55);
     }
@@ -213,9 +287,9 @@ describe("a drawn picture", () => {
     // must be clearly lighter than it, though its body stays dark. The light scheme is
     // drawn for white: a black part must be clearly darker.
     const surfaceDark = (0x17 + 0x18 + 0x1c) / 3 / 255;
-    for (const type of TYPES) {
+    for (const type of BLACK_TYPES) {
       const { data } = drawRaw(
-        request(drawing(type, "black"), 120, 120, 1, "dark"),
+        request(sample(type, "black"), 120, 120, 1, "dark"),
       );
       let covered = 0;
       let lit = 0;
@@ -239,8 +313,8 @@ describe("a drawn picture", () => {
 
   it("gives the same picture twice in one run", () => {
     for (const type of TYPES) {
-      const a = drawRaw(request(drawing(type), 64, 64, 2, "dark"));
-      const b = drawRaw(request(drawing(type), 64, 64, 2, "dark"));
+      const a = drawRaw(request(sample(type), 64, 64, 2, "dark"));
+      const b = drawRaw(request(sample(type), 64, 64, 2, "dark"));
       expect(a.data.equals(b.data), type).toBe(true);
     }
   });
@@ -306,7 +380,7 @@ describe("a drawn picture", () => {
       "M8",
       "M10",
     ] as const) {
-      for (const type of TYPES) {
+      for (const type of OLD_TYPES) {
         const d = canonicalDrawing({
           type,
           thread,
@@ -385,5 +459,176 @@ describe("the encoded picture", () => {
     expect(raw[3]).toBe(0);
     expect(bytes.length).toBeGreaterThan(300);
     expect(bytes.length).toBeLessThan(60_000);
+  });
+});
+
+/** The most coverage any one column of pixels has, in pixels (alpha counts fractionally): how thick the thinnest picture is across. */
+function thickestColumn(req: PictureRequest): number {
+  const { data, width, height } = drawRaw(req);
+  let best = 0;
+  for (let x = 0; x < width; x++) {
+    let sum = 0;
+    for (let y = 0; y < height; y++)
+      sum += (data[(y * width + x) * 4 + 3] as number) / 255;
+    best = Math.max(best, sum);
+  }
+  return best;
+}
+
+function centreAlpha(req: PictureRequest): number {
+  const { data, width, height } = drawRaw(req);
+  const x = Math.floor(width / 2);
+  const y = Math.floor(height / 2);
+  return data[(y * width + x) * 4 + 3] as number;
+}
+
+describe("the types of parts that have no metric thread", () => {
+  it("a dowel, a plunger and a BT screw lie; a magnet, square nut and sized washer stand", () => {
+    const lying = ["dowel", "plunger", "btbhcs", "btshcs"] as const;
+    const standing = ["magnet", "squarenut", "washerdim"] as const;
+    for (const type of [...lying, ...standing]) {
+      const want = (lying as readonly string[]).includes(type)
+        ? "lying"
+        : "standing";
+      const d = sample(type);
+      expect(buildModel(d, { pitchScale: 1, detail: 0.4 }).pose, type).toBe(
+        want,
+      );
+      expect(settingsFor(request(d)).options.pose, type).toBe(want);
+    }
+  });
+
+  it("a 2×50 dowel at 40 css @1x in the dark covers at least 2 px across, and at least 6 px at @3x", () => {
+    const pin = canonicalDrawing({
+      type: "dowel",
+      thread: null,
+      length: 50,
+      outerDiameter: 2,
+      material: "steel",
+    });
+    // 25 diameters is the longest pin drawn (a limit chosen): measured 2.35 px and 6.55 px.
+    expect(thickestColumn(request(pin, 40, 40, 1, "dark"))).toBeGreaterThan(2);
+    expect(thickestColumn(request(pin, 40, 40, 3, "dark"))).toBeGreaterThan(6);
+  });
+
+  it("a magnet's centre pixel is opaque and a washer's is not", () => {
+    expect(centreAlpha(request(sample("magnet"), 64, 64))).toBe(255);
+    expect(centreAlpha(request(drawing("washer"), 64, 64))).toBeLessThan(128);
+    expect(centreAlpha(request(sample("washerdim"), 64, 64))).toBeLessThan(128);
+  });
+
+  it("the 2×3 plunger's model has no flare patch (id 3)", () => {
+    const patchIds = (length: number, od: number) =>
+      buildModel(
+        canonicalDrawing({
+          type: "plunger",
+          thread: null,
+          length,
+          outerDiameter: od,
+          material: "steel",
+        }),
+        { pitchScale: 1, detail: 0.4 },
+      ).patches.map((p) => p.id);
+    expect(patchIds(3, 2)).not.toContain(3);
+    // the sizes with a collar have one
+    expect(patchIds(4, 3)).toContain(3);
+    expect(patchIds(5, 4)).toContain(3);
+    expect(patchIds(6, 5)).toContain(3);
+  });
+
+  it("draws every size of every new type", () => {
+    const drawings: PictureDrawing[] = [];
+    for (const thread of THREAD_SIZES) {
+      drawings.push(
+        {
+          type: "squarenut",
+          thread,
+          length: null,
+          outerDiameter: null,
+          material: "steel",
+        },
+        {
+          type: "washerdim",
+          thread,
+          length: WASHER_DIM_RANGE[thread].h.max,
+          outerDiameter: WASHER_DIM_RANGE[thread].od.max,
+          material: "steel",
+        },
+        {
+          type: "washerdim",
+          thread,
+          length: WASHER_DIM_RANGE[thread].h.min,
+          outerDiameter: WASHER_DIM_RANGE[thread].od.min,
+          material: "brass",
+        },
+      );
+    }
+    for (const od of DOWEL_DIAMETERS) {
+      for (const length of [Math.max(2, od), 25 * od]) {
+        drawings.push({
+          type: "dowel",
+          thread: null,
+          length: Math.min(100, length),
+          outerDiameter: od,
+          material: "steel",
+        });
+      }
+    }
+    for (const key of Object.keys(PLUNGER_BODY)) {
+      const [od, length] = key.split("x").map(Number) as [number, number];
+      drawings.push({
+        type: "plunger",
+        thread: null,
+        length,
+        outerDiameter: od,
+        material: "steel",
+      });
+    }
+    for (const [od, length] of [
+      [2, 0.5],
+      [10, 3],
+      [50, 20],
+    ] as const) {
+      drawings.push({
+        type: "magnet",
+        thread: null,
+        length,
+        outerDiameter: od,
+        material: "steel",
+      });
+    }
+    for (const od of BT_DIAMETERS) {
+      for (const length of [3, 25]) {
+        for (const type of ["btbhcs", "btshcs"] as const) {
+          drawings.push({
+            type,
+            thread: null,
+            length,
+            outerDiameter: od,
+            material: "black",
+          });
+        }
+      }
+    }
+    for (const d of drawings) {
+      const m = measure(request(canonicalDrawing(d), 40, 40));
+      const label = `${d.type} ${d.thread ?? ""} ${d.outerDiameter}x${d.length}`;
+      expect(m.coverage, label).toBeGreaterThan(0.03);
+      expect(m.box.x1 - m.box.x0, label).toBeGreaterThan(8);
+    }
+  });
+
+  it("draws a thread-less type with no thread coarsening, and a BT screw with its own pitch", () => {
+    for (const type of ["dowel", "magnet", "plunger"] as const) {
+      expect(settingsFor(request(sample(type), 40, 40)).pitchScale, type).toBe(
+        1,
+      );
+    }
+    // a BT3 thread (pitch 1 mm) is coarsened less than an M3 one (0.5 mm) at the same size
+    const bt = settingsFor(request(sample("btbhcs"), 40, 40)).pitchScale;
+    const metric = settingsFor(
+      request(drawing("bhcs", "steel", 10), 40, 40),
+    ).pitchScale;
+    expect(bt).toBeLessThan(metric);
   });
 });

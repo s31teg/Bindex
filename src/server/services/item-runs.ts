@@ -6,15 +6,16 @@ import { ITEM_KINDS } from "@/lib/domain";
 import {
   chooseSplit,
   normaliseSplit,
+  RUN_KIND_IDS,
   RUN_LINES_MAX,
   type RunExisting,
   type RunIssue,
+  type RunKindId,
   type RunParams,
   type Sibling,
   suggestBox,
   tableKeyOf,
 } from "@/lib/item-run";
-import type { KindId } from "@/lib/part-kind/kinds";
 import { readPartMemo } from "@/lib/part-kind/read";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import { foldText, normaliseSpec } from "@/lib/spec";
@@ -506,7 +507,7 @@ export type RunGrid = {
   suggestedPlaceId: string | null;
 };
 
-const THREAD_KINDS: readonly KindId[] = ["machine-screw", "nut", "washer"];
+const THREAD_KINDS: readonly RunKindId[] = ["machine-screw", "nut", "washer"];
 
 /**
  * What the which-step needs for one kind: the split to open on, which of the
@@ -516,9 +517,14 @@ const THREAD_KINDS: readonly KindId[] = ["machine-screw", "nut", "washer"];
  */
 export async function runGrid(
   db: Database,
-  input: { kind: KindId; split?: RunSplit; placeId?: string | null },
+  input: { kind: RunKindId; split?: RunSplit; placeId?: string | null },
 ): Promise<RunGrid> {
   const { kind } = input;
+  // The type says so, but a caller outside the type system (a service call from
+  // an adapter) could pass a kind a run does not offer, whose tables do not exist.
+  if (!(RUN_KIND_IDS as readonly string[]).includes(kind)) {
+    throw new ValidationError("A run does not offer that kind of part");
+  }
   const facts = factsOfKind(await categoryFacts(db, {}), kind);
   const read = facts.map((fact) => {
     const reading = readPartMemo(fact);

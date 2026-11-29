@@ -23,6 +23,11 @@
  *    a nut data sheet).
  *  - ISO 7089: the normal series (product grade A) inner diameter d1,
  *    outer diameter d2 and thickness h, agreeing in two published tables.
+ *  - ISO 2338 (parallel pins, table 1, the end c), DIN 562 and DIN 557
+ *    (square nuts: width across flats, height): the values of those tables.
+ *    Plungers, round magnets and BT self-tapping screws have no standard:
+ *    their tables say "catalogue tables, no standard" and mark each row that
+ *    is an estimate.
  *  - Heat-set inserts: there is no ISO standard for them. The outside
  *    diameters are from a distributor's published specification table for
  *    brass heat-set inserts; the lengths are a typical choice within the
@@ -179,6 +184,183 @@ export const INSERT_TYPICAL: Record<
   M6: { od: 8.4, length: 10 },
   M8: { od: 11.1, length: 12 },
   M10: { od: 13.5, length: 15, estimate: true },
+};
+
+/**
+ * ISO 2338 parallel pin: the diameters that are drawn (the standard's table 1
+ * lists these sizes up to 10 mm) and the end c ("about", in mm). The pin's end
+ * is eased by c; no other dimension of the pin is needed.
+ */
+export const DOWEL_DIAMETERS = [2, 2.5, 3, 4, 5, 6, 8, 10] as const;
+export type DowelDiameter = (typeof DOWEL_DIAMETERS)[number];
+
+export function isDowelDiameter(value: number): value is DowelDiameter {
+  return (DOWEL_DIAMETERS as readonly number[]).includes(value);
+}
+
+export const DOWEL_C: Record<DowelDiameter, number> = {
+  2: 0.35,
+  2.5: 0.4,
+  3: 0.5,
+  4: 0.63,
+  5: 0.8,
+  6: 1.2,
+  8: 1.6,
+  10: 2,
+};
+
+/**
+ * The longest dowel pin drawn is 25 diameters: a limit chosen, not a fact of
+ * the drawing. At 40 CSS pixels at 1x in the dark scheme a 2×50 pin is 2.35 px
+ * thick; a longer one thins towards a hairline (a 2×100 pin is 1.45 px).
+ */
+export const DOWEL_MAX_RATIO = 25;
+
+/** Dowel pin length limits in mm for a diameter: at least 2 and the diameter, at most 100 and 25 diameters. */
+export function dowelLengthRange(diameter: number): {
+  min: number;
+  max: number;
+} {
+  return {
+    min: Math.max(2, diameter),
+    max: Math.min(100, DOWEL_MAX_RATIO * diameter),
+  };
+}
+
+/**
+ * Round (disc) magnet limits in mm. Catalogue tables, no standard: the
+ * diameter, and the thickness, which may not exceed the diameter (a disc, not
+ * a rod).
+ */
+export const MAGNET_RANGE = {
+  diameter: { min: 2, max: 50 },
+  thickness: { min: 0.5, max: 20 },
+} as const;
+
+/** The thickness range of a magnet of a diameter. */
+export function magnetThicknessRange(diameter: number): {
+  min: number;
+  max: number;
+} {
+  return {
+    min: MAGNET_RANGE.thickness.min,
+    max: Math.min(MAGNET_RANGE.thickness.max, diameter),
+  };
+}
+
+/**
+ * Smooth-body press-fit ball spring plungers, keyed by body diameter d1 and
+ * length L as `${d1}x${L}`: ball diameter d2, how far the ball stands out p,
+ * collar diameter d3 and collar length lc. Catalogue tables of the type, no
+ * standard, so every row is an estimate in the sense of this file. The 2x3 row
+ * is scaled from the 3x4 one: no catalogue series with a collar has a 2 mm
+ * body, so its rolled lip stays inside the body (d3 = d1, no collar), the
+ * form both series share.
+ */
+export const PLUNGER_BODY: Record<
+  string,
+  { d2: number; p: number; d3: number; lc: number } & Estimate
+> = {
+  "2x3": { d2: 1.6, p: 0.5, d3: 2, lc: 0, estimate: true },
+  "3x4": { d2: 2.4, p: 0.7, d3: 3.5, lc: 0.75, estimate: true },
+  "4x5": { d2: 3, p: 1, d3: 4.6, lc: 0.9, estimate: true },
+  "5x6": { d2: 4, p: 1.4, d3: 5.6, lc: 0.9, estimate: true },
+};
+
+/** The key of a plunger size in PLUNGER_BODY. */
+export function plungerKey(diameter: number, length: number): string {
+  return `${diameter}x${length}`;
+}
+
+/**
+ * Square nut: width across flats s from DIN 562 (the same in DIN 557) and
+ * height m from DIN 557 for M5 to M10. DIN 557 has no row below M5, so m for
+ * M2 to M4 is 0.8 d, DIN 557's own proportion, and those rows are estimates.
+ */
+export const SQUARE_NUT_BODY: Record<
+  ThreadSize,
+  { s: number; m: number } & Estimate
+> = {
+  M2: { s: 4, m: 1.6, estimate: true },
+  "M2.5": { s: 5, m: 2, estimate: true },
+  M3: { s: 5.5, m: 2.4, estimate: true },
+  M4: { s: 7, m: 3.2, estimate: true },
+  M5: { s: 8, m: 4 },
+  M6: { s: 10, m: 5 },
+  M8: { s: 13, m: 6.5 },
+  M10: { s: 16, m: 8 },
+};
+
+/**
+ * Self-tapping screws for plastics (BT): the nominal diameters that are drawn
+ * and the lengths, in mm. No standard gives the sizes; "BT3" is a catalogue
+ * designation.
+ */
+export const BT_DIAMETERS = [2, 2.5, 3] as const;
+export type BtDiameter = (typeof BT_DIAMETERS)[number];
+export type BtSize = `BT${BtDiameter}`;
+export const BT_LENGTH_RANGE = { min: 3, max: 25 } as const;
+
+export function isBtDiameter(value: number): value is BtDiameter {
+  return (BT_DIAMETERS as readonly number[]).includes(value);
+}
+
+/** The designation of a BT diameter: 3 gives "BT3". */
+export function btSize(diameter: BtDiameter): BtSize {
+  return `BT${diameter}`;
+}
+
+/**
+ * BT screw heads: the button head (BHCS) and the low socket cap head (SHCS)
+ * at head diameter dk, head height k, hex socket across flats s and socket
+ * depth t. Catalogue tables, no standard, so every row is an estimate: the
+ * button head has the shape of ISO 7380-1 and the cap head that of ISO 4762,
+ * at head sizes that are guesses for the BT size.
+ */
+export const BT_HEAD: Record<"bhcs" | "shcs", Record<BtSize, ScrewHead>> = {
+  bhcs: {
+    BT2: { dk: 3.5, k: 1.3, s: 1.3, t: 0.6, estimate: true },
+    "BT2.5": { dk: 4.7, k: 1.5, s: 1.5, t: 0.8, estimate: true },
+    BT3: { dk: 5.7, k: 1.65, s: 2, t: 1, estimate: true },
+  },
+  shcs: {
+    BT2: { dk: 3.5, k: 1.2, s: 1.5, t: 0.7, estimate: true },
+    "BT2.5": { dk: 4.6, k: 1.6, s: 2, t: 0.85, estimate: true },
+    BT3: { dk: 5.5, k: 1.9, s: 2, t: 1, estimate: true },
+  },
+};
+
+/**
+ * BT screw thread pitch in mm. A guess: no standard and no table gives it.
+ * It sets how coarse the thread is drawn and nothing else.
+ */
+export const BT_PITCH: Record<BtSize, number> = {
+  BT2: 0.8,
+  "BT2.5": 0.9,
+  BT3: 1,
+};
+
+/**
+ * The outside diameter and thickness a flat washer may have for a thread when
+ * its name gives its own size ("M3×6×0.5"), in mm, both ends inclusive. The
+ * hole is ISO 7089's d1. The table is the bounds of a washer that can exist:
+ * od of at least d1 + 1 and between 1.6 d and 3.2 d, and a thickness of 0.08 d
+ * to 0.35 d and at least 0.2, each minimum rounded up to 0.1 and each maximum
+ * down. Every ISO 7089, ISO 7092 and ISO 7093-1 row lies inside. It is written
+ * out so that no edge depends on floating point.
+ */
+export const WASHER_DIM_RANGE: Record<
+  ThreadSize,
+  { od: { min: number; max: number }; h: { min: number; max: number } }
+> = {
+  M2: { od: { min: 3.2, max: 6.4 }, h: { min: 0.2, max: 0.7 } },
+  "M2.5": { od: { min: 4, max: 8 }, h: { min: 0.2, max: 0.8 } },
+  M3: { od: { min: 4.8, max: 9.6 }, h: { min: 0.3, max: 1 } },
+  M4: { od: { min: 6.4, max: 12.8 }, h: { min: 0.4, max: 1.4 } },
+  M5: { od: { min: 8, max: 16 }, h: { min: 0.4, max: 1.7 } },
+  M6: { od: { min: 9.6, max: 19.2 }, h: { min: 0.5, max: 2.1 } },
+  M8: { od: { min: 12.8, max: 25.6 }, h: { min: 0.7, max: 2.8 } },
+  M10: { od: { min: 16, max: 32 }, h: { min: 0.8, max: 3.5 } },
 };
 
 /**
