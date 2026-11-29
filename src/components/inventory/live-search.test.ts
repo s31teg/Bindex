@@ -19,4 +19,23 @@ describe("liveSearchHref", () => {
       "/inventory?filter=out&size=M4",
     );
   });
+
+  it("a search keeps the category", () => {
+    expect(liveSearchHref("nut", "low", "M3", "machine-screw")).toBe(
+      "/inventory?q=nut&filter=low&category=machine-screw&size=M3",
+    );
+    expect(liveSearchHref("nut", undefined, null, "_none")).toBe(
+      "/inventory?q=nut&category=_none",
+    );
+    expect(liveSearchHref("", undefined, null, "adhesive")).toBe(
+      "/inventory?category=adhesive",
+    );
+    // A category that is not one is dropped, and so is none.
+    expect(liveSearchHref("nut", undefined, null, "!!!")).toBe(
+      "/inventory?q=nut",
+    );
+    expect(liveSearchHref("nut", undefined, null, null)).toBe(
+      "/inventory?q=nut",
+    );
+  });
 });

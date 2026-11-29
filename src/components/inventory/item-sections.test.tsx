@@ -25,6 +25,30 @@ describe("ItemHero", () => {
     expect(html).toContain("Part · 7K2Q9X");
   });
 
+  it("a read category says read from its name and size; a typed one does not", () => {
+    const read = render(
+      <ItemHero {...base} category="Machine screws" categorySource="read" />,
+    );
+    expect(read).toContain(">Machine screws<");
+    expect(read).toContain("read from its name and size");
+    // The words follow the chip and are outside it.
+    expect(read.indexOf("read from its name and size")).toBeGreaterThan(
+      read.indexOf(">Machine screws<"),
+    );
+    expect(read).not.toMatch(
+      /<span[^>]*type-chip[^>]*>[^<]*read from its name and size/,
+    );
+    const typed = render(<ItemHero {...base} categorySource="typed" />);
+    expect(typed).not.toContain("read from its name and size");
+    expect(render(<ItemHero {...base} />)).not.toContain(
+      "read from its name and size",
+    );
+    // No category at all: no chip and no words.
+    expect(
+      render(<ItemHero {...base} category={null} categorySource="read" />),
+    ).not.toContain("read from its name and size");
+  });
+
   // A part Bindex cannot draw: it keeps the photo frame, empty or not.
   const undrawn = { ...base, name: "Compression spring", spec: "8×20" };
 

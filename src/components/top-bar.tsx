@@ -23,6 +23,8 @@ export type TopBarProps = {
   filter?: string;
   /** The Inventory size the search keeps ("M3"). */
   size?: string;
+  /** The Inventory category the search keeps (a key, or "_none"). */
+  category?: string;
   className?: string;
 };
 
@@ -39,6 +41,7 @@ export function TopBar({
   query = "",
   filter,
   size,
+  category,
   className,
 }: TopBarProps) {
   return (
@@ -52,11 +55,13 @@ export function TopBar({
         <form action={searchAction} method="get" className="w-full">
           {filter && <input type="hidden" name="filter" value={filter} />}
           {size && <input type="hidden" name="size" value={size} />}
+          {category && <input type="hidden" name="category" value={category} />}
           <LiveSearchField
             label="Search inventory"
             query={query}
             filter={filter}
             size={size}
+            category={category}
           />
         </form>
       </search>

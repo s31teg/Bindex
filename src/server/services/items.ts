@@ -1,6 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import type { CategoryFact } from "@/lib/category-chips";
 import { parseCode } from "@/lib/codes";
 import { ITEM_KINDS, type ItemKind } from "@/lib/domain";
 import {
@@ -361,52 +362,64 @@ export async function createItem(
     });
   }
   const id = await db
-    .transaction(async (tx) => {
-      const [row] = await tx
-        .insert(items)
-        .values({
-          kind: data.kind,
-          name: data.name,
-          spec: data.spec ?? null,
-          material: data.material ?? null,
-          category: data.category ?? null,
-          ...(data.tags !== undefined ? { tags: data.tags } : {}),
-          ...(data.unit !== undefined ? { unit: data.unit } : {}),
-          minQty: data.minQty ?? null,
-          labelQty: data.labelQty ?? null,
-          brand: data.brand ?? null,
-          serialNo: data.serialNo ?? null,
-          notes: data.notes ?? null,
-        })
-        .returning({ id: items.id });
-      if (!row) throw new Error("insert returned no row");
-      await allocateCode(tx, { itemId: row.id });
-
-      if (data.placement) {
-        const { locationId, quantity } = data.placement;
-        // Exists, and neither it nor an ancestor is archived.
-        await assertActiveLocation(tx, locationId);
-        if (quantity > 0) {
-          await tx.insert(stockMovements).values({
-            itemId: row.id,
-            locationId,
-            delta: quantity,
-            reason: "initial",
-            actor,
-          });
-        } else {
-          await tx.insert(stock).values({ itemId: row.id, locationId, qty: 0 });
-        }
-      }
-      if (data.supplier) {
-        await addSupplierLink(tx, row.id, data.supplier);
-      }
-      return row.id;
-    })
+    .transaction(async (tx) => (await insertItem(tx, data, actor)).id)
     .catch((error) => {
       throw translateServiceError(error);
     });
   return getItem(db, id);
+}
+
+/**
+ * The body of `createItem`'s transaction, for services that make several
+ * items in their own transaction: the row, its short code, its first
+ * placement and its supplier link. It does not parse (`data` is the output of
+ * `createItemInputSchema`) and it does not translate database errors.
+ */
+export async function insertItem(
+  tx: Database,
+  data: z.output<typeof createItemInputSchema>,
+  actor: string,
+): Promise<{ id: string }> {
+  const [row] = await tx
+    .insert(items)
+    .values({
+      kind: data.kind,
+      name: data.name,
+      spec: data.spec ?? null,
+      material: data.material ?? null,
+      category: data.category ?? null,
+      ...(data.tags !== undefined ? { tags: data.tags } : {}),
+      ...(data.unit !== undefined ? { unit: data.unit } : {}),
+      minQty: data.minQty ?? null,
+      labelQty: data.labelQty ?? null,
+      brand: data.brand ?? null,
+      serialNo: data.serialNo ?? null,
+      notes: data.notes ?? null,
+    })
+    .returning({ id: items.id });
+  if (!row) throw new Error("insert returned no row");
+  await allocateCode(tx, { itemId: row.id });
+
+  if (data.placement) {
+    const { locationId, quantity } = data.placement;
+    // Exists, and neither it nor an ancestor is archived.
+    await assertActiveLocation(tx, locationId);
+    if (quantity > 0) {
+      await tx.insert(stockMovements).values({
+        itemId: row.id,
+        locationId,
+        delta: quantity,
+        reason: "initial",
+        actor,
+      });
+    } else {
+      await tx.insert(stock).values({ itemId: row.id, locationId, qty: 0 });
+    }
+  }
+  if (data.supplier) {
+    await addSupplierLink(tx, row.id, data.supplier);
+  }
+  return { id: row.id };
 }
 
 export async function updateItem(
@@ -570,6 +583,12 @@ export type SearchItemsInput = {
   /** A metric thread size as `threadSize` gives it ("M3", "M2.5"): items whose spec starts with it. */
   size?: string;
   includeArchived?: boolean;
+  /**
+   * Only these items (the ids that are UUIDs; an empty list, or none that
+   * are, matches nothing). It narrows the page and the total alike and does
+   * not lift the cap of 100 rows a page: follow the cursor.
+   */
+  within?: readonly string[];
   /** Default 30, at most 100. */
   limit?: number;
   cursor?: string;
@@ -744,10 +763,39 @@ export async function getItemSummaries(
   return found;
 }
 
+/** One row of the facts statement. */
+type FactRow = {
+  id: string;
+  code: string | null;
+  kind: ItemKind;
+  name: string;
+  spec: string | null;
+  material: string | null;
+  category: string | null;
+  qty: string;
+  min_qty: number | null;
+  size: string | null;
+};
+
+/**
+ * The `within` filter: the ids that are UUIDs, as one text parameter cast in
+ * SQL. None left matches nothing (unlike `ids`, where an empty list is no
+ * filter).
+ */
+function withinFilter(ids: readonly string[]) {
+  const valid = ids.filter((id) => isUuid(id));
+  if (valid.length === 0) return sql`false`;
+  return sql`s.id = any(${`{${valid.join(",")}}`}::uuid[])`;
+}
+
 async function runSearch(
   db: Database,
-  input: SearchItemsInput & { ids?: readonly string[]; sizes?: boolean },
-): Promise<SearchItemsResult & { sizes?: SizeCount[] }> {
+  input: SearchItemsInput & {
+    ids?: readonly string[];
+    sizes?: boolean;
+    facts?: boolean;
+  },
+): Promise<SearchItemsResult & { sizes?: SizeCount[]; facts?: FactRow[] }> {
   const limit = input.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) {
     throw new ValidationError("limit must be a whole number of 1 or more");
@@ -843,6 +891,7 @@ async function runSearch(
           sql`, `,
         )})`
       : undefined,
+    input.within === undefined ? undefined : withinFilter(input.within),
   ].filter((f) => f !== undefined);
 
   const subtree = input.locationId
@@ -902,6 +951,18 @@ async function runSearch(
       from ranked s
       ${filters.length > 0 ? sql`where ${sql.join(filters, sql` and `)}` : sql``}
     )`;
+
+  if (input.facts) {
+    // One light row for every match: what the category view is worked out from.
+    const rows = rowsOf<FactRow>(
+      await db.execute(sql`${ctes}
+        select id, code, kind, name, spec, material, category, qty::text as qty, min_qty,
+               case when thread is null then null else 'M' || thread::text end as size
+        from counted c
+        order by c.tier, c.neg_score, c.name_key, c.id`),
+    );
+    return { items: [], nextCursor: null, total: rows.length, facts: rows };
+  }
 
   if (input.sizes) {
     // The sizes of every match, with how many items each has.
@@ -998,6 +1059,34 @@ async function runSearch(
     nextCursor: hasMore && last ? encodeCursor(last) : null,
     total,
   };
+}
+
+/**
+ * The active items that match `query` (every match, no limit), one light row
+ * each: the facts a category view is worked out from. One statement.
+ */
+export async function categoryFacts(
+  db: Database,
+  input: { query?: string } = {},
+): Promise<CategoryFact[]> {
+  const result = await runSearch(db, { query: input.query, facts: true });
+  return (result.facts ?? []).map((row) => {
+    const quantity = Number(row.qty);
+    const minQty = row.min_qty === null ? null : Number(row.min_qty);
+    return {
+      id: row.id,
+      code: row.code,
+      kind: row.kind,
+      name: row.name,
+      spec: row.spec,
+      material: row.material,
+      category: row.category,
+      quantity,
+      minQty,
+      size: row.size,
+      state: stockState(quantity, minQty),
+    };
+  });
 }
 
 export type SizeCount = { size: string; count: number };

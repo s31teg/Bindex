@@ -1,3 +1,4 @@
+import { parseCategoryParam } from "@/lib/category";
 import { parseCode } from "@/lib/codes";
 import type { ItemKind } from "@/lib/domain";
 import { parseThreadSize } from "@/lib/spec";
@@ -14,6 +15,11 @@ export type InventoryQuery = {
   /** What was typed in the search field. */
   q: string;
   filter: Filter;
+  /**
+   * The chosen category: a key ("machine-screw", a typed one such as
+   * "adhesive"), "_none" for the items with none, or null for every category.
+   */
+  category: string | null;
   /** The chosen thread size ("M3", "M2.5"), or null for every size. */
   size: string | null;
   /** How many pages are showing: "Load more" asks for one more. */
@@ -36,6 +42,7 @@ export function parseInventoryQuery(params: SearchParams): InventoryQuery {
     filter: (FILTERS as readonly string[]).includes(filter)
       ? (filter as Filter)
       : "all",
+    category: parseCategoryParam(first(params.category)),
     size: parseThreadSize(first(params.size)),
     pages: Number.isInteger(pages)
       ? Math.min(Math.max(pages, 1), MAX_PAGES)
@@ -53,6 +60,7 @@ export function inventoryHref(
   const search = new URLSearchParams();
   if (next.q) search.set("q", next.q);
   if (next.filter !== "all") search.set("filter", next.filter);
+  if (next.category) search.set("category", next.category);
   if (next.size) search.set("size", next.size);
   if (next.pages > 1) search.set("pages", String(next.pages));
   if (next.item) search.set("item", next.item);

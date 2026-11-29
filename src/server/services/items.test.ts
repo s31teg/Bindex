@@ -14,6 +14,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { allocateCode } from "./codes";
 import {
   archiveItem,
+  categoryFacts,
   countsBySize,
   countsByState,
   createItem,
@@ -21,6 +22,7 @@ import {
   findItem,
   getItem,
   getItemSummaries,
+  insertItem,
   searchItems,
   toTsQuery,
   unarchiveItem,
@@ -1165,5 +1167,213 @@ describe("the size filter", () => {
     expect(
       (await countsBySize(t.db, { includeArchived: true })).map((c) => c.size),
     ).toEqual(["M3", "M4"]);
+  });
+});
+
+describe("within", () => {
+  async function seedMany(n: number, prefix = "Within item") {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) {
+      ids.push((await seed(`${prefix} ${String(i).padStart(3, "0")}`)).id);
+    }
+    return ids;
+  }
+
+  it("within narrows the page and the total", async () => {
+    const ids = await seedMany(6);
+    await seed("Outside item");
+    const some = [ids[1] as string, ids[3] as string, ids[4] as string];
+    const found = await searchItems(t.db, { within: some });
+    expect(found.items.map((i) => i.id).sort()).toEqual([...some].sort());
+    expect(found.total).toBe(3);
+    // It follows the query and the other filters.
+    const queried = await searchItems(t.db, {
+      query: "within item 003",
+      within: some,
+    });
+    expect(queried.items[0]?.id).toBe(ids[3]);
+    // Items outside the list never come back, whatever the query.
+    for (const item of queried.items) expect(some).toContain(item.id);
+    expect(queried.total).toBeLessThanOrEqual(3);
+    // It narrows the total beyond one page too.
+    const paged = await searchItems(t.db, { within: some, limit: 2 });
+    expect(paged.items).toHaveLength(2);
+    expect(paged.total).toBe(3);
+    expect(paged.nextCursor).not.toBeNull();
+    const next = await searchItems(t.db, {
+      within: some,
+      limit: 2,
+      cursor: paged.nextCursor ?? undefined,
+    });
+    expect(next.items).toHaveLength(1);
+    expect(next.total).toBe(3);
+  });
+
+  it("an empty within matches nothing", async () => {
+    await seedMany(3);
+    const found = await searchItems(t.db, { within: [] });
+    expect(found.items).toEqual([]);
+    expect(found.total).toBe(0);
+    // Unlike ids, which with none is no filter at all.
+    expect((await searchItems(t.db, {})).total).toBe(3);
+  });
+
+  it("ids that are not uuids are left out of within", async () => {
+    const ids = await seedMany(3);
+    const found = await searchItems(t.db, {
+      within: [ids[0] as string, "not-a-uuid", "'; drop table items; --", ""],
+    });
+    expect(found.items.map((i) => i.id)).toEqual([ids[0]]);
+    const none = await searchItems(t.db, { within: ["nope", "1 2 3"] });
+    expect(none.total).toBe(0);
+    expect((await searchItems(t.db, {})).total).toBe(3);
+  });
+
+  it("within does not lift the 100-row cap", async () => {
+    const ids = await seedMany(130);
+    const first = await searchItems(t.db, { within: ids, limit: 500 });
+    expect(first.items).toHaveLength(100);
+    expect(first.total).toBe(130);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await searchItems(t.db, {
+      within: ids,
+      limit: 500,
+      cursor: first.nextCursor ?? undefined,
+    });
+    expect(second.items).toHaveLength(30);
+    expect(second.nextCursor).toBeNull();
+    const seen = new Set([...first.items, ...second.items].map((i) => i.id));
+    expect(seen.size).toBe(130);
+  });
+});
+
+describe("categoryFacts", () => {
+  it("follows the query and nothing else, leaves out archived items, carries the code and is one statement", async () => {
+    const box = await makeLocation(t.db);
+    const screw = await seed("BHCS Machine Screw", {
+      spec: "M3×12",
+      category: "Voron",
+      material: "Steel",
+      minQty: 10,
+      qty: 8,
+      at: box.id,
+    });
+    await seed("Hex Nut", { spec: "M4", qty: 0, at: box.id });
+    await seed("Socket cap screw", { spec: "M3×8", qty: 5, at: box.id });
+    await seed("Soldering iron", { kind: "tool" });
+    const old = await seed("Hex Nut old", { spec: "M3", qty: 3, at: box.id });
+    await archiveItem(t.db, old.id);
+
+    const all = await categoryFacts(t.db);
+    expect(all.map((f) => f.name).sort()).toEqual([
+      "BHCS Machine Screw",
+      "Hex Nut",
+      "Socket cap screw",
+      "Soldering iron",
+    ]);
+    const found = all.find((f) => f.id === screw.id);
+    expect(found).toEqual({
+      id: screw.id,
+      code: expect.stringMatching(CODE_PATTERN),
+      kind: "part",
+      name: "BHCS Machine Screw",
+      spec: "M3×12",
+      material: "Steel",
+      category: "Voron",
+      quantity: 8,
+      minQty: 10,
+      size: "M3",
+      state: "low",
+    });
+    const nut = all.find((f) => f.name === "Hex Nut");
+    expect(nut).toMatchObject({ size: "M4", state: "out", quantity: 0 });
+    const tool = all.find((f) => f.kind === "tool");
+    expect(tool).toMatchObject({ size: null, state: "out", quantity: 0 });
+    // Every fact agrees with the rules the size chips and the states use.
+    for (const fact of all) {
+      expect(fact.size).toBe(threadSize(fact.spec));
+      expect(fact.state).toBe(stockState(fact.quantity, fact.minQty));
+    }
+
+    // The query narrows the facts, with the search's own rules (a typed category is searched).
+    const queried = await categoryFacts(t.db, { query: "screw" });
+    expect(queried.map((f) => f.name).sort()).toEqual([
+      "BHCS Machine Screw",
+      "Socket cap screw",
+    ]);
+    expect(
+      (await categoryFacts(t.db, { query: "voron" })).map((f) => f.id),
+    ).toEqual([screw.id]);
+
+    let statements = 0;
+    const counting = new Proxy(t.db, {
+      get(target, prop, receiver) {
+        if (prop === "execute" || prop === "select" || prop === "transaction") {
+          statements += 1;
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    await categoryFacts(counting, { query: "screw" });
+    expect(statements).toBe(1);
+    statements = 0;
+    await categoryFacts(counting);
+    expect(statements).toBe(1);
+  });
+
+  it("gives every match, past the page and the 100-row cap", async () => {
+    for (let i = 0; i < 130; i++) {
+      await seed(`Fact item ${String(i).padStart(3, "0")}`);
+    }
+    expect(await categoryFacts(t.db)).toHaveLength(130);
+    expect(await categoryFacts(t.db, { query: "fact item" })).toHaveLength(130);
+  });
+
+  it("search does not find a read category", async () => {
+    await seed("Socket cap screw", { spec: "M3×10" });
+    // "Machine screws" is the category Bindex reads for it; search never sees it.
+    const found = await searchItems(t.db, { query: "machine screws" });
+    expect(found.items.map((i) => i.name)).not.toContain("Socket cap screw");
+    expect(found.total).toBe(0);
+  });
+});
+
+describe("insertItem", () => {
+  it("makes what createItem makes, in the caller's transaction", async () => {
+    const box = await makeLocation(t.db);
+    const parsed = {
+      kind: "part" as const,
+      name: "SHCS Machine Screw",
+      spec: "M4×6",
+      material: null,
+      category: null,
+      minQty: null,
+      labelQty: null,
+      brand: null,
+      serialNo: null,
+      notes: null,
+      placement: { locationId: box.id, quantity: 0 },
+    };
+    const made = await t.db.transaction((tx) =>
+      insertItem(tx, parsed as never, actor),
+    );
+    const detail = await getItem(t.db, made.id);
+    expect(detail.name).toBe("SHCS Machine Screw");
+    expect(detail.code).toMatch(CODE_PATTERN);
+    expect(detail.stock.map((s) => [s.locationId, s.quantity])).toEqual([
+      [box.id, 0],
+    ]);
+    // A failure rolls the whole transaction back.
+    await expect(
+      t.db.transaction(async (tx) => {
+        await insertItem(
+          tx,
+          { ...parsed, name: "Rolled back" } as never,
+          actor,
+        );
+        throw new Error("stop");
+      }),
+    ).rejects.toThrow("stop");
+    expect((await searchItems(t.db, { query: "rolled back" })).total).toBe(0);
   });
 });

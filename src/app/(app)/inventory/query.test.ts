@@ -11,6 +11,7 @@ describe("parseInventoryQuery", () => {
     expect(parseInventoryQuery({})).toEqual({
       q: "",
       filter: "all",
+      category: null,
       size: null,
       pages: 1,
       item: null,
@@ -29,10 +30,32 @@ describe("parseInventoryQuery", () => {
     ).toEqual({
       q: "m3",
       filter: "low",
+      category: null,
       size: "M3",
       pages: 3,
       item: "7K2Q9X",
     });
+  });
+
+  it("reads category as a key or _none", () => {
+    expect(parseInventoryQuery({ category: "machine-screw" }).category).toBe(
+      "machine-screw",
+    );
+    expect(parseInventoryQuery({ category: "_none" }).category).toBe("_none");
+    // A typed spelling is folded to its key, so a link written by hand still lands.
+    expect(parseInventoryQuery({ category: "Machine Screws" }).category).toBe(
+      "machine-screw",
+    );
+    expect(parseInventoryQuery({ category: "Adhesives" }).category).toBe(
+      "adhesive",
+    );
+    for (const category of ["", "  ", "!!!"]) {
+      expect(parseInventoryQuery({ category }).category).toBeNull();
+    }
+    expect(parseInventoryQuery({}).category).toBeNull();
+    expect(parseInventoryQuery({ category: ["nut", "washer"] }).category).toBe(
+      "nut",
+    );
   });
 
   it("falls back for values it does not know", () => {
@@ -93,6 +116,26 @@ describe("inventoryHref", () => {
     );
     expect(inventoryHref(parseInventoryQuery({ size: "M2.5" }))).toBe(
       "/inventory?size=M2.5",
+    );
+  });
+
+  it("writes q, filter, category, size, pages, item in that order", () => {
+    const all = parseInventoryQuery({
+      q: "nut",
+      filter: "low",
+      category: "machine-screw",
+      size: "M3",
+      pages: "2",
+      item: "7K2Q9X",
+    });
+    expect(inventoryHref(all)).toBe(
+      "/inventory?q=nut&filter=low&category=machine-screw&size=M3&pages=2&item=7K2Q9X",
+    );
+    expect(inventoryHref(all, { category: null })).toBe(
+      "/inventory?q=nut&filter=low&size=M3&pages=2&item=7K2Q9X",
+    );
+    expect(inventoryHref(parseInventoryQuery({}), { category: "_none" })).toBe(
+      "/inventory?category=_none",
     );
   });
 

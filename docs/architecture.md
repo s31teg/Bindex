@@ -108,6 +108,7 @@ src/
     env.ts, errors.ts, boot.ts
   lib/                   shared with the browser: labels/ (templates, fitting, QR, SVG),
                          part-picture/ (dimension tables, what to draw, picture addresses),
+                         part-kind/ (what a part is, read from its words),
                          spec, codes, grid, domain constants, stock state, URL cleaning
 drizzle/                 SQL migrations and snapshots
 scripts/                 migrate.ts and cli.ts (bundled to dist/ by npm run build:scripts), backup.sh
@@ -137,7 +138,7 @@ Signed-in screens. The phone has five tabs (Inventory, Places, Scan, Check, More
 | Path | Screen |
 |---|---|
 | `/` | Redirects to `/inventory` |
-| `/inventory` | Search as you type and filter the parts and tools by tab (`?filter=`) and by size (`?size=M3`, one metric thread at a time; the size chips are made from what is in the inventory). On desktop a table with a detail panel (`?item=`). Add item starts at the top bar or the header's + |
+| `/inventory` | Search as you type and filter the parts and tools by tab (`?filter=`), by size (`?size=M3`, one metric thread at a time; the size chips are made from what is in the inventory) and by category (`?category=`, a typed or read category, with tables of variants). On desktop a table with a detail panel (`?item=`). Add item starts at the top bar or the header's + |
 | `/inventory/new` | Add an item by hand |
 | `/add`, `/add/[id]` | Add from a packaging photo: take photos, read, check, choose the place, save (and print). `?place=<code or id>` says where the new item will live: the draft starts with it, and Back goes to the place's page |
 | `/i/[code]` | An item: stock, quick take-out and add, move, undo, reorder block, label |
@@ -194,6 +195,18 @@ Every item and location has a six-character **short code** (Crockford base32, no
 | `printers`, `printer_formats`, `label_print_jobs` | Printer settings, formats installed on each printer, print history and the waiting tray |
 | `store_products` | The product index: one row per product page of the supplier's sitemap (handle, address, host), with the page's title and, once a lookup has seen it, the product code the page carries. A trigram index on the handle makes matching a name to a page one query |
 | `app_settings` | Non-secret settings: the public base URL, the store host, the hashed first-run setup code |
+
+### Categories
+
+**Read, not stored.** An item's category is the one typed in its Category field. When the field is empty, Bindex reads one from the item's name and size each time it shows the item, and saves nothing. So renaming an item re-reads it, typing a category replaces the reading, and clearing the field brings the reading back. Nothing is backfilled into `items.category`: that column also feeds the search index, the availability check, the export and the tool label, and a stored guess could not later be told from a typed category.
+
+**One reader.** `readPart` (`src/lib/part-kind/read.ts`) takes a name, a size and a material and gives what it reads, or null when it is not sure: a machine screw, nut, washer or insert, a lever connector, a ferrule or an insulated crimp terminal. It never throws and is pure, so the server and the browser use it alike. A part is read only when every word of its name is known to the kind. `readPart` and `partDrawing` share one vocabulary, `src/lib/part-kind/words.ts`, moved word for word out of `drawing.ts`; a golden file of every output of `partDrawing` over 20,250 inputs (`src/lib/part-picture/drawing.golden.txt`) holds the pictures still, and `agree.test.ts` holds the two readers in agreement. `shownCategory` (`src/lib/category.ts`) is the one rule for a category: the typed one, folded by `categoryKey`, else the kind read from a part, else none.
+
+**One statement per render.** `categoryFacts` (`services/items.ts`) is one statement that returns a light row for every active item the search matches (id, code, kind, name, spec, material, category, quantity, minimum, size and state). The chips, the members of a category, the Low and Out counts and the size counts are all worked out from those rows in TypeScript (`src/lib/category-chips.ts`), so the browser is never sent the whole inventory and nothing queries once per item.
+
+**The category view.** The members of the chosen category, after the tab and the size, are planned in TypeScript (`planCategoryView` in `src/lib/variant-table.ts`): the items that fill a cell of a table with at least two filled cells are table members, the rest are loose. Table members are read by id (`tableMembers`, `services/categories.ts`: the item summaries and the box of each item's main place, two statements, at most 300 of them; above that there are no tables). The loose rows go through the ordinary paged search with one more filter, `within` (the ids), so they page and rank as the plain list does. `src/app/(app)/inventory/results.ts` runs both loads together and `buildTables` makes the tables.
+
+**What it does not touch.** Search finds only typed words, the REST API and MCP do not take or give a category beyond the column, and the export, the availability check and labels read only the column.
 
 ## Flows
 

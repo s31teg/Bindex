@@ -9,6 +9,7 @@ import {
   ShoppingCart,
   Tag,
 } from "lucide-react";
+import { parseCategoryParam } from "@/lib/category";
 import { parseThreadSize } from "@/lib/spec";
 
 export type TabKey = "inventory" | "places" | "scan" | "check" | "more";
@@ -108,37 +109,47 @@ export function topBarAddVariantForPath(
   _search?: { get(name: string): string | null } | null,
 ): "primary" | "secondary" {
   if (pathname === "/inventory/new") return "secondary";
+  // A run (and its done page) owns its primary, so Add item is never a second Index Blue one.
+  if (isRunPath(pathname)) return "secondary";
   if (!startsWith(pathname, "/inventory")) return "secondary";
   return "primary";
 }
 
+/** The paths of a run of sizes and of its done page. */
+function isRunPath(pathname: string): boolean {
+  return /^\/inventory\/run(?:\/done)?\/?$/.test(pathname);
+}
+
 /**
  * Whether the phone tab bar is left out. The full-screen flows (the stock-check
- * session and its review, and add part from a photo) carry their own action bar
- * in its place, so the tab bar is not rendered, rather than covered, which keeps
+ * session and its review, add part from a photo, and a run of sizes with its
+ * done page) carry their own action bar in its place, so the tab bar is not rendered, rather than covered, which keeps
  * it out of the tab order and away from screen readers.
  */
 export function hideTabBarForPath(pathname: string): boolean {
   const check = /^\/check\/([^/]+)(?:\/review)?\/?$/.exec(pathname);
   if (check) return check[1] !== "start";
+  if (isRunPath(pathname)) return true;
   return /^\/add\/[^/]+\/?$/.test(pathname);
 }
 
 /**
  * What the top bar's search box holds: on the Inventory list the search that
- * is showing (`q`) and its filter, so the bar and the list never disagree;
- * empty everywhere else.
+ * is showing (`q`) with its filter, size and category, so the bar and the list
+ * never disagree; empty everywhere else.
  */
 export function topBarSearchForPath(
   pathname: string,
   search?: { get(name: string): string | null } | null,
-): { query: string; filter?: string; size?: string } {
+): { query: string; filter?: string; size?: string; category?: string } {
   if (pathname !== "/inventory") return { query: "" };
   const filter = search?.get("filter");
   const size = parseThreadSize(search?.get("size"));
+  const category = parseCategoryParam(search?.get("category"));
   return {
     query: (search?.get("q") ?? "").trim().slice(0, 200),
     ...(filter && filter !== "all" ? { filter } : {}),
     ...(size ? { size } : {}),
+    ...(category ? { category } : {}),
   };
 }

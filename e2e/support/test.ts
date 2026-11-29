@@ -42,6 +42,7 @@ export type App = {
 export type Api = {
   get<T = unknown>(path: string): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;
+  patch<T = unknown>(path: string, body?: unknown): Promise<T>;
 };
 
 let cachedSession: Cookie[] | undefined;
@@ -168,6 +169,17 @@ function createApp(page: Page, baseURL: string): App {
         expect(
           response.ok(),
           `POST ${path}: ${response.status()} ${await response.text()}`,
+        ).toBe(true);
+        return response.json();
+      },
+      async patch(path, body) {
+        const response = await page.request.patch(path, {
+          data: body ?? {},
+          headers: { origin: baseURL },
+        });
+        expect(
+          response.ok(),
+          `PATCH ${path}: ${response.status()} ${await response.text()}`,
         ).toBe(true);
         return response.json();
       },

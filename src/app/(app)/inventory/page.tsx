@@ -5,10 +5,12 @@ import { Suspense } from "react";
 import { DetailDock } from "@/components/detail-panel";
 import { AddMenu } from "@/components/inventory/add-menu";
 import {
+  type InventoryEntry,
   InventoryPhoneList,
   InventoryTable,
 } from "@/components/inventory/inventory-list";
 import { LiveSearchField } from "@/components/inventory/live-search";
+import { VariantTable } from "@/components/inventory/variant-table";
 import { PageBody, PageHeader } from "@/components/page-header";
 import {
   Button,
@@ -20,8 +22,15 @@ import {
   Skeleton,
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+import {
+  type CategoryChip,
+  categoryChips,
+  countLine,
+} from "@/lib/category-chips";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
+import { loadCategories } from "@/server/services/categories";
+import type { SizeCount, StateCounts } from "@/server/services/items";
 import { ItemPanel, ItemPanelSkeleton } from "./item-panel";
 import {
   type InventoryQuery,
@@ -29,12 +38,23 @@ import {
   parseInventoryQuery,
 } from "./query";
 import {
+  type CategoryView,
+  type InventoryResults,
+  loadCategoryView,
   loadChipCounts,
   loadPlaceCounts,
   loadResults,
   loadSizeCounts,
 } from "./results";
-import { chipItems, noResultsFor, sizeItems } from "./view";
+import {
+  categoryItems,
+  chipItems,
+  narrowingLine,
+  noResultsFor,
+  sizeItems,
+  tableLegends,
+  tooManyLine,
+} from "./view";
 
 export const metadata: Metadata = { title: "Inventory" };
 
@@ -90,13 +110,45 @@ async function InventoryContent({
   await requireUserOrRedirect();
   const query = parseInventoryQuery(await searchParams);
   const db = getDb();
-  const [counts, results, sizes] = await Promise.all([
-    loadChipCounts(db, query),
-    loadResults(db, query),
-    loadSizeCounts(db, query),
-  ]);
+  const loadedCategories = loadCategories(db, {
+    query: query.q || undefined,
+    chosen: query.category,
+  });
+  // No category: today's three loads, and the facts beside them (the chips are
+  // made from the facts). A category: the facts first, then its view, whose
+  // totals, Low and Out counts and sizes come from those same facts.
+  let counts: Pick<StateCounts, "low" | "out">;
+  let firstRun = false;
+  let results: InventoryResults;
+  let sizes: SizeCount[];
+  let categories: CategoryView | null = null;
+  let chips: CategoryChip[];
+  if (query.category === null) {
+    const [totals, found, sizeChips, loaded] = await Promise.all([
+      loadChipCounts(db, query),
+      loadResults(db, query),
+      loadSizeCounts(db, query),
+      loadedCategories,
+    ]);
+    counts = totals;
+    firstRun =
+      totals.all === 0 && !query.q && query.filter === "all" && !query.size;
+    results = found;
+    sizes = sizeChips;
+    chips = categoryChips(loaded.index, loaded.facts, {
+      filter: query.filter,
+      size: query.size,
+      chosen: null,
+    });
+  } else {
+    categories = await loadCategoryView(db, query, await loadedCategories);
+    counts = categories.view;
+    results = categories.results;
+    sizes = categories.view.sizes;
+    chips = categories.chips;
+  }
 
-  if (counts.all === 0 && !query.q && query.filter === "all" && !query.size) {
+  if (firstRun) {
     return (
       <PageBody className="lg:max-w-3xl">
         <GettingStarted />
@@ -125,6 +177,24 @@ async function InventoryContent({
     placeCount: placeCounts.get(item.id) ?? 1,
   }));
 
+  const shownCount = categories ? categories.view.count : results.total;
+  const resultsText = `${shownCount} ${shownCount === 1 ? "result" : "results"}`;
+  const sizeRow =
+    sizes.length > 0 ? (
+      <ChoiceChips
+        label="Size"
+        value={query.size ?? "all"}
+        items={sizeItems(query, sizes)}
+      />
+    ) : null;
+  const tabs = (
+    <FilterChips
+      label="Filter inventory"
+      value={query.filter}
+      items={chipItems(query, counts)}
+    />
+  );
+
   return (
     // From 1024 px the shell is at least as tall as what is left of the window,
     // so a docked panel runs to the bottom. That is the window less everything
@@ -148,6 +218,9 @@ async function InventoryContent({
               {query.filter !== "all" && (
                 <input type="hidden" name="filter" value={query.filter} />
               )}
+              {query.category && (
+                <input type="hidden" name="category" value={query.category} />
+              )}
               {query.size && (
                 <input type="hidden" name="size" value={query.size} />
               )}
@@ -156,28 +229,43 @@ async function InventoryContent({
                 query={query.q}
                 filter={query.filter}
                 size={query.size}
+                category={query.category}
                 enterKeyHint="search"
-                resultCount={`${results.total} ${results.total === 1 ? "result" : "results"}`}
+                resultCount={resultsText}
               />
             </form>
           </search>
           <p className="type-code m-0 hidden text-muted lg:block">
-            {results.total} {results.total === 1 ? "result" : "results"}
+            {resultsText}
           </p>
-          <FilterChips
-            label="Filter inventory"
-            value={query.filter}
-            items={chipItems(query, counts)}
-          />
-          {sizes.length > 0 && (
-            <ChoiceChips
-              label="Size"
-              value={query.size ?? "all"}
-              items={sizeItems(query, sizes)}
-            />
+          {chips.length > 0 ? (
+            // The tabs, then the Category and Size rows with no gap between
+            // them (each row's own 4 px of padding is the 8 px between chips).
+            <div className="flex flex-col gap-2">
+              {tabs}
+              <div className="flex flex-col">
+                <ChoiceChips
+                  label="Category"
+                  value={query.category ?? "all"}
+                  items={categoryItems(query, chips)}
+                />
+                {sizeRow}
+              </div>
+            </div>
+          ) : (
+            <>
+              {tabs}
+              {sizeRow}
+            </>
           )}
 
-          {entries.length === 0 ? (
+          {categories ? (
+            <CategoryBody
+              query={query}
+              categories={categories}
+              entries={entries}
+            />
+          ) : entries.length === 0 ? (
             <NoResults query={query} />
           ) : (
             <>
@@ -226,6 +314,111 @@ async function InventoryContent({
   );
 }
 
+/**
+ * What a chosen category shows under the chip rows: the line that says the view
+ * is narrowed, the tables of its variants, "Also in <category>" with the items
+ * that are not in a table (an ordinary list, paged with Load more) and the
+ * count line. Under 1024 px there is no visible title and the count line is
+ * the last thing; from 1024 px the title and the count line lead.
+ */
+function CategoryBody({
+  query,
+  categories,
+  entries,
+}: {
+  query: InventoryQuery;
+  categories: CategoryView;
+  entries: InventoryEntry[];
+}) {
+  const { chosen, tables, results, view } = categories;
+  if (!chosen) return null;
+  const narrowing = narrowingLine(query);
+  if (view.count === 0) {
+    return <NoResults query={query} categoryLabel={chosen.label} />;
+  }
+  const from = inventoryHref(query, { item: null });
+  const legends = tableLegends(tables);
+  const count = countLine(chosen.label, chosen.key, chosen.sources, view.count);
+  const alsoIn = `Also in ${chosen.label}`;
+  const listName = tables.length > 0 ? alsoIn : "Inventory";
+  return (
+    <>
+      {narrowing && (
+        <div className="flex flex-col">
+          <p className="type-small m-0 text-muted">{narrowing}</p>
+          <Link
+            href={
+              inventoryHref(query, {
+                q: "",
+                filter: "all",
+                pages: 1,
+                item: null,
+              }) as Route
+            }
+            className="type-body-strong inline-flex min-h-11 w-fit items-center text-accent underline underline-offset-2"
+          >
+            Show the whole category
+          </Link>
+        </div>
+      )}
+      <div className="flex flex-col gap-1 max-lg:contents">
+        <h2 className="type-h2 m-0 sr-only lg:not-sr-only">{chosen.label}</h2>
+        <p className="type-small m-0 hidden text-muted lg:block">{count}</p>
+      </div>
+      {categories.tooMany && (
+        <p className="type-small m-0 text-muted">
+          {tooManyLine(view.count, chosen.label, query)}
+        </p>
+      )}
+      {tables.map((table, index) => (
+        <VariantTable
+          key={table.tableKey}
+          table={table}
+          from={from}
+          legend={legends[index]}
+        />
+      ))}
+      {tables.length > 0 && entries.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h3 className="type-h3 m-0">{alsoIn}</h3>
+          <p className="type-small m-0 text-muted">
+            Not in a table: Bindex could not read their size or type, or there
+            is only one of their kind.
+          </p>
+        </div>
+      )}
+      {entries.length > 0 && (
+        <>
+          <div className="lg:hidden">
+            <InventoryPhoneList
+              entries={entries}
+              selected={query.item}
+              from={from}
+              label={listName}
+            />
+          </div>
+          <div className="hidden lg:block">
+            <InventoryTable
+              entries={entries}
+              selected={query.item}
+              hrefFor={(entry) => inventoryHref(query, { item: entry.code })}
+              caption={listName}
+            />
+          </div>
+        </>
+      )}
+      {results.hasMore && (
+        <LoadMore
+          href={inventoryHref(query, { pages: query.pages + 1 })}
+          shown={entries.length}
+          total={results.total}
+        />
+      )}
+      <p className="type-small m-0 text-center text-muted lg:hidden">{count}</p>
+    </>
+  );
+}
+
 /** A link that reads like a secondary button and keeps the scroll position. */
 function LoadMore({
   href,
@@ -254,8 +447,14 @@ function LoadMore({
   );
 }
 
-function NoResults({ query }: { query: InventoryQuery }) {
-  const empty = noResultsFor(query);
+function NoResults({
+  query,
+  categoryLabel,
+}: {
+  query: InventoryQuery;
+  categoryLabel?: string;
+}) {
+  const empty = noResultsFor(query, categoryLabel);
   return (
     <EmptyState
       title={empty.title}

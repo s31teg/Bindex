@@ -17,6 +17,7 @@ import {
 import { SavedToast } from "@/components/inventory/saved-toast";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { Button, Card, Skeleton } from "@/components/ui";
+import { shownCategory } from "@/lib/category";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { getItem } from "@/server/services/items";
@@ -133,6 +134,8 @@ async function ItemView({
     showPlace: places.length > 1,
   });
 
+  const category = shownCategory(item);
+
   return (
     <>
       <PageHeader
@@ -164,7 +167,8 @@ async function ItemView({
                 kind={item.kind}
                 spec={item.spec}
                 material={item.material}
-                category={item.category}
+                category={category?.label ?? null}
+                categorySource={category?.source}
                 code={item.code}
                 photoId={item.photos[0] ?? item.primaryPhotoId}
                 nameAs="p"

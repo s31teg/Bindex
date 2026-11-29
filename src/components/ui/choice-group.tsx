@@ -9,6 +9,11 @@ import { rowScrollLeft } from "./row-scroll";
 export type ChoiceItem = {
   value: string;
   label: string;
+  /**
+   * The whole label for a screen reader when `label` is shown cut (a long
+   * category): the name reads "<spokenLabel>, 12 items" instead of the cut one.
+   */
+  spokenLabel?: string;
   /** A number or word after the label, quieter ("M3" then "12"). Separate layout only. */
   detail?: string;
   /** Read after the label by screen readers instead of `detail` ("12 items"). */
@@ -166,7 +171,7 @@ export function ChoiceGroup({
 /** The name a link or button is read by when its count has a spoken form: "M3, 18 items". */
 function spokenName(item: ChoiceItem): string | undefined {
   return item.detail && item.detailLabel
-    ? `${item.label}, ${item.detailLabel}`
+    ? `${item.spokenLabel ?? item.label}, ${item.detailLabel}`
     : undefined;
 }
 

@@ -8,7 +8,7 @@
 Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes, tools in cabinets and drawers, and thermal QR labels that open the item when you scan them.
 
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="Three phone screens of Bindex: the inventory list with a search for m3, size chips and a small drawn picture of each part; the page of one item, led by the picture of a heat-set insert; and an organiser box with its map of compartments, each used one showing its size and quantity" width="100%">
+  <img src="docs/screenshots/hero.png" alt="Three phone screens of Bindex: the inventory list with a search for m3, category and size chips and a small drawn picture of each part; the page of one item, led by the picture of a heat-set insert; and an organiser box with its map of compartments, each used one showing its size and quantity" width="100%">
 </p>
 
 ## What it does
@@ -21,6 +21,7 @@ Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes
 - **Scan a label with the phone** and the item opens. The scanner outlines every code on the screen. The square in the middle decides: one label held still in it for about half a second is taken by itself, several labels are never guessed (you tap the one you want), and a code outside the square is only taken when you tap its outline. A label that stays in view is not taken again, through up to 2 seconds of glare too: to take another, tap it after a moment, or take it out of the picture for 4 seconds and bring it back. In Take out, only a Bindex label or a product code that exactly one part carries is taken without a press. It has three modes, Look up, Take out and Count, and remembers the one you used last.
 - **Shows a picture of a standard part.** A button, socket or countersunk cap screw, a hex nut, a plain washer or a heat-set insert is drawn as a small shaded 3D picture, in Inventory, in a box's compartments (and in the place picker's map), on the page of a shelf, room or drawer and on the part's page (see [Pictures of parts](#pictures-of-parts)).
 - **Search as you type** by name, size, short code or product code.
+- Groups parts by category, read from their names and sizes, and shows each kind as a table of sizes.
 - **Filter by size.** Under the tabs on Inventory, a row of size chips (M2, M2.5, M3, M4 ...) made from what you have, with how many of each; it works together with the tabs and the search.
 - **Take out, add, move and undo** from the item page, from the scanner or from a box.
 - **Stock check:** count a box or a drawer, review what Finish will change, and finish. A count is kept on top of any stock movements recorded after it.
@@ -50,7 +51,7 @@ Bindex's owner keeps parts in organiser boxes. The repository also holds a small
 
 <table>
   <tr>
-    <td align="center" valign="top"><img src="docs/screenshots/inventory-phone.png" width="240" alt="Inventory on a phone: a search for m3, the filter row All, Parts, Tools, Low and Out, the size chip M3 under it, and four rows that each show the part's picture, name, material, spec, place and quantity, with an OUT or LOW badge where stock is short"><br><sub>Inventory</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/inventory-phone.png" width="240" alt="Inventory on a phone: a search for m3, the filter row All, Parts, Tools, Low and Out, the category chips (All categories, Machine screws, Nuts) and the size chip M3 under it, and four rows that each show the part's picture, name, material, spec, place and quantity, with an OUT or LOW badge where stock is short"><br><sub>Inventory</sub></td>
     <td align="center" valign="top"><img src="docs/screenshots/item-phone.png" width="240" alt="An item page on a phone: the drawn picture of a heat-set insert beside its name, spec and short code, the quantity with quick buttons and a field to set the count, the place with a Move button, and the Reorder and Print label buttons in the bar below"><br><sub>An item</sub></td>
     <td align="center" valign="top"><img src="docs/screenshots/item-label-phone.png" width="240" alt="The label section of an item page: a preview of the 35 x 15 mm label, the switch for printing the bag quantity, the number of copies, the Print in browser button, the recent movements (used, received, counted), and the Reorder and Print label buttons in the bar"><br><sub>Its label</sub></td>
   </tr>
@@ -66,7 +67,7 @@ Bindex's owner keeps parts in organiser boxes. The repository also holds a small
   </tr>
 </table>
 
-<img src="docs/screenshots/inventory-desktop.png" alt="Inventory on a desktop: a table of four search results with a picture of each part and the size chips above it, and a detail panel for the selected part" width="100%">
+<img src="docs/screenshots/inventory-desktop.png" alt="Inventory on a desktop: a table of four search results with a picture of each part and the category and size chips above it, and a detail panel for the selected part" width="100%">
 
 <img src="docs/screenshots/place-desktop.png" alt="A place on a desktop: the tree of places on the left, places with their description after the name where they have one, and for the selected organiser box its compartment map with the size and quantity of each used compartment and a picture where it fits, the selected compartment and the list of parts" width="100%">
 
@@ -176,6 +177,28 @@ A label is 35 x 15 mm. On the left is a QR code. On the right are the spec in la
 Labels use plain upper-case letters until the printer's character test shows that it can print `×`, `°` and `Ø`, so `M3×5×4` prints as `M3x5x4` by default.
 
 [docs/printing.md](docs/printing.md) has the printer set-up from the box to the first label, what each button sends, troubleshooting, and a hardware validation checklist.
+
+## Categories and tables of sizes
+
+An item's category is the one typed in its Category field. When the field is empty, Bindex reads one from the item's name and size each time it shows the item, and saves nothing. So renaming an item re-reads it, typing a category replaces the reading, and clearing the field brings the reading back.
+
+Bindex reads seven categories:
+
+- Machine screws
+- Nuts
+- Washers
+- Inserts
+- Lever connectors
+- Ferrules
+- Crimp terminals
+
+It reads a part only when every word of its name is one it knows for that kind, so a part it is not sure of is left alone and has no category until you type one. Tools are never read.
+
+On Inventory, a row of category chips sits under the tabs: "All categories", the built-in ones, the ones you typed, and "No category". The counts follow the search, the tab and the size. Choose one and each kind in it is shown as a table: screws by head type and length, lever connectors by the number of ways, ferrules by mm² and single or twin, crimp terminals by type, size and colour. A cell shows how many you have and where they are, and is a link to the item. Anything Bindex cannot read the size of stays an ordinary row, listed under "Also in" the category.
+
+- Search finds only what is typed: a category that Bindex reads is not a search word.
+- Nothing is stored. Nothing is changed in an item, in the export, on a label or in the REST API and MCP.
+- A dash "–" in a table means no item in that table is that variant. An item whose size Bindex could not read is not in a cell: it is listed under "Also in" the category, so a dash can sit beside an item you have. A dot "·" means two things, and the line under the table says which. With no search and no Low or Out tab, it means you have that variant under another typed category. With a search or the Low or Out tab, every empty cell is a dot and it means none among these results: it does not say whether you have the variant elsewhere.
 
 ## Using it on an iPhone
 

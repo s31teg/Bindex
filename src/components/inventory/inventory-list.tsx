@@ -51,16 +51,19 @@ export function InventoryPhoneList({
   entries,
   selected,
   from,
+  label = "Inventory",
 }: {
   entries: readonly InventoryEntry[];
   selected?: string | null;
   /** The list's own address (with its search), so the item page's Back returns to it. */
   from?: string;
+  /** The list's name for a screen reader: "Inventory", or "Also in Machine screws". */
+  label?: string;
 }) {
   // One picture in the list gives every part row the picture's room, so names line up.
   const alignPictures = entries.some(hasPicture);
   return (
-    <RowList label="Inventory">
+    <RowList label={label}>
       {entries.map((entry) => (
         <InventoryRow
           key={entry.id}
@@ -330,11 +333,14 @@ export function InventoryTable({
   entries,
   selected,
   hrefFor,
+  caption = "Inventory",
 }: {
   entries: readonly InventoryEntry[];
   selected?: string | null;
   /** The address that selects an entry (the list with `?item=<code>`). */
   hrefFor: (entry: InventoryEntry) => string;
+  /** The table's name: "Inventory", or "Also in Machine screws". */
+  caption?: string;
 }) {
   const condenseBelow = inventoryCondenseStep(entries);
   const rows: DataTableRow[] = entries.map((entry) => ({
@@ -388,7 +394,7 @@ export function InventoryTable({
   }));
   return (
     <DataTable
-      caption="Inventory"
+      caption={caption}
       columns={inventoryColumns(entries)}
       rows={rows}
       density="dense"

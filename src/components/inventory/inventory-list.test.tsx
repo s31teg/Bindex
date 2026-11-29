@@ -574,3 +574,31 @@ describe("pictures in the Inventory lists", () => {
     expect(place?.narrow?.width).toMatch(/100cqw - 572px\)$/);
   });
 });
+
+describe("the list's name", () => {
+  it("label and caption default to Inventory and take a given one", () => {
+    const phone = render(<InventoryPhoneList entries={[entry()]} />);
+    expect(phone).toContain('aria-label="Inventory"');
+    const named = render(
+      <InventoryPhoneList entries={[entry()]} label="Also in Machine screws" />,
+    );
+    expect(named).toContain('aria-label="Also in Machine screws"');
+    expect(named).not.toContain('aria-label="Inventory"');
+
+    const desk = (caption?: string) =>
+      render(
+        <InventoryTable
+          entries={[entry()]}
+          hrefFor={() => "/inventory?item=7K2Q9X"}
+          caption={caption}
+        />,
+      );
+    expect(desk()).toContain(">Inventory</caption>");
+    expect(desk("Also in Machine screws")).toContain(
+      ">Also in Machine screws</caption>",
+    );
+    expect(desk("Also in Machine screws")).not.toContain(
+      ">Inventory</caption>",
+    );
+  });
+});

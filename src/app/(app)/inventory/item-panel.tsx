@@ -10,6 +10,7 @@ import { DetailPanel } from "@/components/detail-panel";
 import { ItemHero, ItemReorder } from "@/components/inventory/item-sections";
 import { ItemStock } from "@/components/inventory/item-stock";
 import { Button, Skeleton } from "@/components/ui";
+import { shownCategory } from "@/lib/category";
 import { getDb } from "@/server/db/client";
 
 /** The desktop detail panel's placeholder while the item loads. */
@@ -53,6 +54,7 @@ export async function ItemPanel({
     target.itemId,
   );
   const address = item.code ?? item.id;
+  const category = shownCategory(item);
   return (
     <DetailPanel
       eyebrow={`${item.kind === "part" ? "Part" : "Tool"}${item.code ? ` · ${item.code}` : ""}`}
@@ -64,7 +66,8 @@ export async function ItemPanel({
         kind={item.kind}
         spec={item.spec}
         material={item.material}
-        category={item.category}
+        category={category?.label ?? null}
+        categorySource={category?.source}
         code={null}
         photoId={item.photos[0] ?? item.primaryPhotoId}
         photoSize={72}

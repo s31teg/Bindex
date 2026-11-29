@@ -69,6 +69,7 @@ export async function createItem(
     name: string;
     spec?: string;
     material?: string;
+    /** A typed category: it replaces what Bindex would read from the name and size. */
     category?: string;
     /** Tags are searched, so a spec can find its own items without a word in their names. */
     tags?: string[];

@@ -25,6 +25,31 @@ const render = (value: string) =>
     <ChoiceChips label="Size" value={value} items={items} />,
   );
 
+describe("ChoiceChips with a cut label", () => {
+  it("is named by its whole spoken label, not the cut one shown", () => {
+    const html = renderToStaticMarkup(
+      <ChoiceChips
+        label="Category"
+        value="all"
+        items={[
+          {
+            value: "long",
+            label: "Plastic storage boxes a\u2026",
+            spokenLabel: "Plastic storage boxes and organisers",
+            detail: "3",
+            detailLabel: "3 items",
+            href: "/inventory?category=long",
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain(
+      'aria-label="Plastic storage boxes and organisers, 3 items"',
+    );
+    expect(html).toContain("Plastic storage boxes a\u2026");
+  });
+});
+
 describe("ChoiceChips", () => {
   it("is a group named Size with a link for each chip", () => {
     const html = render("all");

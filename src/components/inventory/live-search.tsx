@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useTransition } from "react";
 import { inventoryHref } from "@/app/(app)/inventory/query";
 import { SearchField } from "@/components/ui";
+import { parseCategoryParam } from "@/lib/category";
 import { parseThreadSize } from "@/lib/spec";
 import { createSearchDebounce, isLatest, searchText } from "./search-debounce";
 
@@ -17,6 +18,8 @@ export type LiveSearchFieldProps = {
   filter?: string;
   /** The Inventory size the search keeps ("M3"). */
   size?: string | null;
+  /** The Inventory category the search keeps (a key such as "machine-screw", or "_none"). */
+  category?: string | null;
   resultCount?: string;
   enterKeyHint?: "search";
   wrapperClassName?: string;
@@ -25,17 +28,19 @@ export type LiveSearchFieldProps = {
 const FILTERS = ["parts", "tools", "low", "out"] as const;
 type Filter = (typeof FILTERS)[number];
 
-/** The address a search goes to: the new text, with the tab and the size kept. */
+/** The address a search goes to: the new text, with the tab, the size and the category kept. */
 export function liveSearchHref(
   text: string,
   filter?: string,
   size?: string | null,
+  category?: string | null,
 ): string {
   const known = (FILTERS as readonly string[]).includes(filter ?? "");
   return inventoryHref(
     {
       q: "",
       filter: known ? (filter as Filter) : "all",
+      category: parseCategoryParam(category),
       size: parseThreadSize(size),
       pages: 1,
       item: null,
@@ -46,7 +51,7 @@ export function liveSearchHref(
 
 /**
  * The Inventory search box, live: about 250 ms after the last keystroke the
- * address is replaced with the new query (the filter stays), and the list
+ * address is replaced with the new query (the filter, size and category stay), and the list
  * follows. The input is never remounted, so focus and the caret stay where
  * they are; only the latest question's answer is shown. Enter still submits
  * the form it sits in, which is also all there is with scripts off.
@@ -56,6 +61,7 @@ export function LiveSearchField({
   query,
   filter,
   size,
+  category,
   resultCount,
   enterKeyHint,
   wrapperClassName,
@@ -66,10 +72,10 @@ export function LiveSearchField({
   const latest = useRef(0);
   const shown = useRef(query);
   shown.current = query;
-  // The debounce is made once; it reads the tab and the size as they are now,
-  // not as they were on the first render.
-  const keep = useRef({ filter, size });
-  keep.current = { filter, size };
+  // The debounce is made once; it reads the tab, the size and the category as
+  // they are now, not as they were on the first render.
+  const keep = useRef({ filter, size, category });
+  keep.current = { filter, size, category };
 
   const debounce = useRef<ReturnType<typeof createSearchDebounce> | null>(null);
   if (debounce.current === null) {
@@ -80,7 +86,12 @@ export function LiveSearchField({
       // also renders in a static shell, where the pathname is not known.
       const where = window.location.pathname;
       if (where === "/inventory" && text === shown.current) return;
-      const href = liveSearchHref(text, keep.current.filter, keep.current.size);
+      const href = liveSearchHref(
+        text,
+        keep.current.filter,
+        keep.current.size,
+        keep.current.category,
+      );
       startTransition(() => {
         // A newer question has been asked since: this one is not worth showing.
         if (!isLatest(sequence, latest.current)) return;

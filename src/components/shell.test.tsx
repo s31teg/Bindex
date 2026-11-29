@@ -168,6 +168,24 @@ describe("TopBar", () => {
     );
   });
 
+  it("on the run and its done page the top bar's Add item is secondary", () => {
+    expect(topBarAddVariantForPath("/inventory/run")).toBe("secondary");
+    expect(topBarAddVariantForPath("/inventory/run/done")).toBe("secondary");
+    expect(
+      topBarAddVariantForPath(
+        "/inventory/run",
+        new URLSearchParams("place=7K2Q9X"),
+      ),
+    ).toBe("secondary");
+    // The list itself, with or without a category, is still the primary.
+    expect(
+      topBarAddVariantForPath(
+        "/inventory",
+        new URLSearchParams("category=nut"),
+      ),
+    ).toBe("primary");
+  });
+
   it("keeps Add item primary with a row's detail panel open: the panel's Print label is secondary", () => {
     const search = (query: string) => new URLSearchParams(query);
     expect(topBarAddVariantForPath("/inventory", search("item=A4FAH5"))).toBe(
@@ -208,6 +226,41 @@ describe("topBarSearchForPath", () => {
     expect(render(<TopBar query="nut" />)).not.toContain('name="size"');
   });
 
+  it("keeps the Inventory category, and the top bar's form carries it", () => {
+    expect(
+      topBarSearchForPath(
+        "/inventory",
+        new URLSearchParams("q=nut&category=Machine%20screws&filter=low"),
+      ),
+    ).toEqual({
+      query: "nut",
+      filter: "low",
+      category: "machine-screw",
+    });
+    expect(
+      topBarSearchForPath("/inventory", new URLSearchParams("category=_none")),
+    ).toEqual({ query: "", category: "_none" });
+    expect(
+      topBarSearchForPath("/inventory", new URLSearchParams("category=!!!")),
+    ).toEqual({ query: "" });
+    expect(
+      topBarSearchForPath("/places", new URLSearchParams("category=nut")),
+    ).toEqual({ query: "" });
+    const html = render(
+      <TopBar query="nut" category="machine-screw" filter="low" />,
+    );
+    expect(html).toMatch(
+      /<input type="hidden" name="category" value="machine-screw"\/>/,
+    );
+    expect(render(<TopBar query="nut" />)).not.toContain('name="category"');
+  });
+
+  it("the top bar's search keeps the category", () => {
+    // The live search builds its address with the category it was given.
+    const html = render(<TopBar query="m3" category="_none" />);
+    expect(html).toContain('value="_none"');
+  });
+
   it("puts the query in the top bar's field", () => {
     const html = render(<TopBar query="m3" filter="low" />);
     expect(html).toContain('value="m3"');
@@ -226,6 +279,20 @@ describe("hideTabBarForPath", () => {
     expect(hideTabBarForPath("/add/9b2f6c1e-0000-4000-8000-000000000000")).toBe(
       true,
     );
+  });
+
+  it("the run and its done page hide the tab bar", () => {
+    for (const path of [
+      "/inventory/run",
+      "/inventory/run/",
+      "/inventory/run/done",
+    ]) {
+      expect(hideTabBarForPath(path)).toBe(true);
+    }
+    // Only those two paths, not what merely starts like them.
+    for (const path of ["/inventory/runs", "/inventory/run/other"]) {
+      expect(hideTabBarForPath(path)).toBe(false);
+    }
   });
 
   it("keeps it everywhere else", () => {

@@ -30,6 +30,11 @@ export type ItemHeroProps = {
   spec: string | null;
   material: string | null;
   category: string | null;
+  /**
+   * Where the category came from (`shownCategory`): "typed" is a chip as it
+   * always was; "read" adds the words "read from its name and size" after it.
+   */
+  categorySource?: "typed" | "read";
   code: string | null;
   photoId: string | null;
   /** 96 px on the page, 72 px in the desktop panel. */
@@ -72,6 +77,7 @@ export function ItemHero({
   spec,
   material,
   category,
+  categorySource = "typed",
   code,
   photoId,
   photoSize = 96,
@@ -138,6 +144,11 @@ export function ItemHero({
           <div className="flex flex-wrap gap-2">
             {material && <TagChip>{material}</TagChip>}
             {category && <TagChip>{category}</TagChip>}
+            {category && categorySource === "read" && (
+              <span className="type-small self-center text-muted">
+                read from its name and size
+              </span>
+            )}
           </div>
         )}
         {drawn && photoId && photo}
