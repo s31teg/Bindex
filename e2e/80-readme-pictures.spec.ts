@@ -86,6 +86,9 @@ const HEIGHT = {
   addPhone: 940,
   checkPhone: 880,
   cabinetPhone: 824,
+  categoryPhone: 844,
+  runSizesPhone: 980,
+  runPlacesPhone: 844,
   inventoryDesktop: 1612,
   placeDesktop: 1135,
   printerDesktop: 1020,
@@ -253,6 +256,8 @@ type Sample = {
   insert: { id: string; code: string };
   cabinet: { code: string };
   driver: { id: string };
+  /** Compartment F1 of Box 02, which stays empty until the run sample. */
+  box02F1: string;
 };
 
 const SHORT_CODE = "7K2Q9X";
@@ -481,6 +486,116 @@ async function createSample(api: Api): Promise<Sample> {
     insert: { id: insert.id, code: SHORT_CODE },
     cabinet: { code: cabinet.code as string },
     driver: { id: driver },
+    box02F1: cell(box02, "F1").id,
+  };
+}
+
+/**
+ * The data of the category and run screens (design/screens.md, "Sample data
+ * for the category and run screens"): Box 05 with the M3 machine screws, the
+ * one more screw in Box 02, and Box 06 with five compartments in use. It is
+ * made after every other picture, because it adds eighteen "m3" matches
+ * that the other pictures do not show.
+ */
+type RunSample = { box05: { code: string }; box06: { code: string } };
+
+async function createRunSample(api: Api, box02F1: string): Promise<RunSample> {
+  const workshop = await createPlace(api, { kind: "room", name: "Workshop" });
+  const box05 = await createBox(api, {
+    name: "Box 05",
+    notes: "M3 hardware",
+    rows: 4,
+    cols: 6,
+    parentId: workshop.id,
+  });
+  const box06 = await createBox(api, {
+    name: "Box 06",
+    notes: "M4 hardware",
+    rows: 4,
+    cols: 6,
+    parentId: workshop.id,
+  });
+
+  // [length, quantity, compartment, minimum]
+  const screws: [string, [number, number, string, number?][]][] = [
+    [
+      "BHCS",
+      [
+        [6, 48, "A1"],
+        [8, 120, "B1"],
+        [10, 60, "C1"],
+        [12, 60, "D1"],
+        [16, 25, "E1"],
+        [20, 8, "F1", 10],
+      ],
+    ],
+    [
+      "SHCS",
+      [
+        [8, 35, "A2"],
+        [10, 40, "B2"],
+        [12, 80, "C2"],
+        [16, 0, "D2"],
+        [20, 22, "E2"],
+        [25, 15, "F2"],
+      ],
+    ],
+    [
+      "FHCS",
+      [
+        [6, 20, "A3"],
+        [10, 30, "B3"],
+        [12, 40, "C3"],
+        [16, 12, "D3"],
+        [25, 10, "E3"],
+        [30, 9, "F3"],
+      ],
+    ],
+  ];
+  for (const [head, sizes] of screws) {
+    for (const [length, quantity, where, minQty] of sizes) {
+      await createItem(api, {
+        name: `${head} Machine Screw`,
+        spec: `M3×${length}`,
+        ...(minQty ? { minQty } : {}),
+        placement: { locationId: cell(box05, where).id, quantity },
+      });
+    }
+  }
+  // The screw with no size, in Box 02: it is read as a machine screw but
+  // belongs to no cell of a table.
+  await createItem(api, {
+    name: "BHCS Machine Screw",
+    placement: {
+      locationId: box02F1,
+      quantity: 30,
+    },
+  });
+
+  const inBox06: [
+    string,
+    string | undefined,
+    string | undefined,
+    string,
+    number,
+  ][] = [
+    ["Hex Nut", "M4", undefined, "A1", 210],
+    ["Flat Washer", "M4", undefined, "B1", 150],
+    ["BHCS Machine Screw", "M4×10", undefined, "C1", 14],
+    ["BHCS Machine Screw", "M4×12", undefined, "D1", 9],
+    ["Round Threaded Brass Heat-Insert Nut", "M4×6×5", "Brass", "E1", 5],
+  ];
+  for (const [name, spec, material, where, quantity] of inBox06) {
+    await createItem(api, {
+      name,
+      ...(spec ? { spec } : {}),
+      ...(material ? { material } : {}),
+      placement: { locationId: cell(box06, where).id, quantity },
+    });
+  }
+  return {
+    box05: { code: box05.box.code as string },
+    box06: { code: box06.box.code as string },
   };
 }
 
@@ -1137,6 +1252,85 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
             width: 780,
             height: HEIGHT.addPhone * 2,
           });
+        },
+      );
+    }
+
+    // --- the category and run pictures, after everything else: their data adds
+    // many "m3" matches that the pictures above must not show -----------------------
+    const runPictures = [
+      "category-phone.png",
+      "run-sizes-phone.png",
+      "run-places-phone.png",
+    ] as const;
+    if (runPictures.some(wanted)) {
+      const runSample = await createRunSample(app.api, sample.box02F1);
+      await phoneShot(
+        "category-phone.png",
+        HEIGHT.categoryPhone,
+        "/inventory?category=machine-screw",
+        {
+          pictures: 3,
+          before: async (shotPage) => {
+            await expect(
+              shotPage.getByRole("table", { name: /^M3 machine screws/ }),
+            ).toBeVisible();
+          },
+        },
+      );
+      // Step 2 of a run for Box 06: Machine screws, M4 and Plain, "All" under SHCS
+      // with the two longest lengths unticked.
+      const toSizes = async (shotPage: Page) => {
+        await go(shotPage, `/inventory/run?place=${runSample.box06.code}`);
+        await shotPage.getByRole("button", { name: /^Machine screws/ }).click();
+        await expect(
+          shotPage
+            .getByRole("group", { name: "Thread" })
+            .getByRole("button", { name: "M4", exact: true }),
+        ).toHaveAttribute("aria-pressed", "true");
+        await shotPage
+          .getByRole("button", { name: "Tick all Socket head (SHCS)" })
+          .click();
+        for (const length of [35, 40]) {
+          await shotPage
+            .getByRole("button", { name: `SHCS M4×${length}, ticked` })
+            .click();
+        }
+        await expect(
+          shotPage.getByRole("button", { name: "Next: 8 ticked" }),
+        ).toBeVisible();
+      };
+      await run(
+        "run-sizes-phone.png",
+        { width: 390, height: HEIGHT.runSizesPhone, phone: true },
+        async ({ page: runPage }) => {
+          await toSizes(runPage);
+          await settle(runPage, 3);
+          if (wanted("run-sizes-phone.png")) {
+            await save("run-sizes-phone.png", await shoot(runPage), {
+              width: 780,
+              height: HEIGHT.runSizesPhone * 2,
+            });
+          }
+        },
+      );
+      await run(
+        "run-places-phone.png",
+        { width: 390, height: HEIGHT.runPlacesPhone, phone: true },
+        async ({ page: runPage }) => {
+          await toSizes(runPage);
+          await runPage.getByRole("button", { name: "Next: 8 ticked" }).click();
+          await runPage
+            .getByRole("button", { name: "Fill the empty ones in order" })
+            .click();
+          await expect(runPage.getByText("All 8 have a place.")).toBeVisible();
+          await settle(runPage, 4);
+          if (wanted("run-places-phone.png")) {
+            await save("run-places-phone.png", await shoot(runPage), {
+              width: 780,
+              height: HEIGHT.runPlacesPhone * 2,
+            });
+          }
         },
       );
     }

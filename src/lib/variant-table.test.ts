@@ -93,7 +93,7 @@ const grid = (table: ReturnType<typeof buildTables>[number]) =>
     ),
   );
 
-/** The owner's M3 box, walk-through (a). */
+/** The M3 machine screws of Box 05 (design/screens.md, "Sample data for the category and run screens"). */
 function ownerBox(): Seed[] {
   const rows: [string, string, number, string, number?][] = [
     ["BHCS", "6", 48, "A1"],

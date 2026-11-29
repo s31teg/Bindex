@@ -66,6 +66,11 @@ Bindex's owner keeps parts in organiser boxes. The repository also holds a small
     <td align="center" valign="top"><img src="docs/screenshots/cabinet-phone.png" width="240" alt="A tool cabinet on a phone: a list of its drawers, each with its description, and the three tools in one drawer shown"><br><sub>A tool cabinet</sub></td>
     <td align="center" valign="top"><img src="docs/screenshots/item-phone-dark.png" width="240" alt="The same item page in the dark theme"><br><sub>Dark theme</sub></td>
   </tr>
+  <tr>
+    <td align="center" valign="top"><img src="docs/screenshots/category-phone.png" width="240" alt="Inventory on a phone with the category Machine screws chosen: the category chips and the size chips M3 and M4, and one table of M3 machine screws with the lengths down the side and the three heads across, each head with its picture, and in each cell the count and the compartment, a dash where there is none of that size, and the low and the out cells marked"><br><sub>A category as a table of sizes</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/run-sizes-phone.png" width="240" alt="Step 2 of adding a run to an organiser box: the thread M4 and the finish Plain chosen, and a grid of lengths by the three heads in which the eight socket head lengths are ticked and the two sizes already in the inventory show their counts, with the Next: 8 ticked button below"><br><sub>A run: tick the sizes</sub></td>
+    <td align="center" valign="top"><img src="docs/screenshots/run-places-phone.png" width="240" alt="Step 3 of adding a run: the map of the box with five compartments in use and the eight new sizes placed in order, numbered 1 to 8, the key to the cell states, the line All 8 have a place, and the Undo, Skip and Check buttons"><br><sub>A run: tap the places</sub></td>
+  </tr>
 </table>
 
 <img src="docs/screenshots/inventory-desktop.png" alt="Inventory on a desktop: a table of four search results with a picture of each part and the category and size chips above it, and a detail panel for the selected part" width="100%">
