@@ -140,9 +140,16 @@ describe("tablePlace", () => {
       colKey: "shcs",
     });
     expect(place("BHCS Machine Screw", null)).toEqual({ reason: "no-size" });
+    // A standard of another head after the size leaves it unread.
     expect(place("BHCS Machine Screw", "M3×12 DIN912")).toEqual({
       reason: "no-size",
     });
+    expect(place("SHCS Machine Screw", "M3×12 DIN912")).toEqual(
+      place("SHCS Machine Screw", "M3×12"),
+    );
+    expect(place("SHCS Machine Screw", "M3×12 A2")).toEqual(
+      place("SHCS Machine Screw", "M3×12"),
+    );
     expect(place("Hex Head Cap Screw", "M6×20")).toEqual({ reason: "no-head" });
     expect(place("SHCS Machine Screw Half Thread", "M3×12")).toEqual({
       reason: "half",
@@ -345,6 +352,34 @@ describe("the tables", () => {
       type: "none",
       spoken: "No SHCS M3×6 in this table",
     });
+  });
+
+  it("an item whose size has a standard or a grade after it fills its cell, so no dash stands beside it", () => {
+    const [table] = tableOf([
+      { name: "SHCS Machine Screw", spec: "M3×12 DIN912", qty: 7, step: "A1" },
+      { name: "SHCS Machine Screw", spec: "M3×8 A2", qty: 3, step: "A2" },
+      { name: "BHCS Machine Screw", spec: "M3×8", qty: 5, step: "B1" },
+      { name: "BHCS Machine Screw", spec: "M3×12", qty: 4, step: "B2" },
+    ]);
+    expect(labels(table?.rows ?? [])).toEqual(["×8", "×12"]);
+    expect(labels(table?.cols ?? [])).toEqual(["BHCS", "SHCS"]);
+    expect(grid(table as never)).toEqual([
+      ["5", "3"],
+      ["4", "7"],
+    ]);
+    expect(table?.cells.flat().some((cell) => cell.type === "none")).toBe(
+      false,
+    );
+    // A size that stays unread is in no cell, so the dash stands.
+    const [other] = tableOf([
+      { name: "SHCS Machine Screw", spec: "M3×12 DIN912 half thread" },
+      { name: "SHCS Machine Screw", spec: "M3×12", step: "A1" },
+      { name: "BHCS Machine Screw", spec: "M3×8", step: "B1" },
+    ]);
+    expect(grid(other as never)).toEqual([
+      ["10", "–"],
+      ["–", "10"],
+    ]);
   });
 
   it("narrowed, a missing variant is a filtered dot", () => {

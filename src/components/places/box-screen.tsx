@@ -15,6 +15,7 @@ import {
   StockGlyph,
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+import { runHref } from "@/lib/item-run";
 import type { PlaceOption } from "@/lib/place-options";
 import { GridTools } from "./grid-tools";
 import { ItemLine } from "./item-line";
@@ -294,6 +295,13 @@ export function BoxScreen({
         </p>
 
         <PlaceActions>
+          <Button
+            href={runHref({ place: box.code ?? box.id })}
+            icon={PLACE_ACTIONS["add-run"].icon}
+            className={placeActionClass("add-run")}
+          >
+            {PLACE_ACTIONS["add-run"].label}
+          </Button>
           <Button
             href={checkHref}
             icon={PLACE_ACTIONS.check.icon}

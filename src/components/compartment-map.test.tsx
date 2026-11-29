@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import {
@@ -315,7 +316,12 @@ const words = (html: string) =>
 /** The markup of the one cell "x" of a small map, from its opening tag to the map's end. */
 const one = (
   rest: Partial<MapCompartment>,
-  props: { selectedId?: string; rows?: number; cols?: number } = {},
+  props: {
+    selectedId?: string;
+    rows?: number;
+    cols?: number;
+    cellClassName?: string;
+  } = {},
 ) => {
   const html = render(
     <CompartmentMap
@@ -323,6 +329,7 @@ const one = (
       cols={props.cols ?? 4}
       compartments={[c("x", 0, 0, rest)]}
       selectedId={props.selectedId}
+      cellClassName={props.cellClassName}
     />,
   );
   return html.slice(html.indexOf('<div role="img" data-map-cell'));
@@ -729,5 +736,140 @@ describe("fitClasses with a smaller room", () => {
     expect(fitClasses(2)?.name).toBe("@min-[48px]:block");
     // A longer size needs what it needs, whichever line is under it.
     expect(fitClasses(7, 36)?.name).toBe("@min-[56px]:block");
+  });
+});
+
+describe("a run mark", () => {
+  const mark = { order: 1, size: "M4×6", name: "SHCS Machine Screw" };
+
+  it("shows the order, the size and the name, is ink, and says it", () => {
+    const html = one({ run: mark });
+    expect(html).toContain("border-on-inverse bg-inverse");
+    expect(html).toContain("text-on-inverse");
+    expect(html).not.toContain("bg-surface p-1");
+    expect(html).toContain(
+      'aria-label="A1, 1 in this run: SHCS Machine Screw M4×6"',
+    );
+    // The size comes in parts that never break inside, so "M4" and "×6" are two words here.
+    expect(words(html.replace(/aria-label="[^"]*"/, ""))).toEqual([
+      "1",
+      "M4",
+      "×6",
+      "SHCS Machine Screw",
+    ]);
+    expect(html).toMatch(/data-run-order=""[^>]*>1</);
+    // The empty compartment is not "empty" any more.
+    expect(html).not.toContain(", empty");
+  });
+
+  it("never breaks a size inside a token: M10 and M2.5 stay whole", () => {
+    for (const size of ["M10", "M2.5", "M2.5×10"]) {
+      const html = one({ run: { order: 14, size, name: "Hex Nut" } });
+      const head = size.split("×")[0] as string;
+      expect(html).toContain(`<span class="whitespace-nowrap">${head}</span>`);
+      // the run mark does not allow a break at any character
+      const markup = html.slice(html.indexOf('data-run-order=""'));
+      expect(markup.slice(0, markup.indexOf("Hex Nut"))).not.toContain(
+        "overflow-wrap:anywhere",
+      );
+    }
+  });
+
+  it("gives every cell the class the run asks for, so none is left under the bar", () => {
+    const html = one({}, { cellClassName: "scroll-mb-[calc(var(--x)+8rem)]" });
+    expect(html).toContain("scroll-mb-[calc(var(--x)+8rem)]");
+    expect(one({})).not.toContain("scroll-mb-");
+  });
+
+  it("adds its words to what a held part already says", () => {
+    expect(
+      compartmentLabel(
+        c("h", 0, 3, {
+          state: "occupied",
+          quantity: 210,
+          itemName: "Hex Nut M4",
+          run: { order: 3, size: "M4×8", name: "SHCS Machine Screw" },
+        }),
+        false,
+      ),
+    ).toBe("D1, Hex Nut M4, 210 left, 3 in this run: SHCS Machine Screw M4×8");
+  });
+
+  it("selected wins over a run mark", () => {
+    const html = one({ run: mark }, { selectedId: "x" });
+    expect(html).toContain("bg-accent");
+    expect(html).toContain("border-on-accent");
+    expect(html).not.toContain("bg-inverse");
+    expect(html).not.toContain("data-run-order");
+    expect(html).toContain("1 in this run: SHCS Machine Screw M4×6, selected");
+  });
+
+  it("a map with no run field renders exactly as before", () => {
+    // The hash is of this markup made by the component as it was before the run mark was added.
+    const cells: MapCompartment[] = [
+      c("a1", 0, 0, { state: "occupied" }),
+      c("b2", 1, 1, {
+        state: "occupied",
+        quantity: 132,
+        itemName: "Heat-set insert",
+        words: {
+          size: "M3×5×4",
+          name: "Heat-set insert",
+          material: "Brass",
+          kind: "part",
+        },
+        itemCount: 1,
+      }),
+      c("c3", 2, 2, {
+        state: "low",
+        quantity: 8,
+        itemName: "Hex Nut M3",
+        words: { size: "M3", name: "Hex Nut" },
+        itemCount: 1,
+      }),
+      c("d2", 1, 3, { state: "out" }),
+      c("e3", 2, 4, { rowSpan: 2, colSpan: 2 }),
+      c("f1", 0, 5, {
+        state: "occupied",
+        quantity: 4,
+        words: { size: null, name: "Wago lever connector" },
+        itemCount: 2,
+      }),
+    ];
+    const markup = [
+      render(<CompartmentMap rows={4} cols={6} compartments={cells} />),
+      render(
+        <CompartmentMap
+          rows={4}
+          cols={6}
+          compartments={cells}
+          onSelect={() => {}}
+          selectedId="c3"
+        />,
+      ),
+      render(
+        <CompartmentMap
+          rows={4}
+          cols={6}
+          compartments={cells}
+          selectedId="b2"
+          label="Box 06 compartments"
+        />,
+      ),
+      render(<CompartmentMapKey />),
+    ].join("\n");
+    expect(createHash("sha256").update(markup).digest("hex")).toBe(
+      "7bee7f8b907d11c18e2bc9d17227902fe00e2b6d8c028d87213a0c42727861f0",
+    );
+  });
+
+  it("the key of a run's map says In this run, in ink, in place of Selected", () => {
+    const html = render(<CompartmentMapKey run />);
+    const list = [...html.matchAll(/<\/span>([A-Za-z ]+)<\/li>/g)].map(
+      (m) => m[1],
+    );
+    expect(list).toEqual(["Empty", "Low", "Out", "In this run"]);
+    expect(html).toContain("bg-inverse");
+    expect(html).not.toContain("Selected");
   });
 });

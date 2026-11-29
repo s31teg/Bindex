@@ -125,7 +125,7 @@ test("place pages: one block of actions in one order, never clipped, at 320, 360
     {
       name: "organiser box",
       path: `/places/${box.box.code}`,
-      labels: ["Start stock check", "Print box label", "Edit"],
+      labels: ["Add a run", "Start stock check", "Print box label", "Edit"],
     },
   ];
 

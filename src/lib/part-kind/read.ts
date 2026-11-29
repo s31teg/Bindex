@@ -11,7 +11,7 @@ import {
   wordsOf,
 } from "@/lib/part-kind/words";
 import { THREAD_PITCH, type ThreadSize } from "@/lib/part-picture/dimensions";
-import { formatSpec, threadSize } from "@/lib/spec";
+import { foldText, formatSpec, threadSize } from "@/lib/spec";
 import {
   type CrimpColour,
   type CrimpType,
@@ -130,16 +130,46 @@ function numberAfterSign(word: string | undefined): number | null {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+/** The strength or steel grade tokens a size may end with: "A2", "A4", "A2-70", "A4-80", "8.8", "10.9", "12.9". */
+const GRADE_TOKENS = new Set(["a2", "a4", "8.8", "10.9", "12.9"]);
+
 /**
- * The size a fastener's Size field holds: the thread and the numbers after
- * its multiplication signs ("M3×12" gives M3 and [12]). A pitch is left out
- * ("M3-0.5×8", "M3×0.5×8"). The whole field must be that size, so "M3×12
- * DIN912" and "M3×12 A2" give null (the thread may still be read by
- * `threadSize`). Any metric thread counts, not only the ones that are drawn.
+ * How many words a standard number takes at `i`: "din912" or "iso4762" (one),
+ * "din 912" or "iso 4762" (two). The number must be one of `accepts`.
  */
-export function specSize(
+function standardAt(
+  words: readonly string[],
+  i: number,
+  accepts: readonly number[],
+): number {
+  const word = words[i] ?? "";
+  const glued = /^(?:din|iso)(\d{2,5})$/.exec(word);
+  if (glued?.[1]) return accepts.includes(Number(glued[1])) ? 1 : 0;
+  const next = words[i + 1] ?? "";
+  if ((word === "din" || word === "iso") && /^\d{2,5}$/.test(next)) {
+    return accepts.includes(Number(next)) ? 2 : 0;
+  }
+  return 0;
+}
+
+/** How many words a grade takes at `i`: "a2", "a2 70" ("A2-70"), "a4 80", "8.8", "10.9", "12.9". */
+function gradeAt(words: readonly string[], i: number): number {
+  const word = words[i] ?? "";
+  const next = words[i + 1];
+  if ((word === "a2" && next === "70") || (word === "a4" && next === "80")) {
+    return 2;
+  }
+  return GRADE_TOKENS.has(word) ? 1 : 0;
+}
+
+/**
+ * `specSize`, and whether a standard or a grade followed the size (the insert
+ * leaves that text out of the size it shows).
+ */
+function readSize(
   spec: string | null | undefined,
-): { thread: string; numbers: number[] } | null {
+  accepts: readonly number[],
+): { thread: string; numbers: number[]; extra: boolean } | null {
   const words = wordsOf(spec ?? "");
   const match = /^m(\d{1,2}(?:\.\d+)?)$/.exec(words[0] ?? "");
   if (!match?.[1]) return null;
@@ -160,8 +190,50 @@ export function specSize(
     i += 2;
   }
   if (words[i] === "mm") i++;
+  // After the size: one standard of the list given, one grade, in either order.
+  const sized = i;
+  let standard = false;
+  let grade = false;
+  while (i < words.length) {
+    if (!standard) {
+      const used = standardAt(words, i, accepts);
+      if (used > 0) {
+        standard = true;
+        i += used;
+        continue;
+      }
+    }
+    if (!grade) {
+      const used = gradeAt(words, i);
+      if (used > 0) {
+        grade = true;
+        i += used;
+        continue;
+      }
+    }
+    break;
+  }
   if (i !== words.length) return null;
-  return { thread, numbers };
+  return { thread, numbers, extra: i > sized };
+}
+
+/**
+ * The size a fastener's Size field holds: the thread and the numbers after
+ * its multiplication signs ("M3×12" gives M3 and [12]). A pitch is left out
+ * ("M3-0.5×8", "M3×0.5×8"). The whole field must be that size, with at most,
+ * after it, one standard number written "DIN912", "DIN 912", "ISO4762" or
+ * "ISO 4762" that is in `accepts` (the standards of the head or style the name
+ * gave; none by default) and one grade ("A2", "A4", "A2-70", "A4-80", "8.8",
+ * "10.9", "12.9"). Any other text gives null ("M3×12 DIN913" for a name that
+ * does not list 913, "M3×12 half thread"); the thread may still be read by
+ * `threadSize`. Any metric thread counts, not only the ones that are drawn.
+ */
+export function specSize(
+  spec: string | null | undefined,
+  accepts: readonly number[] = [],
+): { thread: string; numbers: number[] } | null {
+  const size = readSize(spec, accepts);
+  return size ? { thread: size.thread, numbers: size.numbers } : null;
 }
 
 // --- Finish (2.3 step 7) -----------------------------------------------------------
@@ -199,7 +271,7 @@ function finishOf(
       isSizeWord(word),
   );
   if (plain) return "plain";
-  return (material ?? "").trim().toLowerCase();
+  return foldText(material);
 }
 
 // --- Fasteners (2.4) --------------------------------------------------------------
@@ -279,7 +351,10 @@ function readScrew(
   } else {
     return null;
   }
-  const size = specSize(input.spec);
+  const size = specSize(
+    input.spec,
+    head !== null && type !== null ? STANDARDS[type] : [],
+  );
   return {
     kind: "machine-screw",
     head,
@@ -339,7 +414,7 @@ function readNut(
     const listed = NUT_STANDARDS[style] ?? [];
     if (numbers.some((n) => !listed.includes(n))) return null;
   }
-  const size = specSize(input.spec);
+  const size = specSize(input.spec, style ? (NUT_STANDARDS[style] ?? []) : []);
   return {
     kind: "nut",
     style,
@@ -386,7 +461,10 @@ function readWasher(
     const listed = WASHER_STANDARDS[style] ?? [];
     if (numbers.some((n) => !listed.includes(n))) return null;
   }
-  const size = specSize(input.spec);
+  const size = specSize(
+    input.spec,
+    style ? (WASHER_STANDARDS[style] ?? []) : [],
+  );
   return {
     kind: "washer",
     style,
@@ -394,6 +472,16 @@ function readWasher(
     sits: size !== null && size.numbers.length <= 2,
     finish: finishOf(input.material, words, { nameNylon: true }),
   };
+}
+
+/** The size an insert shows: the Size field, without the grade that followed the size. */
+function insertSize(spec: string, extra: boolean): string {
+  const text = formatSpec(spec);
+  if (!extra) return text;
+  return text.replace(
+    /[^a-z0-9.]+(?:a[24](?:[^a-z0-9.]+(?:70|80))?|\d{1,2}\.\d)[^a-z0-9.]*$/i,
+    "",
+  );
 }
 
 function readInsert(
@@ -404,11 +492,11 @@ function readInsert(
   if (numbers.length > 0) return null;
   const left = words.filter((word) => !INSERT_EXTRA.has(word));
   if (!onlyKnownWords(left, "insert")) return null;
-  const size = specSize(input.spec);
+  const size = readSize(input.spec, []);
   return {
     kind: "insert",
     thread: threadSize(input.spec),
-    size: size && input.spec ? formatSpec(input.spec) : null,
+    size: size && input.spec ? insertSize(input.spec, size.extra) : null,
     finish: finishOf(input.material, words, { nameNylon: false, insert: true }),
   };
 }

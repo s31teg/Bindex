@@ -43,6 +43,13 @@ export type MapCompartment = {
   itemCount?: number;
   /** Link mode: the cell opens this page. */
   href?: string;
+  /**
+   * A line of the run being added that is set for this compartment: the cell
+   * turns ink, shows the order number, the new size and the new name, and says
+   * so. A selected cell shows as selected instead. A map with no `run` field
+   * on any cell renders exactly as before.
+   */
+  run?: { order: number; size: string; name: string };
 };
 
 export type CompartmentMapProps = {
@@ -56,6 +63,12 @@ export type CompartmentMapProps = {
   /** Accessible name of the map, for example "Box 01 compartments". */
   label?: string;
   className?: string;
+  /**
+   * Classes added to every cell. The run's map passes a scroll margin here, so
+   * a cell scrolled into view or focused is never left under the strip and the
+   * bar that stick to the bottom of the screen.
+   */
+  cellClassName?: string;
 };
 
 /** A compartment's name: its cell ("B2") or, merged, its full range ("A3-C4"). */
@@ -75,8 +88,10 @@ export function compartmentName(c: MapCompartment): string {
  */
 export function compartmentLabel(c: MapCompartment, selected: boolean): string {
   const parts: string[] = [compartmentName(c)];
-  if (c.state === "empty") parts.push("empty");
-  else {
+  // A cell a run puts a line in is not empty any more, so the word is left out.
+  if (c.state === "empty") {
+    if (!c.run) parts.push("empty");
+  } else {
     if (c.itemName) parts.push(c.itemName);
     if (c.state === "out") parts.push("out");
     else {
@@ -84,6 +99,9 @@ export function compartmentLabel(c: MapCompartment, selected: boolean): string {
       else if (c.state === "occupied") parts.push("occupied");
       if (c.state === "low") parts.push("low");
     }
+  }
+  if (c.run) {
+    parts.push(`${c.run.order} in this run: ${c.run.name} ${c.run.size}`);
   }
   if (selected) parts.push("selected");
   return parts.join(", ");
@@ -101,6 +119,9 @@ const CELL =
 function cellTone(c: MapCompartment, selected: boolean): string {
   if (selected)
     return "border-2 border-on-accent bg-accent p-0.5 text-on-accent";
+  // A line of the run: ink (amendment 7: ink means chosen in a multi-selection).
+  if (c.run)
+    return "border-2 border-on-inverse bg-inverse p-0.5 text-on-inverse";
   if (c.state === "low")
     return "border-2 border-on-warn-fill bg-warn-fill p-0.5 text-on-warn-fill";
   return "border-0 bg-surface p-1 active:bg-surface-2";
@@ -159,7 +180,14 @@ export function fitClasses(chars: number, minPx: number = NAME_MIN_PX) {
 }
 
 /** A size that may break onto a second line before a × sign ("M2×3.5" / "×4"), never inside a number. */
-function SizeText({ size }: { size: string }) {
+function SizeText({
+  size,
+  keepTokens = false,
+}: {
+  size: string;
+  /** Never break inside a part: "M10" and "M2.5" stay whole, so a size is not misread. */
+  keepTokens?: boolean;
+}) {
   const parts = size.split(/(?=×)/u);
   return (
     <>
@@ -167,7 +195,11 @@ function SizeText({ size }: { size: string }) {
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one string, in order
         <Fragment key={index}>
           {index > 0 && <wbr />}
-          {part}
+          {keepTokens ? (
+            <span className="whitespace-nowrap">{part}</span>
+          ) : (
+            part
+          )}
         </Fragment>
       ))}
     </>
@@ -231,6 +263,40 @@ function CellContent({
   const merged = (c.rowSpan ?? 1) > 1 || (c.colSpan ?? 1) > 1;
   const tall = (c.rowSpan ?? 1) > 1;
   const onFill = selected || c.state === "low";
+  if (c.run && !selected) {
+    // The order number sits top-left, the size takes the line beside it and the
+    // name goes under it where the cell has room (the same steps as a held part).
+    const fit = fitClasses(c.run.size.length + 2);
+    return (
+      <>
+        <span className="flex min-w-0 items-start gap-0.5">
+          <span
+            data-run-order=""
+            className="type-code flex-none font-bold"
+            aria-hidden="true"
+          >
+            {c.run.order}
+          </span>
+          <span
+            className={cx(
+              "type-code line-clamp-2 min-w-0 flex-1 font-bold",
+              fit?.size,
+            )}
+          >
+            <SizeText size={c.run.size} keepTokens />
+          </span>
+        </span>
+        <span
+          className={cx(
+            "type-caption-condensed hidden truncate",
+            tall ? fitClasses(0)?.name : fit?.name,
+          )}
+        >
+          {c.run.name}
+        </span>
+      </>
+    );
+  }
   if (c.state === "empty" || !c.words) {
     // Empty: blank, or its name when merged or selected.
     return (
@@ -380,6 +446,7 @@ export function CompartmentMap({
   onSelect,
   label = "Compartments",
   className,
+  cellClassName,
 }: CompartmentMapProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const layout = useMemo(
@@ -559,7 +626,7 @@ export function CompartmentMap({
                   "data-cell-id": c.id,
                   "data-state": c.state,
                   "aria-label": text,
-                  className: cx(CELL, cellTone(c, selected)),
+                  className: cx(CELL, cellTone(c, selected), cellClassName),
                   style: {
                     gridRow: `${c.rowIdx + 1} / span ${c.rowSpan}`,
                     gridColumn: `${c.colIdx + 1} / span ${c.colSpan}`,

@@ -263,6 +263,26 @@ describe("VariantTable", () => {
     expect(out).toContain("– means none in this table.</p>");
   });
 
+  it("the dot of a cell and the dot that begins its legend line are one type role", () => {
+    const out = html(
+      tableOf(
+        [
+          { name: "BHCS Machine Screw", spec: "M3×6" },
+          { name: "SHCS Machine Screw", spec: "M3×8" },
+        ],
+        { narrowed: true, elsewhere: new Set() },
+      ),
+      ["· means none among these results.", "– means none in this table."],
+    );
+    // Two dots in cells, one in the legend; the dash has no such role.
+    expect(out.match(/type-dot/g)).toHaveLength(3);
+    expect(out).toContain(
+      '<p class="type-small m-0 text-muted"><span class="type-dot inline-block align-middle">·</span> means none among these results.</p>',
+    );
+    expect(out).toContain("– means none in this table.</p>");
+    expect(out).not.toContain("text-[36px]");
+  });
+
   it("300 cells render under 250 KB", () => {
     // 100 lengths by three heads. One item in ten is low and one in ten is
     // out: a box with more than that has a bigger problem than its size.

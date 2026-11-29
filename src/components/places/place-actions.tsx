@@ -1,6 +1,7 @@
 import {
   ClipboardCheck,
   LayoutGrid,
+  ListPlus,
   type LucideIcon,
   MapPin,
   Package,
@@ -20,8 +21,9 @@ import type { AddIcon } from "./add-place";
  * width. Every action has its icon, from the published set in design/icons.
  *
  * The order is fixed, on every kind of place (a kind leaves out what does not
- * apply to it): Add part here, Add tool here, Add place inside, Add organiser
- * box here, Start stock check, the label action, Edit. The two screens that
+ * apply to it): Add a run (an organiser box only), Add part here, Add tool
+ * here, Add place inside, Add organiser box here, Start stock check, the label
+ * action, Edit. The two screens that
  * show the block (box-screen.tsx and _plain-view.tsx) write their buttons in
  * that order, and e2e/19-places.spec.ts checks it in the real pages. The label
  * action says what it prints: "Print box label" on an organiser box (where
@@ -29,6 +31,7 @@ import type { AddIcon } from "./add-place";
  * "Print place label" on every other place (key `print`).
  */
 export type PlaceActionKey =
+  | "add-run"
   | "add-part"
   | "add-tool"
   | "add-place"
@@ -59,6 +62,8 @@ export const PLACE_ACTIONS: Record<
   PlaceActionKey,
   { label: string; icon: LucideIcon; iconName?: AddIcon; fit: Fit }
 > = {
+  // No iconName: that field is only for the add-place sheet's icons.
+  "add-run": { label: "Add a run", icon: ListPlus, fit: "wide" },
   "add-part": { label: "Add part here", icon: Package, fit: "wide" },
   "add-tool": { label: "Add tool here", icon: Wrench, fit: "wide" },
   "add-place": {

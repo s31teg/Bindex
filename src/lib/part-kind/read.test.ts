@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tablePlace } from "@/lib/variant-table";
 import { type PartReading, readPart, readPartMemo, specSize } from "./read";
 
 type Row = [
@@ -65,7 +66,7 @@ const FASTENERS: Row[] = [
   ),
   row("BHCS Machine Screw", "", null, screw("bhcs", null, null)),
   row("BHCS Machine Screw", null, null, screw("bhcs", null, null)),
-  row("SHCS Machine Screw", "M3×12 DIN912", null, screw("shcs", "M3", null)),
+  row("SHCS Machine Screw", "M3×12 DIN912", null, screw("shcs", "M3", 12)),
   row(
     "SHCS Machine Screw Half Thread",
     "M3×12",
@@ -388,13 +389,197 @@ describe("readPart, the rules", () => {
     expect(specSize("M3")).toEqual({ thread: "M3", numbers: [] });
     expect(specSize("M12×1.5×40")).toEqual({ thread: "M12", numbers: [40] });
     expect(specSize("M3.5×10")).toEqual({ thread: "M3.5", numbers: [10] });
+    // With no standards to accept (the default) a standard is refused; a grade is not.
     expect(specSize("M3×12 DIN912")).toBeNull();
-    expect(specSize("M3×12 A2")).toBeNull();
+    expect(specSize("M3×12 A2")).toEqual({ thread: "M3", numbers: [12] });
     expect(specSize("M3 12")).toBeNull();
     expect(specSize("")).toBeNull();
     expect(specSize(null)).toBeNull();
     expect(specSize("608-2RS")).toBeNull();
     expect(specSize("M")).toBeNull();
+  });
+
+  it("reads a size that a standard of the head, or one grade, follows", () => {
+    const shcs = [912, 4762];
+    for (const spec of [
+      "M3×12 DIN912",
+      "M3×12 DIN 912",
+      "M3×12 ISO4762",
+      "M3×12 ISO 4762",
+      "m3 x 12 mm din 912",
+      "M3×12 DIN912 A2",
+      "M3×12 A2-70 ISO 4762",
+      "M3×12 A2",
+      "M3×12 A4",
+      "M3×12 A2-70",
+      "M3×12 A4-80",
+      "M3×12 8.8",
+      "M3×12 10.9",
+      "M3×12 12.9",
+    ]) {
+      expect(specSize(spec, shcs), spec).toEqual({
+        thread: "M3",
+        numbers: [12],
+      });
+    }
+    expect(specSize("M4 DIN934", [934, 4032])).toEqual({
+      thread: "M4",
+      numbers: [],
+    });
+    for (const spec of [
+      "M3×12 DIN913", // a number of no list given
+      "M3×12 DIN 7380", // another head's
+      "M3×12 DIN912 ISO4762", // two standards
+      "M3×12 DIN912 DIN912",
+      "M3×12 DIN 912 1", // a standard with a second number
+      "M3×12 DIN912-1",
+      "M3×12 DIN912 half thread",
+      "M3×12 half thread",
+      "M3×12 A2-80", // not one of the grades
+      "M3×12 A2 A4", // two grades
+      "M3×12 A2 8.8",
+      "M3×12 A3",
+      "M3×12 8.9",
+      "M3×12 EN912",
+      "M3×12 912",
+      "M3×12 DIN",
+      "M3×12 black",
+      "M3×12 DIN912 black",
+      "M3 12 A2",
+    ]) {
+      expect(specSize(spec, shcs), spec).toBeNull();
+    }
+  });
+
+  it("puts a size with a standard or a grade after it in a cell, in every fastener kind", () => {
+    const cases: [name: string, specs: string[], expected: object][] = [
+      [
+        "SHCS Machine Screw",
+        ["M3×12 DIN912", "M3×12 DIN 912", "M3×12 ISO4762", "M3×12 ISO 4762"],
+        screw("shcs", "M3", 12),
+      ],
+      [
+        "BHCS Machine Screw",
+        ["M3×12 ISO7380", "M3×12 ISO 7380", "M3×12 DIN7380"],
+        screw("bhcs", "M3", 12),
+      ],
+      [
+        "FHCS Machine Screw",
+        ["M3×12 DIN7991", "M3×12 ISO 10642", "M3×12 ISO10642"],
+        screw("fhcs", "M3", 12),
+      ],
+      [
+        "Hex Nut",
+        ["M4 DIN934", "M4 DIN 934", "M4 ISO4032", "M4 ISO 4032"],
+        nut("hex", "M4", true),
+      ],
+      ["Nyloc Nut", ["M4 DIN985", "M4 DIN 985"], nut("nyloc", "M4", true)],
+      ["Square Nut", ["M4 DIN562"], nut("square", "M4", true)],
+      [
+        "Flat Washer",
+        ["M4 DIN125", "M4 DIN 125", "M4 ISO7089", "M4 ISO 7089"],
+        washer("flat", "M4"),
+      ],
+      ["Penny Washer", ["M4 DIN9021", "M4 ISO 7093"], washer("large", "M4")],
+    ];
+    for (const [name, specs, expected] of cases) {
+      for (const spec of specs) {
+        const reading = readPart({ name, spec });
+        expect(reading, `${name} | ${spec}`).toEqual(expected);
+        expect(
+          reading && tablePlace(reading),
+          `${name} | ${spec}`,
+        ).toHaveProperty("tableKey");
+      }
+    }
+    // A grade after the size counts in every kind, with or without a standard.
+    const grades = ["A2", "A4", "A2-70", "A4-80", "8.8", "10.9", "12.9"];
+    for (const grade of grades) {
+      expect(
+        readPart({ name: "SHCS Machine Screw", spec: `M3×12 ${grade}` }),
+      ).toEqual(screw("shcs", "M3", 12));
+      expect(
+        readPart({ name: "BHCS Machine Screw", spec: `M3×12 ${grade}` }),
+      ).toEqual(screw("bhcs", "M3", 12));
+      expect(
+        readPart({ name: "FHCS Machine Screw", spec: `M3×12 ${grade}` }),
+      ).toEqual(screw("fhcs", "M3", 12));
+      // A decimal grade straight after a bare thread ("M4 8.8") is not read:
+      // `threadSize` takes "M48.8" from it, as the size filter does, so the
+      // thread of the item is not M4. The nut or washer stays out of a cell.
+      if (/^a/i.test(grade)) {
+        expect(readPart({ name: "Hex Nut", spec: `M4 ${grade}` })).toEqual(
+          nut("hex", "M4", true),
+        );
+        expect(readPart({ name: "Flat Washer", spec: `M4 ${grade}` })).toEqual(
+          washer("flat", "M4"),
+        );
+      } else {
+        expect(
+          readPart({ name: "Hex Nut", spec: `M4 ${grade}` }),
+        ).toMatchObject({ kind: "nut", sized: false });
+      }
+      expect(
+        readPart({
+          name: "Heat-set insert",
+          spec: `M3×5×4 ${grade}`,
+          material: "Brass",
+        }),
+      ).toEqual(insert("M3", "M3×5×4"));
+    }
+    expect(
+      readPart({ name: "SHCS Machine Screw", spec: "M3×12 DIN912 A2" }),
+    ).toEqual(screw("shcs", "M3", 12));
+    expect(readPart({ name: "Screw", spec: "M3×12 A2" })).toEqual(
+      screw(null, "M3", 12),
+    );
+  });
+
+  it("keeps a size unread when what follows it is not the name's standard or a grade", () => {
+    const unread: [string, string, object][] = [
+      // a standard of another head, or of no list
+      ["SHCS Machine Screw", "M3×12 ISO 7380", screw("shcs", "M3", null)],
+      ["BHCS Machine Screw", "M3×12 DIN912", screw("bhcs", "M3", null)],
+      ["FHCS Machine Screw", "M3×12 DIN 4762", screw("fhcs", "M3", null)],
+      ["SHCS Machine Screw", "M3×12 DIN913", screw("shcs", "M3", null)],
+      // two standards, a standard with a second number
+      ["SHCS Machine Screw", "M3×12 DIN912 ISO4762", screw("shcs", "M3", null)],
+      ["SHCS Machine Screw", "M3×12 DIN 912 1", screw("shcs", "M3", null)],
+      ["BHCS Machine Screw", "M3×12 ISO 7380-1", screw("bhcs", "M3", null)],
+      // a half thread, a finish, two grades
+      [
+        "SHCS Machine Screw",
+        "M3×12 DIN912 half thread",
+        screw("shcs", "M3", null),
+      ],
+      ["SHCS Machine Screw", "M3×12 A2 A4", screw("shcs", "M3", null)],
+      ["SHCS Machine Screw", "M3×12 A2-80", screw("shcs", "M3", null)],
+      // no standard may follow a name that gave no head or style
+      ["Screw", "M3×12 DIN912", screw(null, "M3", null)],
+      ["Hex Head Cap Screw", "M6×20 DIN912", screw(null, "M6", null)],
+      // a nut or washer of another style than the number's
+      ["Hex Nut", "M4 DIN985", nut("hex", "M4", false)],
+      ["Nyloc Nut", "M4 DIN934", nut("nyloc", "M4", false)],
+      ["Lock nut", "M4 DIN934", nut(null, "M4", false)],
+      ["Flat Washer", "M4 DIN9021", washer("flat", "M4")],
+      ["Hex Nut", "M4×5 A2", nut("hex", "M4", false)],
+    ];
+    for (const [name, spec, expected] of unread) {
+      const reading = readPart({ name, spec });
+      // The washer's `sits` and the rest of each reading are whatever they were.
+      expect(reading, `${name} | ${spec}`).toMatchObject(
+        "sits" in expected
+          ? { kind: "washer", style: "flat", sits: false }
+          : expected,
+      );
+    }
+    // An insert has no standard: only a grade may follow its size.
+    expect(
+      readPart({ name: "Heat-set insert", spec: "M3×5×4 DIN912" }),
+    ).toMatchObject({ kind: "insert", size: null });
+    expect(
+      readPart({ name: "Heat-set insert", spec: "M3×5×4 half thread" }),
+    ).toMatchObject({ kind: "insert", size: null });
   });
 
   it("gives two finishes at once no finish", () => {
@@ -405,6 +590,15 @@ describe("readPart, the rules", () => {
       kind: "washer",
       finish: null,
     });
+  });
+
+  it("reads a finish written as is the same finish whatever its case or whitespace", () => {
+    const finish = (material: string) =>
+      readPart({ name: "Hex Nut", spec: "M4", material }) as {
+        finish: string | null;
+      } | null;
+    expect(finish("Anodised aluminium")?.finish).toBe("anodised aluminium");
+    expect(finish(" ANODISED \t aluminium")?.finish).toBe("anodised aluminium");
   });
 
   it("refuses every kind of assortment, but not heat-set", () => {

@@ -85,3 +85,21 @@ export function parseThreadSize(
   const number = match?.[1] ? Number(match[1]) : 0;
   return number > 0 ? `M${number}` : null;
 }
+
+/**
+ * The one rule by which two names, or two materials, count as the same: lower
+ * case, trimmed, every run of whitespace (a tab too) one space, and an absent
+ * text equal to an empty one. "Black  oxide", "black\toxide" and " BLACK OXIDE"
+ * fold to the same text. Adding a run uses it for the key of a line, the check
+ * for two equal lines in a request and the tick grid's finish; the database
+ * side (`existingByName`) spells the same fold in SQL.
+ */
+export function foldText(value: string | null | undefined): string {
+  return (value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** A text with every run of whitespace one space and the ends trimmed, the case kept; null when nothing is left. */
+export function collapseText(value: string | null | undefined): string | null {
+  const text = (value ?? "").replace(/\s+/g, " ").trim();
+  return text === "" ? null : text;
+}

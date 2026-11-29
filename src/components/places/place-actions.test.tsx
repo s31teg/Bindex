@@ -1,5 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "@/components/ui";
+import { BoxScreen } from "./box-screen";
 import {
   PLACE_ACTIONS,
   type PlaceActionKey,
@@ -7,6 +9,20 @@ import {
   PlaceEditButton,
   placeActionClass,
 } from "./place-actions";
+
+vi.mock("next/navigation", () => ({
+  useSelectedLayoutSegment: () => "BQQW6D",
+  useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
+  usePathname: () => "/places/BQQW6D",
+}));
+vi.mock("@/app/(app)/places/actions", () => ({
+  loadBoxMap: async () => ({ ok: false }),
+  archivePlace: async () => ({ ok: false }),
+  deletePlace: async () => ({ ok: false }),
+  movePlace: async () => ({ ok: false }),
+  unarchivePlace: async () => ({ ok: false }),
+  updatePlace: async () => ({ ok: false }),
+}));
 
 describe("place actions", () => {
   it("gives every action an icon and a label, and the label action says what it prints", () => {
@@ -54,5 +70,57 @@ describe("place actions", () => {
     expect(open).toContain('aria-label="Done editing"');
     expect(open).toContain(">Done<");
     expect(open).toContain('aria-pressed="true"');
+  });
+
+  it("an organiser box offers Add a run first", () => {
+    expect(PLACE_ACTIONS["add-run"].label).toBe("Add a run");
+    expect(PLACE_ACTIONS["add-run"].fit).toBe("wide");
+    // It has no iconName: that field is only for the add-place sheet's icons.
+    expect("iconName" in PLACE_ACTIONS["add-run"]).toBe(false);
+    const html = renderToStaticMarkup(
+      <ToastProvider>
+        <BoxScreen
+          box={{
+            id: "b0b0b0b0-0000-4000-8000-000000000001",
+            code: "BQQW6D",
+            name: "Box 06",
+            rows: 1,
+            cols: 1,
+            notes: null,
+            parentId: null,
+            archived: false,
+            removal: {
+              canDelete: true,
+              blockers: [],
+            } as unknown as never,
+            afterDeleteHref: "/places",
+          }}
+          compartments={[]}
+          loose={[]}
+          initialCell={null}
+          moveOptions={[]}
+          checkHref="/check/start?place=BQQW6D"
+          labelSlot={null}
+          visionEnabled={false}
+        />
+      </ToastProvider>,
+    );
+    const block = html.slice(html.indexOf("data-place-actions"));
+    const names = [...block.matchAll(/<a [^>]*href="([^"]+)"[^>]*>/g)].map(
+      (m) => m[1],
+    );
+    expect(names[0]).toBe("/inventory/run?place=BQQW6D");
+    expect(names[1]).toBe("/check/start?place=BQQW6D");
+    const labels = [
+      ...block.matchAll(
+        /(Add a run|Start stock check|Print box label|>Edit<)/g,
+      ),
+    ].map((m) => m[1]);
+    expect(labels.slice(0, 4)).toEqual([
+      "Add a run",
+      "Start stock check",
+      "Print box label",
+      ">Edit<",
+    ]);
   });
 });

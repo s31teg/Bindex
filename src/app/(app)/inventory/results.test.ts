@@ -374,12 +374,15 @@ describe("loadCategoryView", () => {
     const box = await makeLocation(t.db, { name: "Box 01" });
     const stocked = async (name: string, spec: string, qty: number) => {
       const item = await makeItem(t.db, { name, spec, minQty: 10 });
-      await makeMovement(t.db, item.id, box.id, qty);
+      if (qty > 0) await makeMovement(t.db, item.id, box.id, qty);
     };
     await stocked("BHCS Machine Screw", "M3×12", 3);
     await stocked("SHCS Machine Screw", "M3×8", 4);
     await stocked("BHCS Machine Screw", "M3×8", 40);
     await stocked("SHCS Machine Screw", "M3×12", 40);
+    // Two out of stock, in two different crossings.
+    await stocked("BHCS Machine Screw", "M3×16", 0);
+    await stocked("SHCS Machine Screw", "M3×20", 0);
     const low = await viewOf({ category: "machine-screw", filter: "low" });
     expect(low.view.count).toBe(2);
     const types = low.tables[0]?.cells.flat().map((c) => c.type);
@@ -394,9 +397,19 @@ describe("loadCategoryView", () => {
       expect(cell).toMatchObject({ why: "filtered" });
       expect(cell.spoken).toMatch(/, not in these results$/);
     }
-    // The Out tab narrows in the same way.
+    // The Out tab narrows in the same way: its empty crossings are dots too.
     const out = await viewOf({ category: "machine-screw", filter: "out" });
-    expect(out.view.count).toBe(0);
+    expect(out.view.count).toBe(2);
+    const outCells = out.tables[0]?.cells.flat() ?? [];
+    expect(outCells.filter((c) => c.type === "items")).toHaveLength(2);
+    expect(outCells.some((c) => c.type === "none")).toBe(false);
+    const outHidden = outCells.filter((c) => c.type === "hidden");
+    expect(outCells).toHaveLength(4);
+    expect(outHidden).toHaveLength(2);
+    for (const cell of outHidden) {
+      expect(cell).toMatchObject({ why: "filtered" });
+      expect(cell.spoken).toMatch(/, not in these results$/);
+    }
   });
 
   it("the Low and Out counts of a category follow the tab as they do without it", async () => {

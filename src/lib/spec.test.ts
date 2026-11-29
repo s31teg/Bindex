@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { SPEC_EXAMPLES } from "../../test/fixtures/spec-examples";
 import {
+  collapseText,
+  foldText,
   formatSpec,
   looseSpecKey,
   normaliseSpec,
@@ -168,5 +170,31 @@ describe("parseThreadSize", () => {
     }
     expect(parseThreadSize(null)).toBeNull();
     expect(parseThreadSize(undefined)).toBeNull();
+  });
+});
+
+describe("foldText", () => {
+  it("is the one rule for the same name or material: case, trimming, whitespace runs, absent equals empty", () => {
+    const same = [
+      "Black oxide",
+      "black  oxide",
+      " BLACK\toxide ",
+      "Black\n \t oxide",
+      "Black\u00a0oxide",
+    ];
+    for (const text of same) expect(foldText(text)).toBe("black oxide");
+    expect(foldText(null)).toBe("");
+    expect(foldText(undefined)).toBe("");
+    expect(foldText("  \t ")).toBe("");
+    expect(foldText("Blackoxide")).not.toBe(foldText("Black oxide"));
+  });
+});
+
+describe("collapseText", () => {
+  it("keeps the case, makes whitespace runs one space, and gives null for nothing", () => {
+    expect(collapseText(" Black \t  oxide ")).toBe("Black oxide");
+    expect(collapseText("Brass")).toBe("Brass");
+    expect(collapseText("   ")).toBeNull();
+    expect(collapseText(null)).toBeNull();
   });
 });

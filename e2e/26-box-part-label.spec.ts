@@ -397,6 +397,7 @@ test("at 320 px every button of the compartment card and of the actions block is
       page.locator("[data-place-actions] > :is(a, button)"),
     );
     expect(actions.map((b) => b.name)).toEqual([
+      "Add a run",
       "Start stock check",
       "Print box label",
       "Edit box",

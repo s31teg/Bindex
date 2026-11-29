@@ -9,7 +9,17 @@ const SWATCH =
  * word. A used cell names what it holds (size, name, quantity), so in stock
  * needs no entry: Low and Out are the marks a cell adds to its words.
  */
-export function CompartmentMapKey({ className }: { className?: string }) {
+export function CompartmentMapKey({
+  className,
+  run = false,
+}: {
+  className?: string;
+  /**
+   * The key of the run's map (adding a run): "In this run", an ink square, in
+   * place of "Selected", because nothing is selected there.
+   */
+  run?: boolean;
+}) {
   return (
     <ul
       aria-label="Key"
@@ -37,13 +47,23 @@ export function CompartmentMapKey({ className }: { className?: string }) {
         </span>
         Out
       </li>
-      <li className="flex items-center gap-2">
-        <span
-          className={cx(SWATCH, "bg-accent text-on-accent")}
-          aria-hidden="true"
-        />
-        Selected
-      </li>
+      {run ? (
+        <li className="flex items-center gap-2">
+          <span
+            className={cx(SWATCH, "border-2 border-on-inverse bg-inverse")}
+            aria-hidden="true"
+          />
+          In this run
+        </li>
+      ) : (
+        <li className="flex items-center gap-2">
+          <span
+            className={cx(SWATCH, "bg-accent text-on-accent")}
+            aria-hidden="true"
+          />
+          Selected
+        </li>
+      )}
     </ul>
   );
 }

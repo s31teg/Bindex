@@ -37,6 +37,8 @@ type Screw = {
   where: string;
   minQty?: number;
   category?: string;
+  /** The Size field when it is not just "M3×<length>". */
+  spec?: string;
 };
 
 const group = (page: Page, name: string) => page.getByRole("group", { name });
@@ -55,7 +57,7 @@ async function makeScrews(
   for (const s of screws) {
     await createItem(app.api, {
       name: `${s.head} Machine Screw`,
-      spec: `M3×${s.length}`,
+      spec: s.spec ?? `M3×${s.length}`,
       tags: [tagId],
       ...(s.category ? { category: s.category } : {}),
       ...(s.minQty ? { minQty: s.minQty } : {}),
@@ -150,6 +152,16 @@ test("groups bag-named screws into one table with nothing typed", async ({
   await expect(
     page.getByText("· means none among these results."),
   ).toBeVisible();
+  // The legend's dot is the cell's dot (type-dot, 36 px bold) and does not
+  // make its line taller than a line of small text.
+  const legendDot = page.locator("p > span.type-dot");
+  await expect(legendDot).toHaveText("·");
+  await expect(legendDot).toHaveCSS("font-size", "36px");
+  await expect(legendDot).toHaveCSS("font-weight", "700");
+  await expect(dot).toHaveCSS("font-size", "36px");
+  await expect(dot).toHaveCSS("font-weight", "700");
+  const legendBox = await legendDot.locator("..").boundingBox();
+  expect(legendBox?.height).toBeLessThanOrEqual(24);
   await expect(
     page.getByRole("link", { name: "Show the whole category" }),
   ).toBeVisible();
@@ -161,6 +173,45 @@ test("groups bag-named screws into one table with nothing typed", async ({
   ).toBeVisible();
   // The low item shows its glyph in the cell.
   await expect(low.getByRole("img", { name: "Low stock" })).toBeVisible();
+});
+
+test("a size with a standard or a grade after it fills its cell, with no dash beside it", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  const category = `Cat71s ${id}`;
+  await app.signIn("/inventory");
+  const box = await makeBox(app, id);
+  const screw = (
+    head: Screw["head"],
+    length: number,
+    where: string,
+    spec?: string,
+  ): Screw => ({ head, length, where, quantity: 10, category, spec });
+  await makeScrews(app, box, id, [
+    screw("BHCS", 26, "A1"),
+    screw("SHCS", 26, "A2", "M3×26 DIN912"),
+    screw("BHCS", 28, "B1", "M3×28 A2"),
+    screw("SHCS", 28, "B2", "M3x28 ISO 4762 A4"),
+  ]);
+  await app.visit(`/inventory?category=${keyOf(category)}`);
+  const table = tableNamed(page, `M3 machine screws · Box ${id}`);
+  await expect(table).toBeVisible();
+  for (const [name, where] of [
+    ["BHCS M3×26", "A1"],
+    ["SHCS M3×26", "A2"],
+    ["BHCS M3×28", "B1"],
+    ["SHCS M3×28", "B2"],
+  ]) {
+    await expect(
+      table.getByRole("link", { name: `${name}, 10, in Box ${id} / ${where}` }),
+    ).toBeVisible();
+  }
+  await expect(table.getByRole("img", { name: /^No / })).toHaveCount(0);
+  await expect(page.getByText("– means none in this table.")).toHaveCount(0);
+  // Every screw is in the table: nothing is listed under "Also in".
+  await expect(page.getByText(`Also in ${category}`)).toHaveCount(0);
 });
 
 test("a typed category shows whole tables with dashes", async ({

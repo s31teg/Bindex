@@ -1,12 +1,12 @@
 "use client";
 
-import { Camera, PencilLine, Plus } from "lucide-react";
+import { Camera, ListPlus, PencilLine, Plus } from "lucide-react";
 import { useState } from "react";
 import { BottomSheet, Button, IconButton } from "@/components/ui";
 
 /**
- * The inventory header's Add button on a phone: a small sheet with the two
- * ways to add something, from a packaging photo or by hand.
+ * The inventory header's Add button on a phone: a small sheet with the ways to
+ * add something: from a packaging photo, by hand, or a run of sizes of one kind.
  */
 export function AddMenu() {
   const [open, setOpen] = useState(false);
@@ -38,6 +38,15 @@ export function AddMenu() {
             block
           >
             By hand
+          </Button>
+          <Button
+            href="/inventory/run"
+            variant="secondary"
+            size="lg"
+            icon={ListPlus}
+            block
+          >
+            A run of sizes
           </Button>
         </div>
       </BottomSheet>

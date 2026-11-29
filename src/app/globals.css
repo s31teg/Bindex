@@ -304,6 +304,14 @@
   font-stretch: 75%;
   letter-spacing: 0.005em;
 }
+@utility type-dot {
+  font-family: var(--font-sans);
+  font-size: 36px;
+  line-height: 20px;
+  font-weight: 700;
+  font-stretch: 100%;
+  letter-spacing: 0;
+}
 @utility type-caps-label {
   font-family: var(--font-sans);
   font-size: 12px;

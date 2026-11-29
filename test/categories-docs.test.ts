@@ -143,13 +143,4 @@ describe("categories and tables of variants: what the documents say is what the 
     );
     expect(table).toContain("amendment 31");
   });
-
-  it("does not name a run or a page that does not exist yet", () => {
-    for (const page of ["design/screens.md", "README.md"]) {
-      const text = read(page);
-      expect(text, page).not.toContain("Add a run");
-      expect(text, page).not.toContain("/inventory/run");
-    }
-    expect(existsSync(join(root, "src/app/(app)/inventory/run"))).toBe(false);
-  });
 });

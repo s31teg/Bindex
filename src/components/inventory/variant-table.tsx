@@ -25,6 +25,9 @@ const HEAD_PICTURE_PX = 40;
  */
 export const CELL_SIZE = "min-h-13 min-w-14 lg:min-h-14 lg:min-w-22";
 
+/** The dot of an empty crossing and of the legend line that explains it. */
+const DOT = "\u00b7";
+
 const capital = (text: string) =>
   text.length > 0 ? text[0]?.toUpperCase() + text.slice(1) : text;
 
@@ -151,16 +154,29 @@ function Cell({
             CELL_SIZE,
             "flex items-center justify-center text-muted",
             // The dot is the only sign that the item exists, so it is drawn
-            // large and bold; the dash stays the quiet one.
-            cell.type === "none"
-              ? "type-spec"
-              : "text-[36px] leading-none font-bold",
+            // large and bold (type-dot); the dash stays the quiet one.
+            cell.type === "none" ? "type-spec" : "type-dot",
           )}
         >
           {cell.type === "none" ? "–" : "·"}
         </span>
       )}
     </td>
+  );
+}
+
+/**
+ * A legend line. A leading dot is drawn as the dot of a cell is (type-dot), so
+ * the key looks like the mark it explains. It is an inline block centred on the
+ * line, so the 36 px glyph does not make the line taller than small text.
+ */
+function LegendLine({ line }: { line: string }) {
+  if (!line.startsWith(DOT)) return line;
+  return (
+    <>
+      <span className="type-dot inline-block align-middle">{DOT}</span>
+      {line.slice(DOT.length)}
+    </>
   );
 }
 
@@ -254,7 +270,7 @@ export function VariantTable({
       )}
       {legend.map((line) => (
         <p key={line} className="type-small m-0 text-muted">
-          {line}
+          <LegendLine line={line} />
         </p>
       ))}
     </div>
