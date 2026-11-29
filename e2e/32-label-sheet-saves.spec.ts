@@ -9,6 +9,7 @@ import {
 } from "./support/data";
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
+import { setAfterPrint } from "./support/settings";
 import { expect, test } from "./support/test";
 
 /**
@@ -33,6 +34,9 @@ type Arranged = Awaited<ReturnType<typeof arrange>>;
 
 async function arrange(app: Parameters<Parameters<typeof test>[2]>[0]["app"]) {
   await app.signIn("/inventory");
+  // The sheet stays open after a print, so the steps below can look at what it
+  // says; the last tests of this file try the default (close).
+  await setAfterPrint(app.page, "stay");
   await ensurePrinter(app.api, Number(e2eEnv("E2E_PRINTER_PORT")));
   await fakePrinter.setMode("online");
   const room = await createPlace(app.api, {
@@ -537,4 +541,90 @@ test("with no API key, Put something here and /add say photos are not read", asy
     page.getByText("Photos are not read on this server: the photo is kept"),
   ).toBeVisible();
   await expect(page.getByText("Bindex reads the packaging")).toHaveCount(0);
+});
+
+test("a click or a key press in the sheet cancels the close; a touch scroll does not, and a failure never closes", async ({
+  app,
+  page,
+}) => {
+  const arranged = await arrange(app);
+  await setAfterPrint(page, "close");
+
+  // A click in the sheet (here on More copies) cancels the close.
+  let sheet = await openSheet(page, arranged);
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  let notice = sheet
+    .getByRole("status")
+    .filter({ hasText: "Label sent to Workshop Zebra." });
+  await expect(notice.getByRole("button", { name: "Keep open" })).toBeVisible();
+  await sheet.getByRole("button", { name: "More copies" }).click();
+  await expect(notice.getByRole("button", { name: "Keep open" })).toHaveCount(
+    0,
+  );
+  await page.waitForTimeout(4500);
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+
+  // A key press does too.
+  await openButton(page).click();
+  sheet = page.getByRole("dialog", { name: "Part label" });
+  await expect(sheet.getByRole("switch", { name: BAG })).toBeVisible();
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  notice = sheet
+    .getByRole("status")
+    .filter({ hasText: "Label sent to Workshop Zebra." });
+  await expect(notice.getByRole("button", { name: "Keep open" })).toBeVisible();
+  await page.keyboard.press("Shift");
+  await expect(notice.getByRole("button", { name: "Keep open" })).toHaveCount(
+    0,
+  );
+  await page.waitForTimeout(4500);
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+
+  // A scroll is not a click: the sheet still closes by itself.
+  await openButton(page).click();
+  sheet = page.getByRole("dialog", { name: "Part label" });
+  await expect(sheet.getByRole("switch", { name: BAG })).toBeVisible();
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  await expect(
+    sheet
+      .getByRole("status")
+      .filter({ hasText: "Label sent to Workshop Zebra." }),
+  ).toBeVisible();
+  await sheet.evaluate((el) => el.scrollBy(0, 40));
+  await expect(sheet).toBeHidden({ timeout: 6000 });
+
+  // A label that was not sent is never green and never closes.
+  app.allowConsoleError(/Failed to load resource|ERR_|Failed to fetch/);
+  await fakePrinter.setMode("refuse");
+  try {
+    await openButton(page).click();
+    sheet = page.getByRole("dialog", { name: "Part label" });
+    await expect(sheet.getByRole("switch", { name: BAG })).toBeVisible();
+    await sheet
+      .getByRole("button", { name: "Print label", exact: true })
+      .click();
+    const failed = sheet
+      .getByRole("alert")
+      .filter({ hasText: "Label not sent" });
+    await expect(failed).toBeVisible();
+    await page.waitForTimeout(4500);
+    await expect(sheet).toBeVisible();
+    await expect(failed).toBeVisible();
+    expect(
+      await failed.evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).not.toBe("rgb(61, 190, 110)");
+  } finally {
+    await fakePrinter.setMode("online");
+    // Leave no waiting label behind for the specs that count them.
+    const waiting = await app.api.get<{ items: { id: number }[] }>(
+      "/api/v1/print-jobs?status=failed,pending",
+    );
+    for (const job of waiting.items) {
+      await app.api.post(`/api/v1/print-jobs/${job.id}/cancel`);
+    }
+  }
 });

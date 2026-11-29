@@ -8,15 +8,16 @@ import type {
   PrinterChoice,
   PrinterView,
 } from "@/components/printing/types";
+import type { LabelSize } from "@/lib/labels/sizes";
 import type { Database } from "@/server/db/types";
 import {
+  expectedFormats,
   getPrinter,
   listInstalledFormats,
   listPrinters,
   type Printer,
-  profileFor,
 } from "@/server/printing/printers";
-import { listFormats } from "@/server/printing/zpl";
+import { loadRollState, rollOf } from "@/server/printing/roll-state";
 
 /** A printer row as plain data for the screen. */
 export function toPrinterView(printer: Printer): PrinterView {
@@ -74,7 +75,12 @@ export async function formatRowsFor(
       row,
     ]),
   );
-  return listFormats(profileFor(printer)).map((format) => {
+  // The three 50 x 40 mm formats are listed only while that size is on and
+  // this printer holds that roll, or already holds one of them.
+  const formats = await expectedFormats(db, printer, {
+    present: recorded.keys(),
+  });
+  return formats.map((format) => {
     const row = recorded.get(format.name);
     return {
       name: format.name,
@@ -94,6 +100,10 @@ export type PrinterPageData = {
   choices: PrinterChoice[];
   printer: PrinterView | null;
   formats: FormatRow[];
+  /** "Print 50 x 40 mm labels too" is on: the Media card asks which roll the printer holds. */
+  largeLabels: boolean;
+  /** The roll the owner said this printer holds (35 x 15 mm unless set). */
+  roll: LabelSize;
 };
 
 /** Everything /settings/printer shows: the chosen printer (the default unless one is asked for). */
@@ -115,10 +125,21 @@ export async function loadPrinterPage(
       // An unknown id falls back to the default.
     }
   }
-  if (!chosen) return { choices, printer: null, formats: [] };
+  const rolls = await loadRollState(db);
+  if (!chosen) {
+    return {
+      choices,
+      printer: null,
+      formats: [],
+      largeLabels: rolls.enabled,
+      roll: "35x15",
+    };
+  }
   return {
     choices,
     printer: toPrinterView(chosen),
     formats: await formatRowsFor(db, chosen),
+    largeLabels: rolls.enabled,
+    roll: rollOf(rolls, chosen),
   };
 }

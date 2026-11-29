@@ -1,5 +1,16 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  like,
+  lt,
+  or,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import type { LocationKind, PrintJobStatus } from "@/lib/domain";
 import {
@@ -8,14 +19,25 @@ import {
   DEFAULT_PRINTER_GLYPH_WIDTH_RATIO,
   type FittedLabel,
   fitLabel,
+  fitLargeLabel,
   fitWarnings,
   getTemplate,
+  jobTemplate,
+  LABEL_SIZES,
+  LARGE_TEMPLATES,
+  type LabelSize,
   type LabelTemplate,
   type LabelText,
+  type LargeContent,
+  largePart,
+  largePlace,
+  largeTool,
   layoutFor,
+  parseJobTemplate,
   partLabel,
   placeLabel,
   renderLabelSvg,
+  sizeWords,
   type TemplateKind,
   toolLabel,
 } from "@/lib/labels";
@@ -31,6 +53,7 @@ import {
   ConflictError,
   isAppError,
   NotFoundError,
+  RollMismatchError,
   UnavailableError,
   ValidationError,
   validationFromZod,
@@ -39,6 +62,7 @@ import { allocateCode } from "@/server/services/codes";
 import { getLocation } from "@/server/services/locations";
 import {
   addressOf,
+  expectedFormats,
   getDefaultPrinter,
   getPrinter,
   installFormats,
@@ -48,8 +72,17 @@ import {
   refreshStoredStatus,
   requireBaseUrl,
 } from "./printers";
+import { loadRollState, rollOf } from "./roll-state";
+import {
+  assertRollsFit,
+  choosePrinter,
+  choosePrinterForRetry,
+  LargeLabelsOffError,
+  printersInOrder,
+  resolvePrinter,
+} from "./rolls";
 import { isPrinterUnreachable, send } from "./zebra-client";
-import { buildInlineJob, buildRecallJob, formatName, listFormats } from "./zpl";
+import { buildInlineJob, buildRecallJob, formatName } from "./zpl";
 
 /**
  * Print jobs: what a label says, how it is sent, and the history of it.
@@ -77,9 +110,13 @@ export type PrintJob = typeof labelPrintJobs.$inferSelect;
 
 export interface LabelSource {
   kind: TemplateKind;
+  /** The size of the label: the 35 x 15 mm label, or the 50 x 40 mm label. */
+  size: LabelSize;
   /** The base (8 dots/mm) template; the generators scale it to the printer. */
   template: LabelTemplate;
   text: LabelText;
+  /** What a 50 x 40 mm label says (its hero is the name); null for a 35 x 15 mm label. */
+  large: LargeContent | null;
   code: string;
   /** The URL in the QR code. */
   qrPayload: string;
@@ -141,7 +178,9 @@ function placeKindText(location: {
 export async function labelDataFor(
   db: Database,
   target: LabelTarget,
+  options: { size?: LabelSize } = {},
 ): Promise<LabelSource> {
+  const size = options.size ?? "35x15";
   const id = "itemId" in target ? target.itemId : target.locationId;
   if (!UUID.test(id)) {
     throw new NotFoundError(
@@ -179,8 +218,28 @@ export async function labelDataFor(
           });
     return {
       kind: text.kind,
-      template: getTemplate(text.kind),
+      size,
+      template:
+        size === "50x40" ? LARGE_TEMPLATES[text.kind] : getTemplate(text.kind),
       text,
+      large:
+        size === "50x40"
+          ? item.kind === "tool"
+            ? largeTool({
+                name: item.name,
+                spec: item.spec,
+                brand: item.brand,
+                category: item.category,
+                code,
+              })
+            : largePart({
+                spec: item.spec,
+                name: item.name,
+                material: item.material,
+                labelQty: item.labelQty,
+                code,
+              })
+          : null,
       code,
       qrPayload: buildLabelUrl(baseUrl, code),
       title: item.name,
@@ -205,8 +264,19 @@ export async function labelDataFor(
   });
   return {
     kind: "place",
-    template: getTemplate("place"),
+    size,
+    template: size === "50x40" ? LARGE_TEMPLATES.place : getTemplate("place"),
     text,
+    large:
+      size === "50x40"
+        ? largePlace({
+            name: location.name,
+            notes: location.notes,
+            ancestors: location.ancestors.map((node) => node.name),
+            kindText: placeKindText(location),
+            code,
+          })
+        : null,
     code,
     qrPayload: buildLabelUrl(baseUrl, code),
     title: location.name,
@@ -216,17 +286,26 @@ export async function labelDataFor(
 }
 
 function fitFor(source: LabelSource, printer: Printer | null): FittedLabel {
+  const options = printer
+    ? {
+        asciiFold: printer.asciiFold,
+        glyphWidthRatio: Number(printer.glyphWidthRatio),
+      }
+    : // No printer yet: fit as a new printer would, so the preview is honest.
+      { glyphWidthRatio: DEFAULT_PRINTER_GLYPH_WIDTH_RATIO };
+  if (source.large) {
+    return fitLargeLabel({
+      template: source.template,
+      content: source.large,
+      qrPayload: source.qrPayload,
+      options,
+    });
+  }
   return fitLabel({
     template: source.template,
     text: source.text,
     qrPayload: source.qrPayload,
-    options: printer
-      ? {
-          asciiFold: printer.asciiFold,
-          glyphWidthRatio: Number(printer.glyphWidthRatio),
-        }
-      : // No printer yet: fit as a new printer would, so the preview is honest.
-        { glyphWidthRatio: DEFAULT_PRINTER_GLYPH_WIDTH_RATIO },
+    options,
   });
 }
 
@@ -237,6 +316,8 @@ export interface LabelPreview {
   svg: string;
   /** Which template the label uses. */
   template: TemplateKind;
+  /** The label's size. */
+  size: LabelSize;
   tier: string;
   /** The fitted lines, as they will be printed. */
   lines: readonly string[];
@@ -256,9 +337,9 @@ export interface LabelPreview {
 export async function previewFor(
   db: Database,
   target: LabelTarget,
-  options: { printerId?: string } = {},
+  options: { printerId?: string; size?: LabelSize } = {},
 ): Promise<LabelPreview> {
-  const source = await labelDataFor(db, target);
+  const source = await labelDataFor(db, target, { size: options.size });
   const printer = options.printerId
     ? await getPrinter(db, options.printerId)
     : await getDefaultPrinter(db);
@@ -298,6 +379,7 @@ export async function previewFor(
   return {
     svg,
     template: source.kind,
+    size: source.size,
     tier: fitted.tier,
     lines: fitted.lines,
     warnings,
@@ -344,10 +426,9 @@ async function ensureFormats(
 ): Promise<FormatAvailability> {
   if (needed.size === 0) return { available: new Set(), unreachable: null };
   const expected = new Map(
-    listFormats(profileFor(printer)).map((format) => [
-      format.name,
-      format.hash,
-    ]),
+    (await expectedFormats(db, printer, { names: [...needed] })).map(
+      (format) => [format.name, format.hash],
+    ),
   );
   const rows = await db
     .select()
@@ -425,6 +506,8 @@ const targetSchema = z.union([
   z.object({ locationId: z.uuid() }),
 ]);
 
+const sizeSchema = z.enum(LABEL_SIZES);
+
 const printInputSchema = z.object({
   targets: z
     .array(
@@ -432,18 +515,25 @@ const printInputSchema = z.object({
         targetSchema,
         z.object({
           copies: z.number().int().min(1).max(MAX_JOB_COPIES).default(1),
+          size: sizeSchema.optional(),
         }),
       ),
     )
     .min(1, "Choose something to print")
     .max(MAX_TARGETS),
   printerId: z.uuid().optional(),
+  size: sizeSchema.optional(),
   actor: z.string().trim().min(1).max(200),
 });
 
 export type PrintLabelsInput = {
-  targets: Array<LabelTarget & { copies?: number }>;
+  targets: Array<LabelTarget & { copies?: number; size?: LabelSize }>;
   printerId?: string;
+  /**
+   * The size of every label in the call: 35 x 15 mm unless said. A printer
+   * holds one roll at a time, so one call carries one size.
+   */
+  size?: LabelSize;
   /** Who asked, stored as requested_by (for example "user:ada" or "token:abc123"). */
   actor: string;
 };
@@ -455,21 +545,17 @@ export interface PrintResult {
   printerId: string;
   /** Labels that were sent but will not read as the owner expects, such as a name that prints blank. */
   warnings: string[];
+  /**
+   * Waiting labels a retry did not take because of their size: the printer's
+   * roll is the other size, or 50 x 40 mm labels are turned off. They stay
+   * waiting. Empty for a print, and for a retry with only labels that fit.
+   */
+  left: { size: LabelSize; count: number }[];
 }
 
-async function resolvePrinter(
-  db: Database,
-  printerId?: string,
-): Promise<Printer> {
-  if (printerId) return getPrinter(db, printerId);
-  const printer = await getDefaultPrinter(db);
-  if (!printer) {
-    throw new ValidationError(
-      "No printer is set up. Add one in Settings first.",
-    );
-  }
-  return printer;
-}
+/** The size a batch item is printed at: its source's, else the one its recorded job template names. */
+const sizeOfItem = (item: BatchItem): LabelSize =>
+  item.source ? item.source.size : parseJobTemplate(item.template).size;
 
 /** One label waiting to be built and sent. */
 interface BatchItem {
@@ -499,6 +585,9 @@ async function runBatch(
   printer: Printer,
   batch: BatchItem[],
 ): Promise<PrintResult> {
+  // The last guard, before anything is recorded or sent: every label here
+  // must fit the roll this printer holds, whichever path brought it.
+  await assertRollsFit(db, printer, new Set(batch.map(sizeOfItem)));
   const profile = profileFor(printer);
 
   // Which stored formats are in play, and are they there?
@@ -715,6 +804,7 @@ async function runBatch(
             : "none",
     printerId: printer.id,
     warnings,
+    left: [],
   };
 }
 
@@ -726,8 +816,10 @@ async function runBatch(
  * labels are sent inline. The batch goes out as one write: status "sent" after
  * a clean write, "failed" with the message otherwise. Nothing is retried.
  *
- * Throws before anything is recorded when a target does not exist, there is no
- * printer, or no public base URL is set.
+ * A label goes only to a printer whose roll is its size (see rolls.ts); the
+ * call carries one size, and mixed sizes are refused. Throws before anything is
+ * recorded when a target does not exist, there is no printer, no printer holds
+ * the roll, or no public base URL is set.
  */
 export async function printLabels(
   db: Database,
@@ -737,14 +829,28 @@ export async function printLabels(
   if (!parsed.success) {
     throw validationFromZod(parsed.error, "Invalid print request");
   }
-  const printer = await resolvePrinter(db, parsed.data.printerId);
+  const sizes = new Set<LabelSize>(
+    parsed.data.targets.map(
+      (entry) => entry.size ?? parsed.data.size ?? "35x15",
+    ),
+  );
+  const [size] = sizes;
+  if (sizes.size > 1 || size === undefined) {
+    throw new ValidationError(
+      `Print ${sizeWords("35x15")} and ${sizeWords("50x40")} labels separately: a printer holds one roll at a time.`,
+    );
+  }
+  const printer = await choosePrinter(db, {
+    size,
+    printerId: parsed.data.printerId,
+  });
   const batch: BatchItem[] = [];
   for (const entry of parsed.data.targets) {
     const target: LabelTarget =
       "itemId" in entry
         ? { itemId: entry.itemId }
         : { locationId: entry.locationId };
-    const source = await labelDataFor(db, target);
+    const source = await labelDataFor(db, target, { size });
     batch.push({
       job: null,
       target,
@@ -752,7 +858,7 @@ export async function printLabels(
       fallbackZpl: null,
       source,
       requestedBy: parsed.data.actor,
-      template: source.kind,
+      template: jobTemplate(source.kind, size),
     });
   }
   return runBatch(db, printer, batch);
@@ -772,7 +878,9 @@ async function itemsForJobs(
     let source: LabelSource | null = null;
     if (target) {
       try {
-        source = await labelDataFor(db, target);
+        source = await labelDataFor(db, target, {
+          size: parseJobTemplate(job.template).size,
+        });
       } catch (error) {
         if (!(error instanceof NotFoundError)) throw error;
       }
@@ -863,7 +971,19 @@ async function runClaimed(
     await releaseJobs(db, claimed);
     throw error;
   }
-  return runBatch(db, printer, batch);
+  try {
+    return await runBatch(db, printer, batch);
+  } catch (error) {
+    // A roll that does not fit is refused before any row is written: the
+    // claimed rows go back to waiting.
+    if (
+      error instanceof RollMismatchError ||
+      error instanceof LargeLabelsOffError
+    ) {
+      await releaseJobs(db, claimed);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -885,10 +1005,12 @@ export async function retryJob(
       { details: { status: job.status } },
     );
   }
-  const printer = await resolvePrinter(
-    db,
-    options.printerId ?? job.printerId ?? undefined,
-  );
+  // Checked before the job is claimed: a refusal leaves the row as it was.
+  const printer = await choosePrinterForRetry(db, {
+    size: parseJobTemplate(job.template).size,
+    printerId: options.printerId,
+    jobPrinterId: job.printerId,
+  });
   const claimed = await claimJobs(db, [job.id]);
   if (!claimed.has(job.id)) {
     throw new ConflictError(
@@ -909,7 +1031,7 @@ export async function retryPending(
   options: { printerId?: string } = {},
 ): Promise<PrintResult> {
   const printer = await resolvePrinter(db, options.printerId);
-  const jobs = await db
+  const all = await db
     .select()
     .from(labelPrintJobs)
     .where(
@@ -919,14 +1041,111 @@ export async function retryPending(
       ),
     )
     .orderBy(asc(labelPrintJobs.createdAt), asc(labelPrintJobs.id));
+  // Only the labels that fit this printer's roll are taken; the others stay waiting.
+  const roll = rollOf(await loadRollState(db), printer);
+  const jobs = all.filter(
+    (job) => parseJobTemplate(job.template).size === roll,
+  );
+  const left = tallyBySize(all.filter((job) => !jobs.includes(job)));
   const claimed = await claimJobs(
     db,
     jobs.map((job) => job.id),
   );
   const mine = jobs.filter((job) => claimed.has(job.id));
-  if (mine.length === 0)
-    return { jobs: [], mode: "none", printerId: printer.id, warnings: [] };
-  return runClaimed(db, printer, mine, claimed);
+  if (mine.length === 0) {
+    return {
+      jobs: [],
+      mode: "none",
+      printerId: printer.id,
+      warnings: [],
+      left,
+    };
+  }
+  return { ...(await runClaimed(db, printer, mine, claimed)), left };
+}
+
+/** How many of these jobs there are of each size, only the sizes there are. */
+function tallyBySize(
+  jobs: readonly PrintJob[],
+): { size: LabelSize; count: number }[] {
+  return LABEL_SIZES.flatMap((size) => {
+    const count = jobs.filter(
+      (job) => parseJobTemplate(job.template).size === size,
+    ).length;
+    return count > 0 ? [{ size, count }] : [];
+  });
+}
+
+/**
+ * Retries every failed or abandoned job of every printer that still exists,
+ * for when more than one size is in use. Each job goes to the printer whose
+ * roll is its size: its own when that fits, else the first that does (the
+ * default first). One claimed batch is sent per printer, oldest first. A job
+ * that fits no printer stays waiting and is counted in `left`.
+ */
+export async function retryAllWaiting(db: Database): Promise<PrintResult> {
+  const state = await loadRollState(db);
+  const order = await printersInOrder(db);
+  const waiting = await db
+    .select()
+    .from(labelPrintJobs)
+    .where(
+      and(
+        isNotNull(labelPrintJobs.printerId),
+        inArray(labelPrintJobs.status, ["failed", "pending"]),
+      ),
+    )
+    .orderBy(asc(labelPrintJobs.createdAt), asc(labelPrintJobs.id));
+  const byPrinter = new Map<string, PrintJob[]>();
+  const unplaced: PrintJob[] = [];
+  for (const job of waiting) {
+    const size = parseJobTemplate(job.template).size;
+    const own = order.find((printer) => printer.id === job.printerId);
+    const chosen =
+      own && rollOf(state, own) === size
+        ? own
+        : order.find((printer) => rollOf(state, printer) === size);
+    if (!chosen) {
+      unplaced.push(job);
+      continue;
+    }
+    byPrinter.set(chosen.id, [...(byPrinter.get(chosen.id) ?? []), job]);
+  }
+  const results: PrintResult[] = [];
+  for (const printer of order) {
+    const jobs = byPrinter.get(printer.id);
+    if (!jobs) continue;
+    const claimed = await claimJobs(
+      db,
+      jobs.map((job) => job.id),
+    );
+    const mine = jobs.filter((job) => claimed.has(job.id));
+    if (mine.length === 0) continue;
+    results.push(await runClaimed(db, printer, mine, claimed));
+  }
+  const modes = new Set(results.map((result) => result.mode));
+  const first = results[0];
+  return {
+    jobs: results.flatMap((result) => result.jobs),
+    mode: modes.size > 1 ? "mixed" : (first?.mode ?? "none"),
+    printerId: first?.printerId ?? (await resolvePrinter(db)).id,
+    warnings: results.flatMap((result) => result.warnings),
+    left: tallyBySize(unplaced),
+  };
+}
+
+/** How many waiting labels (failed, or never confirmed sent) are 50 x 40 mm labels. */
+export async function waitingLargeCount(db: Database): Promise<number> {
+  const [row] = await db
+    .select({ total: sql<number>`count(*)::int` })
+    .from(labelPrintJobs)
+    .where(
+      and(
+        inArray(labelPrintJobs.status, ["failed", "pending"]),
+        like(labelPrintJobs.template, "%-50x40"),
+      ),
+    );
+  return row?.total ?? 0;
 }
 
 async function requireJob(db: Database, jobId: number): Promise<PrintJob> {
@@ -1038,7 +1257,13 @@ export async function pendingCount(
  */
 export async function recordBrowserPrint(
   db: Database,
-  input: { target: LabelTarget; copies?: number; actor: string },
+  input: {
+    target: LabelTarget;
+    copies?: number;
+    actor: string;
+    /** The size printed; 35 x 15 mm unless said. */
+    size?: LabelSize;
+  },
 ): Promise<PrintJob> {
   const copies = input.copies ?? 1;
   if (!Number.isInteger(copies) || copies < 1 || copies > MAX_JOB_COPIES) {
@@ -1046,12 +1271,13 @@ export async function recordBrowserPrint(
       `Copies must be a whole number from 1 to ${MAX_JOB_COPIES}`,
     );
   }
-  const source = await labelDataFor(db, input.target);
+  const size = input.size ?? "35x15";
+  const source = await labelDataFor(db, input.target, { size });
   const [row] = await db
     .insert(labelPrintJobs)
     .values({
       printerId: null,
-      template: source.kind,
+      template: jobTemplate(source.kind, size),
       itemId: source.itemId,
       locationId: source.locationId,
       copies,

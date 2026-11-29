@@ -33,10 +33,13 @@ import {
   cancelAll,
   createPrinter,
   deletePrinter,
+  expectedFormats,
   getDefaultPrinter,
   getPrinter,
   getStatus,
   installFormats,
+  isLargeFormatName,
+  isOwnFormatName,
   isValidHost,
   listInstalledFormats,
   listPrinters,
@@ -50,6 +53,7 @@ import {
   updatePrinter,
   verifyFormats,
 } from "./printers";
+import { setLargeLabels, setRoll } from "./rolls";
 import { describeStatus, offlineStatus } from "./status";
 import { setZebraTimeouts } from "./zebra-client";
 import { formatName, listFormats } from "./zpl";
@@ -1130,5 +1134,154 @@ describe("rows are looked up per call", () => {
       (await t.db.select().from(printers).where(eq(printers.id, printer.id)))[0]
         ?.mediaTracking,
     ).toBe("continuous");
+  });
+});
+
+describe("the stored formats of the 50 × 40 mm label", () => {
+  const LARGE = ["BXW1A", "BXW1B", "BXW1C"];
+  const SMALL = ["BXP1A", "BXP1B", "BXP1C", "BXL1A", "BXL1B", "BXL1C", "BXT1A"];
+  const names = (rows: readonly { name: string }[]) => rows.map((r) => r.name);
+
+  it("OWN_FORMAT accepts BXW1A to BXW1C and still refuses what is not ours", () => {
+    for (const name of LARGE) {
+      expect(isOwnFormatName(name)).toBe(true);
+      expect(isLargeFormatName(name)).toBe(true);
+      expect(() => assertOwnFormatName(name)).not.toThrow();
+    }
+    expect(isOwnFormatName("BXP1A")).toBe(true);
+    expect(isLargeFormatName("BXP1A")).toBe(false);
+    for (const name of ["BXW1D", "BXW", "BXX1A", "BXW1AA", "BXW12A", "BXWA"]) {
+      expect(isOwnFormatName(name)).toBe(false);
+    }
+  });
+
+  it("with the setting off the list is exactly the seven, even for a printer that holds a BXW file", async () => {
+    const printer = await makePrinter(t.db);
+    expect(names(await expectedFormats(t.db, printer))).toEqual(SMALL);
+    expect(
+      names(await expectedFormats(t.db, printer, { present: LARGE })),
+    ).toEqual(SMALL);
+    expect(
+      names(await expectedFormats(t.db, printer, { names: LARGE })),
+    ).toEqual([]);
+  });
+
+  it("Install or verify on a 35 × 15 printer sends no BXW file, setting on or off", async () => {
+    for (const on of [false, true]) {
+      await resetData(t.db);
+      if (on) await setLargeLabels(t.db, true);
+      const zebra = await fake();
+      const printer = await printerFor(zebra);
+      const installed = await installFormats(t.db, printer.id);
+      expect(names(installed.formats)).toEqual(SMALL);
+      expect(zebra.jobs.map((job) => job.data).join("")).not.toContain("BXW");
+      const verified = await verifyFormats(t.db, printer.id);
+      expect(verified.ok).toEqual(SMALL);
+      expect(verified.missing).toEqual([]);
+      expect(verified.extra).toEqual([]);
+      expect([...zebra.state.files.keys()].join()).not.toContain("BXW");
+      await zebra.close();
+    }
+  });
+
+  it("with the setting on and the 50 × 40 roll, it lists and installs the three as well", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    expect(names(await expectedFormats(t.db, printer))).toEqual([
+      ...SMALL,
+      ...LARGE,
+    ]);
+    const before = await verifyFormats(t.db, printer.id);
+    expect(before.missing).toEqual([...SMALL, ...LARGE]);
+    const installed = await installFormats(t.db, printer.id);
+    expect(names(installed.formats)).toEqual([...SMALL, ...LARGE]);
+    expect(installed.verified).toBe(true);
+    const after = await verifyFormats(t.db, printer.id);
+    expect(after.ok).toEqual([...SMALL, ...LARGE]);
+    const recorded = await listInstalledFormats(t.db, printer.id);
+    expect(recorded.map((row) => row.formatName)).toEqual(
+      [...SMALL, ...LARGE].sort(),
+    );
+  });
+
+  it("a printer that already holds a BXW file lists them, with the roll back at 35 × 15", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    await installFormats(t.db, printer.id, { only: ["BXW1A"] });
+    await setRoll(t.db, printer.id, "35x15");
+    // Known from what is recorded, and from what the directory shows.
+    expect(
+      names(await expectedFormats(t.db, printer, { present: ["BXW1A"] })),
+    ).toEqual([...SMALL, ...LARGE]);
+    const verified = await verifyFormats(t.db, printer.id);
+    expect(verified.ok).toEqual(["BXW1A"]);
+    expect(verified.missing).toEqual([...SMALL, "BXW1B", "BXW1C"]);
+  });
+
+  it("installing named BXW formats sends only those, and none while the setting is off", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const result = await installFormats(t.db, printer.id, {
+      only: ["BXW1B"],
+    });
+    expect(names(result.formats)).toEqual(["BXW1B"]);
+    expect([...zebra.state.files.keys()]).toEqual(["E:BXW1B.ZPL"]);
+
+    await setLargeLabels(t.db, false);
+    zebra.clearJobs();
+    const none = await installFormats(t.db, printer.id, { only: ["BXW1A"] });
+    expect(none.formats).toEqual([]);
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("the large formats are the same for a tuned printer as for a plain one", async () => {
+    await setLargeLabels(t.db, true);
+    const plain = await makePrinter(t.db, { name: "Plain" });
+    const tuned = await makePrinter(t.db, {
+      name: "Tuned",
+      offsetX: 14,
+      offsetY: 6,
+      qrYNudge: 3,
+      qrMagnification: 2,
+    });
+    await setRoll(t.db, plain.id, "50x40");
+    await setRoll(t.db, tuned.id, "50x40");
+    const hashes = async (printer: typeof plain) =>
+      (await expectedFormats(t.db, printer))
+        .filter((format) => LARGE.includes(format.name))
+        .map((format) => [format.name, format.hash]);
+    expect(await hashes(tuned)).toEqual(await hashes(plain));
+    expect(await hashes(plain)).toEqual([
+      ["BXW1A", "d64a61ce"],
+      ["BXW1B", "512a69e8"],
+      ["BXW1C", "6d0fcb1e"],
+    ]);
+  });
+
+  it("Remove Bindex formats removes BXW files too, and they are not 'other' files", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({
+      state: {
+        files: {
+          "E:BXP1A.ZPL": "x",
+          "E:BXW1A.ZPL": "x",
+          "E:BXW1C.ZPL": "x",
+          "E:BXWORLD.ZPL": "x",
+        },
+      },
+    });
+    const printer = await printerFor(zebra);
+    const result = await removeFormats(t.db, printer.id);
+    expect(result.removed).toEqual(["BXP1A", "BXW1A", "BXW1C"]);
+    expect(result.extra).toEqual(["BXWORLD"]);
+    expect([...zebra.state.files.keys()]).toEqual(["E:BXWORLD.ZPL"]);
+    expect(zebra.jobs.map((job) => job.data).join("")).toContain(
+      "^IDE:BXW1A.ZPL",
+    );
   });
 });

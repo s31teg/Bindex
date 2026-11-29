@@ -1,5 +1,13 @@
 import type { Page } from "@playwright/test";
-import { cell, createBox, createItem, tag } from "./support/data";
+import {
+  cell,
+  createBox,
+  createItem,
+  ensurePrinter,
+  tag,
+} from "./support/data";
+import { e2eEnv } from "./support/env";
+import { setLargeLabels } from "./support/settings";
 import { expect, test } from "./support/test";
 
 /**
@@ -94,5 +102,51 @@ for (const width of [320, 390]) {
     expect(await crowdedBarButtons(page), `place page at ${width} px`).toEqual(
       [],
     );
+  });
+}
+
+for (const width of [320, 390]) {
+  test(`${width} px: with 50 × 40 mm labels on, both bar buttons are whole and at least 44 × 44`, async ({
+    app,
+    page,
+  }) => {
+    const id = tag();
+    await app.signIn("/inventory");
+    await ensurePrinter(app.api, Number(e2eEnv("E2E_PRINTER_PORT")));
+    const box = await createBox(app.api, {
+      name: `Bar two sizes ${id}`,
+      rows: 2,
+      cols: 2,
+    });
+    const item = await createItem(app.api, {
+      name: `Bar two insert ${id}`,
+      spec: "M3 x 5",
+      placement: { locationId: cell(box, "A1").id, quantity: 12 },
+    });
+    await setLargeLabels(page, true);
+    try {
+      await page.setViewportSize({ width, height: 800 });
+      await app.visit(`/i/${item.code}`);
+      const bar = page.locator("[data-action-bar]").first();
+      await expect(bar).toBeVisible();
+      expect(await crowdedBarButtons(page), `bar at ${width} px`).toEqual([]);
+      const buttons = bar.locator(":is(a, button)");
+      expect(await buttons.count()).toBe(2);
+      for (const button of await buttons.all()) {
+        const box = await button.boundingBox();
+        expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+        expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+      }
+      // The bar carries the primary size, written short and named in full.
+      await expect(
+        bar.getByRole("button", { name: "Print 35 × 15 mm", exact: true }),
+      ).toHaveText("Print 35 × 15");
+      // The card shows the other size on a phone.
+      await expect(
+        page.getByRole("button", { name: "Print 50 × 40 mm", exact: true }),
+      ).toBeVisible();
+    } finally {
+      await setLargeLabels(page, false);
+    }
   });
 }

@@ -10,6 +10,7 @@ import {
 } from "vitest";
 import type { Database } from "@/server/db/types";
 import { createApiFixtures } from "@/server/http/test-harness";
+import { setLargeLabels, setRoll } from "@/server/printing/rolls";
 import { setZebraTimeouts } from "@/server/printing/zebra-client";
 import { createItem } from "@/server/services/items";
 import { createLocation } from "@/server/services/locations";
@@ -326,6 +327,262 @@ describe("print jobs", () => {
     });
     const none = await post(retryPending.POST, {});
     expect(none.body).toMatchObject({ ok: true, mode: "none", jobs: [] });
+  });
+});
+
+describe("two label sizes", () => {
+  const jobRows = async () => {
+    const { labelPrintJobs } = await import("@/server/db/schema");
+    return t.db.select().from(labelPrintJobs);
+  };
+
+  it("size defaults to 35x15: the call is what it was, and jobs carry template as the kind and a size", async () => {
+    const answer = await post(
+      print.POST,
+      { targets: [{ itemId: item.id }] },
+      { as: "print" },
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.body.jobs[0]).toMatchObject({
+      status: "sent",
+      template: "part",
+      size: "35x15",
+    });
+    expect(answer.body).not.toHaveProperty("left");
+    const explicit = await post(
+      print.POST,
+      { targets: [{ itemId: item.id }], size: "35x15" },
+      { as: "print" },
+    );
+    expect(explicit.body.jobs[0]).toMatchObject({
+      template: "part",
+      size: "35x15",
+    });
+    expect((await jobRows()).map((job) => job.template)).toEqual([
+      "part",
+      "part",
+    ]);
+  });
+
+  it("50x40 with the setting off is 400 in words, and nothing is recorded or sent", async () => {
+    const answer = await post(
+      print.POST,
+      { targets: [{ itemId: item.id }], size: "50x40" },
+      { as: "print" },
+    );
+    expect(answer.status).toBe(400);
+    expect(answer.body.error.message).toBe(
+      "50 × 40 mm labels are turned off. Turn them on in Settings, Labels.",
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await jobRows()).toHaveLength(0);
+  });
+
+  it("an unknown size is 400", async () => {
+    const answer = await post(
+      print.POST,
+      { targets: [{ itemId: item.id }], size: "60x60" },
+      { as: "print" },
+    );
+    expect(answer.status).toBe(400);
+  });
+
+  it("a roll refusal is 409 with the message, and nothing is recorded or sent", async () => {
+    await setLargeLabels(t.db, true);
+    const answer = await post(
+      print.POST,
+      { targets: [{ itemId: item.id }], size: "50x40" },
+      { as: "print" },
+    );
+    expect(answer.status).toBe(409);
+    expect(answer.body.error.code).toBe("conflict");
+    expect(answer.body.error.message).toMatch(
+      /^.+ has the 35 × 15 mm roll in, not the 50 × 40 mm roll\.$/,
+    );
+    expect(answer.body.error.details).toMatchObject({
+      reason: "roll",
+      size: "50x40",
+      printerId: printer.id,
+      roll: "35x15",
+    });
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await jobRows()).toHaveLength(0);
+    // The mirror: a printer holding the 50 x 40 mm roll refuses small labels.
+    await setRoll(t.db, printer.id, "50x40");
+    const small = await post(
+      print.POST,
+      { targets: [{ itemId: item.id }] },
+      { as: "print" },
+    );
+    expect(small.status).toBe(409);
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await jobRows()).toHaveLength(0);
+  });
+
+  it("a 50x40 print on the 50 × 40 roll is sent and its jobs carry the size", async () => {
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const answer = await post(
+      print.POST,
+      {
+        targets: [{ itemId: item.id }, { locationId: shelf.id }],
+        size: "50x40",
+      },
+      { as: "print" },
+    );
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.ok).toBe(true);
+    expect(
+      answer.body.jobs.map((job: { template: string; size: string }) => [
+        job.template,
+        job.size,
+      ]),
+    ).toEqual([
+      ["part", "50x40"],
+      ["place", "50x40"],
+    ]);
+    expect((await jobRows()).map((job) => job.template)).toEqual([
+      "part-50x40",
+      "place-50x40",
+    ]);
+    expect(zebra.jobs.map((job) => job.data).join("")).toContain("^PW400");
+    const listed = await api.call(jobsCollection.GET, {
+      path: "/print-jobs",
+      as: "print",
+    });
+    expect(
+      listed.body.items.map((job: { template: string; size: string }) => [
+        job.template,
+        job.size,
+      ]),
+    ).toEqual([
+      ["place", "50x40"],
+      ["part", "50x40"],
+    ]);
+  });
+
+  it("retry keeps the size and is refused for the wrong roll with 409", async () => {
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    await zebra.setMode("refuse");
+    const failed = (
+      await post(
+        print.POST,
+        { targets: [{ itemId: item.id }], size: "50x40" },
+        { as: "print" },
+      )
+    ).body.jobs[0] as { id: number; size: string };
+    expect(failed.size).toBe("50x40");
+    await zebra.setMode("online");
+    await setRoll(t.db, printer.id, "35x15");
+    zebra.clearJobs();
+    const refused = await post(
+      retry.POST,
+      {},
+      { params: { id: String(failed.id) } },
+    );
+    expect(refused.status).toBe(409);
+    expect(zebra.jobs).toHaveLength(0);
+    await setRoll(t.db, printer.id, "50x40");
+    const retried = await post(
+      retry.POST,
+      {},
+      { params: { id: String(failed.id) } },
+    );
+    expect(retried.body.jobs[0]).toMatchObject({
+      status: "sent",
+      template: "part",
+      size: "50x40",
+    });
+  });
+
+  it("retry of a 50x40 job with the setting off is 409 in words, and the job still waits", async () => {
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    await zebra.setMode("refuse");
+    const failed = (
+      await post(
+        print.POST,
+        { targets: [{ itemId: item.id }], size: "50x40" },
+        { as: "print" },
+      )
+    ).body.jobs[0] as { id: number };
+    await zebra.setMode("online");
+    await setLargeLabels(t.db, false);
+    zebra.clearJobs();
+    const refused = await post(
+      retry.POST,
+      {},
+      { params: { id: String(failed.id) } },
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toBe(
+      "Not sent: 50 × 40 mm labels are turned off. Turn them on in Settings, Labels, or cancel this label.",
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect((await jobRows())[0]?.status).toBe("failed");
+  });
+
+  it("retry-pending takes what fits the printer's roll and reports left", async () => {
+    await setLargeLabels(t.db, true);
+    await zebra.setMode("refuse");
+    await post(print.POST, { targets: [{ itemId: item.id }] }, { as: "print" });
+    await setRoll(t.db, printer.id, "50x40");
+    await post(
+      print.POST,
+      { targets: [{ itemId: item.id }], size: "50x40" },
+      { as: "print" },
+    );
+    await zebra.setMode("online");
+    await setRoll(t.db, printer.id, "35x15");
+    zebra.clearJobs();
+    const answer = await post(retryPending.POST, {});
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      ok: true,
+      jobs: [{ status: "sent", template: "part", size: "35x15" }],
+      left: [{ size: "50x40", count: 1 }],
+    });
+    expect(zebra.jobs.map((job) => job.data).join("")).not.toContain("^PW400");
+    const none = await post(retryPending.POST, {});
+    expect(none.body).toMatchObject({
+      mode: "none",
+      jobs: [],
+      left: [{ size: "50x40", count: 1 }],
+    });
+  });
+
+  it("preview takes size and returns that size's SVG, lines, warnings and dimensions", async () => {
+    const small = await api.call(preview.GET, {
+      path: `/labels/preview?itemId=${item.code}`,
+      as: "read",
+    });
+    expect(small.body).toMatchObject({
+      size: "35x15",
+      widthMm: 35,
+      heightMm: 15,
+    });
+    const large = await api.call(preview.GET, {
+      path: `/labels/preview?itemId=${item.code}&size=50x40`,
+      as: "read",
+    });
+    expect(large.status).toBe(200);
+    expect(large.body).toMatchObject({
+      size: "50x40",
+      template: "part",
+      widthMm: 50,
+      heightMm: 40,
+      warnings: expect.any(Array),
+    });
+    expect(large.body.svg).toContain('viewBox="0 0 400 320"');
+    expect(large.body.lines[0]).toBe("HEAT-SET INSERT");
+    expect(
+      (
+        await api.call(preview.GET, {
+          path: `/labels/preview?itemId=${item.code}&size=7x7`,
+        })
+      ).status,
+    ).toBe(400);
   });
 });
 

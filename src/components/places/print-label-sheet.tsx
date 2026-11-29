@@ -1,8 +1,9 @@
 "use client";
 
 import { Printer } from "lucide-react";
-import { type ReactNode, useState } from "react";
-import { BottomSheet, Button } from "@/components/ui";
+import { type ReactNode, useMemo, useState } from "react";
+import { LabelSheetContext } from "@/components/printing/label-sheet-context";
+import { BottomSheet, Button, useToast } from "@/components/ui";
 
 /**
  * "Print label" (secondary): opens the label block (preview, copies,
@@ -24,6 +25,18 @@ export function PrintLabelSheet({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const toast = useToast();
+  // After a label is sent the block asks the sheet to close; the sentence it
+  // was told stays as a toast that is not announced again.
+  const sheet = useMemo(
+    () => ({
+      close: (toastText: string) => {
+        setOpen(false);
+        toast.show({ message: toastText, kind: "success", announce: false });
+      },
+    }),
+    [toast],
+  );
   return (
     <>
       <Button
@@ -35,7 +48,11 @@ export function PrintLabelSheet({
         {label}
       </Button>
       <BottomSheet open={open} onClose={() => setOpen(false)} title={title}>
-        {open && children}
+        {open && (
+          <LabelSheetContext.Provider value={sheet}>
+            {children}
+          </LabelSheetContext.Provider>
+        )}
       </BottomSheet>
     </>
   );

@@ -23,7 +23,12 @@ import {
   printerFormats,
   printers,
 } from "@/server/db/schema";
-import { ConflictError, NotFoundError, ValidationError } from "@/server/errors";
+import {
+  ConflictError,
+  NotFoundError,
+  RollMismatchError,
+  ValidationError,
+} from "@/server/errors";
 import { getCodeFor } from "@/server/services/codes";
 import { setSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
@@ -45,10 +50,13 @@ import {
   previewFor,
   printLabels,
   recordBrowserPrint,
+  retryAllWaiting,
   retryJob,
   retryPending,
+  waitingLargeCount,
 } from "./jobs";
 import { installFormats, updatePrinter } from "./printers";
+import { LargeLabelsOffError, setLargeLabels, setRoll } from "./rolls";
 import { describeStatus, offlineStatus } from "./status";
 import { setZebraTimeouts, withPrinterLock } from "./zebra-client";
 
@@ -1975,5 +1983,778 @@ describe("the stored printer status after a send", () => {
     });
     expect(result.jobs[0]?.status).toBe("sent");
     expect((await storedStatus(printer.id))?.state).toBe("offline");
+  });
+});
+
+describe("with 50 × 40 mm labels off the printer sees exactly what it saw before", () => {
+  it("a part, a tool and a place printed twice, then Install or verify: the same connections and commands", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const part = await insert();
+    const tool = await makeItem(t.db, { kind: "tool", name: "Calipers" });
+    const place = await makeLocation(t.db, { kind: "box", name: "Box 01" });
+    const targets = [
+      { itemId: part.id },
+      { itemId: tool.id },
+      { locationId: place.id },
+    ];
+    const gfa = (command: string) => command.replace(/\^GFA,[^^]*/g, "^GFA…");
+    const connections = () => zebra.jobs.map((job) => job.commands.map(gfa));
+
+    const first = await printLabels(t.db, { targets, actor: ACTOR });
+    expect(first.mode).toBe("stored");
+    expect(first.jobs.map((job) => job.template)).toEqual([
+      "part",
+      "tool",
+      "place",
+    ]);
+    const partCode = await getCodeFor(t.db, { itemId: part.id });
+    const toolCode = await getCodeFor(t.db, { itemId: tool.id });
+    const placeCode = await getCodeFor(t.db, { locationId: place.id });
+    const recall = (name: string, code: string, fields: string[]) =>
+      [
+        "^XA",
+        "^CI28",
+        "^PW280",
+        "^LL120",
+        `^XFE:${name}.ZPL^FS`,
+        `^FN1^FH^FDMM,AHTTPS://BINDEX.EXAMPLE.COM/I/${code}^FS`,
+        ...fields.map((text, index) => `^FN${index + 2}^FH^FD${text}^FS`),
+        "^PQ1",
+        "^XZ",
+      ].join("\n");
+    const written = connections();
+    expect(written).toHaveLength(4);
+    expect(written[0]).toEqual(["^XA^HWE:BX*.ZPL^XZ"]);
+    expect(written[1]?.map((command) => command.split("\n")[1])).toEqual([
+      "^DFE:BXP1A.ZPL^FS",
+      "^DFE:BXL1A.ZPL^FS",
+      "^DFE:BXT1A.ZPL^FS",
+    ]);
+    expect(written[2]).toEqual(["^XA^HWE:BX*.ZPL^XZ"]);
+    expect(written[3]).toEqual([
+      recall("BXP1A", partCode ?? "", ["M3x5x4", "HEAT-SET INSERT", "BRASS"]),
+      recall("BXT1A", toolCode ?? "", ["CALIPERS", " ", " "]),
+      recall("BXL1A", placeCode ?? "", ["BOX 01", " ", "BOX"]),
+    ]);
+
+    // The second print: the formats are trusted, so one connection and no ^DF or ^HW.
+    zebra.clearJobs();
+    const second = await printLabels(t.db, { targets, actor: ACTOR });
+    expect(second.mode).toBe("stored");
+    const again = connections();
+    expect(again).toHaveLength(1);
+    expect(again[0]?.map((command) => command.slice(0, 40))).toHaveLength(3);
+    expect(again[0]?.join("")).not.toMatch(/\^DF|\^HW|BXW/);
+    expect(
+      again[0]?.every((command) => command.includes("^PW280\n^LL120")),
+    ).toBe(true);
+
+    // Install or verify sends the seven small formats, and nothing else.
+    zebra.clearJobs();
+    const installed = await installFormats(t.db, printer.id);
+    expect(installed.formats.map((format) => format.name)).toEqual([
+      "BXP1A",
+      "BXP1B",
+      "BXP1C",
+      "BXL1A",
+      "BXL1B",
+      "BXL1C",
+      "BXT1A",
+    ]);
+    const install = connections();
+    expect(install).toHaveLength(2);
+    expect(install[0]?.map((command) => command.split("\n")[1])).toEqual([
+      "^DFE:BXP1A.ZPL^FS",
+      "^DFE:BXP1B.ZPL^FS",
+      "^DFE:BXP1C.ZPL^FS",
+      "^DFE:BXL1A.ZPL^FS",
+      "^DFE:BXL1B.ZPL^FS",
+      "^DFE:BXL1C.ZPL^FS",
+      "^DFE:BXT1A.ZPL^FS",
+    ]);
+    expect(install[1]).toEqual(["^XA^HWE:BX*.ZPL^XZ"]);
+    expect([...zebra.state.files.keys()].sort()).toEqual(
+      [
+        "E:BXL1A.ZPL",
+        "E:BXL1B.ZPL",
+        "E:BXL1C.ZPL",
+        "E:BXP1A.ZPL",
+        "E:BXP1B.ZPL",
+        "E:BXP1C.ZPL",
+        "E:BXT1A.ZPL",
+      ].sort(),
+    );
+  });
+});
+
+// --- Two label sizes -----------------------------------------------------------------
+
+const MIXED_WORDS =
+  "Print 35 × 15 mm and 50 × 40 mm labels separately: a printer holds one roll at a time.";
+
+/** Every row of the print history, as the database holds it. */
+const allJobs = () =>
+  t.db.select().from(labelPrintJobs).orderBy(labelPrintJobs.id);
+
+/** The commands of every connection, as text. */
+const sentText = (zebra: FakeZebra) =>
+  zebra.jobs.map((job) => job.data).join("");
+
+describe("printing the 50 × 40 mm label", () => {
+  it("to a 50 × 40 roll installs only BXW1A and recalls it with ^PW400 ^LL320 and no offset", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    // A tuned printer: its offsets and nudge belong to the small roll.
+    const printer = await printerFor(zebra, {
+      offsetX: 12,
+      offsetY: 9,
+      qrYNudge: 4,
+    });
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert({
+      name: "M3 nut",
+      spec: "M3",
+      material: "Steel",
+    });
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id, copies: 2 }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("stored");
+    expect(result.jobs[0]).toMatchObject({
+      status: "sent",
+      template: "part-50x40",
+      copies: 2,
+    });
+    expect([...zebra.state.files.keys()]).toEqual(["E:BXW1A.ZPL"]);
+    expect(zebra.state.files.get("E:BXW1A.ZPL")).toContain("^LH0,0");
+    expect(zebra.state.files.get("E:BXW1A.ZPL")).toContain("^FO24,146");
+    const recorded = await t.db
+      .select()
+      .from(printerFormats)
+      .where(eq(printerFormats.printerId, printer.id));
+    expect(recorded.map((row) => row.formatName)).toEqual(["BXW1A"]);
+    const writes = labelWrites(zebra);
+    expect(writes).toHaveLength(1);
+    const recall = writes[0]?.data ?? "";
+    expect(recall).toContain("^PW400\n^LL320\n^XFE:BXW1A.ZPL^FS");
+    expect(recall).toContain("^PQ2");
+    expect(recall).not.toMatch(/\^LH/);
+    expect(recall).toContain("^FN2^FH^FDM3 NUT^FS");
+    expect(recall).not.toContain("BXP1");
+  });
+
+  it("the hero is the name and the lines follow: a long name uses another stored format", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert({ labelQty: 20 });
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    const zpl = result.jobs[0]?.zpl ?? "";
+    expect(zpl).toContain("^PW400\n^LL320\n^LH0,0");
+    expect(zpl).toContain("^FDHEAT-SET INSERT^FS");
+    expect(zpl).toContain("^FDM3x5x4^FS");
+    expect(zpl).toContain("^FDBRASS  20 PCS^FS");
+  });
+
+  it("every kind records its own template: part-50x40, tool-50x40, place-50x40", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert();
+    const tool = await makeItem(t.db, { kind: "tool", name: "Calipers" });
+    const place = await makeLocation(t.db, { kind: "box", name: "Box 01" });
+    const result = await printLabels(t.db, {
+      targets: [
+        { itemId: part.id },
+        { itemId: tool.id },
+        { locationId: place.id },
+      ],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(result.jobs.map((job) => job.template)).toEqual([
+      "part-50x40",
+      "tool-50x40",
+      "place-50x40",
+    ]);
+    expect(result.jobs.every((job) => job.status === "sent")).toBe(true);
+  });
+
+  it("a press on a 35 × 15 roll sends nothing and records nothing", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    await printerFor(zebra, { name: "ZD420-203dpi" });
+    const part = await insert();
+    const error = await rejection(
+      printLabels(t.db, {
+        targets: [{ itemId: part.id }],
+        size: "50x40",
+        actor: ACTOR,
+      }),
+    );
+    expect(error).toBeInstanceOf(RollMismatchError);
+    expect((error as Error).message).toBe(
+      "ZD420-203dpi has the 35 × 15 mm roll in, not the 50 × 40 mm roll.",
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toHaveLength(0);
+    expect(await t.db.select().from(printerFormats)).toHaveLength(0);
+  });
+
+  it("with the setting off a 50 × 40 request is refused in words, sending and recording nothing", async () => {
+    const zebra = await fake();
+    await printerFor(zebra);
+    const part = await insert();
+    const error = await rejection(
+      printLabels(t.db, {
+        targets: [{ itemId: part.id }],
+        size: "50x40",
+        actor: ACTOR,
+      }),
+    );
+    expect(error).toBeInstanceOf(LargeLabelsOffError);
+    expect((error as Error).message).toBe(
+      "50 × 40 mm labels are turned off. Turn them on in Settings, Labels.",
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toHaveLength(0);
+  });
+
+  it("a small press on a 50 × 40 roll is refused the same way", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { name: "ZD420-203dpi" });
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert();
+    for (const size of [undefined, "35x15" as const]) {
+      const error = await rejection(
+        printLabels(t.db, {
+          targets: [{ itemId: part.id }],
+          size,
+          actor: ACTOR,
+        }),
+      );
+      expect(error).toBeInstanceOf(RollMismatchError);
+      expect((error as Error).message).toBe(
+        "ZD420-203dpi has the 50 × 40 mm roll in, not the 35 × 15 mm roll.",
+      );
+    }
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toHaveLength(0);
+  });
+
+  it("a roll that is not the printer named is refused too, and the other printer is not tried", async () => {
+    await setLargeLabels(t.db, true);
+    const a = await fake();
+    const b = await fake();
+    const small = await printerFor(a, { name: "Small" });
+    const large = await printerFor(b, { name: "Large" });
+    await setRoll(t.db, large.id, "50x40");
+    const part = await insert();
+    const error = await rejection(
+      printLabels(t.db, {
+        targets: [{ itemId: part.id }],
+        printerId: small.id,
+        size: "50x40",
+        actor: ACTOR,
+      }),
+    );
+    expect(error).toBeInstanceOf(RollMismatchError);
+    expect(a.jobs).toHaveLength(0);
+    expect(b.jobs).toHaveLength(0);
+    expect(await allJobs()).toHaveLength(0);
+  });
+
+  it("mixed sizes in one call are refused, sending and recording nothing", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    const a = await insert({ name: "A" });
+    const b = await insert({ name: "B" });
+    for (const input of [
+      {
+        targets: [
+          { itemId: a.id, size: "35x15" as const },
+          { itemId: b.id, size: "50x40" as const },
+        ],
+      },
+      {
+        size: "50x40" as const,
+        targets: [{ itemId: a.id }, { itemId: b.id, size: "35x15" as const }],
+      },
+    ]) {
+      const error = await rejection(
+        printLabels(t.db, { ...input, actor: ACTOR }),
+      );
+      expect(error).toBeInstanceOf(ValidationError);
+      expect((error as Error).message).toBe(MIXED_WORDS);
+    }
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toHaveLength(0);
+  });
+
+  it("two printers: each size goes to its roll, the default first", async () => {
+    await setLargeLabels(t.db, true);
+    const smallZebra = await fake();
+    const largeZebra = await fake();
+    await printerFor(smallZebra, { name: "Small", useStoredFormats: false });
+    const large = await printerFor(largeZebra, {
+      name: "Large",
+      useStoredFormats: false,
+    });
+    await setRoll(t.db, large.id, "50x40");
+    const part = await insert();
+
+    const small = await printLabels(t.db, {
+      targets: [{ itemId: part.id }],
+      actor: ACTOR,
+    });
+    expect(small.printerId).not.toBe(large.id);
+    expect(smallZebra.jobs).toHaveLength(1);
+    expect(largeZebra.jobs).toHaveLength(0);
+    expect(smallZebra.jobs[0]?.data).toContain("^PW280");
+
+    const big = await printLabels(t.db, {
+      targets: [{ itemId: part.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(big.printerId).toBe(large.id);
+    expect(smallZebra.jobs).toHaveLength(1);
+    expect(largeZebra.jobs).toHaveLength(1);
+    expect(largeZebra.jobs[0]?.data).toContain("^PW400\n^LL320");
+  });
+});
+
+describe("the 50 × 40 mm label at other resolutions and addresses", () => {
+  it("a 300 dpi printer prints it at 600 × 480 dots, stored, with the layout's own QR size", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({ state: { dpmm: 12 } });
+    const printer = await printerFor(zebra, { dpmm: 12 });
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert({ name: "M3 nut" });
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("stored");
+    expect(result.jobs[0]?.zpl).toContain("^PW600\n^LL480\n^XFE:BXW1A.ZPL");
+    expect(zebra.state.files.get("E:BXW1A.ZPL")).toContain("^FO36,219^BQN,2,9");
+    const preview = await previewFor(
+      t.db,
+      { itemId: part.id },
+      { size: "50x40", printerId: printer.id },
+    );
+    expect(preview).toMatchObject({ widthMm: 50, heightMm: 40, dpmm: 12 });
+    expect(preview.svg).toContain('viewBox="0 0 600 480"');
+  });
+
+  it("an address that needs the larger QR symbol prints inline at its own size, never recalled", async () => {
+    // 41 characters in upper case: version 3.
+    await setSetting(
+      t.db,
+      "publicBaseUrl",
+      "https://workshop-inventory.example.org",
+    );
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert({ name: "M3 nut" });
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(result.jobs[0]?.status).toBe("sent");
+    expect(result.jobs[0]?.zpl).toContain("^BQN,2,5");
+    expect(result.jobs[0]?.zpl).not.toContain("^XF");
+    expect(zebra.state.files.size).toBe(0);
+  });
+
+  it("with stored formats off a large label is printed whole and nothing is installed", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    await setRoll(t.db, printer.id, "50x40");
+    const part = await insert();
+    const result = await printLabels(t.db, {
+      targets: [{ itemId: part.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(result.mode).toBe("inline");
+    expect(zebra.jobs).toHaveLength(1);
+    expect(zebra.state.files.size).toBe(0);
+  });
+});
+
+describe("retrying with two sizes", () => {
+  /** A 50 × 40 mm label that failed on a printer that was off, ready to retry. */
+  async function failedLarge(options: { setting?: boolean } = {}) {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, {
+      name: "Large",
+      useStoredFormats: false,
+    });
+    await setRoll(t.db, printer.id, "50x40");
+    const item = await insert({ name: "Retry me" });
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    const job = failed.jobs[0];
+    if (!job) throw new Error("no job");
+    expect(job).toMatchObject({ status: "failed", template: "part-50x40" });
+    if (options.setting === false) await setLargeLabels(t.db, false);
+    return { zebra, printer, item, job };
+  }
+
+  it("keeps the size: a retry on the same roll sends the large label again", async () => {
+    const { zebra, job } = await failedLarge();
+    await zebra.setMode("online");
+    const retried = await retryJob(t.db, job.id);
+    expect(retried.jobs[0]).toMatchObject({
+      status: "sent",
+      template: "part-50x40",
+      attempts: 2,
+    });
+    expect(zebra.jobs[0]?.data).toContain("^PW400\n^LL320");
+  });
+
+  it("re-routes to the printer with that roll when its own printer no longer holds it", async () => {
+    const { printer, job } = await failedLarge();
+    const other = await fake();
+    const second = await printerFor(other, {
+      name: "Second",
+      useStoredFormats: false,
+    });
+    await setRoll(t.db, second.id, "50x40");
+    await setRoll(t.db, printer.id, "35x15");
+    const retried = await retryJob(t.db, job.id);
+    expect(retried.printerId).toBe(second.id);
+    expect(retried.jobs[0]).toMatchObject({
+      status: "sent",
+      printerId: second.id,
+      template: "part-50x40",
+    });
+    expect(other.jobs[0]?.data).toContain("^PW400");
+  });
+
+  it("is refused when no printer has the roll, and the row is exactly as it was", async () => {
+    const { zebra, printer, job } = await failedLarge();
+    await zebra.setMode("online");
+    await setRoll(t.db, printer.id, "35x15");
+    const before = await allJobs();
+    zebra.clearJobs();
+    const error = await rejection(retryJob(t.db, job.id));
+    expect(error).toBeInstanceOf(RollMismatchError);
+    expect((error as Error).message).toBe(
+      "Large has the 35 × 15 mm roll in, not the 50 × 40 mm roll.",
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toEqual(before);
+  });
+
+  it("with the setting off is refused in words, and the row is unchanged", async () => {
+    const { zebra, job } = await failedLarge({ setting: false });
+    await zebra.setMode("online");
+    const before = await allJobs();
+    zebra.clearJobs();
+    const error = await rejection(retryJob(t.db, job.id));
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as Error).message).toBe(
+      "Not sent: 50 × 40 mm labels are turned off. Turn them on in Settings, Labels, or cancel this label.",
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toEqual(before);
+    // It can still be cancelled.
+    await cancelJob(t.db, job.id);
+  });
+
+  it("a small job is refused on a printer that holds the 50 × 40 roll, row unchanged", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, {
+      name: "Large",
+      useStoredFormats: false,
+    });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id }],
+      actor: ACTOR,
+    });
+    expect(failed.jobs[0]?.template).toBe("part");
+    await setRoll(t.db, printer.id, "50x40");
+    await zebra.setMode("online");
+    const before = await allJobs();
+    const error = await rejection(retryJob(t.db, failed.jobs[0]?.id ?? 0));
+    expect(error).toBeInstanceOf(RollMismatchError);
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toEqual(before);
+  });
+
+  it("the deleted-item fallback of a large job is checked like any other", async () => {
+    const { zebra, printer, item, job } = await failedLarge();
+    const recorded = job.zpl;
+    expect(recorded).toContain("^PW400");
+    await t.db.delete(items).where(eq(items.id, item.id));
+    await zebra.setMode("online");
+
+    // The roll is the other size: nothing is sent, the row is as it was.
+    await setRoll(t.db, printer.id, "35x15");
+    let before = await allJobs();
+    zebra.clearJobs();
+    expect(await rejection(retryJob(t.db, job.id))).toBeInstanceOf(
+      RollMismatchError,
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toEqual(before);
+
+    // The setting off: the same.
+    await setLargeLabels(t.db, false);
+    before = await allJobs();
+    expect(await rejection(retryJob(t.db, job.id))).toBeInstanceOf(
+      ConflictError,
+    );
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toEqual(before);
+
+    // The roll is in: the recorded label goes out as recorded.
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const retried = await retryJob(t.db, job.id);
+    expect(retried.jobs[0]?.status).toBe("sent");
+    expect(zebra.jobs[0]?.data).toBe(recorded);
+  });
+
+  it("the deleted-item fallback of a small job is refused on a 50 × 40 roll", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    const failed = await printLabels(t.db, {
+      targets: [{ itemId: item.id }],
+      actor: ACTOR,
+    });
+    await t.db.delete(items).where(eq(items.id, item.id));
+    await setRoll(t.db, printer.id, "50x40");
+    await zebra.setMode("online");
+    const before = await allJobs();
+    expect(
+      await rejection(retryJob(t.db, failed.jobs[0]?.id ?? 0)),
+    ).toBeInstanceOf(RollMismatchError);
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await allJobs()).toEqual(before);
+  });
+
+  it("an explicit printer is the only one considered", async () => {
+    const { zebra, printer, job } = await failedLarge();
+    await zebra.setMode("online");
+    const other = await fake();
+    const second = await printerFor(other, { name: "Second" });
+    await setRoll(t.db, printer.id, "35x15");
+    await setRoll(t.db, second.id, "50x40");
+    const error = await rejection(
+      retryJob(t.db, job.id, { printerId: printer.id }),
+    );
+    expect(error).toBeInstanceOf(RollMismatchError);
+    expect(zebra.jobs).toHaveLength(0);
+    expect(other.jobs).toHaveLength(0);
+    const sent = await retryJob(t.db, job.id, { printerId: second.id });
+    expect(sent.jobs[0]?.status).toBe("sent");
+  });
+});
+
+describe("retryPending and retryAllWaiting with two sizes", () => {
+  /** A small and a large label, both failed on the same printer. */
+  async function waitingBoth() {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, {
+      name: "Only",
+      useStoredFormats: false,
+    });
+    const small = await insert({ name: "Small one" });
+    const large = await insert({ name: "Large one" });
+    await printLabels(t.db, { targets: [{ itemId: small.id }], actor: ACTOR });
+    await setRoll(t.db, printer.id, "50x40");
+    await printLabels(t.db, {
+      targets: [{ itemId: large.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    await setRoll(t.db, printer.id, "35x15");
+    await zebra.setMode("online");
+    zebra.clearJobs();
+    return { zebra, printer };
+  }
+
+  it("retryPending leaves the other size waiting and reports left", async () => {
+    const { zebra, printer } = await waitingBoth();
+    const result = await retryPending(t.db, { printerId: printer.id });
+    expect(result.jobs.map((job) => job.template)).toEqual(["part"]);
+    expect(result.jobs[0]?.status).toBe("sent");
+    expect(result.left).toEqual([{ size: "50x40", count: 1 }]);
+    expect(sentText(zebra)).not.toContain("^PW400");
+    const rows = await allJobs();
+    expect(rows.map((row) => [row.template, row.status])).toEqual([
+      ["part", "sent"],
+      ["part-50x40", "failed"],
+    ]);
+    expect(await waitingLargeCount(t.db)).toBe(1);
+  });
+
+  it("retryPending on a 50 × 40 roll takes the large label and leaves the small one", async () => {
+    const { zebra, printer } = await waitingBoth();
+    await setRoll(t.db, printer.id, "50x40");
+    const result = await retryPending(t.db, { printerId: printer.id });
+    expect(result.jobs.map((job) => job.template)).toEqual(["part-50x40"]);
+    expect(result.left).toEqual([{ size: "35x15", count: 1 }]);
+    expect(sentText(zebra)).toContain("^PW400");
+    expect(sentText(zebra)).not.toContain("^PW280");
+  });
+
+  it("retryPending with the setting off takes only the 35 × 15 labels", async () => {
+    const { zebra, printer } = await waitingBoth();
+    await setLargeLabels(t.db, false);
+    const result = await retryPending(t.db);
+    expect(result.printerId).toBe(printer.id);
+    expect(result.jobs.map((job) => job.template)).toEqual(["part"]);
+    expect(result.left).toEqual([{ size: "50x40", count: 1 }]);
+    expect(sentText(zebra)).not.toContain("^PW400");
+  });
+
+  it("retryPending with no large labels is exactly the call it was: left is empty", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake({ mode: "refuse" });
+    const printer = await printerFor(zebra, { useStoredFormats: false });
+    const item = await insert();
+    await printLabels(t.db, { targets: [{ itemId: item.id }], actor: ACTOR });
+    await zebra.setMode("online");
+    const result = await retryPending(t.db, { printerId: printer.id });
+    expect(result.left).toEqual([]);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.jobs[0]?.status).toBe("sent");
+  });
+
+  it("retryAllWaiting covers every printer's jobs, each on the printer that holds its roll", async () => {
+    await setLargeLabels(t.db, true);
+    const smallZebra = await fake({ mode: "refuse" });
+    const largeZebra = await fake({ mode: "refuse" });
+    const small = await printerFor(smallZebra, {
+      name: "Small",
+      useStoredFormats: false,
+    });
+    const large = await printerFor(largeZebra, {
+      name: "Large",
+      useStoredFormats: false,
+    });
+    await setRoll(t.db, large.id, "50x40");
+    const a = await insert({ name: "A part" });
+    const b = await insert({ name: "B part" });
+    await printLabels(t.db, { targets: [{ itemId: a.id }], actor: ACTOR });
+    await printLabels(t.db, {
+      targets: [{ itemId: b.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    // A third, small, failed on the large printer's address before its roll was set.
+    await t.db
+      .update(labelPrintJobs)
+      .set({ printerId: large.id })
+      .where(eq(labelPrintJobs.template, "part"));
+    await smallZebra.setMode("online");
+    await largeZebra.setMode("online");
+    smallZebra.clearJobs();
+    largeZebra.clearJobs();
+
+    const result = await retryAllWaiting(t.db);
+    expect(result.jobs.map((job) => job.status)).toEqual(["sent", "sent"]);
+    expect(result.left).toEqual([]);
+    // The small label's own printer holds the other roll: it goes to the one that fits.
+    expect(smallZebra.jobs).toHaveLength(1);
+    expect(smallZebra.jobs[0]?.data).toContain("^PW280");
+    expect(largeZebra.jobs).toHaveLength(1);
+    expect(largeZebra.jobs[0]?.data).toContain("^PW400");
+    const rows = await allJobs();
+    expect(rows.map((row) => [row.template, row.printerId])).toEqual([
+      ["part", small.id],
+      ["part-50x40", large.id],
+    ]);
+  });
+
+  it("retryAllWaiting leaves a label that fits no printer waiting and counts it", async () => {
+    const { zebra } = await waitingBoth();
+    const result = await retryAllWaiting(t.db);
+    expect(result.jobs.map((job) => job.template)).toEqual(["part"]);
+    expect(result.left).toEqual([{ size: "50x40", count: 1 }]);
+    expect(sentText(zebra)).not.toContain("^PW400");
+    expect((await allJobs()).map((row) => row.status)).toEqual([
+      "sent",
+      "failed",
+    ]);
+  });
+
+  it("retryAllWaiting with nothing to do sends nothing", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const result = await retryAllWaiting(t.db);
+    expect(result).toMatchObject({
+      jobs: [],
+      mode: "none",
+      printerId: printer.id,
+      left: [],
+    });
+    expect(zebra.jobs).toHaveLength(0);
+  });
+});
+
+describe("previews and browser prints of the 50 × 40 mm label", () => {
+  it("previewFor takes a size: the large layout, its lines and its dimensions", async () => {
+    const item = await insert({ name: "Digital calipers", spec: "150 mm" });
+    const small = await previewFor(t.db, { itemId: item.id });
+    const large = await previewFor(
+      t.db,
+      { itemId: item.id },
+      { size: "50x40" },
+    );
+    expect(small).toMatchObject({ size: "35x15", widthMm: 35, heightMm: 15 });
+    expect(large).toMatchObject({ size: "50x40", widthMm: 50, heightMm: 40 });
+    expect(large.svg).toContain('viewBox="0 0 400 320"');
+    expect(large.lines[0]).toBe("DIGITAL CALIPERS");
+    expect(large.lines[1]).toBe("150 MM");
+  });
+
+  it("recordBrowserPrint records the size", async () => {
+    const item = await insert();
+    const small = await recordBrowserPrint(t.db, {
+      target: { itemId: item.id },
+      actor: ACTOR,
+    });
+    const large = await recordBrowserPrint(t.db, {
+      target: { itemId: item.id },
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(small.template).toBe("part");
+    expect(large.template).toBe("part-50x40");
+    expect(large.status).toBe("browser");
   });
 });

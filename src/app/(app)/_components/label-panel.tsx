@@ -4,7 +4,12 @@ import { LabelBlockNotice } from "@/components/printing/label-block-notice";
 import { LabelControls } from "@/components/printing/label-controls";
 import { Card } from "@/components/ui";
 import { getDb } from "@/server/db/client";
-import { printLabelAction, saveLabelQtyAction } from "../labels/actions";
+import {
+  calibrateForRollAction,
+  printLabelAction,
+  saveLabelQtyAction,
+  setRollAction,
+} from "../labels/actions";
 import { loadLabelBlock } from "../labels/block";
 
 export { previewGlyphRatio } from "../labels/block";
@@ -12,8 +17,8 @@ export { previewGlyphRatio } from "../labels/block";
 export type LabelTarget = { itemId: string } | { locationId: string };
 
 /**
- * The label block shown on an item or place page: the preview of its 35 × 15
- * mm label with any warnings, the bag quantity for a part, the copies, and
+ * The label block shown on an item or place page: the preview of its label
+ * (and of its 50 × 40 mm label, when that size is on) with any warnings, the bag quantity for a part, the copies, and
  * Print label (on the default printer) or Print in browser. Pages render
  * `<LabelPanel target={...} />` under their own <Suspense>. The data comes
  * from `loadLabelBlock`, the same function the part-label sheet's server
@@ -59,6 +64,10 @@ export async function LabelPanel({
         barLead={barLead}
         printAction={printLabelAction}
         saveQtyAction={saveLabelQtyAction}
+        rollActions={{
+          calibrate: calibrateForRollAction,
+          setRoll: setRollAction,
+        }}
       />
     </Card>
   );

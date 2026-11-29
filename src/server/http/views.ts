@@ -1,4 +1,5 @@
 import "server-only";
+import { parseJobTemplate } from "@/lib/labels/sizes";
 import type { PrintJob, PrintResult } from "@/server/printing/jobs";
 import type { Printer } from "@/server/printing/printers";
 
@@ -19,10 +20,18 @@ export function printerView(printer: Printer) {
   };
 }
 
-/** A print job without the ZPL it sent (long, and only useful when debugging a printer). */
-export function jobView<T extends PrintJob>(job: T): Omit<T, "zpl"> {
+/**
+ * A print job without the ZPL it sent (long, and only useful when debugging a
+ * printer). `template` is the kind (part, place, tool) as it always was, and
+ * `size` ("35x15" or "50x40") is new: the database holds both in one text
+ * ("part-50x40"), and a reader that knows only the kinds sees only the kinds.
+ */
+export function jobView<T extends PrintJob>(
+  job: T,
+): Omit<T, "zpl"> & { size: "35x15" | "50x40" } {
   const { zpl: _zpl, ...rest } = job;
-  return rest;
+  const { kind, size } = parseJobTemplate(job.template);
+  return { ...rest, template: kind ?? job.template, size };
 }
 
 /**

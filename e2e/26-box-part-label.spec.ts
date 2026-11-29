@@ -9,6 +9,7 @@ import {
 } from "./support/data";
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
+import { setAfterPrint } from "./support/settings";
 import { expect, test } from "./support/test";
 
 /**
@@ -27,6 +28,9 @@ const SHOWN = "M3×5×4";
 
 async function arrange(app: Parameters<Parameters<typeof test>[2]>[0]["app"]) {
   await app.signIn("/inventory");
+  // The popups stay open after a print, so the steps below can look at what
+  // they say; the last tests of this file try the default (close).
+  await setAfterPrint(app.page, "stay");
   await ensurePrinter(app.api, Number(e2eEnv("E2E_PRINTER_PORT")));
   await fakePrinter.setMode("online");
   const id = tag();
@@ -413,4 +417,110 @@ test("at 320 px every button of the compartment card and of the actions block is
       );
     }
   }
+});
+
+/** Open the part sheet of the compartment B2 and press Print label in it. */
+async function printFromSheet(
+  page: Page,
+  box: { box: { code: string | null } },
+  mode: "close" | "stay" = "close",
+) {
+  await page.goto(`/places/${box.box.code}?cell=B2`);
+  const opener = page.getByRole("button", {
+    name: `Print label for ${NAME} ${SHOWN}`,
+  });
+  await opener.click();
+  const sheet = page.getByRole("dialog", { name: "Part label" });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  return { opener, sheet, mode };
+}
+
+test("the sheet closes 3 s after Label sent, the notice was in the viewport before it closed, focus is back on Print label, and the toast shows", async ({
+  app,
+  page,
+}) => {
+  const { box } = await arrange(app);
+  await setAfterPrint(page, "close");
+  await fakePrinter.clearJobs();
+  const { opener, sheet } = await printFromSheet(page, box);
+
+  // The short sentence, on green, with Keep open; it is in view before anything closes.
+  const notice = sheet
+    .getByRole("status")
+    .filter({ hasText: "Label sent to Workshop Zebra." });
+  await expect(notice).toBeVisible();
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  await expect(notice.getByRole("button", { name: "Keep open" })).toBeVisible();
+  await expect(notice).not.toContainText("127.0.0.1");
+  const green = await notice.evaluate(
+    (el) => getComputedStyle(el).backgroundColor,
+  );
+  expect(green).toBe("rgb(61, 190, 110)");
+  const sentAt = Date.now();
+  expect((await labelsSent()).length).toBe(1);
+
+  // It is still there after a second and a half, and gone well before six.
+  await page.waitForTimeout(1500);
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toBeHidden({ timeout: 6000 });
+  const closedAfter = Date.now() - sentAt;
+  expect(closedAfter).toBeGreaterThan(2000);
+  expect(closedAfter).toBeLessThan(5000);
+
+  // Focus is back on the button that opened it.
+  await expect(opener).toBeFocused();
+  // The same short sentence stays as an ink toast that is outside every live region.
+  const toast = page.getByText("Label sent to Workshop Zebra.", {
+    exact: true,
+  });
+  await expect(toast).toBeVisible();
+  await expect(
+    page.locator("[role=status], [role=alert], output").filter({
+      hasText: "Label sent to Workshop Zebra.",
+    }),
+  ).toHaveCount(0);
+});
+
+test("Keep open keeps the sheet, with the short sentence and without the button", async ({
+  app,
+  page,
+}) => {
+  const { box } = await arrange(app);
+  await setAfterPrint(page, "close");
+  const { sheet } = await printFromSheet(page, box);
+  const notice = sheet
+    .getByRole("status")
+    .filter({ hasText: "Label sent to Workshop Zebra." });
+  await notice.getByRole("button", { name: "Keep open" }).click();
+  await expect(notice.getByRole("button", { name: "Keep open" })).toHaveCount(
+    0,
+  );
+  await page.waitForTimeout(4500);
+  await expect(sheet).toBeVisible();
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("Label sent to Workshop Zebra.");
+});
+
+test("the box's sheet closes after a sent label too, and the toast follows", async ({
+  app,
+  page,
+}) => {
+  const { box } = await arrange(app);
+  await setAfterPrint(page, "close");
+  await app.visit(`/places/${box.box.code}?cell=B2`);
+  const opener = page.getByRole("button", { name: "Print box label" });
+  await opener.click();
+  const sheet = page.getByRole("dialog", { name: "Box label" });
+  await sheet.getByRole("button", { name: "Print label", exact: true }).click();
+  await expect(
+    sheet
+      .getByRole("status")
+      .filter({ hasText: "Label sent to Workshop Zebra." }),
+  ).toBeVisible();
+  await expect(sheet).toBeHidden({ timeout: 6000 });
+  await expect(opener).toBeFocused();
+  await expect(
+    page.getByText("Label sent to Workshop Zebra.", { exact: true }),
+  ).toBeVisible();
 });

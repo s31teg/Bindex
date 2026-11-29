@@ -2,11 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { layoutFor, PART_TEMPLATE } from "@/lib/labels";
 import { checkBaseUrl } from "./base-url";
-import { FormatList } from "./format-list";
+import { FormatList, formatDescription } from "./format-list";
 import { JobRow, type JobView, waitingReason } from "./job-row";
 import { LabelControls } from "./label-controls";
 import { type ActionOutcome, type Note, noteFrom, ResultNote } from "./note";
-import { PRINT_CSS, PrintSheet } from "./print-sheet";
+import { PRINT_CSS, PRINT_CSS_LARGE, PrintSheet } from "./print-sheet";
 import {
   ageWords,
   describePrinterState,
@@ -16,6 +16,7 @@ import {
 import { PrinterStateChip } from "./printer-state-chip";
 import { PrinterStateStrip } from "./printer-state-strip";
 import { visibleReply } from "./raw-reply";
+import { PrintResult } from "./sent-note";
 
 const render = (node: React.ReactElement) => renderToStaticMarkup(node);
 const NOW = new Date("2026-11-27T14:00:00Z");
@@ -221,6 +222,20 @@ describe("FormatList at 320 px", () => {
     expect(html).toContain("order-last");
     expect(html).toContain("basis-full");
     expect(html).toContain("min-[360px]:basis-0");
+  });
+});
+
+describe("formatDescription", () => {
+  it("names the size of a 50 × 40 mm format, and the kind of every other", () => {
+    expect(formatDescription({ name: "BXW1A", kind: "part", tier: "A" })).toBe(
+      "Label 50 × 40 mm, size A",
+    );
+    expect(formatDescription({ name: "BXP1B", kind: "part", tier: "B" })).toBe(
+      "Part label, size B",
+    );
+    expect(formatDescription({ name: "BXT1A", kind: "tool", tier: "A" })).toBe(
+      "Tool label",
+    );
   });
 });
 
@@ -490,6 +505,476 @@ describe("LabelControls", () => {
     expect(html).toContain("Enter how many pieces the bag holds");
     expect(html).toContain("Enter the pieces in the bag to print.");
     expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Print label/);
+  });
+});
+
+describe("LabelControls with one size", () => {
+  const base = {
+    target: { itemId: "f08df3a1-99de-41a2-a818-c66d0f259c4e" },
+    code: "7K2Q9X",
+    template: PART_TEMPLATE,
+    data: {
+      tier: "A" as const,
+      lines: ["M3x5x4", "HEAT-SET INSERT", "BRASS"],
+      truncated: [false, false, false],
+      qrPayload: "HTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X",
+    },
+    dpmm: 8 as const,
+    glyphWidthRatio: 0.56,
+    warnings: [] as string[],
+    bag: { on: false, qty: 20 },
+    defaultCopies: 1,
+    printAction: async () => ({
+      ok: true as const,
+      data: { tone: "ok" as const, text: "x" },
+    }),
+    saveQtyAction: async () => ({
+      ok: true as const,
+      data: { tone: "ok" as const, text: "x" },
+    }),
+  };
+  const cases: Record<string, React.ReactElement> = {
+    "printer, secondary": (
+      <LabelControls {...base} printerName="ZD420-203dpi" />
+    ),
+    "printer, primary": (
+      <LabelControls {...base} primary printerName="ZD420-203dpi" />
+    ),
+    "printer, primary, phone bar": (
+      <LabelControls
+        {...base}
+        primary
+        printerName="ZD420-203dpi"
+        barLead={<a href="#r">Reorder</a>}
+      />
+    ),
+    "no printer": <LabelControls {...base} primary printerName={null} />,
+    "bag on, quantity unknown": (
+      <LabelControls
+        {...base}
+        bag={{ on: true, qty: null }}
+        printerName="ZD420-203dpi"
+      />
+    ),
+    "place with a warning": (
+      <LabelControls
+        {...base}
+        target={{ locationId: "f08df3a1-99de-41a2-a818-c66d0f259c4e" }}
+        bag={null}
+        warnings={['Line 1 is too long and was shortened to "ABCDEF..".']}
+        printerName="ZD420-203dpi"
+      />
+    ),
+  };
+  // Taken from the controls as they were before the second label size: with
+  // "Print 50 x 40 mm labels too" off, the markup before a press is the same.
+  it("the markup before a press equals the snapshot taken before the second size", async () => {
+    const all = Object.entries(cases)
+      .map(([name, node]) => `<!-- ${name} -->\n${render(node)}\n`)
+      .join("\n");
+    await expect(all).toMatchFileSnapshot(
+      "../../../test/fixtures/label-controls-one-size.txt",
+    );
+  });
+});
+
+describe("LabelControls with two sizes", () => {
+  const base = {
+    target: { itemId: "f08df3a1-99de-41a2-a818-c66d0f259c4e" },
+    code: "7K2Q9X",
+    template: PART_TEMPLATE,
+    data: {
+      tier: "A" as const,
+      lines: ["M3x5x4", "HEAT-SET INSERT", "BRASS"],
+      truncated: [false, false, false],
+      qrPayload: "HTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X",
+    },
+    dpmm: 8 as const,
+    glyphWidthRatio: 0.56,
+    warnings: [] as string[],
+    bag: { on: false, qty: 20 },
+    defaultCopies: 1,
+    printAction: async () => ({
+      ok: true as const,
+      data: { tone: "ok" as const, text: "x" },
+    }),
+    saveQtyAction: async () => ({
+      ok: true as const,
+      data: { tone: "ok" as const, text: "x" },
+    }),
+    large: {
+      data: {
+        tier: "B" as const,
+        lines: ["HEAT-SET INSERT", "M3x5x4", "BRASS", "", "", "7K2Q9X"],
+        truncated: [false, false, false, false, false, false],
+        qrPayload: "HTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X",
+      },
+      warnings: [] as string[],
+    },
+    roll: {
+      line: "ZD420-203dpi has the 35 × 15 mm roll in.",
+      primary: "35x15" as const,
+    },
+  };
+  const buttonsOf = (html: string) =>
+    [...html.matchAll(/<(?:button|a)\b[^>]*>[\s\S]*?<\/(?:button|a)>/g)].map(
+      (m) => m[0],
+    );
+  const named = (html: string, name: string) =>
+    buttonsOf(html).filter(
+      (tag) =>
+        tag.includes(`>${name}<`) || tag.includes(`aria-label="${name}"`),
+    );
+
+  it("has the buttons Print 35 × 15 mm then Print 50 × 40 mm, the roll's size primary, one primary only", () => {
+    const html = render(
+      <LabelControls {...base} primary printerName="ZD420-203dpi" />,
+    );
+    const small = html.indexOf(">Print 35 × 15 mm<");
+    const large = html.indexOf(">Print 50 × 40 mm<");
+    expect(small).toBeGreaterThan(0);
+    expect(large).toBeGreaterThan(small);
+    expect(html).not.toContain(">Print label<");
+    const [first] = named(html, "Print 35 × 15 mm");
+    const [second] = named(html, "Print 50 × 40 mm");
+    expect(first).toContain("border-accent bg-accent");
+    expect(second).not.toContain("border-accent bg-accent");
+    expect(html.match(/border-accent bg-accent/g)).toHaveLength(1);
+    // The printer icon is on both, and the name is the text.
+    expect(first).toContain("lucide-printer");
+    expect(second).toContain("lucide-printer");
+    expect(first).toContain("h-13");
+  });
+
+  it("moves only the fill when the 50 × 40 mm roll is in", () => {
+    const html = render(
+      <LabelControls
+        {...base}
+        primary
+        printerName="ZD420-203dpi"
+        roll={{
+          line: "ZD420-203dpi has the 50 × 40 mm roll in.",
+          primary: "50x40",
+        }}
+      />,
+    );
+    expect(html.indexOf(">Print 35 × 15 mm<")).toBeLessThan(
+      html.indexOf(">Print 50 × 40 mm<"),
+    );
+    expect(named(html, "Print 50 × 40 mm")[0]).toContain(
+      "border-accent bg-accent",
+    );
+    expect(named(html, "Print 35 × 15 mm")[0]).not.toContain(
+      "border-accent bg-accent",
+    );
+  });
+
+  it("on a screen without a primary both are secondary", () => {
+    const html = render(<LabelControls {...base} printerName="ZD420-203dpi" />);
+    expect(html).not.toContain("border-accent bg-accent");
+  });
+
+  it("shows both previews at one scale with captions that follow the copies", () => {
+    const html = render(
+      <LabelControls {...base} defaultCopies={3} printerName="ZD420-203dpi" />,
+    );
+    expect(html).toContain("35 × 15 mm · 3 copies");
+    expect(html).toContain("50 × 40 mm · 3 copies");
+    expect(html).toContain("flex-[35_1_0]");
+    expect(html).toContain("flex-[50_1_0]");
+    expect(html.indexOf("35 × 15 mm · 3")).toBeLessThan(
+      html.indexOf("50 × 40 mm · 3"),
+    );
+    // The large preview is drawn on its own 400 × 320 layout.
+    const sources = [
+      ...html.matchAll(/src="data:image\/svg\+xml;charset=utf-8,([^"]+)"/g),
+    ].map((m) => decodeURIComponent(m[1] ?? ""));
+    expect(sources[0]).toContain('viewBox="0 0 280 120"');
+    expect(sources[1]).toContain('viewBox="0 0 400 320"');
+  });
+
+  it("says the roll in words above the buttons", () => {
+    const html = render(
+      <LabelControls {...base} primary printerName="ZD420-203dpi" />,
+    );
+    expect(html).toContain("ZD420-203dpi has the 35 × 15 mm roll in.");
+    expect(html.indexOf("has the 35 × 15 mm roll in.")).toBeLessThan(
+      html.indexOf(">Print 35 × 15 mm<"),
+    );
+    const two = render(
+      <LabelControls
+        {...base}
+        printerName="ZD420-203dpi"
+        roll={{
+          line: "35 × 15 mm prints on ZD420-203dpi. No printer has the 50 × 40 mm roll in.",
+          primary: "35x15",
+        }}
+      />,
+    );
+    expect(two).toContain("No printer has the 50 × 40 mm roll in.");
+  });
+
+  it("has a browser row with the names and addresses of both sizes", () => {
+    const html = render(
+      <LabelControls {...base} primary printerName="ZD420-203dpi" />,
+    );
+    expect(html).toContain(">Print in browser<");
+    const [small] = named(html, "Print in browser, 35 × 15 mm");
+    const [large] = named(html, "Print in browser, 50 × 40 mm");
+    expect(small).toContain(
+      'href="/labels/print?item=7K2Q9X&amp;copies=1&amp;size=35x15"',
+    );
+    expect(large).toContain(
+      'href="/labels/print?item=7K2Q9X&amp;copies=1&amp;size=50x40"',
+    );
+    expect(small).toContain(">35 × 15 mm<");
+    expect(large).toContain(">50 × 40 mm<");
+    // The row sits under the two buttons.
+    expect(html.indexOf(">Print 50 × 40 mm<")).toBeLessThan(
+      html.indexOf(">Print in browser<"),
+    );
+  });
+
+  it("the browser row's caption has its own line, with the two sizes side by side under it", () => {
+    const html = render(
+      <LabelControls {...base} primary printerName="ZD420-203dpi" />,
+    );
+    const caption = html.indexOf(">Print in browser</span>");
+    expect(caption).toBeGreaterThan(0);
+    const row = html.indexOf("flex-wrap", caption);
+    expect(row).toBeGreaterThan(caption);
+    // Both buttons follow the caption inside the one row; nothing else sits between.
+    expect(html.indexOf("Print in browser, 35", row)).toBeGreaterThan(row);
+    expect(html.indexOf("Print in browser, 50", row)).toBeGreaterThan(row);
+    expect(html.slice(caption, row)).not.toContain("<a ");
+  });
+
+  it("with no printer has two browser buttons and no browser row or roll line", () => {
+    const html = render(
+      <LabelControls {...base} primary printerName={null} roll={null} />,
+    );
+    const [small] = named(html, "Print in browser, 35 × 15 mm");
+    const [large] = named(html, "Print in browser, 50 × 40 mm");
+    expect(small).toContain("border-accent bg-accent");
+    expect(large).not.toContain("border-accent bg-accent");
+    expect(small).toContain("h-13");
+    expect(html).not.toContain(">Print in browser<");
+    expect(html).not.toContain("roll in");
+    expect(html).toContain(
+      "No printer is set up, so labels print from the browser.",
+    );
+    expect(html).toContain("Set up a printer");
+  });
+
+  it("on a phone the bar carries Print 35 × 15 without an icon, named Print 35 × 15 mm, and the card shows the other size", () => {
+    const html = render(
+      <LabelControls
+        {...base}
+        primary
+        printerName="ZD420-203dpi"
+        barLead={<a href="#r">Reorder</a>}
+      />,
+    );
+    const bar = html.slice(html.indexOf('aria-label="Item actions"'));
+    const [barButton] = buttonsOf(bar).filter((tag) =>
+      tag.includes('aria-label="Print 35 × 15 mm"'),
+    );
+    expect(barButton).toBeDefined();
+    expect(barButton).toContain(">Print 35 × 15<");
+    expect(barButton).not.toContain("lucide-printer");
+    expect(barButton).toContain("h-13");
+    // The card's copy of the primary size is hidden on a phone; the other size is not.
+    const card = html.slice(0, html.indexOf('aria-label="Item actions"'));
+    const [cardSmall] = named(card, "Print 35 × 15 mm");
+    const [cardLarge] = named(card, "Print 50 × 40 mm");
+    expect(cardSmall).toContain("max-lg:hidden");
+    expect(cardLarge).not.toContain("max-lg:hidden");
+  });
+
+  it("prefixes a warning of one size with that size, and shows a shared one once", () => {
+    const html = render(
+      <LabelControls
+        {...base}
+        printerName="ZD420-203dpi"
+        warnings={["The QR is long."]}
+        large={{
+          ...base.large,
+          warnings: ["The QR is long.", "Line 1 is too long."],
+        }}
+      />,
+    );
+    expect(html.match(/The QR is long\./g)).toHaveLength(1);
+    expect(html).toContain("50 × 40 mm: Line 1 is too long.");
+  });
+
+  it("is disabled until the bag quantity is typed, for both sizes", () => {
+    const html = render(
+      <LabelControls
+        {...base}
+        bag={{ on: true, qty: null }}
+        printerName="ZD420-203dpi"
+      />,
+    );
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Print 35 × 15 mm/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>[\s\S]*Print 50 × 40 mm/);
+    expect(html).toContain("Enter the pieces in the bag to print.");
+  });
+});
+
+describe("PrintResult", () => {
+  const sent: Note = {
+    tone: "ok",
+    text: "Label sent to ZD420-203dpi (192.0.2.10:9100).",
+    details: [
+      "The printer does not confirm a print: check the label that came out.",
+    ],
+    sent: { short: "Label sent to ZD420-203dpi." },
+  };
+  const result = (over: Partial<Parameters<typeof PrintResult>[0]> = {}) =>
+    render(
+      <PrintResult
+        note={sent}
+        short={false}
+        closing={false}
+        onKeepOpen={() => {}}
+        onNote={() => {}}
+        {...over}
+      />,
+    );
+
+  it("a sent note renders bg-ok-fill text-on-ok-fill with role status; warn and fail never do", () => {
+    const green = result();
+    expect(green).toContain("bg-ok-fill");
+    expect(green).toContain("text-on-ok-fill");
+    expect(green).toContain('role="status"');
+    expect(green).toContain('aria-atomic="true"');
+    expect(green).toContain("min-h-13");
+    expect(green).toContain("lucide-check");
+    for (const note of [
+      { tone: "fail", text: "Label not sent. Offline." },
+      { tone: "warn", text: "Nothing was waiting for this printer." },
+      { tone: "ok", text: "Saved." },
+      {
+        tone: "warn",
+        text: "Nothing was sent. ZD420-203dpi has the 35 × 15 mm roll in.",
+        roll: { printerId: "p", printerName: "ZD420-203dpi", load: "50x40" },
+      },
+    ] as Note[]) {
+      const html = result({ note, short: true, closing: true });
+      expect(html).not.toContain("bg-ok-fill");
+      expect(html).not.toContain("on-ok-fill");
+      expect(html).not.toContain("Keep open");
+    }
+    expect(result({ note: { tone: "fail", text: "x" } })).toContain(
+      'role="alert"',
+    );
+  });
+
+  it("close mode shows the short sentence and Keep open", () => {
+    const html = result({ short: true, closing: true });
+    expect(html).toContain("Label sent to ZD420-203dpi.");
+    expect(html).not.toContain("192.0.2.10");
+    expect(html).not.toContain("does not confirm");
+    expect(html).toMatch(/<button[^>]*h-11[^>]*>Keep open<\/button>/);
+    // Once the close is cancelled the bar stays with the short sentence and no button.
+    const kept = result({ short: true, closing: false });
+    expect(kept).toContain("Label sent to ZD420-203dpi.");
+    expect(kept).not.toContain("Keep open");
+  });
+
+  it("stay mode, the card and the panel show today's sentence and detail, and no Keep open", () => {
+    const html = result({ short: false, closing: false });
+    expect(html).toContain("Label sent to ZD420-203dpi (192.0.2.10:9100).");
+    expect(html).toContain(
+      "The printer does not confirm a print: check the label that came out.",
+    );
+    expect(html).toContain("type-caption");
+    expect(html).not.toContain("Keep open");
+  });
+
+  it("the roll refusal renders the checklist and both buttons", () => {
+    const note: Note = {
+      tone: "warn",
+      text: "Nothing was sent. ZD420-203dpi has the 35 × 15 mm roll in.",
+      roll: { printerId: "p1", printerName: "ZD420-203dpi", load: "50x40" },
+    };
+    const html = result({
+      note,
+      rollActions: {
+        calibrate: async () => ({ ok: true, data: { tone: "ok", text: "x" } }),
+        setRoll: async () => ({ ok: true, data: { tone: "ok", text: "x" } }),
+      },
+    });
+    expect(html).toContain(
+      "Nothing was sent. ZD420-203dpi has the 35 × 15 mm roll in.",
+    );
+    expect(html).toContain("To print 50 × 40 mm:");
+    expect(html).toContain("Load the 50 × 40 mm roll.");
+    expect(html).toContain(
+      "hold PAUSE and CANCEL on the printer for 2 seconds",
+    );
+    expect(html).toContain("<strong>Calibrate</strong>");
+    expect(html).toContain("<strong>The 50 × 40 mm roll is in</strong>");
+    expect(html).toContain("<ol");
+    expect(html).toMatch(/<button[^>]*h-11[^>]*>Calibrate<\/button>/);
+    expect(html).toMatch(
+      /<button[^>]*h-11[^>]*>The 50 × 40 mm roll is in<\/button>/,
+    );
+    expect(html).toContain('role="status"');
+    expect(html).not.toContain("bg-ok-fill");
+    // The mirror case swaps the sizes.
+    const mirror = result({
+      note: {
+        ...note,
+        roll: { printerId: "p1", printerName: "ZD420-203dpi", load: "35x15" },
+      },
+    });
+    expect(mirror).toContain("To print 35 × 15 mm:");
+    expect(mirror).toContain("The 35 × 15 mm roll is in");
+  });
+
+  it("several printers: the refusal names none, links to Printer settings and has no buttons", () => {
+    const html = result({
+      note: {
+        tone: "warn",
+        text: "Nothing was sent. No printer has the 50 × 40 mm roll in.",
+        link: { href: "/settings/printer", label: "Printer settings" },
+        roll: { load: "50x40", several: true },
+      },
+    });
+    expect(html).toContain("No printer has the 50 × 40 mm roll in.");
+    expect(html).toContain('href="/settings/printer"');
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("To print");
+  });
+
+  it("with no note it is exactly the empty region a ResultNote is", () => {
+    expect(result({ note: null })).toBe(render(<ResultNote note={null} />));
+  });
+});
+
+describe("the print CSS of the two sizes", () => {
+  it("PRINT_CSS unchanged; PRINT_CSS_LARGE is 50mm × 40mm", () => {
+    expect(PRINT_CSS).toContain("@page { size: 35mm 15mm; margin: 0; }");
+    expect(PRINT_CSS_LARGE).toContain("@page { size: 50mm 40mm; margin: 0; }");
+    expect(PRINT_CSS_LARGE).toContain("width: 50mm; height: 40mm;");
+    expect(PRINT_CSS_LARGE).not.toMatch(/35mm|15mm/);
+    expect(PRINT_CSS_LARGE).toBe(
+      PRINT_CSS.replaceAll("35mm", "50mm").replaceAll("15mm", "40mm"),
+    );
+    const html = render(
+      <PrintSheet
+        size="50x40"
+        labels={[{ key: "a", svg: "<svg/>", alt: "Label: X" }]}
+      />,
+    );
+    expect(html).toContain('width="50mm"');
+    expect(html).toContain('height="40mm"');
+    expect(html).toContain("size: 50mm 40mm");
+    const small = render(
+      <PrintSheet labels={[{ key: "a", svg: "<svg/>", alt: "Label: X" }]} />,
+    );
+    expect(small).toContain('width="35mm"');
   });
 });
 

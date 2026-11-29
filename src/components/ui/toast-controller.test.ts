@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createToastController, toastDuration } from "./toast-controller";
+import {
+  createToastController,
+  toastDuration,
+  toastRegion,
+} from "./toast-controller";
 
 describe("toastDuration", () => {
   it("is 5 s, 10 s with an action, and never for an error", () => {
@@ -23,6 +27,21 @@ describe("toastDuration", () => {
     expect(
       toastDuration({ message: "x", kind: "error", durationMs: 3_000 }),
     ).toBe(3_000);
+  });
+});
+
+describe("toastRegion", () => {
+  it("announce false keeps the toast out of the live regions", () => {
+    expect(toastRegion({})).toBe("status");
+    expect(toastRegion({ kind: "info" })).toBe("status");
+    expect(toastRegion({ kind: "error" })).toBe("alert");
+    expect(toastRegion({ kind: "success", announce: false })).toBe("none");
+    expect(toastRegion({ kind: "error", announce: false })).toBe("none");
+    expect(toastRegion({ announce: true })).toBe("status");
+  });
+
+  it("an unannounced toast still shows for 5 s", () => {
+    expect(toastDuration({ message: "x", announce: false })).toBe(5_000);
   });
 });
 

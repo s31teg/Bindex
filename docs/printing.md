@@ -1,8 +1,10 @@
 # Printing labels on a Zebra ZD420d
 
-Bindex prints a 35 x 15 mm label for an item or a place on a Zebra ZD420d, over the network, and can print the same label from a browser when no printer is available. This page takes the printer from the box to the first label, explains what Bindex sends, and ends with a checklist for the first time it meets real hardware.
+Bindex prints a 35 x 15 mm label for an item or a place on a Zebra ZD420d (and, if you turn it on, a 50 × 40 mm label too, see [Two label sizes](#two-label-sizes)), over the network, and can print the same label from a browser when no printer is available. This page takes the printer from the box to the first label, explains what Bindex sends, and ends with a checklist for the first time it meets real hardware.
 
 **Status.** The ZPL has been tested against a simulated printer (`test/helpers/fake-zebra.ts`). The ZPL for all three label templates (the stored format and the recall of it), the test label and the character test was also rendered with an independent ZPL renderer, and every QR code in the renders decoded. That shows the commands are valid ZPL, that the layout fits the label and that the QR codes carry the right address. It does not show how a real ZD420d behaves: its firmware, its fonts, how it recalls a stored format that holds a QR code, or how the print looks on your label stock. A first run on a real printer has happened, and no more than that: on 28 November 2026 a ZD420 (203 dpi, firmware V84.20.22Z) was set up from Settings > Printer, Bindex read its model and status, installed the seven stored formats and read them back, and sent part, tool and place labels as recalls of those formats. Nobody has gone through the checklist below on it step by step. Several details are still marked unverified in the code. The [hardware validation checklist](#hardware-validation-checklist) is how to close that gap. Until it has been done on your printer, treat the first labels as a test.
+
+**The 50 × 40 mm label has not been printed on a real printer.** The tests and the renders cover it as they cover the small one; [Two label sizes](#two-label-sizes) lists what is still unproven.
 
 **Network option.** A ZD420d without the Ethernet or Wi-Fi option has USB only, and Bindex cannot reach it on port 9100. See [Set up the printer](#set-up-the-printer) for the two ways forward.
 
@@ -10,6 +12,7 @@ Bindex prints a 35 x 15 mm label for an item or a place on a Zebra ZD420d, over 
 - [Set up the printer](#set-up-the-printer)
 - [What Bindex sends](#what-bindex-sends)
 - [Stored formats](#stored-formats)
+- [Two label sizes](#two-label-sizes)
 - [The control panel, button by button](#the-control-panel-button-by-button)
 - [Characters and the glyph test](#characters-and-the-glyph-test)
 - [Printing from the browser](#printing-from-the-browser)
@@ -19,7 +22,7 @@ Bindex prints a 35 x 15 mm label for an item or a place on a Zebra ZD420d, over 
 
 ## What a label carries
 
-Every label is 35 x 15 mm, which is 280 x 120 dots at 8 dots/mm (203 dpi). A 300 dpi printer (12 dots/mm) is supported too; the layout is scaled.
+Every label is 35 x 15 mm, which is 280 x 120 dots at 8 dots/mm (203 dpi). (The optional 50 × 40 mm label has its own layout: see [Two label sizes](#two-label-sizes).) A 300 dpi printer (12 dots/mm) is supported too; the layout is scaled.
 
 | Part of the label | What it holds |
 |---|---|
@@ -111,19 +114,79 @@ A batch (several labels, or Retry all) goes out as one write. Each label gets a 
 
 A **stored format** is a label layout saved in the printer's flash memory (drive `E:`, which survives power off) with `^DF`. A print job then only needs to say which format to use (`^XF`) and give the text for its fields (`^FN1` to `^FN4`). The job is a few hundred bytes instead of a few thousand, mostly because the mark bitmap stays in the printer. It also means the layout lives in one place.
 
-Bindex stores seven formats, named from the label kind, a layout version digit and the size tier:
+Bindex stores seven formats for the 35 x 15 mm label, and three more for the 50 × 40 mm label only when you print one. They are named from the label kind, a layout version digit and the size tier:
 
 | Name | Label | Tier (size of line 1) |
 |---|---|---|
 | `BXP1A`, `BXP1B`, `BXP1C` | Part | A, B, C |
 | `BXL1A`, `BXL1B`, `BXL1C` | Place (L for location) | A, B, C |
 | `BXT1A` | Tool | A only |
+| `BXW1A`, `BXW1B`, `BXW1C` | The 50 × 40 mm label, for every kind | A, B, C (see [Two label sizes](#two-label-sizes)) |
 
 A format's text includes the printer's offsets, QR nudge and module size, so each printer has its own copy. Bindex keeps a hash of each installed format. When you change a setting that alters a format, the hash no longer matches and the next print reinstalls it. The layout version digit changes only when the layout itself changes in a release, so a new version never recalls an old format by mistake.
 
 You do not have to manage this by hand. With "Use formats stored on the printer" on (the default), a print first checks that the formats it needs are on the printer, reading the printer's directory at most every ten minutes, and installs any that are missing or out of date. If the printer answers but will not list its files, or the install or its check fails (even because the printer refused a new connection for a moment, as one busy writing its flash can), that print falls back to whole labels, so a print is not lost. Only the first connection of a print, the one that reads the directory, decides that the printer cannot be reached: when that one fails, nothing is tried a second time, the print fails once, at once, and the label waits (see [When the printer is off](#when-the-printer-is-off)). A label whose QR address is long enough to need a version 3 symbol is always sent whole, because a stored format fixes the module size.
 
-Bindex only ever deletes files whose names match its own pattern (`BX`, `P`, `L` or `T`, a digit, `A` to `C`), one `^ID` per file and never a wildcard. A file you put on the printer yourself that happens to start with `BX` is listed and left alone.
+Bindex only ever deletes files whose names match its own pattern (`BX`, `P`, `L`, `T` or `W`, a digit, `A` to `C`), one `^ID` per file and never a wildcard. A file you put on the printer yourself that happens to start with `BX` is listed and left alone.
+
+## Two label sizes
+
+A 35 x 15 mm label goes on a compartment, a bag or a tool handle. The **50 × 40 mm label** is for a bottle, a cupboard door, a drawer front, a crate or a large tool. It is off until you turn on **Print 50 × 40 mm labels too** in Settings > Label settings. While it is off every job and every command sent to the printer is what it was before, and the popups have one button as before. Only the green notice and the close after printing (see After a label is sent) are new.
+
+**What the 50 × 40 mm label carries.** The top line is always the name of the thing, whole, in the largest letters that hold it; a long name wraps onto the second line. Then:
+
+| Label | What follows the name |
+|---|---|
+| Part | Its size, then its material, with the quantity (`BRASS  20 PCS`) only for a bagged part. |
+| Place | The first line of its notes, then its nearest parents kept whole (a path breaks between places, after a `/`), then what kind of place it is when there is room and the name does not already say it (a drawer named "Drawer 2" needs no "DRAWER" line). |
+| Tool | Its spec, then its brand and category when there is room. The serial number is not printed: it is on the tool's own plate and on its page. |
+
+The QR code is 18.75 mm square (version 2, magnification 6: 150 dots at 8 dots/mm), twice the size of the small label's, at the bottom left. The short code is printed in letters beside it (`7K2Q9X`), for typing in when no camera is at hand, and the mark is at the bottom right (4 mm). It never shows a location bar, a location for a part or a tool, or a quantity for a loose part. Scan a 50 × 40 mm label from about a hand-span (20 to 30 cm), twice as far as the small one. The layout is `large` in `design/label-spec.json`; the text is fitted at the printer's glyph ratio, as for the small label.
+
+**What is sent.** The label is 400 × 320 dots at 8 dots/mm (600 × 480 at 12). A 50 × 40 mm job states its own `^PW400` and `^LL320` and `^LH0,0`, and it takes nothing else from the printer's own record except its resolution, its glyph ratio and its ASCII folding: the offsets, the QR nudge and the module size that were tuned on the 35 x 15 mm roll are not applied, because nobody knows yet whether they carry over. The printer's Width and Height fields stay the 35 x 15 mm roll's size, and a roll swap never overwrites them.
+
+```
+^XA
+^CI28
+^PW400
+^LL320
+^XFE:BXW1B.ZPL^FS
+^FN1^FH^FDMM,A<QR address>^FS
+^FN2^FH^FD<name>^FS
+^FN3^FH^FD<line 2>^FS
+... ^FN4, ^FN5 and ^FN6: lines 3 to 5; ^FN7: the short code
+^PQ<copies>
+^XZ
+```
+
+The stored formats are `BXW1A`, `BXW1B` and `BXW1C` (the tier is the size of the name), the same for every kind of label. They are installed only when a 50 × 40 mm label is printed (by the print itself, when stored formats are on), or by Install or verify while the setting is on and the printer's roll is 50 × 40 mm or it already holds one of them. With the setting off, or on a printer whose roll is 35 × 15 mm, Install or verify lists and installs exactly the seven and sends nothing new. **Remove Bindex formats** removes the three as well when the printer lists its files (a printer that will not list them is sent the seven small names only). A QR address that needs version 3 (39 to 61 characters) is printed whole, not recalled, at a smaller module size, as on the small label.
+
+**Which roll is in.** Bindex cannot see the roll in the printer, and does not try to: a reading of the length from the printer cannot be trusted after a roll is swapped. So **you tell Bindex**, and it believes you. Under Settings > Printer, with the setting on, the Media card begins with **Roll in this printer** (35 × 15 mm or 50 × 40 mm). A printer you have not told holds the 35 × 15 mm roll. **A label is only ever sent to a printer whose roll, as you said it, is that label's size.** If the printer holds the other roll the print is refused: *Nothing was sent. ZD420-203dpi has the 35 × 15 mm roll in.* Nothing is recorded and nothing is waiting. With several printers each size goes to the printer whose roll it is, the default printer first, and if none holds it the note says *No printer has the 50 × 40 mm roll in.* and links to Printer settings. This is also true of Retry and Retry all in the Labels tray: a waiting label of one size is sent only to a printer holding its roll, and the tray says how many are still waiting.
+
+**Swapping rolls on one printer.**
+
+1. Load the other roll.
+2. Calibrate: hold PAUSE and CANCEL on the printer for 2 seconds, or press **Calibrate** (in the refusal, or under Test in Printer settings). The printer feeds a few labels.
+3. Tell Bindex: press **The 50 × 40 mm roll is in** in the refusal, or change **Roll in this printer**. Nothing prints on this press.
+
+The roll line above the print buttons ("ZD420-203dpi has the 35 × 15 mm roll in.") and the refusal's checklist are the only protection if you forget step 3: a label then goes to a roll you swapped without saying so. The popup's two buttons are always in the same order, **Print 35 × 15 mm** then **Print 50 × 40 mm**; only the fill (Index Blue) moves to the size of the roll in the default printer.
+
+**A second printer for the large labels.** Add it through the API (`POST /printers`, see [api.md](api.md#printers)), then open it in Settings > Printer (the switch at the top chooses which printer you are looking at) and set Roll in this printer to 50 × 40 mm. Bindex then sends each size to the printer that holds its roll. There is no "add another printer" shortcut in the popup.
+
+**After a label is sent.** The result is a green notice under the buttons: *Label sent to ZD420-203dpi.* It says "sent", never "printed", because port 9100 does not confirm a print: look at the label. In a popup the popup then closes after 3 seconds, and the same sentence stays for 5 seconds as a toast. **Keep open**, or a click or a key press anywhere in the popup, stops the close. **After printing** in Settings > Label settings chooses between **Close the popup** (the default) and **Keep it open**. The item page's Label card never closes. A label that failed ("Label not sent.") or was refused is never green and never closes the popup. Print in browser works at both sizes, one size per visit: the browser row of the popup has a button for each, and the print dialog needs the 50 × 40 mm label size, margins none and scale 100 %.
+
+**Turning the setting off.** It clears every printer's roll, so every printer is back on the 35 × 15 mm roll: *Saved. Every printer is set to the 35 × 15 mm roll.* A 50 × 40 mm label that is still waiting in the tray is not sent while the setting is off: the note says how many are waiting and links to them. Cancel them, or turn the setting on again. Before going back to an older version of Bindex, cancel any waiting 50 × 40 mm labels: an older version would print them as 35 × 15 mm labels. An older version leaves the 50 × 40 mm formats (`BXW1A` to `BXW1C`) on the printer. They are harmless. To remove them, press Remove Bindex formats in this version, or send `^XA^IDE:BXW1A.ZPL^FS^XZ` (and B, C) in Advanced.
+
+**Not proven on a real printer.** The 50 × 40 mm label has been tested against the simulated printer and drawn with the same generators as the small one; the layout was checked for fit in every case the tests can reach, and every QR code decodes. **No 50 × 40 mm label has been printed on a real printer.** The simulated printer has no media, so these are unproven. Look at each on the first label:
+
+1. **Does the QR scan from 20 to 30 cm** with your phone? It is 18.75 mm square, which has not been tried with a phone.
+2. **Where does x = 0 sit on a 50 mm roll?** Check that `^PW400` with `^LH0,0` puts the text's left margin (2 mm) and the QR's quiet zone (3 mm) on the label and not past its left edge. If not, offsets for the 50 × 40 mm label are the next step (they would be a setting).
+3. **Do the bottom of the QR code, the short code and the mark sit inside the label?**
+4. **How do the largest letters (`^A0N,72,56`) and the 32-dot lines advance?** The glyph ratio 0.56 was calibrated on small sizes: look for a name that runs into the right edge or a line cut short.
+5. **Does the shift that the QR nudge corrects on the small label show at magnification 6?** The 50 × 40 mm label sends no nudge.
+6. **What does a 50 × 40 mm job do on a roll with a 15 mm gap pitch?** It could be clipped or spill over. Bindex prevents the send, but cannot prove what the printer would do.
+7. **How many labels does a calibration feed on your ZD420?** The refusal says "a few".
+8. **Does printing in the browser at 50 × 40 mm** through the printer's driver come out at the right size?
 
 ## The control panel, button by button
 
@@ -162,7 +225,7 @@ To check what your printer can do, press **Print character test**. It prints the
 
 ## Printing from the browser
 
-The label can be printed without a Zebra. On an item or a place, or in the sheet of a compartment's part, **Print in browser** opens a page with the label drawn at its true size: 35 x 15 mm, one label per page. In the print dialog choose the 35 x 15 mm label size (a custom paper size if the list does not offer it), set margins to none and scale to 100 per cent. This works with any printer that can print a label of that size, and with an ordinary printer on plain paper to cut out.
+The label can be printed without a Zebra. On an item or a place, or in the sheet of a compartment's part, **Print in browser** opens a page with the label drawn at its true size: 35 x 15 mm, one label per page. In the print dialog choose the 35 x 15 mm label size (a custom paper size if the list does not offer it), set margins to none and scale to 100 per cent. At 50 × 40 mm (the second size, `&size=50x40` in the address) choose the 50 × 40 mm label size instead; a list of waiting labels is drawn at the size of its first label, and says how many of the other size it left out. This works with any printer that can print a label of that size, and with an ordinary printer on plain paper to cut out.
 
 The print is recorded in the history as a browser print. Because the browser cannot report whether it succeeded, a label that was waiting in the tray when you opened the page can be taken off the list afterwards with one button.
 
@@ -202,6 +265,7 @@ Only a failed or waiting label can be retried. A label marked sent cannot: if it
 | The QR code does not scan | Raise the darkness. Check the quiet zone around it. Check the public address on the test label. A very long address makes a smaller, harder to scan code. |
 | "Set the public address in Settings before printing labels" | Settings > Label settings. The QR code needs an address to carry. |
 | "did not keep BXP1A ...; its flash may be full" | The printer's memory is full. Remove Bindex formats, or free space on the printer, and install again. |
+| "Nothing was sent. ZD420-203dpi has the 35 × 15 mm roll in." | The label is for the other roll, and Bindex was told this printer holds the roll it names. Load the right roll, calibrate, and press "The 50 × 40 mm roll is in" (or change Roll in this printer). If you did swap the roll but forgot to say so, say so now. |
 | A label is in the Waiting tray | The send failed. Fix the cause, then Retry. |
 
 ## Hardware validation checklist
@@ -232,5 +296,7 @@ First check that the printer has the Ethernet or Wi-Fi option. A ZD420d with USB
 20. **Power cycle.** Switch the printer off and on, then print a label. Pass: same size, position and darkness as before (the saved media settings held), and the stored formats are still there.
 21. **Remove formats.** Press Remove Bindex formats, then print a label. Pass: the message lists the removed formats. The next print installs them again, and a label comes out. Other files on the printer, if any, are reported and left alone.
 22. **Browser print.** Print a label from the browser to the same printer through its driver. Pass: the same size, with no scaling surprises.
+
+23. **The first 50 × 40 mm label.** Only if you use that size. Turn on Print 50 × 40 mm labels too, load the 50 × 40 mm roll, calibrate, say the roll is in, and print a part, a box and a tool label. Work through the eight points under [Not proven on a real printer](#two-label-sizes). Pass: every label is whole inside the label, the QR scans from a hand-span, and the name is the top line. Note offsets that the large label would need.
 
 Finish by writing down the settings that worked (offsets, nudge, darkness, whether the character switch is on) so you can restore them on a new printer.

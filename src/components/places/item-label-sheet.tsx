@@ -3,15 +3,24 @@
 import { Printer } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  calibrateForRollAction,
   loadLabelBlockAction,
   printLabelAction,
   saveLabelQtyAction,
+  setRollAction,
 } from "@/app/(app)/labels/actions";
 import type { LabelBlockData } from "@/components/printing/label-block";
 import { LabelBlockNotice } from "@/components/printing/label-block-notice";
 import { LabelControls } from "@/components/printing/label-controls";
+import { LabelSheetContext } from "@/components/printing/label-sheet-context";
 import { ResultNote } from "@/components/printing/note";
-import { BottomSheet, Button, Skeleton, VisuallyHidden } from "@/components/ui";
+import {
+  BottomSheet,
+  Button,
+  Skeleton,
+  useToast,
+  VisuallyHidden,
+} from "@/components/ui";
 import {
   asSentence,
   itemLabelTitle,
@@ -147,6 +156,17 @@ function LabelSheetBody({ itemId }: { itemId: string }) {
       ),
     [reload],
   );
+  // "The 50 × 40 mm roll is in" changes what the block says (the roll line and
+  // which button is the primary), so the block is loaded again after it.
+  const rollActions = useMemo(
+    () => ({
+      calibrate: calibrateForRollAction,
+      setRoll: reloadingAfterSave(setRollAction, reload, (fresh) =>
+        setStale(!fresh),
+      ),
+    }),
+    [reload],
+  );
 
   function retry() {
     // The button goes while it loads: keep focus in the sheet, on its content.
@@ -161,6 +181,7 @@ function LabelSheetBody({ itemId }: { itemId: string }) {
         state={state}
         onTryAgain={retry}
         saveQtyAction={saveQtyAction}
+        rollActions={rollActions}
         stale={stale}
       />
     </div>
@@ -171,11 +192,13 @@ function LabelSheetContent({
   state,
   onTryAgain,
   saveQtyAction,
+  rollActions,
   stale,
 }: {
   state: Loaded;
   onTryAgain: () => void;
   saveQtyAction: Parameters<typeof LabelControls>[0]["saveQtyAction"];
+  rollActions: Parameters<typeof LabelControls>[0]["rollActions"];
   stale: boolean;
 }) {
   if (state.phase === "loading") return <LabelSheetLoading />;
@@ -193,6 +216,7 @@ function LabelSheetContent({
           primary
           printAction={printLabelAction}
           saveQtyAction={saveQtyAction}
+          rollActions={rollActions}
         />
         {stale && <ResultNote note={{ tone: "warn", text: STALE_PREVIEW }} />}
       </div>
@@ -215,6 +239,18 @@ function LabelSheetContent({
  */
 export function ItemLabelSheet({ item }: { item: CompartmentItem }) {
   const [open, setOpen] = useState(false);
+  const toast = useToast();
+  // After a label is sent the block asks the sheet to close; the sentence it
+  // was told stays as a toast that is not announced again.
+  const sheet = useMemo(
+    () => ({
+      close: (toastText: string) => {
+        setOpen(false);
+        toast.show({ message: toastText, kind: "success", announce: false });
+      },
+    }),
+    [toast],
+  );
   return (
     <>
       <Button
@@ -231,7 +267,11 @@ export function ItemLabelSheet({ item }: { item: CompartmentItem }) {
         onClose={() => setOpen(false)}
         title={itemLabelTitle(item.kind)}
       >
-        {open && <LabelSheetBody itemId={item.itemId} />}
+        {open && (
+          <LabelSheetContext.Provider value={sheet}>
+            <LabelSheetBody itemId={item.itemId} />
+          </LabelSheetContext.Provider>
+        )}
       </BottomSheet>
     </>
   );

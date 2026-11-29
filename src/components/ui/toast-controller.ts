@@ -15,6 +15,12 @@ export type ToastInput = {
   action?: { label: string; onAction: () => void };
   /** Overrides the default: 5 s, 10 s with an action, never for errors. */
   durationMs?: number;
+  /**
+   * `false` shows the toast outside the live regions, so a screen reader does
+   * not announce it: for a sentence that was just announced somewhere else
+   * (the sent notice of a label popup that has since closed).
+   */
+  announce?: boolean;
 };
 
 export type CurrentToast = ToastInput & { id: number };
@@ -24,6 +30,17 @@ export function toastDuration(input: ToastInput): number | undefined {
   if (input.durationMs !== undefined) return input.durationMs;
   if ((input.kind ?? "success") === "error") return undefined;
   return input.action ? 10_000 : 5_000;
+}
+
+/**
+ * Which live region a toast sits in: "status" (polite) for success and info,
+ * "alert" for errors, and "none" for a toast that must not be announced again.
+ */
+export function toastRegion(
+  toast: Pick<ToastInput, "kind" | "announce">,
+): "status" | "alert" | "none" {
+  if (toast.announce === false) return "none";
+  return (toast.kind ?? "success") === "error" ? "alert" : "status";
 }
 
 export type ToastTimers = {

@@ -4,15 +4,29 @@ import {
   describePrinterState,
   readStoredStatus,
 } from "@/components/printing/printer-state";
+import {
+  parseJobTemplate,
+  sizeLine,
+  sizeWords,
+  type TemplateKind,
+} from "@/lib/labels";
 import type { Database } from "@/server/db/types";
 import { type JobSummary, listJobs } from "@/server/printing/jobs";
 import { getDefaultPrinter } from "@/server/printing/printers";
+import { loadRollState, rollOf } from "@/server/printing/roll-state";
 
-const KIND_WORDS: Record<string, string> = {
+const KIND_WORDS: Record<TemplateKind, string> = {
   part: "Part label",
   place: "Place label",
   tool: "Tool label",
 };
+
+/** "Part label"; a 50 × 40 mm label adds its size: "Part label · 50 × 40 mm". */
+function kindWordsOf(template: string): string {
+  const { kind, size } = parseJobTemplate(template);
+  const words = kind ? KIND_WORDS[kind] : "Label";
+  return size === "35x15" ? words : `${words} · ${sizeWords(size)}`;
+}
 
 const TIME = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit",
@@ -41,7 +55,7 @@ export function toJobView(job: JobSummary, now: Date): JobView {
   return {
     id: job.id,
     title: job.itemName ?? job.locationName ?? "Deleted item or place",
-    kindWords: KIND_WORDS[job.template] ?? "Label",
+    kindWords: kindWordsOf(job.template),
     copies: job.copies,
     status: job.status,
     error: job.error,
@@ -58,7 +72,7 @@ export async function loadLabelsPage(
   options: { before?: number | null },
 ) {
   const now = new Date();
-  const [waiting, recent, printer] = await Promise.all([
+  const [waiting, recent, printer, rolls] = await Promise.all([
     listJobs(db, { status: ["failed", "pending"], limit: 200 }),
     listJobs(db, {
       status: ["sent", "browser", "cancelled"],
@@ -66,6 +80,7 @@ export async function loadLabelsPage(
       cursor: options.before ?? null,
     }),
     getDefaultPrinter(db),
+    loadRollState(db),
   ]);
   return {
     // Oldest waiting first: the order Retry all sends them in.
@@ -76,8 +91,11 @@ export async function loadLabelsPage(
       ? {
           id: printer.id,
           name: printer.name,
-          widthMm: Number(printer.labelWidthMm),
-          heightMm: Number(printer.labelHeightMm),
+          size: sizeLine(
+            Number(printer.labelWidthMm),
+            Number(printer.labelHeightMm),
+            rolls.enabled ? rollOf(rolls, printer) : null,
+          ),
           state: describePrinterState(readStoredStatus(printer.lastStatus)),
         }
       : null,

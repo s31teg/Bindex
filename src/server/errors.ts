@@ -47,6 +47,13 @@ export class ConflictError extends AppError {
   readonly code: ErrorCode = "conflict";
 }
 
+/**
+ * A label of one size was refused because no printer it could go to holds a
+ * roll of that size. Nothing was recorded or sent. `details` says which size,
+ * and (for one candidate printer) which printer and what roll it holds.
+ */
+export class RollMismatchError extends ConflictError {}
+
 /** A removal would take stock below zero. A conflict with a more specific code. */
 export class InsufficientStockError extends ConflictError {
   override readonly code: ErrorCode = "insufficient_stock";

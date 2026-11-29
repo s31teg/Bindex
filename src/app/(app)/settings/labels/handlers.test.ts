@@ -1,9 +1,26 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { getPublicBaseUrl, setSetting } from "@/server/services/settings";
+import { printLabels } from "@/server/printing/jobs";
+import { setLargeLabels, setRoll } from "@/server/printing/rolls";
+import {
+  getPublicBaseUrl,
+  getSetting,
+  setSetting,
+} from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
+import { makeItem, makePrinter } from "../../../../../test/helpers/factories";
 import { readCopies } from "./copies";
-import { saveBaseUrlHandler, saveCopiesHandler } from "./handlers";
-import { saveBaseUrlSchema, saveCopiesSchema } from "./schemas";
+import {
+  saveAfterPrintHandler,
+  saveBaseUrlHandler,
+  saveCopiesHandler,
+  saveLargeLabelsHandler,
+} from "./handlers";
+import {
+  saveAfterPrintSchema,
+  saveBaseUrlSchema,
+  saveCopiesSchema,
+  saveLargeLabelsSchema,
+} from "./schemas";
 
 const t = setupTestDb();
 const ctx = () => ({ db: t.db });
@@ -114,5 +131,87 @@ describe("default copies", () => {
     expect(readCopies("zero")).toBe(1);
     expect(readCopies(undefined)).toBe(1);
     expect(readCopies("500")).toBe(1);
+  });
+});
+
+describe("label sizes", () => {
+  it("turning it on saves and says Saved.", async () => {
+    const note = await saveLargeLabelsHandler(
+      saveLargeLabelsSchema.parse({ largeLabels: true }),
+      ctx(),
+    );
+    expect(note).toEqual({ tone: "ok", text: "Saved." });
+    expect(await getSetting(t.db, "largeLabels")).toBe(true);
+  });
+
+  it("turning it off clears the rolls and says every printer is back to 35 × 15 mm", async () => {
+    const printer = await makePrinter(t.db);
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const note = await saveLargeLabelsHandler({ largeLabels: false }, ctx());
+    expect(note).toEqual({
+      tone: "ok",
+      text: "Saved. Every printer is set to the 35 × 15 mm roll.",
+    });
+    expect(await getSetting(t.db, "largeLabels")).toBe(false);
+    expect(await getSetting(t.db, "labelRolls")).toBeUndefined();
+  });
+
+  it("turning it off with 50 × 40 mm labels waiting says so, and links to them", async () => {
+    // A printer nothing listens on: the labels fail and wait.
+    const printer = await makePrinter(t.db, {
+      port: 1,
+      useStoredFormats: false,
+    });
+    await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const item = await makeItem(t.db, { name: "Waiting" });
+    for (let count = 0; count < 2; count++) {
+      await printLabels(t.db, {
+        targets: [{ itemId: item.id }],
+        size: "50x40",
+        actor: "user:test",
+      });
+    }
+    const note = await saveLargeLabelsHandler({ largeLabels: false }, ctx());
+    expect(note.text).toBe(
+      "Saved. Every printer is set to the 35 × 15 mm roll.",
+    );
+    expect(note.details).toEqual([
+      "2 labels of 50 × 40 mm are waiting. They are not sent while this is off: cancel them in Labels, or turn this on again.",
+    ]);
+    expect(note.link).toEqual({
+      href: "/labels",
+      label: "Open waiting labels",
+    });
+  });
+
+  it("the schema takes only a boolean", () => {
+    expect(
+      saveLargeLabelsSchema.safeParse({ largeLabels: "yes" }).success,
+    ).toBe(false);
+  });
+});
+
+describe("after printing", () => {
+  it("saves close or stay, and rejects anything else", async () => {
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBeUndefined();
+    const note = await saveAfterPrintHandler(
+      saveAfterPrintSchema.parse({ afterPrint: "stay" }),
+      ctx(),
+    );
+    expect(note).toEqual({ tone: "ok", text: "Saved." });
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBe("stay");
+    await saveAfterPrintHandler({ afterPrint: "close" }, ctx());
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBe("close");
+    expect(saveAfterPrintSchema.safeParse({ afterPrint: "open" }).success).toBe(
+      false,
+    );
+  });
+
+  it("is independent of the size setting", async () => {
+    await saveAfterPrintHandler({ afterPrint: "stay" }, ctx());
+    expect(await getSetting(t.db, "largeLabels")).toBeUndefined();
   });
 });

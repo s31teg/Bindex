@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { type ActionResult, runAction } from "@/server/actions";
 import {
+  calibrateForRollHandler,
   cancelJobHandler,
   finishJobsHandler,
   loadLabelBlockHandler,
@@ -11,8 +12,10 @@ import {
   retryAllHandler,
   retryJobHandler,
   saveLabelQtyHandler,
+  setRollHandler,
 } from "./handlers";
 import {
+  calibrateForRollSchema,
   finishJobsSchema,
   jobIdSchema,
   loadLabelBlockSchema,
@@ -20,6 +23,7 @@ import {
   recordBrowserPrintSchema,
   retryAllSchema,
   saveLabelQtySchema,
+  setRollSchema,
 } from "./schemas";
 
 /** Server actions for labels: the waiting list, the label block and browser printing. */
@@ -67,4 +71,14 @@ export async function recordBrowserPrintAction(input: unknown) {
 
 export async function finishJobsAction(input: unknown) {
   return changed(await runAction(finishJobsSchema, input, finishJobsHandler));
+}
+
+/** "The 50 × 40 mm roll is in": the owner says which roll the printer holds. Nothing prints. */
+export async function setRollAction(input: unknown) {
+  return changed(await runAction(setRollSchema, input, setRollHandler));
+}
+
+/** Calibrate (~JC) from the roll refusal in a label popup. */
+export async function calibrateForRollAction(input: unknown) {
+  return runAction(calibrateForRollSchema, input, calibrateForRollHandler);
 }

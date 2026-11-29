@@ -180,5 +180,135 @@
     "naming": "BX<P|L|T><layout version digit><tier letter>, e.g. BXP1A.ZPL",
     "fields": "FN1 = QR payload (sent as MM,A<payload>), FN2..FN4 = text lines"
   },
-  "quantityRule": "A label states a quantity only for bagged parts. Default: no quantity."
+  "quantityRule": "A label states a quantity only for bagged parts. Default: no quantity.",
+  "large": {
+    "note": "The 50 x 40 mm label: one geometry for every kind. A full-width band (hero, line 2), the QR bottom-left, three column lines and the short code to its right, the mark bottom-right. The hero is always the name. At 12 dots/mm multiply every dot value by 1.5 and round, except: QR magnification 9 and the mark 48 dots (6 per unit). A large job sends ^PW/^LL from this layout (400x320, 600x480 at 12 dots/mm), ^LH0,0, and ignores the printer's QR nudge and module size. Budgets assume 0.60 x w.",
+    "dpmm": 8,
+    "width": 400,
+    "height": 320,
+    "safeMargin": 16,
+    "layoutVersion": 1,
+    "at12": {
+      "qrMagnification": 9,
+      "markDots": 48,
+      "markDotsPerUnit": 6
+    },
+    "qr": {
+      "x": 24,
+      "y": 146,
+      "version": 2,
+      "modules": 25,
+      "magnification": 6,
+      "sizeDots": 150,
+      "ecc": "M",
+      "mode": "alphanumeric",
+      "quietZoneModules": 4,
+      "payload": "<PUBLIC_BASE_URL upper-cased>/I/<CODE>"
+    },
+    "mark": {
+      "x": 352,
+      "y": 272,
+      "sizeDots": 32,
+      "dotsPerUnit": 4,
+      "optional": true
+    },
+    "textColumn": {
+      "x": 198,
+      "right": 384,
+      "width": 186
+    },
+    "fields": [
+      {
+        "id": "hero",
+        "fn": 2,
+        "x": 16,
+        "example": "HEAT-SET INSERT",
+        "tiers": [
+          {
+            "tier": "A",
+            "y": 12,
+            "h": 72,
+            "w": 56,
+            "maxChars": 10
+          },
+          {
+            "tier": "B",
+            "y": 12,
+            "h": 72,
+            "w": 40,
+            "maxChars": 15
+          },
+          {
+            "tier": "C",
+            "y": 20,
+            "h": 56,
+            "w": 30,
+            "maxChars": 20
+          }
+        ]
+      },
+      {
+        "id": "line2",
+        "fn": 3,
+        "x": 16,
+        "y": 88,
+        "h": 32,
+        "w": 22,
+        "maxChars": 27,
+        "example": "M3×5×4"
+      },
+      {
+        "id": "line3",
+        "fn": 4,
+        "x": 198,
+        "y": 130,
+        "h": 32,
+        "w": 22,
+        "maxChars": 14,
+        "example": "BRASS"
+      },
+      {
+        "id": "line4",
+        "fn": 5,
+        "x": 198,
+        "y": 170,
+        "h": 32,
+        "w": 22,
+        "maxChars": 14,
+        "example": ""
+      },
+      {
+        "id": "line5",
+        "fn": 6,
+        "x": 198,
+        "y": 210,
+        "h": 32,
+        "w": 22,
+        "maxChars": 14,
+        "example": ""
+      },
+      {
+        "id": "code",
+        "fn": 7,
+        "x": 198,
+        "y": 268,
+        "h": 28,
+        "w": 20,
+        "maxChars": 12,
+        "example": "7K2Q9X"
+      }
+    ],
+    "pieces": {
+      "part": "hero = name. Then: size (required, up to 2 lines); material, plus '  N PCS' ONLY when items.label_qty is set (required, 1 line, the quantity kept whole).",
+      "place": "hero = name. Then: the first line of notes (required, up to 3 lines); the path, nearest parents kept whole (required, up to 3 lines); the kind text (optional, 1 line), left out when the name equals it or begins with it and a space.",
+      "tool": "hero = name. Then: spec (required, up to 2 lines); brand (optional, 1 line); category (optional, 1 line); each only once. The serial number is not printed."
+    },
+    "heroRule": "The largest tier whose budget holds the whole name. Otherwise the name wraps: the largest tier whose first line fits it and holds at least half the name's characters, else C; the rest of the name is the first piece (required, up to 3 lines).",
+    "storedFormats": {
+      "drive": "E:",
+      "naming": "BXW<layout version digit><tier letter>, e.g. BXW1A.ZPL: one set for every kind",
+      "fields": "FN1 = QR payload (MM,A<payload>), FN2..FN7 = hero, line 2 to line 5, code"
+    },
+    "quantityRule": "A label states a quantity only for bagged parts. Default: no quantity. Never a location bar."
+  }
 }

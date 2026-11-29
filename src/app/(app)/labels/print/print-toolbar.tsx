@@ -1,10 +1,13 @@
 "use client";
 
 import { Printer } from "lucide-react";
+import type { Route } from "next";
+import Link from "next/link";
 import { useState } from "react";
 import { type Note, ResultNote } from "@/components/printing/note";
 import { useBusyNote } from "@/components/printing/use-busy-note";
 import { Button } from "@/components/ui";
+import { type LabelSize, sizeWords } from "@/lib/labels/sizes";
 import { finishJobsAction, recordBrowserPrintAction } from "../actions";
 
 export type PrintToolbarProps = {
@@ -12,7 +15,12 @@ export type PrintToolbarProps = {
   labels: {
     target: { itemId: string } | { locationId: string };
     copies: number;
+    size: LabelSize;
   }[];
+  /** The size of every label on the sheet. */
+  size: LabelSize;
+  /** Waiting labels of the other size, which this sheet does not draw. */
+  other: { words: string; href: string } | null;
   /** Waiting labels this page replaces; they can be taken off the list afterwards. */
   jobIds: number[];
   count: number;
@@ -24,7 +32,13 @@ export type PrintToolbarProps = {
  * the dialog opens and does not wait, because some phones only allow
  * window.print() straight from a tap.
  */
-export function PrintToolbar({ labels, jobIds, count }: PrintToolbarProps) {
+export function PrintToolbar({
+  labels,
+  jobIds,
+  count,
+  size,
+  other,
+}: PrintToolbarProps) {
   const record = useBusyNote();
   const finish = useBusyNote();
   const [printed, setPrinted] = useState(false);
@@ -46,9 +60,19 @@ export function PrintToolbar({ labels, jobIds, count }: PrintToolbarProps) {
         </Button>
       </div>
       <p className="type-small text-muted">
-        In the print dialog choose the 35 × 15 mm label size, set margins to
-        None and scale to 100 %. Each label prints on its own page.
+        In the print dialog choose the {sizeWords(size)} label size, set margins
+        to None and scale to 100 %. Each label prints on its own page.
       </p>
+      {other && (
+        <p className="type-small">
+          <Link
+            href={other.href as Route}
+            className="inline-flex min-h-11 items-center text-accent underline underline-offset-2"
+          >
+            {other.words}
+          </Link>
+        </p>
+      )}
       <ResultNote note={record.note as Note | null} />
       {printed && jobIds.length > 0 && (
         <div className="flex flex-col gap-2">

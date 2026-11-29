@@ -1,8 +1,9 @@
 import { cx } from "@/components/ui/cx";
+import type { LabelSize } from "@/lib/labels/sizes";
 
 /**
  * The browser-print sheet: each label is the SVG from previewFor at exactly
- * 35 mm x 15 mm, one per page. The CSS is a plain string so a test can check
+ * 35 mm x 15 mm (or 50 mm x 40 mm, see PRINT_CSS_LARGE), one per page. The CSS is a plain string so a test can check
  * it. On paper only the sheet is drawn: everything on the page that neither
  * contains nor is inside it is hidden, and the ancestors lose their layout
  * (padding, heights, flex), so no blank page follows the last label.
@@ -22,6 +23,21 @@ export const PRINT_CSS = `
 }
 `;
 
+/**
+ * The same sheet for the 50 × 40 mm label: PRINT_CSS with 35mm and 15mm
+ * replaced by 50mm and 40mm everywhere (the page size, the label and its
+ * image). Nothing else differs.
+ */
+export const PRINT_CSS_LARGE = PRINT_CSS.replaceAll("35mm", "50mm").replaceAll(
+  "15mm",
+  "40mm",
+);
+
+/** The print CSS of a label size. */
+export function printCssFor(size: LabelSize): string {
+  return size === "50x40" ? PRINT_CSS_LARGE : PRINT_CSS;
+}
+
 export type SheetLabel = {
   /** A key for the page: unique per printed label. */
   key: string;
@@ -34,13 +50,17 @@ export type SheetLabel = {
 export function PrintSheet({
   labels,
   className,
+  size = "35x15",
 }: {
   labels: readonly SheetLabel[];
   className?: string;
+  /** The size of every label on the sheet. */
+  size?: LabelSize;
 }) {
+  const large = size === "50x40";
   return (
     <>
-      <style>{PRINT_CSS}</style>
+      <style>{printCssFor(size)}</style>
       <div className={cx("bx-sheet", className)}>
         {labels.map((label) => (
           <div key={label.key} className="bx-label">
@@ -48,8 +68,8 @@ export function PrintSheet({
             <img
               src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(label.svg)}`}
               alt={label.alt}
-              width="35mm"
-              height="15mm"
+              width={large ? "50mm" : "35mm"}
+              height={large ? "40mm" : "15mm"}
             />
           </div>
         ))}

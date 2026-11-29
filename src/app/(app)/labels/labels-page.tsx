@@ -27,7 +27,7 @@ export async function LabelsPage({ before }: { before: number | null }) {
             key={printer.id}
             printerId={printer.id}
             name={printer.name}
-            sizeMm={`${printer.widthMm}×${printer.heightMm}`}
+            size={printer.size}
             initial={printer.state}
           />
         ) : (

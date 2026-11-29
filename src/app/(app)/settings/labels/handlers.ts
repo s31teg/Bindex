@@ -5,11 +5,18 @@ import type { Note } from "@/components/printing/note";
 import { layoutFor, PART_TEMPLATE } from "@/lib/labels";
 import type { ActionContext } from "@/server/actions";
 import { ValidationError } from "@/server/errors";
+import { waitingLargeCount } from "@/server/printing/jobs";
 import { getDefaultPrinter } from "@/server/printing/printers";
+import { setLargeLabels } from "@/server/printing/rolls";
 import { setSetting } from "@/server/services/settings";
 import { labelBaseUrl } from "../../labels/base-url";
 import { MAX_COPIES } from "./copies";
-import type { saveBaseUrlSchema, saveCopiesSchema } from "./schemas";
+import type {
+  saveAfterPrintSchema,
+  saveBaseUrlSchema,
+  saveCopiesSchema,
+  saveLargeLabelsSchema,
+} from "./schemas";
 
 type Ctx = Pick<ActionContext, "db">;
 
@@ -71,4 +78,43 @@ export async function saveCopiesHandler(
     tone: "ok",
     text: `Saved. New labels start at ${data.copies} ${data.copies === 1 ? "copy" : "copies"} on this device.`,
   };
+}
+
+/**
+ * Turns "Print 50 × 40 mm labels too" on or off. Turning it off sets every
+ * printer back to the 35 × 15 mm roll; 50 × 40 mm labels still waiting are
+ * not sent while it is off, and the note says so.
+ */
+export async function saveLargeLabelsHandler(
+  data: z.output<typeof saveLargeLabelsSchema>,
+  { db }: Ctx,
+): Promise<Note> {
+  await setLargeLabels(db, data.largeLabels);
+  if (data.largeLabels) return { tone: "ok", text: "Saved." };
+  const waiting = await waitingLargeCount(db);
+  if (waiting === 0) {
+    return {
+      tone: "ok",
+      text: "Saved. Every printer is set to the 35 × 15 mm roll.",
+    };
+  }
+  return {
+    tone: "ok",
+    text: "Saved. Every printer is set to the 35 × 15 mm roll.",
+    details: [
+      waiting === 1
+        ? "1 label of 50 × 40 mm is waiting. It is not sent while this is off: cancel it in Labels, or turn this on again."
+        : `${waiting} labels of 50 × 40 mm are waiting. They are not sent while this is off: cancel them in Labels, or turn this on again.`,
+    ],
+    link: { href: "/labels", label: "Open waiting labels" },
+  };
+}
+
+/** What a label popup does after a label is sent: close, or stay open. */
+export async function saveAfterPrintHandler(
+  data: z.output<typeof saveAfterPrintSchema>,
+  { db }: Ctx,
+): Promise<Note> {
+  await setSetting(db, "labelSheetAfterPrint", data.afterPrint);
+  return { tone: "ok", text: "Saved." };
 }

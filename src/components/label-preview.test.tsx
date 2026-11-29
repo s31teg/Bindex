@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { partLabel } from "@/lib/labels/data";
 import { fitLabel } from "@/lib/labels/fit";
+import { LARGE_TEMPLATES } from "@/lib/labels/large";
 import { buildLabelUrl } from "@/lib/labels/qr";
 import {
   DEFAULT_GLYPH_WIDTH_RATIO,
@@ -54,6 +55,39 @@ describe("LabelPreview", () => {
       render(<LabelPreview template={PART_TEMPLATE} data={data} copies={3} />),
     ).toContain("35 × 15 mm · 3 copies");
     expect(labelSizeMm(PART_TEMPLATE, 8)).toEqual({ width: 35, height: 15 });
+  });
+
+  it("50 × 40 mm · 1 copy caption and 400 × 320 image", () => {
+    const largeData = {
+      tier: "B" as const,
+      lines: ["HEAT-SET INSERT", "M3x5x4", "BRASS", "", "", "7K2Q9X"],
+      truncated: [false, false, false, false, false, false],
+      qrPayload: "HTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X",
+    };
+    const html = render(
+      <LabelPreview
+        template={LARGE_TEMPLATES.part}
+        data={largeData}
+        size="50x40"
+        copies={1}
+      />,
+    );
+    expect(html).toContain("50 × 40 mm · 1 copy");
+    expect(html).toContain('width="400"');
+    expect(html).toContain('height="320"');
+    expect(decode(html)).toContain('viewBox="0 0 400 320"');
+    // At 300 dpi the caption still names the label's size, not its dot count.
+    expect(
+      render(
+        <LabelPreview
+          template={LARGE_TEMPLATES.part}
+          data={largeData}
+          size="50x40"
+          dpmm={12}
+          copies={2}
+        />,
+      ),
+    ).toContain("50 × 40 mm · 2 copies");
   });
 
   it("can replace the caption while printing", () => {

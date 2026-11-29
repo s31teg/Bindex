@@ -83,7 +83,18 @@ export interface MarkSpec {
   dotsPerUnit: number;
 }
 
+/** What makes a template the 50 x 40 mm layout (absent on the 35 x 15 mm ones). */
+export interface LargeSpec {
+  /** Stored-format names: stem + layoutVersion + tier, e.g. BXW1A. */
+  formatStem: "BXW";
+  layoutVersion: number;
+  /** The 12 dots/mm QR magnification and mark, which do not follow from x 1.5. */
+  at12: { magnification: number; markDots: number; markUnit: number };
+}
+
 export interface LabelTemplate {
+  /** Set only on the 50 x 40 mm layouts. */
+  large?: LargeSpec;
   kind: TemplateKind;
   /** The kind letter in stored-format names: P(art), L(ocation), T(ool). */
   code: "P" | "L" | "T";
@@ -249,7 +260,8 @@ const SCALED = { 12: { magnification: 4, markDots: 32, markUnit: 4 } } as const;
  * The template at another resolution. Every position and size is multiplied
  * by dpmm / template.dpmm (1.5 for 12 dots/mm) and rounded to whole dots; the
  * QR magnification becomes 4 (a 25-module symbol is then 100 dots, which
- * keeps a four-module quiet zone before the text column) and the mark 32 dots (4 dots per unit). Returns
+ * keeps a four-module quiet zone before the text column) and the mark 32 dots (4 dots per unit); the 50 x 40 mm layout
+ * brings its own values for these two (`large.at12`). Returns
  * the template itself when the resolution already matches. Character budgets
  * are unchanged: heights and widths scale together.
  */
@@ -265,7 +277,7 @@ export function scaleTemplate(
   }
   const f = dpmm / template.dpmm;
   const s = (n: number) => Math.round(n * f);
-  const spec = SCALED[12];
+  const spec = template.large?.at12 ?? SCALED[12];
   return {
     ...template,
     dpmm: 12,
@@ -328,7 +340,8 @@ export function layoutFor(
   options: { dpmm: number; qrMagnification?: number | null },
 ): LabelTemplate {
   const scaled = scaleTemplate(template, options.dpmm);
-  return options.qrMagnification
+  // The 50 x 40 mm layout keeps its own module size: the override is tuned on 35 x 15 mm.
+  return options.qrMagnification && !template.large
     ? withQrMagnification(scaled, options.qrMagnification)
     : scaled;
 }

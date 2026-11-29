@@ -2,10 +2,16 @@ import { describe, expect, it } from "vitest";
 import { readBarcodes } from "zxing-wasm/reader";
 import { partLabel, placeLabel, toolLabel } from "./data";
 import { fitLabel } from "./fit";
+import { fitLargeLabel, LARGE_TEMPLATES, largePart } from "./large";
 import { buildLabelUrl, qrMatrix } from "./qr";
 import { renderLabelSvg, textBaselineY } from "./svg";
 import { parseSvg, pathRects } from "./svg-parse";
-import { PART_TEMPLATE, PLACE_TEMPLATE, TOOL_TEMPLATE } from "./templates";
+import {
+  layoutFor,
+  PART_TEMPLATE,
+  PLACE_TEMPLATE,
+  TOOL_TEMPLATE,
+} from "./templates";
 
 const payload = buildLabelUrl("https://bindex.example.com", "7K3M9Q");
 const part = fitLabel({
@@ -206,5 +212,118 @@ describe("renderLabelSvg", () => {
       },
     );
     expect(result?.text).toBe(payload);
+  });
+});
+
+describe("the large preview", () => {
+  const largeContent = largePart({
+    spec: "M3×5×4",
+    name: "Heat-set insert",
+    material: "Brass",
+    code: "7K3M9Q",
+  });
+  const large = fitLargeLabel({
+    template: LARGE_TEMPLATES.part,
+    content: largeContent,
+    qrPayload: payload,
+  });
+  const svg = renderLabelSvg(LARGE_TEMPLATES.part, large, { dpmm: 8 });
+  const parsed = parseSvg(svg);
+
+  it("has viewBox 0 0 400 320, the QR at 24,146 at magnification 6 and the mark at 4 per unit", () => {
+    expect(parsed.viewBox).toBe("0 0 400 320");
+    const qr = pathRects(
+      parsed.elements.find((e) => e.field === "qr")?.d ?? "",
+    );
+    expect(Math.min(...qr.map((r) => r.x))).toBe(24);
+    expect(Math.min(...qr.map((r) => r.y))).toBe(146);
+    expect(Math.max(...qr.map((r) => r.x + r.w))).toBe(24 + 150);
+    expect(Math.max(...qr.map((r) => r.y + r.h))).toBe(146 + 150);
+    expect(qr.every((r) => r.h === 6 && r.w % 6 === 0)).toBe(true);
+    const mark = pathRects(
+      parsed.elements.find((e) => e.field === "mark")?.d ?? "",
+    );
+    expect(Math.min(...mark.map((r) => r.x))).toBe(352);
+    expect(Math.max(...mark.map((r) => r.x + r.w))).toBe(352 + 32);
+    expect(Math.max(...mark.map((r) => r.y + r.h))).toBe(272 + 32);
+    expect(mark.every((r) => r.w % 4 === 0 && r.h % 4 === 0)).toBe(true);
+  });
+
+  it("draws the small preview's mark exactly as it did (3 per unit at 8, 4 at 12)", () => {
+    for (const [dpmm, unit] of [
+      [8, 3],
+      [12, 4],
+    ] as const) {
+      const mark = pathRects(
+        parseSvg(renderLabelSvg(PART_TEMPLATE, part, { dpmm })).elements.find(
+          (e) => e.field === "mark",
+        )?.d ?? "",
+      );
+      expect(mark.every((r) => r.w % unit === 0 && r.h % unit === 0)).toBe(
+        true,
+      );
+    }
+  });
+
+  it("draws the mark at 6 per unit and the QR at magnification 9 at 12 dots/mm", () => {
+    const at12 = parseSvg(
+      renderLabelSvg(LARGE_TEMPLATES.part, large, { dpmm: 12 }),
+    );
+    expect(at12.viewBox).toBe("0 0 600 480");
+    const qr = pathRects(at12.elements.find((e) => e.field === "qr")?.d ?? "");
+    expect(Math.min(...qr.map((r) => r.x))).toBe(36);
+    expect(Math.min(...qr.map((r) => r.y))).toBe(219);
+    expect(qr.every((r) => r.h === 9)).toBe(true);
+    const mark = pathRects(
+      at12.elements.find((e) => e.field === "mark")?.d ?? "",
+    );
+    expect(Math.min(...mark.map((r) => r.x))).toBe(528);
+    expect(mark.every((r) => r.w % 6 === 0 && r.h % 6 === 0)).toBe(true);
+    expect(Math.max(...mark.map((r) => r.y + r.h))).toBe(408 + 48);
+  });
+
+  it("draws the name first and the code last", () => {
+    expect(parsed.texts[0]).toBe("HEAT-SET INSERT");
+    expect(parsed.texts.at(-1)).toBe("7K3M9Q");
+  });
+
+  it.each([
+    ["version 2", payload],
+    [
+      "version 3",
+      buildLabelUrl(
+        "https://inventory.workshop-garage.bindex.example.com",
+        "7K3M9Q",
+      ),
+    ],
+  ])("draws a QR code that decodes (%s, 8 and 12 dots/mm)", async (_v, qrPayload) => {
+    for (const dpmm of [8, 12]) {
+      const fitted = fitLargeLabel({
+        template: LARGE_TEMPLATES.part,
+        content: largeContent,
+        qrPayload,
+      });
+      const layout = layoutFor(LARGE_TEMPLATES.part, { dpmm });
+      const out = renderLabelSvg(LARGE_TEMPLATES.part, fitted, { dpmm });
+      const rects = pathRects(
+        parseSvg(out).elements.find((e) => e.field === "qr")?.d ?? "",
+      );
+      const w = layout.width;
+      const h = layout.height;
+      const data = new Uint8ClampedArray(w * h * 4).fill(255);
+      for (const r of rects) {
+        for (let y = r.y; y < r.y + r.h; y += 1) {
+          for (let x = r.x; x < r.x + r.w; x += 1) {
+            const i = (y * w + x) * 4;
+            data[i] = data[i + 1] = data[i + 2] = 0;
+          }
+        }
+      }
+      const [result] = await readBarcodes(
+        { data, width: w, height: h, colorSpace: "srgb" } as ImageData,
+        { formats: ["QRCode"] },
+      );
+      expect(result?.text).toBe(qrPayload);
+    }
   });
 });

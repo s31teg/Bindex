@@ -24,10 +24,8 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
   await connection();
   await requireUserOrRedirect();
   const db = getDb();
-  const [{ choices, printer, formats }, baseUrl] = await Promise.all([
-    loadPrinterPage(db, requestedId),
-    labelBaseUrl(db),
-  ]);
+  const [{ choices, printer, formats, largeLabels, roll }, baseUrl] =
+    await Promise.all([loadPrinterPage(db, requestedId), labelBaseUrl(db)]);
 
   if (!printer) {
     return (
@@ -59,9 +57,18 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
           />
         )}
         {/* key: switching printer resets every section's form state. */}
-        <StatusSection key={`s-${printer.id}`} printer={printer} />
+        <StatusSection
+          key={`s-${printer.id}`}
+          printer={printer}
+          roll={largeLabels ? roll : null}
+        />
         <ConnectionSection key={`c-${printer.id}`} printer={printer} />
-        <MediaSection key={`m-${printer.id}`} printer={printer} />
+        <MediaSection
+          key={`m-${printer.id}`}
+          printer={printer}
+          largeLabels={largeLabels}
+          roll={roll}
+        />
         <FormatsSection
           key={`f-${printer.id}`}
           printer={printer}

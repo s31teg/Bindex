@@ -21,6 +21,8 @@
   --on-accent: #ffffff;
   --accent-quiet: #e6e8ff;
   --ok-glyph: #15904a;
+  --ok-fill: #3dbe6e;
+  --on-ok-fill: #0e0f12;
   --warn-fill: #f2b200;
   --on-warn-fill: #0e0f12;
   --danger-fill: #9a1019;
@@ -52,6 +54,8 @@
     --on-accent: #0e0f12;
     --accent-quiet: #262b5c;
     --ok-glyph: #3dbe6e;
+    --ok-fill: #3dbe6e;
+    --on-ok-fill: #0e0f12;
     --warn-fill: #ffd23f;
     --on-warn-fill: #0e0f12;
     --danger-fill: #f0443a;
@@ -87,6 +91,8 @@
   --color-on-accent: var(--on-accent);
   --color-accent-quiet: var(--accent-quiet);
   --color-ok-glyph: var(--ok-glyph);
+  --color-ok-fill: var(--ok-fill);
+  --color-on-ok-fill: var(--on-ok-fill);
   --color-warn-fill: var(--warn-fill);
   --color-on-warn-fill: var(--on-warn-fill);
   --color-danger-fill: var(--danger-fill);

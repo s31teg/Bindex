@@ -1,5 +1,6 @@
 import { cx } from "@/components/ui/cx";
 import type { FittedLabel } from "@/lib/labels/fit";
+import { type LabelSize, sizeWords } from "@/lib/labels/sizes";
 import { renderLabelSvg } from "@/lib/labels/svg";
 import type { Dpmm, LabelTemplate } from "@/lib/labels/templates";
 
@@ -20,6 +21,16 @@ export type LabelPreviewProps = {
   glyphWidthRatio?: number;
   /** Draw the Bindex mark (default true). */
   showMark?: boolean;
+  /**
+   * For two previews side by side: the frame shrinks with its figure instead
+   * of overflowing it by its border, so both fit one row at one scale.
+   */
+  fit?: boolean;
+  /**
+   * The label's size, for the caption: "50 × 40 mm". Left out, the caption is
+   * worked out from the template and `dpmm`.
+   */
+  size?: LabelSize;
   /** Copies to print, for the caption. */
   copies?: number;
   /** Replaces the caption, for "Sending to ZD420d…". */
@@ -48,6 +59,8 @@ export function LabelPreview({
   dpmm,
   glyphWidthRatio,
   showMark,
+  fit = false,
+  size: labelSize,
   copies,
   caption,
   className,
@@ -62,7 +75,7 @@ export function LabelPreview({
   const size = labelSizeMm(template, dots);
   const text =
     caption ??
-    `${size.width} × ${size.height} mm${
+    `${labelSize ? sizeWords(labelSize) : `${size.width} × ${size.height} mm`}${
       copies === undefined
         ? ""
         : ` · ${copies} ${copies === 1 ? "copy" : "copies"}`
@@ -70,7 +83,9 @@ export function LabelPreview({
   const alt = `Label: ${data.lines.filter(Boolean).join(", ")}`;
   return (
     <figure className={cx("m-0 flex flex-col items-start gap-2", className)}>
-      <span className="box-content block max-w-full flex-none overflow-hidden rounded-lg border border-line bg-label-paper">
+      <span
+        className={`${fit ? "box-border" : "box-content"} block max-w-full flex-none overflow-hidden rounded-lg border border-line bg-label-paper`}
+      >
         {/* biome-ignore lint/performance/noImgElement: an inline SVG data URI; next/image adds nothing */}
         <img
           src={src}

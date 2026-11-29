@@ -16,12 +16,13 @@ export const PRINTER_RECHECK_EVENT = "bindex:printer-recheck";
 export function LabelsStatusStrip({
   printerId,
   name,
-  sizeMm,
+  size,
   initial,
 }: {
   printerId: string;
   name: string;
-  sizeMm: string;
+  /** "35×15 mm", or "50 × 40 mm roll" when the owner said that roll is in. */
+  size: string;
   initial: PrinterStateView;
 }) {
   const [view, setView] = useState(initial);
@@ -46,7 +47,7 @@ export function LabelsStatusStrip({
   return (
     <PrinterStateStrip
       view={view}
-      detail={`${name} · ${sizeMm} mm`}
+      detail={`${name} · ${size}`}
       action={
         <Button variant="secondary" href="/settings/printer">
           Printer

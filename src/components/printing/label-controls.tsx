@@ -1,7 +1,13 @@
 "use client";
 
 import { Printer, TriangleAlert } from "lucide-react";
-import { type MouseEvent, type ReactNode, useState } from "react";
+import {
+  Fragment,
+  type MouseEvent,
+  type ReactNode,
+  useRef,
+  useState,
+} from "react";
 import { ActionBar } from "@/components/action-bar";
 import { LabelPreview } from "@/components/label-preview";
 import {
@@ -12,9 +18,21 @@ import {
   Toggle,
 } from "@/components/ui";
 import type { FittedLabel } from "@/lib/labels/fit";
+import { type LabelSize, templateFor } from "@/lib/labels/sizes";
 import type { LabelTemplate } from "@/lib/labels/templates";
+import { showsShortSentence } from "./after-print";
+import {
+  browserHref,
+  browserWords,
+  mergeWarnings,
+  printWords,
+  SIZES_IN_ORDER,
+  sizeButtonRole,
+} from "./label-sizes";
 import { type ActionOutcome, type Note, ResultNote } from "./note";
 import { savedBeforePrint } from "./saved-before-print";
+import { PrintResult, type RollActions } from "./sent-note";
+import { useAfterPrint } from "./use-after-print";
 import { UNREACHABLE_NOTE, useBusyNote } from "./use-busy-note";
 import { useLatestSave } from "./use-latest-save";
 
@@ -22,7 +40,27 @@ const MAX_BAG_QTY = 1_000_000_000;
 
 type NoteAction = (input: unknown) => Promise<ActionOutcome<Note>>;
 
-export type LabelControlsProps = {
+/**
+ * What the second label size adds to the block. With "Print 50 x 40 mm labels
+ * too" off, `large` and `roll` are null and the block is what it always was.
+ */
+export type LabelSizesProps = {
+  /** The same label as a 50 x 40 mm label: what it says, and what to warn about. */
+  large: null | {
+    data: FittedLabel;
+    warnings: string[];
+  };
+  /**
+   * Which roll the default printer holds, in words, and which size is the
+   * primary button (the size of that roll). Null with the setting off, and
+   * with no printer.
+   */
+  roll: null | { line: string; primary: LabelSize };
+  /** What a label popup does after a label is sent. */
+  afterPrint: "close" | "stay";
+};
+
+export type LabelControlsProps = Partial<LabelSizesProps> & {
   /** What the label is for: an item or a place. Plain data. */
   target: { itemId: string } | { locationId: string };
   /** The short code in the QR address, for the browser print link. */
@@ -59,6 +97,11 @@ export type LabelControlsProps = {
   defaultCopies: number;
   printAction: NoteAction;
   saveQtyAction: NoteAction;
+  /**
+   * The two buttons of the roll refusal: Calibrate, and "The 50 × 40 mm roll
+   * is in". Without them the refusal shows its steps only.
+   */
+  rollActions?: RollActions;
   /** Delay before a typed bag quantity is saved. */
   saveDelayMs?: number;
 };
@@ -68,6 +111,11 @@ export type LabelControlsProps = {
  * warnings, the bag quantity, the copies and the print buttons. "Print label"
  * sends to the default printer; "Print in browser" opens the print page. With
  * no printer set up the browser print is the primary action.
+ *
+ * With "Print 50 x 40 mm labels too" on (`large` is set) there are two
+ * previews at one scale and a button for each size, always "Print 35 × 15 mm"
+ * then "Print 50 × 40 mm". After a label is sent the result is a green notice
+ * under the buttons, and in a popup the popup then closes (see after-print.ts).
  */
 export function LabelControls({
   target,
@@ -84,7 +132,11 @@ export function LabelControls({
   defaultCopies,
   printAction,
   saveQtyAction,
+  rollActions,
   saveDelayMs = 700,
+  large = null,
+  roll = null,
+  afterPrint = "close",
 }: LabelControlsProps) {
   const [copies, setCopies] = useState(Math.max(1, defaultCopies));
   const [bagOn, setBagOn] = useState(bag?.on ?? false);
@@ -96,6 +148,13 @@ export function LabelControls({
   const needsQty = bagOn && qty === null;
   const itemId = "itemId" in target ? target.itemId : null;
   const print = useBusyNote();
+  const resultRef = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const { inPopup, closing, keepOpen } = useAfterPrint(
+    print.note,
+    afterPrint,
+    resultRef,
+  );
   // The bag quantity is typed and saved on its own: a quantity is never
   // dropped. While a save runs the newest value waits for it, and a value that
   // waits when this unmounts is saved (see pending-save.ts).
@@ -109,7 +168,12 @@ export function LabelControls({
   );
 
   const kind = "itemId" in target ? "item" : "place";
-  const browserHref = `/labels/print?${kind}=${encodeURIComponent(code)}&copies=${copies}`;
+  const two = large !== null;
+  // With no printer, nothing says which roll is in: the 35 × 15 mm label leads.
+  const primarySize: LabelSize = roll?.primary ?? "35x15";
+  const hrefFor = (size: LabelSize | null) =>
+    browserHref(kind, code, copies, size);
+  const browserHrefOne = hrefFor(null);
 
   const inBar = primary && barLead !== undefined;
 
@@ -123,15 +187,31 @@ export function LabelControls({
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0)
       return;
     event.preventDefault();
+    const href = event.currentTarget.getAttribute("href") ?? browserHrefOne;
     void (async () => {
       try {
         const refused = await savedBeforePrint(saver);
         if (refused) print.setNote(refused);
-        else window.location.assign(browserHref);
+        else window.location.assign(href);
       } catch {
         print.setNote(UNREACHABLE_NOTE);
       }
     })();
+  }
+
+  /** After "The 50 × 40 mm roll is in": focus goes to the print button that now fits. */
+  function focusPrint(size: LabelSize) {
+    setTimeout(() => {
+      const buttons = root.current?.querySelectorAll<HTMLElement>(
+        `[data-print-size="${size}"]`,
+      );
+      for (const button of buttons ?? []) {
+        if (button.offsetParent !== null) {
+          button.focus();
+          return;
+        }
+      }
+    }, 0);
   }
 
   /** Print label to the printer, or Print in browser when there is none. */
@@ -147,13 +227,13 @@ export function LabelControls({
         block
         className={className}
         disabled={needsQty}
-        busy={print.busy === "print"}
+        busy={print.busy === "print:35x15"}
         busyLabel={`Sending to ${printerName}…`}
         onClick={() =>
-          print.run("print", async () => {
+          print.run("print:35x15", async () => {
             const refused = await savedBeforePrint(saver);
             if (refused) return { ok: true, data: refused };
-            return printAction({ target, copies });
+            return printAction({ target, copies, size: "35x15" });
           })
         }
       >
@@ -166,7 +246,7 @@ export function LabelControls({
         icon={Printer}
         block
         className={className}
-        href={browserHref}
+        href={browserHrefOne}
         disabled={needsQty}
         onClick={openBrowserPrint}
       >
@@ -175,24 +255,121 @@ export function LabelControls({
     );
   }
 
+  /** The button of one size, with two sizes on: to the printer, or the browser when there is none. */
+  function sizeButton(
+    size: LabelSize,
+    options: { className?: string; bar?: boolean } = {},
+  ): ReactNode {
+    const variant = sizeButtonRole(size, primarySize, primary);
+    const key = `print:${size}`;
+    const words = printWords(size);
+    // The phone bar has room for the size only, and no icon: both bar buttons stay whole at 320 px.
+    const shown = options.bar ? words.replace(/ mm$/, "") : words;
+    if (!printerName) {
+      return (
+        <Button
+          variant={variant}
+          size="lg"
+          icon={options.bar ? undefined : Printer}
+          block
+          className={options.className}
+          href={hrefFor(size)}
+          disabled={needsQty}
+          aria-label={options.bar ? `${words} in browser` : browserWords(size)}
+          data-print-size={size}
+          onClick={openBrowserPrint}
+        >
+          {options.bar ? shown : browserWords(size)}
+        </Button>
+      );
+    }
+    return (
+      <Button
+        variant={variant}
+        size="lg"
+        icon={options.bar ? undefined : Printer}
+        block
+        className={options.className}
+        aria-label={options.bar ? words : undefined}
+        data-print-size={size}
+        disabled={needsQty}
+        busy={print.busy === key}
+        held={print.busy !== null && print.busy !== key}
+        busyLabel={`Sending to ${printerName}…`}
+        onClick={() =>
+          print.run(key, async () => {
+            const refused = await savedBeforePrint(saver);
+            if (refused) return { ok: true, data: refused };
+            return printAction({ target, copies, size });
+          })
+        }
+      >
+        {shown}
+      </Button>
+    );
+  }
+
+  const result = (
+    <PrintResult
+      ref={resultRef}
+      note={print.note}
+      short={showsShortSentence(afterPrint, inPopup)}
+      closing={closing}
+      onKeepOpen={keepOpen}
+      rollActions={rollActions}
+      onNote={print.setNote}
+      onRollSaved={focusPrint}
+    />
+  );
+
   return (
-    <div className="flex flex-col gap-4">
-      <LabelPreview
-        template={template}
-        data={data}
-        dpmm={dpmm}
-        glyphWidthRatio={glyphWidthRatio}
-        copies={copies}
-        className="max-w-full"
-      />
-      {warnings.length > 0 && (
+    <div ref={root} className="flex flex-col gap-4">
+      {large ? (
+        // One scale: each preview grows in proportion to its label's width in mm.
+        <div className="flex items-start gap-3">
+          <LabelPreview
+            template={template}
+            data={data}
+            dpmm={dpmm}
+            glyphWidthRatio={glyphWidthRatio}
+            size="35x15"
+            copies={copies}
+            fit
+            className="min-w-0 flex-[35_1_0]"
+          />
+          <LabelPreview
+            template={templateFor(template.kind, "50x40")}
+            data={large.data}
+            dpmm={dpmm}
+            glyphWidthRatio={glyphWidthRatio}
+            size="50x40"
+            copies={copies}
+            fit
+            className="min-w-0 flex-[50_1_0]"
+          />
+        </div>
+      ) : (
+        <LabelPreview
+          template={template}
+          data={data}
+          dpmm={dpmm}
+          glyphWidthRatio={glyphWidthRatio}
+          size="35x15"
+          copies={copies}
+          className="max-w-full"
+        />
+      )}
+      {(large ? mergeWarnings(warnings, large.warnings) : warnings).length >
+        0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">
-          {warnings.map((warning) => (
-            <li key={warning} className="type-small flex items-start gap-2">
-              <Icon icon={TriangleAlert} size={16} className="mt-0.5" />
-              <span className="min-w-0 break-words">{warning}</span>
-            </li>
-          ))}
+          {(large ? mergeWarnings(warnings, large.warnings) : warnings).map(
+            (warning) => (
+              <li key={warning} className="type-small flex items-start gap-2">
+                <Icon icon={TriangleAlert} size={16} className="mt-0.5" />
+                <span className="min-w-0 break-words">{warning}</span>
+              </li>
+            ),
+          )}
         </ul>
       )}
 
@@ -271,47 +448,105 @@ export function LabelControls({
         />
       </div>
 
-      <div className="flex flex-col gap-2">
-        {inBar
-          ? // On a phone the bar below carries Print label, so the card does not
-            // repeat it (a screen reader would hear it twice). From 1024 px
-            // there is no bar: Print label is the primary here.
-            printButton("primary", "max-lg:hidden")
-          : printButton(primary ? "primary" : "secondary")}
-        {printerName && (
-          <Button
-            variant={primary && !inBar ? "secondary" : "ghost"}
-            size="lg"
-            block
-            href={browserHref}
-            disabled={needsQty}
-            onClick={openBrowserPrint}
-          >
-            Print in browser
-          </Button>
-        )}
-        {!printerName && (
-          <p className="type-small text-muted">
-            No printer is set up, so labels print from the browser.{" "}
-            <a
-              href="/settings/printer"
-              className="inline-flex min-h-11 items-center text-accent underline underline-offset-2"
+      {two ? (
+        <div className="flex flex-col gap-2">
+          {printerName && roll && <p className="type-small m-0">{roll.line}</p>}
+          {SIZES_IN_ORDER.map((size) => (
+            <Fragment key={size}>
+              {sizeButton(
+                size,
+                // On a phone the bar carries the primary size: the card does not repeat it.
+                inBar && size === primarySize
+                  ? { className: "max-lg:hidden" }
+                  : {},
+              )}
+            </Fragment>
+          ))}
+          {result}
+          {printerName && (
+            // The caption has its own line and the two sizes sit side by side:
+            // the row never breaks between them, even at 320 px.
+            <div className="flex flex-col">
+              <span className="type-small text-muted">Print in browser</span>
+              <div className="flex flex-wrap items-center gap-x-2">
+                {SIZES_IN_ORDER.map((size) => (
+                  <Button
+                    key={size}
+                    variant="ghost"
+                    href={hrefFor(size)}
+                    disabled={needsQty}
+                    held={print.busy !== null}
+                    aria-label={browserWords(size)}
+                    onClick={openBrowserPrint}
+                  >
+                    {size === "50x40" ? "50 × 40 mm" : "35 × 15 mm"}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
+          {!printerName && (
+            <p className="type-small text-muted">
+              No printer is set up, so labels print from the browser.{" "}
+              <a
+                href="/settings/printer"
+                className="inline-flex min-h-11 items-center text-accent underline underline-offset-2"
+              >
+                Set up a printer
+              </a>
+            </p>
+          )}
+          {needsQty && (
+            <p className="type-small m-0 text-muted">
+              Enter the pieces in the bag to print.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {inBar
+            ? // On a phone the bar below carries Print label, so the card does not
+              // repeat it (a screen reader would hear it twice). From 1024 px
+              // there is no bar: Print label is the primary here.
+              printButton("primary", "max-lg:hidden")
+            : printButton(primary ? "primary" : "secondary")}
+          {printerName && (
+            <Button
+              variant={primary && !inBar ? "secondary" : "ghost"}
+              size="lg"
+              block
+              href={browserHrefOne}
+              disabled={needsQty}
+              onClick={openBrowserPrint}
             >
-              Set up a printer
-            </a>
-          </p>
-        )}
-        {needsQty && (
-          <p className="type-small m-0 text-muted">
-            Enter the pieces in the bag to print.
-          </p>
-        )}
-        <ResultNote note={print.note} />
-      </div>
+              Print in browser
+            </Button>
+          )}
+          {!printerName && (
+            <p className="type-small text-muted">
+              No printer is set up, so labels print from the browser.{" "}
+              <a
+                href="/settings/printer"
+                className="inline-flex min-h-11 items-center text-accent underline underline-offset-2"
+              >
+                Set up a printer
+              </a>
+            </p>
+          )}
+          {needsQty && (
+            <p className="type-small m-0 text-muted">
+              Enter the pieces in the bag to print.
+            </p>
+          )}
+          {result}
+        </div>
+      )}
       {inBar && (
         <ActionBar label="Item actions" className="lg:hidden">
           {barLead}
-          {printButton("primary")}
+          {two
+            ? sizeButton(primarySize, { bar: true })
+            : printButton("primary")}
         </ActionBar>
       )}
     </div>

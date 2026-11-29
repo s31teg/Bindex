@@ -10,8 +10,9 @@ import {
 } from "vitest";
 import { printers } from "@/server/db/schema";
 import { UnavailableError } from "@/server/errors";
+import { setLargeLabels } from "@/server/printing/rolls";
 import { setZebraTimeouts } from "@/server/printing/zebra-client";
-import { setSetting } from "@/server/services/settings";
+import { getSetting, setSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
 import { makePrinter } from "../../../../../test/helpers/factories";
 import {
@@ -33,6 +34,7 @@ import {
   saveMediaHandler,
   saveTuningHandler,
   sendRawHandler,
+  setRollHandler,
   setStoredFormatsHandler,
   testConnectionHandler,
 } from "./handlers";
@@ -41,6 +43,7 @@ import {
   applyMediaSchema,
   createPrinterSchema,
   saveMediaSchema,
+  setRollSchema,
   tuningSchema,
 } from "./schemas";
 
@@ -469,5 +472,102 @@ describe("advanced", () => {
     const note = await deletePrinterHandler({ printerId: printer.id }, ctx());
     expect(note.text).toContain("Deleted Workshop Zebra");
     expect((await loadPrinterPage(t.db)).printer).toBeNull();
+  });
+});
+
+describe("the roll of a printer", () => {
+  it("setRoll saves it, says so, and sends nothing to the printer", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { name: "ZD420-203dpi" });
+    await setLargeLabels(t.db, true);
+    const note = await setRollHandler(
+      setRollSchema.parse({ printerId: printer.id, roll: "50x40" }),
+      ctx(),
+    );
+    expect(note).toEqual({
+      tone: "ok",
+      text: "Saved. ZD420-203dpi has the 50 × 40 mm roll in.",
+    });
+    expect(await getSetting(t.db, "labelRolls")).toEqual({
+      [printer.id]: "50x40",
+    });
+    expect(zebra.jobs).toHaveLength(0);
+    const page = await loadPrinterPage(t.db);
+    expect(page.largeLabels).toBe(true);
+    expect(page.roll).toBe("50x40");
+  });
+
+  it("the page data: setting off means no roll control and the 35 × 15 mm roll", async () => {
+    const zebra = await fake();
+    await printerFor(zebra);
+    const page = await loadPrinterPage(t.db);
+    expect(page.largeLabels).toBe(false);
+    expect(page.roll).toBe("35x15");
+    expect(page.formats).toHaveLength(7);
+  });
+
+  it("the stored formats card lists the three BXW rows only for a 50 × 40 printer with the setting on", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setLargeLabels(t.db, true);
+    expect((await loadPrinterPage(t.db)).formats).toHaveLength(7);
+    await setRollHandler({ printerId: printer.id, roll: "50x40" }, ctx());
+    const page = await loadPrinterPage(t.db);
+    expect(page.formats.map((format) => format.name).slice(7)).toEqual([
+      "BXW1A",
+      "BXW1B",
+      "BXW1C",
+    ]);
+    expect(page.formats.every((format) => format.state === "missing")).toBe(
+      true,
+    );
+    // With the setting off it is the seven again.
+    await setLargeLabels(t.db, false);
+    expect((await loadPrinterPage(t.db)).formats).toHaveLength(7);
+  });
+
+  it("choosing the 50 × 40 mm roll with the setting off is refused in words", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await expect(
+      setRollHandler({ printerId: printer.id, roll: "50x40" }, ctx()),
+    ).rejects.toThrow(
+      "50 × 40 mm labels are turned off. Turn them on in Settings, Labels.",
+    );
+  });
+
+  it("Install or verify on a fresh 35 × 15 printer still says Installed 7 formats, setting on or off", async () => {
+    for (const on of [false, true]) {
+      await resetData(t.db);
+      await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+      if (on) await setLargeLabels(t.db, true);
+      const zebra = await fake();
+      const printer = await printerFor(zebra);
+      const note = await installOrVerifyHandler(
+        { printerId: printer.id },
+        ctx(),
+      );
+      expect(note.text).toMatch(
+        /^Installed 7 formats \(BXP1A, BXP1B, BXP1C, BXL1A, BXL1B, BXL1C, BXT1A\)/,
+      );
+      expect(note.text).toContain("All 7 are now on the printer");
+    }
+  });
+
+  it("Install or verify on a 50 × 40 printer installs ten, and Remove Bindex formats removes them all", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRollHandler({ printerId: printer.id, roll: "50x40" }, ctx());
+    const note = await installOrVerifyHandler({ printerId: printer.id }, ctx());
+    expect(note.text).toContain("Installed 10 formats");
+    expect(note.text).toContain("BXW1A");
+    expect(zebra.state.files.size).toBe(10);
+    const removed = await removeFormatsHandler(
+      { printerId: printer.id },
+      ctx(),
+    );
+    expect(removed.text).toContain("Removed 10 Bindex formats");
+    expect(zebra.state.files.size).toBe(0);
   });
 });

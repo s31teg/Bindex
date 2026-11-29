@@ -105,3 +105,49 @@ describe("getPublicBaseUrl", () => {
     }
   });
 });
+
+describe("the label settings", () => {
+  const PRINTER = "6f1f5f0e-8a3b-4a52-9d57-0f6f4f3d2a11";
+
+  it("default to off, close and no rolls when unset", async () => {
+    expect(await getSetting(t.db, "largeLabels")).toBeUndefined();
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBeUndefined();
+    expect(await getSetting(t.db, "labelRolls")).toBeUndefined();
+  });
+
+  it("save and read back", async () => {
+    expect(await setSetting(t.db, "largeLabels", true)).toBe(true);
+    expect(await getSetting(t.db, "largeLabels")).toBe(true);
+    expect(await setSetting(t.db, "labelSheetAfterPrint", "stay")).toBe("stay");
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBe("stay");
+    const rolls = { [PRINTER]: "50x40" as const };
+    expect(await setSetting(t.db, "labelRolls", rolls)).toEqual(rolls);
+    expect(await getSetting(t.db, "labelRolls")).toEqual(rolls);
+    await clearSetting(t.db, "largeLabels");
+    await clearSetting(t.db, "labelSheetAfterPrint");
+    await clearSetting(t.db, "labelRolls");
+  });
+
+  it("reject bad values and keep the old one", async () => {
+    await setSetting(t.db, "labelSheetAfterPrint", "close");
+    await setSetting(t.db, "labelRolls", { [PRINTER]: "50x40" });
+    await expect(
+      setSetting(t.db, "largeLabels", "yes" as never),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      setSetting(t.db, "labelSheetAfterPrint", "open" as never),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      setSetting(t.db, "labelRolls", { [PRINTER]: "60x60" } as never),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      setSetting(t.db, "labelRolls", { "not-a-printer": "50x40" } as never),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBe("close");
+    expect(await getSetting(t.db, "labelRolls")).toEqual({
+      [PRINTER]: "50x40",
+    });
+    await clearSetting(t.db, "labelSheetAfterPrint");
+    await clearSetting(t.db, "labelRolls");
+  });
+});

@@ -6,6 +6,7 @@ import {
   readStoredStatus,
 } from "@/components/printing/printer-state";
 import type { StatusResult } from "@/components/printing/types";
+import { sizeWords } from "@/lib/labels/sizes";
 import type { ActionContext } from "@/server/actions";
 import { UnavailableError } from "@/server/errors";
 import {
@@ -27,6 +28,7 @@ import {
   updatePrinter,
   verifyFormats,
 } from "@/server/printing/printers";
+import { setRoll } from "@/server/printing/rolls";
 import { addressText } from "@/server/printing/zebra-client";
 import { labelBaseUrl } from "../../labels/base-url";
 import { formatRowsFor } from "./load";
@@ -37,6 +39,7 @@ import type {
   saveConnectionSchema,
   saveMediaSchema,
   sendRawSchema,
+  setRollSchema,
   storedFormatsSwitchSchema,
   tuningSchema,
 } from "./schemas";
@@ -188,6 +191,21 @@ export async function applyMediaHandler(
     details: [
       "The printer does not confirm settings. Print a test label to check them.",
     ],
+  };
+}
+
+/**
+ * Says which roll a printer holds. Bindex sends each size only to a printer
+ * set to that roll; nothing is sent to the printer by this.
+ */
+export async function setRollHandler(
+  data: In<typeof setRollSchema>,
+  { db }: Ctx,
+): Promise<Note> {
+  const { printer, roll } = await setRoll(db, data.printerId, data.roll);
+  return {
+    tone: "ok",
+    text: `Saved. ${printer.name} has the ${sizeWords(roll)} roll in.`,
   };
 }
 

@@ -14,13 +14,19 @@ import {
 } from "vitest";
 import type { ActionContext, ActionResult } from "@/server/actions";
 import { runAction } from "@/server/actions";
-import { intakes, items, stockMovements } from "@/server/db/schema";
+import {
+  intakes,
+  items,
+  labelPrintJobs,
+  stockMovements,
+} from "@/server/db/schema";
 import { resetEnvCache } from "@/server/env";
 import {
   NotFoundError,
   UnavailableError,
   ValidationError,
 } from "@/server/errors";
+import { setLargeLabels, setRoll } from "@/server/printing/rolls";
 import { getCodeFor } from "@/server/services/codes";
 import {
   createIntake,
@@ -851,6 +857,35 @@ describe("saveHandler", () => {
     );
     expect(result.label).toBe("printed");
     expect(result.message).toBe("Saved. Label sent to ZD420-203dpi.");
+  });
+
+  it("saves the item, prints nothing and says why when the default printer holds the 50 × 40 mm roll", async () => {
+    const zebra = await startFakeZebra();
+    fakes.push(zebra);
+    const printer = await makePrinter(t.db, {
+      name: "ZD420-203dpi",
+      port: zebra.port,
+      useStoredFormats: false,
+    });
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const { draft } = await readyDraft();
+    const result = await saveHandler(
+      saveSchema.parse({ id: draft.id, print: true }),
+      context(),
+    );
+    expect(result.label).toBe("unavailable");
+    expect(result.message).toBe(
+      "Saved. The label was not printed: ZD420-203dpi has the 50 × 40 mm roll in, not the 35 × 15 mm roll. Print it from the item.",
+    );
+    // The item exists; no connection was made, and no job was recorded.
+    expect(zebra.jobs).toHaveLength(0);
+    const saved = await t.db
+      .select()
+      .from(items)
+      .where(eq(items.id, result.itemId));
+    expect(saved).toHaveLength(1);
+    expect(await t.db.select().from(labelPrintJobs)).toHaveLength(0);
   });
 
   it("saves the item and says the label is waiting when the printer is off", async () => {

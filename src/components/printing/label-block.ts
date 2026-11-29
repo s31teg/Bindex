@@ -1,4 +1,4 @@
-import type { LabelControlsProps } from "./label-controls";
+import type { LabelControlsProps, LabelSizesProps } from "./label-controls";
 
 /**
  * What the label block (the preview, the bag quantity, the copies and the
@@ -18,8 +18,19 @@ export type LabelBlockData =
   /** The item or place does not exist (any more). */
   | { status: "not-found" };
 
-/** LabelControls without what the screen decides: where it sits and what it calls. */
+/**
+ * LabelControls without what the screen decides (where it sits and what it
+ * calls), and with what the two label sizes add. With "Print 50 x 40 mm labels
+ * too" off, `large` and `roll` are null and the rest is what it always was.
+ */
 export type LabelBlockControls = Omit<
   LabelControlsProps,
-  "primary" | "barLead" | "printAction" | "saveQtyAction" | "saveDelayMs"
->;
+  | "primary"
+  | "barLead"
+  | "printAction"
+  | "saveQtyAction"
+  | "saveDelayMs"
+  | "rollActions"
+  | keyof LabelSizesProps
+> &
+  LabelSizesProps;

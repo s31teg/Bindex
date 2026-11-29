@@ -11,6 +11,7 @@ import { PrintToolbar } from "./print-toolbar";
 import {
   drawPlan,
   NOTHING_CHOSEN,
+  otherSizeWords,
   type PrintRequest,
   planPrint,
 } from "./resolve";
@@ -48,12 +49,11 @@ async function Loaded({ searchParams }: { searchParams: SearchParams }) {
     place: first(params.place),
     jobs: first(params.jobs),
     copies: first(params.copies),
+    size: first(params.size),
   };
   const db = getDb();
-  const { labels, problems, drawn } = await drawPlan(
-    db,
-    await planPrint(db, request),
-  );
+  const plan = await planPrint(db, request);
+  const { labels, problems, drawn } = await drawPlan(db, plan);
 
   // Nothing named to print is not a failure: say what to do, as every empty screen does.
   if (problems.length === 1 && problems[0] === NOTHING_CHOSEN) {
@@ -78,7 +78,20 @@ async function Loaded({ searchParams }: { searchParams: SearchParams }) {
       {labels.length > 0 && (
         <PrintToolbar
           count={labels.length}
-          labels={drawn.map(({ target, copies }) => ({ target, copies }))}
+          size={plan.size}
+          labels={drawn.map(({ target, copies, size }) => ({
+            target,
+            copies,
+            size,
+          }))}
+          other={
+            plan.other
+              ? {
+                  words: otherSizeWords(plan.other),
+                  href: `/labels/print?jobs=${encodeURIComponent(request.jobs ?? "")}&size=${plan.other.size}`,
+                }
+              : null
+          }
           jobIds={drawn.flatMap((entry) =>
             entry.jobId === null ? [] : [entry.jobId],
           )}
@@ -106,7 +119,7 @@ async function Loaded({ searchParams }: { searchParams: SearchParams }) {
           )}
         </div>
       )}
-      {labels.length > 0 && <PrintSheet labels={labels} />}
+      {labels.length > 0 && <PrintSheet labels={labels} size={plan.size} />}
     </PageBody>
   );
 }

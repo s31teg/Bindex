@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createApiToken } from "@/server/auth/api-tokens";
 import { labelPrintJobs, stockMovements } from "@/server/db/schema";
+import { setLargeLabels, setRoll } from "@/server/printing/rolls";
 import { allocateCode } from "@/server/services/codes";
 import { setSetting } from "@/server/services/settings";
 import { addSupplierLink } from "@/server/services/suppliers";
@@ -1416,5 +1417,127 @@ describe("print_label", () => {
     const result = await call("print_label", { itemId: fx.screw.id }, printer);
     expect(result.isError).toBe(true);
     expect(textOf(result).length).toBeGreaterThan(10);
+  });
+
+  describe("two sizes", () => {
+    async function setUpTwoSizes() {
+      const zebra = await startFakeZebra();
+      fakes.push(zebra);
+      const row = await makePrinter(t.db, {
+        name: "ZD420-203dpi",
+        port: zebra.port,
+        useStoredFormats: false,
+      });
+      await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+      return { zebra, row };
+    }
+
+    it("the size defaults to 35x15 and the result carries it", async () => {
+      await setUpPrinter();
+      const result = await call(
+        "print_label",
+        { itemId: fx.screw.id },
+        printer,
+      );
+      expect(result.structuredContent).toMatchObject({
+        status: "sent",
+        size: "35x15",
+      });
+      const [job] = await t.db.select().from(labelPrintJobs);
+      expect(job?.template).toBe("part");
+    });
+
+    it("the tool says when to use 50x40", async () => {
+      const reply = await readRpc(
+        await handle(mcpPost(token, rpc("tools/list"))),
+      );
+      const tool = (
+        reply.result?.tools as { name: string; description: string }[]
+      ).find((entry) => entry.name === "print_label");
+      expect(tool?.description).toContain(
+        "use 50x40 only when the owner asked for a large label",
+      );
+    });
+
+    it("50x40 on the 50 × 40 roll is sent and the result says so", async () => {
+      const { zebra, row } = await setUpTwoSizes();
+      await setLargeLabels(t.db, true);
+      await setRoll(t.db, row.id, "50x40");
+      const result = await call(
+        "print_label",
+        { itemId: fx.screw.id, size: "50x40" },
+        printer,
+      );
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toMatchObject({
+        status: "sent",
+        size: "50x40",
+        copies: 1,
+      });
+      expect(textOf(result)).toContain("(50 × 40 mm)");
+      expect(zebra.jobs.map((job) => job.data).join("")).toContain("^PW400");
+      const [job] = await t.db.select().from(labelPrintJobs);
+      expect(job?.template).toBe("part-50x40");
+    });
+
+    it("a wrong roll is a tool error that says nothing was printed and not to call again", async () => {
+      const { zebra } = await setUpTwoSizes();
+      await setLargeLabels(t.db, true);
+      const result = await call(
+        "print_label",
+        { itemId: fx.screw.id, size: "50x40" },
+        printer,
+      );
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toBe(
+        "Nothing was printed. ZD420-203dpi has the 35 × 15 mm roll in, not the 50 × 40 mm roll. Ask the owner to load that roll and set it in Printer settings; do not call print_label again until they have.",
+      );
+      expect(zebra.jobs).toHaveLength(0);
+      expect(await t.db.select().from(labelPrintJobs)).toHaveLength(0);
+    });
+
+    it("a small label on a 50 × 40 roll is refused the same way", async () => {
+      const { zebra, row } = await setUpTwoSizes();
+      await setLargeLabels(t.db, true);
+      await setRoll(t.db, row.id, "50x40");
+      const result = await call(
+        "print_label",
+        { itemId: fx.screw.id },
+        printer,
+      );
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain(
+        "has the 50 × 40 mm roll in, not the 35 × 15 mm roll.",
+      );
+      expect(textOf(result)).toContain(
+        "do not call print_label again until they have",
+      );
+      expect(zebra.jobs).toHaveLength(0);
+    });
+
+    it("50x40 with the setting off is a tool error in the words of the setting", async () => {
+      const { zebra } = await setUpTwoSizes();
+      const result = await call(
+        "print_label",
+        { itemId: fx.screw.id, size: "50x40" },
+        printer,
+      );
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain(
+        "50 × 40 mm labels are turned off. Turn them on in Settings, Labels.",
+      );
+      expect(zebra.jobs).toHaveLength(0);
+      expect(await t.db.select().from(labelPrintJobs)).toHaveLength(0);
+    });
+
+    it("an unknown size is rejected", async () => {
+      await setUpPrinter();
+      const result = await call(
+        "print_label",
+        { itemId: fx.screw.id, size: "10x10" },
+        printer,
+      );
+      expect(result.isError).toBe(true);
+    });
   });
 });

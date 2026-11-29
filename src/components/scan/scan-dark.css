@@ -17,6 +17,8 @@
   --on-accent: #0e0f12;
   --accent-quiet: #262b5c;
   --ok-glyph: #3dbe6e;
+  --ok-fill: #3dbe6e;
+  --on-ok-fill: #0e0f12;
   --warn-fill: #ffd23f;
   --on-warn-fill: #0e0f12;
   --danger-fill: #f0443a;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LABEL_SIZES } from "@/lib/labels/sizes";
 
 /** Zod schemas of the label server actions: the tray, the label block and browser printing. Pure. */
 
@@ -19,9 +20,25 @@ const copies = z
   .min(1, "Print at least 1 copy")
   .max(100, "Print at most 100 copies");
 
+const size = z.enum(LABEL_SIZES, { error: "Choose a label size" });
+
 export const printLabelSchema = z.object({
   target,
   copies,
+  /** 35 x 15 mm unless said. */
+  size: size.default("35x15"),
+});
+
+/** The owner says which roll a printer holds, from a label popup. */
+export const setRollSchema = z.object({
+  printerId: z.uuid(),
+  roll: size,
+});
+
+/** Calibrate the printer after a roll change, from a label popup (the roll it is for is named in the note). */
+export const calibrateForRollSchema = z.object({
+  printerId: z.uuid(),
+  roll: size,
 });
 
 /** The label block of one item, for the part-label sheet. */
@@ -40,7 +57,7 @@ export const saveLabelQtySchema = z.object({
 
 export const recordBrowserPrintSchema = z.object({
   labels: z
-    .array(z.object({ target, copies }))
+    .array(z.object({ target, copies, size: size.optional() }))
     .min(1, "Choose something to print")
     .max(200),
 });

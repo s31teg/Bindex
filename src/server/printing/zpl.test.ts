@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildLabelUrl,
   fitLabel,
+  fitLargeLabel,
   getTemplate,
+  LARGE_TEMPLATES,
+  largePart,
   PART_TEMPLATE,
   PLACE_TEMPLATE,
   partLabel,
@@ -30,10 +33,12 @@ import {
   formatName,
   formatPath,
   listFormats,
+  listLargeFormats,
   MAX_COPIES,
   MAX_FIELD_BYTES,
   markGraphic,
   type PrinterProfile,
+  profileForTemplate,
 } from "./zpl";
 
 const printer: PrinterProfile = {
@@ -290,6 +295,24 @@ describe("the mark as ^GFA", () => {
 
   it("is not drawn at other scales", () => {
     expect(() => markGraphic(5)).toThrow(ValidationError);
+    expect(() => markGraphic(5)).toThrow(
+      "The mark is drawn at 3, 4 or 6 dots per unit, not 5",
+    );
+  });
+
+  it("draws 6 dots per unit: 48 x 48 dots, 288 bytes", () => {
+    const g = markGraphic(6);
+    expect([g.width, g.height, g.bytesPerRow, g.totalBytes]).toEqual([
+      48, 48, 6, 288,
+    ]);
+    expect(g.hex).toMatch(/^[0-9A-F]+$/);
+    expect(g.hex).toHaveLength(576);
+    expect(g.command).toBe(`^GFA,288,288,6,${g.hex}`);
+    // The same construction as at 4 per unit: one hex digit per unit, 6 dots each.
+    const rows = g.hex.match(/.{12}/g) ?? [];
+    expect(rows).toHaveLength(48);
+    expect(rows.slice(0, 18)).toEqual(Array(18).fill("FFF000000000"));
+    expect(rows.slice(36)).toEqual(Array(12).fill("FFFFFFFFFFFF"));
   });
 
   it("is left out when showMark is false", () => {
@@ -1109,6 +1132,293 @@ describe("the SVG preview and the ZPL put things in the same places", () => {
           expect(filled).toBe(bit === 1);
         }
       }
+    }
+  });
+});
+
+describe("the 50 x 40 mm label", () => {
+  const largePartTemplate = LARGE_TEMPLATES.part;
+  const largeInsert = fitLargeLabel({
+    template: largePartTemplate,
+    content: largePart({
+      spec: "M3×5×4",
+      name: "Heat-set insert",
+      material: "Brass",
+      code: "7K2Q9X",
+    }),
+    qrPayload: buildLabelUrl(BASE_URL, "7K2Q9X"),
+  });
+  const tuned = (dpmm: number): PrinterProfile => ({
+    ...printer,
+    dpmm,
+    labelWidthMm: "35.5",
+    labelHeightMm: "14.5",
+    offsetX: 6,
+    offsetY: 3,
+    qrYNudge: -4,
+    qrMagnification: 2,
+    darkness: 22,
+    speed: 3,
+  });
+  const plain = (dpmm: number): PrinterProfile => ({ ...printer, dpmm });
+  const mark4 = markGraphic(4).command;
+
+  it("inline job at 8 dots/mm", () => {
+    expect(
+      buildInlineJob({
+        template: largePartTemplate,
+        tier: largeInsert.tier,
+        data: largeInsert,
+        printer,
+        copies: 1,
+      }),
+    ).toBe(
+      [
+        "^XA",
+        "^CI28",
+        "^PW400",
+        "^LL320",
+        "^LH0,0",
+        "^BY2,3,1",
+        "^FO24,146^BQN,2,6^FH^FDMM,AHTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X^FS",
+        "^FO16,12^A0N,72,40^FH^FDHEAT-SET INSERT^FS",
+        "^FO16,88^A0N,32,22^FH^FDM3x5x4^FS",
+        "^FO198,130^A0N,32,22^FH^FDBRASS^FS",
+        "^FO198,268^A0N,28,20^FH^FD7K2Q9X^FS",
+        `^FO352,272${mark4}^FS`,
+        "^PQ1",
+        "^XZ",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("recall job at 8 dots/mm, with an empty line sent as a space", () => {
+    expect(
+      buildRecallJob({
+        template: largePartTemplate,
+        tier: largeInsert.tier,
+        data: largeInsert,
+        printer,
+        copies: 2,
+      }),
+    ).toBe(
+      [
+        "^XA",
+        "^CI28",
+        "^PW400",
+        "^LL320",
+        "^XFE:BXW1B.ZPL^FS",
+        "^FN1^FH^FDMM,AHTTPS://BINDEX.EXAMPLE.COM/I/7K2Q9X^FS",
+        "^FN2^FH^FDHEAT-SET INSERT^FS",
+        "^FN3^FH^FDM3x5x4^FS",
+        "^FN4^FH^FDBRASS^FS",
+        "^FN5^FH^FD ^FS",
+        "^FN6^FH^FD ^FS",
+        "^FN7^FH^FD7K2Q9X^FS",
+        "^PQ2",
+        "^XZ",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("stored format BXW1A at 8 dots/mm", () => {
+    expect(
+      buildStoredFormat({ template: largePartTemplate, tier: "A", printer }),
+    ).toBe(
+      [
+        "^XA",
+        "^DFE:BXW1A.ZPL^FS",
+        "^CI28",
+        "^LH0,0",
+        "^BY2,3,1",
+        "^FO24,146^BQN,2,6^FH^FN1^FS",
+        "^FO16,12^A0N,72,56^FH^FN2^FS",
+        "^FO16,88^A0N,32,22^FH^FN3^FS",
+        "^FO198,130^A0N,32,22^FH^FN4^FS",
+        "^FO198,170^A0N,32,22^FH^FN5^FS",
+        "^FO198,210^A0N,32,22^FH^FN6^FS",
+        "^FO198,268^A0N,28,20^FH^FN7^FS",
+        `^FO352,272${mark4}^FS`,
+        "^XZ",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("stored format BXW1A at 12 dots/mm: QR magnification 9, the mark 48 dots", () => {
+    const zpl = buildStoredFormat({
+      template: largePartTemplate,
+      tier: "A",
+      printer: plain(12),
+    });
+    expect(lines(zpl).slice(0, 7)).toEqual([
+      "^XA",
+      "^DFE:BXW1A.ZPL^FS",
+      "^CI28",
+      "^LH0,0",
+      "^BY2,3,1",
+      "^FO36,219^BQN,2,9^FH^FN1^FS",
+      "^FO24,18^A0N,108,84^FH^FN2^FS",
+    ]);
+    expect(zpl).toContain(`^FO528,408${markGraphic(6).command}^FS`);
+  });
+
+  it("names the formats BXW1A to BXW1C, apart from the seven small ones", () => {
+    expect(listLargeFormats(plain(8)).map((f) => f.name)).toEqual([
+      "BXW1A",
+      "BXW1B",
+      "BXW1C",
+    ]);
+    expect(listLargeFormats(plain(8)).map((f) => [f.kind, f.tier])).toEqual([
+      ["part", "A"],
+      ["part", "B"],
+      ["part", "C"],
+    ]);
+    const small = new Set(listFormats(plain(8)).map((f) => f.name));
+    for (const f of listLargeFormats(plain(8)))
+      expect(small.has(f.name)).toBe(false);
+    for (const kind of TEMPLATE_KINDS) {
+      expect(formatName(LARGE_TEMPLATES[kind], "B")).toBe("BXW1B");
+    }
+    expect(formatPath(formatName(largePartTemplate, "C"))).toBe("E:BXW1C.ZPL");
+  });
+
+  it("hashes: the same for every kind, any printer and either resolution's own set", () => {
+    expect(listLargeFormats(plain(8)).map((f) => f.hash)).toEqual([
+      "d64a61ce",
+      "512a69e8",
+      "6d0fcb1e",
+    ]);
+    expect(listLargeFormats(plain(12)).map((f) => f.hash)).toEqual([
+      "e80c052b",
+      "2d1aa677",
+      "84fad46f",
+    ]);
+    for (const dpmm of [8, 12]) {
+      const expected = listLargeFormats(plain(dpmm)).map((f) => f.hash);
+      expect(listLargeFormats(tuned(dpmm)).map((f) => f.hash)).toEqual(
+        expected,
+      );
+      for (const kind of TEMPLATE_KINDS) {
+        for (const [i, tier] of (["A", "B", "C"] as const).entries()) {
+          expect(
+            formatHash(
+              buildStoredFormat({
+                template: LARGE_TEMPLATES[kind],
+                tier,
+                printer: tuned(dpmm),
+              }),
+            ),
+          ).toBe(expected[i]);
+        }
+      }
+    }
+  });
+
+  it("a tuned printer's offsets, nudge and module size do not reach a large label", () => {
+    for (const dpmm of [8, 12]) {
+      const job = (p: PrinterProfile) => ({
+        template: largePartTemplate,
+        tier: largeInsert.tier,
+        data: largeInsert,
+        printer: p,
+        copies: 1,
+      });
+      expect(buildInlineJob(job(tuned(dpmm)))).toBe(
+        buildInlineJob(job(plain(dpmm))),
+      );
+      expect(buildRecallJob(job(tuned(dpmm)))).toBe(
+        buildRecallJob(job(plain(dpmm))),
+      );
+      expect(buildInlineJob(job(tuned(dpmm)))).toContain(
+        dpmm === 8 ? "^PW400\n^LL320\n^LH0,0" : "^PW600\n^LL480\n^LH0,0",
+      );
+    }
+  });
+
+  it("a large job never meets the QR-nudge refusal", () => {
+    const nudged: PrinterProfile = { ...tuned(8), qrYNudge: 40, offsetY: 90 };
+    expect(() =>
+      buildInlineJob({
+        template: largePartTemplate,
+        tier: largeInsert.tier,
+        data: largeInsert,
+        printer: nudged,
+        copies: 1,
+      }),
+    ).not.toThrow();
+  });
+
+  it("v3 prints inline at magnification 5 (8 dots/mm) and 7 (12 dots/mm), at the same origin", () => {
+    const longPayload = buildLabelUrl(
+      "https://inventory.workshop-garage.bindex.example.com",
+      "7K2Q9X",
+    );
+    const v3 = fitLargeLabel({
+      template: largePartTemplate,
+      content: largePart({ name: "Heat-set insert", code: "7K2Q9X" }),
+      qrPayload: longPayload,
+    });
+    const at = (dpmm: number) =>
+      buildInlineJob({
+        template: largePartTemplate,
+        tier: v3.tier,
+        data: v3,
+        printer: tuned(dpmm),
+        copies: 1,
+      });
+    expect(at(8)).toContain("^FO24,146^BQN,2,5^FH^FDMM,A");
+    expect(at(12)).toContain("^FO36,219^BQN,2,7^FH^FDMM,A");
+    // 29 modules x 5 = 145 dots: it ends at y 291, inside the 320 dots.
+    expect(146 + 29 * 5).toBe(291);
+  });
+
+  it("markGraphic is chosen by the layout: 4 per unit at 8 dots/mm, 6 at 12", () => {
+    const job = (dpmm: number) =>
+      buildInlineJob({
+        template: largePartTemplate,
+        tier: largeInsert.tier,
+        data: largeInsert,
+        printer: plain(dpmm),
+        copies: 1,
+      });
+    expect(job(8)).toContain(`^FO352,272${mark4}^FS`);
+    expect(job(12)).toContain(`^FO528,408${markGraphic(6).command}^FS`);
+  });
+
+  it("profileForTemplate leaves a small template's printer as it is", () => {
+    const p = tuned(8);
+    expect(profileForTemplate(PART_TEMPLATE, p)).toBe(p);
+    expect(profileForTemplate(PLACE_TEMPLATE, p)).toBe(p);
+  });
+
+  it("profileForTemplate gives a large template its own size and none of the tuning", () => {
+    expect(profileForTemplate(largePartTemplate, tuned(8))).toMatchObject({
+      dpmm: 8,
+      labelWidthMm: 50,
+      labelHeightMm: 40,
+      offsetX: 0,
+      offsetY: 0,
+      qrYNudge: 0,
+      qrMagnification: null,
+      darkness: 22,
+      speed: 3,
+    });
+  });
+
+  it("listFormats still returns exactly the seven small formats", () => {
+    for (const dpmm of [8, 12]) {
+      expect(listFormats(plain(dpmm)).map((f) => f.name)).toEqual([
+        "BXP1A",
+        "BXP1B",
+        "BXP1C",
+        "BXL1A",
+        "BXL1B",
+        "BXL1C",
+        "BXT1A",
+      ]);
     }
   });
 });

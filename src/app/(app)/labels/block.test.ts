@@ -38,7 +38,8 @@ vi.mock("@/server/printing/printers", async (importOriginal) => {
 });
 
 import { ConflictError } from "@/server/errors";
-import { loadLabelBlock } from "./block";
+import { setLargeLabels, setRoll } from "@/server/printing/rolls";
+import { loadLabelBlock, rollLine } from "./block";
 
 const t = setupTestDb();
 
@@ -174,5 +175,150 @@ describe("loadLabelBlock", () => {
     await expect(loadLabelBlock(t.db, { itemId: item.id })).rejects.toThrow(
       "boom",
     );
+  });
+});
+
+describe("the label block with two sizes", () => {
+  const insert = () =>
+    makeItem(t.db, {
+      name: "Digital calipers",
+      kind: "tool",
+      spec: "150 mm",
+      brand: "Brand X",
+    });
+
+  it("setting off: the block is exactly today's, large and roll null, afterPrint close", async () => {
+    await makePrinter(t.db, { name: "ZD420-203dpi" });
+    const controls = await ready({ itemId: (await insert()).id });
+    expect(controls.large).toBeNull();
+    expect(controls.roll).toBeNull();
+    expect(controls.afterPrint).toBe("close");
+    expect(Object.keys(controls).sort()).toEqual(
+      [
+        "afterPrint",
+        "bag",
+        "code",
+        "data",
+        "defaultCopies",
+        "dpmm",
+        "glyphWidthRatio",
+        "large",
+        "printerName",
+        "roll",
+        "target",
+        "template",
+        "warnings",
+      ].sort(),
+    );
+  });
+
+  it("setting on: both fittings, the roll line for one printer, and the primary is the roll's size", async () => {
+    await setLargeLabels(t.db, true);
+    const printer = await makePrinter(t.db, { name: "ZD420-203dpi" });
+    const item = await insert();
+    let controls = await ready({ itemId: item.id });
+    expect(controls.large?.data.lines[0]).toBe("DIGITAL CALIPERS");
+    expect(controls.large?.data.lines[1]).toBe("150 MM");
+    expect(controls.large?.data.lines.at(-1)).toBe(controls.code);
+    expect(controls.large?.data.tier).toBe("B");
+    expect(controls.large?.data.qrPayload).toBe(controls.data.qrPayload);
+    expect(controls.large?.warnings).toEqual([]);
+    // The small label is as it was.
+    expect(controls.template.kind).toBe("tool");
+    expect(controls.roll).toEqual({
+      line: "ZD420-203dpi has the 35 × 15 mm roll in.",
+      primary: "35x15",
+    });
+    await setRoll(t.db, printer.id, "50x40");
+    controls = await ready({ itemId: item.id });
+    expect(controls.roll).toEqual({
+      line: "ZD420-203dpi has the 50 × 40 mm roll in.",
+      primary: "50x40",
+    });
+    expect(JSON.parse(JSON.stringify(controls))).toEqual(controls);
+  });
+
+  it("setting on, two printers: each size names the printer it goes to, or that none has the roll", async () => {
+    await setLargeLabels(t.db, true);
+    const first = await makePrinter(t.db, { name: "Small one" });
+    const second = await makePrinter(t.db, { name: "Large one" });
+    const item = await insert();
+    let controls = await ready({ itemId: item.id });
+    expect(controls.roll).toEqual({
+      line: "35 × 15 mm prints on Small one. No printer has the 50 × 40 mm roll in.",
+      primary: "35x15",
+    });
+    await setRoll(t.db, second.id, "50x40");
+    controls = await ready({ itemId: item.id });
+    expect(controls.roll?.line).toBe(
+      "35 × 15 mm prints on Small one. 50 × 40 mm prints on Large one.",
+    );
+    // The primary follows the roll in the default printer.
+    await setRoll(t.db, first.id, "50x40");
+    controls = await ready({ itemId: item.id });
+    expect(controls.roll).toEqual({
+      line: "No printer has the 35 × 15 mm roll in. 50 × 40 mm prints on Small one.",
+      primary: "50x40",
+    });
+  });
+
+  it("setting on, no printer: both previews, no roll line", async () => {
+    await setLargeLabels(t.db, true);
+    const controls = await ready({ itemId: (await insert()).id });
+    expect(controls.printerName).toBeNull();
+    expect(controls.roll).toBeNull();
+    expect(controls.large?.data.lines[0]).toBe("DIGITAL CALIPERS");
+  });
+
+  it("a place has a large label too: its name is the hero", async () => {
+    await setLargeLabels(t.db, true);
+    const box = await makeLocation(t.db, { kind: "box", name: "Box 02" });
+    const controls = await ready({ locationId: box.id });
+    expect(controls.large?.data.lines[0]).toBe("BOX 02");
+    expect(controls.large?.data.lines.at(-1)).toBe(controls.code);
+  });
+
+  it("afterPrint follows the setting: close unless stay is chosen", async () => {
+    const item = await insert();
+    expect((await ready({ itemId: item.id })).afterPrint).toBe("close");
+    await setSetting(t.db, "labelSheetAfterPrint", "stay");
+    expect((await ready({ itemId: item.id })).afterPrint).toBe("stay");
+    await setSetting(t.db, "labelSheetAfterPrint", "close");
+    expect((await ready({ itemId: item.id })).afterPrint).toBe("close");
+  });
+});
+
+describe("rollLine", () => {
+  const a = { id: "a", name: "Alpha" };
+  const b = { id: "b", name: "Beta" };
+  const on = (rolls: Record<string, "35x15" | "50x40">) => ({
+    enabled: true,
+    rolls,
+  });
+
+  it("is null with no printer", () => {
+    expect(rollLine(on({}), [])).toBeNull();
+  });
+
+  it("one printer: its roll in words; the primary is that size", () => {
+    expect(rollLine(on({}), [a])).toEqual({
+      line: "Alpha has the 35 × 15 mm roll in.",
+      primary: "35x15",
+    });
+    expect(rollLine(on({ a: "50x40" }), [a])).toEqual({
+      line: "Alpha has the 50 × 40 mm roll in.",
+      primary: "50x40",
+    });
+  });
+
+  it("several printers: one sentence per size, 35 × 15 mm first, the default printer decides the primary", () => {
+    expect(rollLine(on({ b: "50x40" }), [a, b])).toEqual({
+      line: "35 × 15 mm prints on Alpha. 50 × 40 mm prints on Beta.",
+      primary: "35x15",
+    });
+    expect(rollLine(on({ a: "50x40", b: "50x40" }), [a, b])).toEqual({
+      line: "No printer has the 35 × 15 mm roll in. 50 × 40 mm prints on Alpha.",
+      primary: "50x40",
+    });
   });
 });

@@ -1282,7 +1282,7 @@ The address of a dowel pin, magnet, plunger or self-tapping screw has no `thread
 
 ### `GET /labels/preview` (read)
 
-The label as the printer would print it. Give exactly one of `itemId` or `locationId` (id or code); `printerId` picks the printer whose resolution is used, the default printer otherwise.
+The label as the printer would print it. Give exactly one of `itemId` or `locationId` (id or code); `printerId` picks the printer whose resolution is used, the default printer otherwise. `size` is `35x15` (the default) or `50x40` and picks the label: the 50 × 40 mm label has its own layout (the name is its top line), and the answer then has `widthMm` 50 and `heightMm` 40. It needs no setting to preview.
 
 ```sh
 curl "https://bindex.example.com/api/v1/labels/preview?itemId=Y2SFJW" -H "Authorization: Bearer bdx_..."
@@ -1292,6 +1292,7 @@ curl "https://bindex.example.com/api/v1/labels/preview?itemId=Y2SFJW" -H "Author
 {
   "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 280 120\">...</svg>",
   "template": "part",
+  "size": "35x15",
   "tier": "A",
   "lines": ["M3x8", "HEX SCREW", ""],
   "warnings": [],
@@ -1303,7 +1304,7 @@ curl "https://bindex.example.com/api/v1/labels/preview?itemId=Y2SFJW" -H "Author
 
 ### `POST /labels/print` (print)
 
-Prints labels, one job per target. `targets` holds 1 to 200 entries, each an item or a place (id or code) with `copies` (1 to 100, default 1). `printerId` picks a printer; otherwise the default.
+Prints labels, one job per target. `targets` holds 1 to 200 entries, each an item or a place (id or code) with `copies` (1 to 100, default 1). `printerId` picks a printer; otherwise the default. `size` is `35x15` (the default) or `50x40`, one size for every target of the call. A `50x40` label needs **Print 50 × 40 mm labels too** turned on in Settings, Labels; with it off the answer is a `400` ("50 × 40 mm labels are turned off. Turn them on in Settings, Labels."). A label is only sent to a printer whose roll, as the owner said it in Printer settings, is that size: when none is, or the given `printerId` holds the other roll, the answer is a `409` ("ZD420-203dpi has the 35 × 15 mm roll in, not the 50 × 40 mm roll." with one printer, "No printer has the 50 × 40 mm roll in." otherwise) and nothing is recorded or sent. Bindex never reads the roll from the printer, so on an instance with the setting on, a printer holding the 50 × 40 mm roll refuses its 35 × 15 mm labels with the same `409`. Every job in the answer, in `GET /print-jobs` and in the retry answers has `template` (`part`, `place` or `tool`) and `size`.
 
 ```sh
 curl -X POST https://bindex.example.com/api/v1/labels/print \
@@ -1318,8 +1319,8 @@ curl -X POST https://bindex.example.com/api/v1/labels/print \
   "printerId": "0c4f8a52-...",
   "warnings": [],
   "jobs": [
-    { "id": 41, "status": "sent", "copies": 2, "itemId": "2751225d-...", "template": "part", "attempts": 1, "requestedBy": "token:87934d83-...", "sentAt": "2026-11-27T12:20:01.000Z", "error": null, "...": "..." },
-    { "id": 42, "status": "sent", "copies": 1, "locationId": "d14112d4-...", "template": "place", "...": "..." }
+    { "id": 41, "status": "sent", "copies": 2, "itemId": "2751225d-...", "template": "part", "size": "35x15", "attempts": 1, "requestedBy": "token:87934d83-...", "sentAt": "2026-11-27T12:20:01.000Z", "error": null, "...": "..." },
+    { "id": 42, "status": "sent", "copies": 1, "locationId": "d14112d4-...", "template": "place", "size": "35x15", "...": "..." }
   ]
 }
 ```
@@ -1345,11 +1346,11 @@ curl "https://bindex.example.com/api/v1/print-jobs?status=failed,pending" -H "Au
 
 ### `POST /print-jobs/{id}/retry` (print)
 
-Sends a failed or waiting label again, rebuilt from the item's current data. Optional body `{"printerId": ...}`. A job that was sent, cancelled or printed from the browser is a `409`: print it again from the item. Answers like `POST /labels/print`.
+Sends a failed or waiting label again, rebuilt from the item's current data. Optional body `{"printerId": ...}`. A 50 × 40 mm label is sent again at its size, to a printer that holds that roll (its own printer when it does; otherwise the first that does, the default first), and is refused with the same `409` when none does, or with a `409` while the setting is off; the job is left exactly as it was. A job that was sent, cancelled or printed from the browser is a `409`: print it again from the item. Answers like `POST /labels/print`.
 
 ### `POST /print-jobs/retry-pending` (print)
 
-Retries every failed or waiting job of a printer (the default if `printerId` is not given), oldest first, as one write. Answers like `POST /labels/print`; with nothing waiting, `"mode": "none"` and `"jobs": []`.
+Retries every failed or waiting job of a printer (the default if `printerId` is not given), oldest first, as one write. Answers like `POST /labels/print`; with nothing waiting, `"mode": "none"` and `"jobs": []`. Only the waiting jobs whose size fits the roll the printer holds are taken (with 50 × 40 mm labels off, only the 35 × 15 mm ones); the others stay waiting, and `left` lists them: `"left": [{"size": "50x40", "count": 2}]`, empty when none was left.
 
 ### `POST /print-jobs/{id}/cancel` (print)
 

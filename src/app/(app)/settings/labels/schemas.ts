@@ -15,3 +15,13 @@ export const saveCopiesSchema = z.object({
     .min(1, "Print at least 1 copy")
     .max(MAX_COPIES, `Print at most ${MAX_COPIES} copies`),
 });
+
+/** "Print 50 × 40 mm labels too". */
+export const saveLargeLabelsSchema = z.object({ largeLabels: z.boolean() });
+
+/** What a label popup does after a label is sent. */
+export const saveAfterPrintSchema = z.object({
+  afterPrint: z.enum(["close", "stay"], {
+    error: "Choose whether the popup closes or stays open",
+  }),
+});

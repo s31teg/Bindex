@@ -7,6 +7,7 @@ import {
   type Dpmm,
   type FittedLabel,
   getTemplate,
+  LARGE_TEMPLATES,
   LAYOUT_VERSION,
   type LabelTemplate,
   layoutFor,
@@ -26,7 +27,7 @@ import {
 import { ValidationError } from "@/server/errors";
 
 /**
- * ZPL II for the 35 x 15 mm label, in three forms:
+ * ZPL II for the 35 x 15 mm label and the 50 x 40 mm label, in three forms:
  *
  * - an inline job: the whole label in one ^XA...^XZ;
  * - a stored format (^DF to the printer's flash, drive E:) installed once;
@@ -35,6 +36,12 @@ import { ValidationError } from "@/server/errors";
  *
  * Nothing here talks to a printer. No ^FB anywhere: ZPL does not shrink text
  * and the fitting happens in software (src/lib/labels/fit.ts).
+ *
+ * A 50 x 40 mm job takes only the printer's resolution (and, in the fitting,
+ * its glyph ratio and ASCII fold). Its ^PW and ^LL come from the layout, it
+ * sends ^LH0,0 and ignores the offsets, the QR nudge and the module size,
+ * which were tuned on the 35 x 15 mm roll (`profileForTemplate`). Nothing of
+ * it has been printed on a real printer.
  *
  * Unverified on hardware (see the research notes): whether ^CI28 and ^FH
  * belong in the stored format, the recall or both (both carry them), whether
@@ -117,11 +124,11 @@ export interface MarkGraphic {
   command: string;
 }
 
-/** The mark as a ^GFA graphic, built from its 8 x 8 construction at 3 or 4 dots per unit. */
+/** The mark as a ^GFA graphic, built from its 8 x 8 construction at 3, 4 or 6 dots per unit. */
 export function markGraphic(dotsPerUnit: number): MarkGraphic {
-  if (dotsPerUnit !== 3 && dotsPerUnit !== 4) {
+  if (dotsPerUnit !== 3 && dotsPerUnit !== 4 && dotsPerUnit !== 6) {
     throw new ValidationError(
-      `The mark is drawn at 3 or 4 dots per unit, not ${dotsPerUnit}`,
+      `The mark is drawn at 3, 4 or 6 dots per unit, not ${dotsPerUnit}`,
     );
   }
   const rows = markBitmap(dotsPerUnit);
@@ -208,6 +215,27 @@ function checkData(
 interface Layout {
   layout: LabelTemplate;
   fields: ResolvedField[];
+}
+
+/**
+ * The printer as a 50 x 40 mm job sees it: its resolution, from the layout its
+ * own ^PW/^LL, and none of the 35 x 15 mm tuning (offsets, QR nudge, module
+ * size). Identity for a 35 x 15 mm template.
+ */
+export function profileForTemplate(
+  template: LabelTemplate,
+  printer: PrinterProfile,
+): PrinterProfile {
+  if (!template.large) return printer;
+  return {
+    ...printer,
+    labelWidthMm: template.width / template.dpmm,
+    labelHeightMm: template.height / template.dpmm,
+    offsetX: 0,
+    offsetY: 0,
+    qrYNudge: 0,
+    qrMagnification: null,
+  };
 }
 
 /** Version 2: the symbol every label is designed around. */
@@ -325,7 +353,8 @@ export function buildInlineJob(input: {
   /** Draw the mark (default true). */
   showMark?: boolean;
 }): string {
-  const { template, tier, data, printer } = input;
+  const { template, tier, data } = input;
+  const printer = profileForTemplate(template, input.printer);
   const copies = checkCopies(input.copies);
   const { widthDots, heightDots } = checkPrinter(printer);
   const { layout, fields } = layoutOf(template, tier, printer);
@@ -370,6 +399,8 @@ export function buildInlineJob(input: {
 
 /** The stored format's name: "BX", P/L/T, the layout version digit, the tier letter (BXP1A). */
 export function formatName(template: LabelTemplate, tier: TierLetter): string {
+  if (template.large)
+    return `${template.large.formatStem}${template.large.layoutVersion}${tier}`;
   return `BX${template.code}${LAYOUT_VERSION}${tier}`;
 }
 
@@ -397,7 +428,8 @@ export function buildStoredFormat(input: {
   /** Draw the mark (default true). */
   showMark?: boolean;
 }): string {
-  const { template, tier, printer } = input;
+  const { template, tier } = input;
+  const printer = profileForTemplate(template, input.printer);
   const { layout, fields } = layoutOf(template, tier, printer);
   const out = [
     "^XA",
@@ -432,7 +464,8 @@ export function buildRecallJob(input: {
   printer: PrinterProfile;
   copies: number;
 }): string {
-  const { template, tier, data, printer } = input;
+  const { template, tier, data } = input;
+  const printer = profileForTemplate(template, input.printer);
   const copies = checkCopies(input.copies);
   const { widthDots, heightDots } = checkPrinter(printer);
   const { layout, fields } = layoutOf(template, tier, printer);
@@ -498,6 +531,34 @@ export function listFormats(
     }
   }
   return formats;
+}
+
+/**
+ * The three stored formats of the 50 x 40 mm label (BXW1A to BXW1C), for a
+ * printer's resolution. One set serves every kind, and it is the same for any
+ * printer at a resolution: the large layout takes none of the printer's
+ * tuning. `kind` is "part" for all three and tells nothing.
+ */
+export function listLargeFormats(
+  printer: PrinterProfile,
+  options: { showMark?: boolean } = {},
+): PrinterFormat[] {
+  const template = LARGE_TEMPLATES.part;
+  return template.tiers.map((tier) => {
+    const zpl = buildStoredFormat({
+      template,
+      tier,
+      printer,
+      showMark: options.showMark,
+    });
+    return {
+      name: formatName(template, tier),
+      zpl,
+      hash: formatHash(zpl),
+      kind: template.kind,
+      tier,
+    };
+  });
 }
 
 const MEDIA_NAV = { gap: "Y", mark: "M", continuous: "N" } as const;

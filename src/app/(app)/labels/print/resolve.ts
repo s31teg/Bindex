@@ -1,5 +1,11 @@
 import "server-only";
 import type { SheetLabel } from "@/components/printing/print-sheet";
+import {
+  LABEL_SIZES,
+  type LabelSize,
+  parseJobTemplate,
+  sizeWords,
+} from "@/lib/labels/sizes";
 import type { Database } from "@/server/db/types";
 import { isAppError } from "@/server/errors";
 import { type LabelTarget, listJobs, previewFor } from "@/server/printing/jobs";
@@ -16,6 +22,8 @@ export type PrintRequest = {
   place?: string;
   jobs?: string;
   copies?: string;
+  /** "35x15" (the default) or "50x40". */
+  size?: string;
 };
 
 /** One label to print: what it is for, how many, and the waiting job it replaces if any. */
@@ -23,13 +31,28 @@ export type PrintEntry = {
   target: LabelTarget;
   copies: number;
   jobId: number | null;
+  /** The size of the label this entry is for (a waiting job's own size). */
+  size: LabelSize;
 };
 
 export type PrintPlan = {
   entries: PrintEntry[];
   /** Things that could not be resolved, in words. */
   problems: string[];
+  /** The size the sheet is drawn at. */
+  size: LabelSize;
+  /**
+   * Waiting labels of the other size: a sheet has one size, so they are not
+   * drawn. The count is of labels (copies), and the page links to the same
+   * list at their size.
+   */
+  other: { size: LabelSize; labels: number } | null;
 };
+
+/** The size named in the address: "35x15" or "50x40"; anything else is no size. */
+export function sizeParam(value: string | undefined): LabelSize | null {
+  return LABEL_SIZES.find((size) => size === value) ?? null;
+}
 
 const MAX_COPIES = 100;
 
@@ -66,12 +89,14 @@ export async function planPrint(
   const entries: PrintEntry[] = [];
   const problems: string[] = [];
   const copies = copiesOf(request.copies);
+  const asked = sizeParam(request.size);
+  let size: LabelSize = asked ?? "35x15";
 
   for (const kind of ["item", "place"] as const) {
     const value = request[kind]?.trim();
     if (!value) continue;
     const target = await resolveTarget(db, kind, value);
-    if (target) entries.push({ target, copies, jobId: null });
+    if (target) entries.push({ target, copies, jobId: null, size });
     else problems.push(`No ${kind} has the code ${value}.`);
   }
 
@@ -85,6 +110,10 @@ export async function planPrint(
     else {
       const { jobs } = await listJobs(db, { limit: 200 });
       const byId = new Map(jobs.map((job) => [job.id, job]));
+      // A list of waiting labels is drawn at the size of its first label,
+      // unless the address names one.
+      const first = byId.get(ids[0] ?? 0);
+      if (!asked && first) size = parseJobTemplate(first.template).size;
       for (const id of ids) {
         const job = byId.get(id);
         if (!job) {
@@ -98,12 +127,14 @@ export async function planPrint(
             target: { itemId: job.itemId },
             copies: job.copies,
             jobId: job.id,
+            size: parseJobTemplate(job.template).size,
           });
         } else if (job.locationId) {
           entries.push({
             target: { locationId: job.locationId },
             copies: job.copies,
             jobId: job.id,
+            size: parseJobTemplate(job.template).size,
           });
         } else {
           problems.push(
@@ -116,7 +147,27 @@ export async function planPrint(
   if (entries.length === 0 && problems.length === 0) {
     problems.push(NOTHING_CHOSEN);
   }
-  return { entries, problems };
+  const mine = entries.filter((entry) => entry.size === size);
+  const others = entries.filter((entry) => entry.size !== size);
+  const otherSize = others[0]?.size ?? null;
+  return {
+    entries: mine,
+    problems,
+    size,
+    other:
+      otherSize === null
+        ? null
+        : {
+            size: otherSize,
+            labels: others.reduce((sum, entry) => sum + entry.copies, 0),
+          },
+  };
+}
+
+/** The toolbar's line about waiting labels of the other size: "2 labels are 50 × 40 mm: print them in browser at 50 × 40 mm". */
+export function otherSizeWords(other: NonNullable<PrintPlan["other"]>): string {
+  const words = sizeWords(other.size);
+  return `${other.labels} ${other.labels === 1 ? "label is" : "labels are"} ${words}: print ${other.labels === 1 ? "it" : "them"} in browser at ${words}`;
 }
 
 /** Draws every entry, one sheet label per copy. A label that cannot be drawn is a problem, not a blank page. */
@@ -126,7 +177,7 @@ export async function drawPlan(db: Database, plan: PrintPlan) {
   const drawn: PrintEntry[] = [];
   for (const entry of plan.entries) {
     try {
-      const preview = await previewFor(db, entry.target);
+      const preview = await previewFor(db, entry.target, { size: entry.size });
       if (preview.svg === "") {
         problems.push(
           `This label cannot be printed: ${preview.warnings.join(" ")}`,

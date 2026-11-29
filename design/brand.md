@@ -60,6 +60,7 @@ mark height). Nothing else (text, edges, other logos) enters that space.
 - Screen: mark 16 px; lockup 16 px tall.
 - Print (thermal labels, 203 dpi): mark 24 dots / 3 mm (1 unit = 3 dots). 32 dots / 4 mm gives 4 dots per unit.
   Use `mark-mono.svg`. On a 35 x 15 mm label use the mark alone; the label already carries the part name.
+  On a 50 × 40 mm label the mark is 4 mm (32 dots at 203 dpi, 4 dots per unit).
 
 ## Colour
 

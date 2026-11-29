@@ -20,6 +20,9 @@ vi.mock("@/app/(app)/places/actions", () => ({
 }));
 
 const render = (node: React.ReactElement) => renderToStaticMarkup(node);
+// The sheet raises a toast when it closes itself, so it needs the provider the shell mounts.
+const renderSheet = (node: React.ReactElement) =>
+  render(<ToastProvider>{node}</ToastProvider>);
 
 const insert: CompartmentItem = {
   itemId: "11111111-1111-4111-8111-111111111111",
@@ -35,7 +38,7 @@ const insert: CompartmentItem = {
 
 describe("ItemLabelSheet", () => {
   it("is a Print label button named for its item, with the printer icon", () => {
-    const html = render(<ItemLabelSheet item={insert} />);
+    const html = renderSheet(<ItemLabelSheet item={insert} />);
     expect(html).toContain(
       'aria-label="Print label for Heat-set insert M3×5×4"',
     );
@@ -47,10 +50,10 @@ describe("ItemLabelSheet", () => {
   // Whether it loads nothing until opened is an effect, which a static render
   // never runs: e2e/26-box-part-label.spec.ts counts the requests.
   it("is titled Part label for a part and Tool label for a tool, and renders no body while closed", () => {
-    const part = render(<ItemLabelSheet item={insert} />);
+    const part = renderSheet(<ItemLabelSheet item={insert} />);
     expect(part).toContain(">Part label<");
     expect(part).not.toContain("data-skeleton");
-    const tool = render(
+    const tool = renderSheet(
       <ItemLabelSheet item={{ ...insert, kind: "tool", spec: null }} />,
     );
     expect(tool).toContain(">Tool label<");

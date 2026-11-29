@@ -7,12 +7,20 @@ import { PrinterStateStrip } from "@/components/printing/printer-state-strip";
 import type { PrinterView, StatusResult } from "@/components/printing/types";
 import { UNREACHABLE_NOTE } from "@/components/printing/use-busy-note";
 import { Button, Card, KeyValue, KeyValueList } from "@/components/ui";
+import { type LabelSize, sizeLine } from "@/lib/labels/sizes";
 import { refreshStatusAction } from "./actions";
 
 /** How often the status refreshes while the page is open and visible. */
 export const STATUS_INTERVAL_MS = 10_000;
 
-export function StatusSection({ printer }: { printer: PrinterView }) {
+export function StatusSection({
+  printer,
+  roll = null,
+}: {
+  printer: PrinterView;
+  /** The roll the owner said this printer holds, while "Print 50 × 40 mm labels too" is on; otherwise null. */
+  roll?: LabelSize | null;
+}) {
   const [state, setState] = useState(printer.state);
   const [labelLengthMm, setLabelLengthMm] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
@@ -61,7 +69,7 @@ export function StatusSection({ printer }: { printer: PrinterView }) {
     <div className="flex flex-col gap-3">
       <PrinterStateStrip
         view={state}
-        detail={`${printer.name} · ${printer.labelWidthMm}×${printer.labelHeightMm} mm`}
+        detail={`${printer.name} · ${sizeLine(printer.labelWidthMm, printer.labelHeightMm, roll)}`}
         action={
           <Button
             variant="secondary"

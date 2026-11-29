@@ -3,6 +3,7 @@
 import { Printer, RotateCcw } from "lucide-react";
 import type { Note } from "@/components/printing/note";
 import { ResultNote } from "@/components/printing/note";
+import { reportToast } from "@/components/printing/report-toast";
 import { useBusyNote } from "@/components/printing/use-busy-note";
 import { Button, useToast } from "@/components/ui";
 import { cancelJobAction, retryAllAction, retryJobAction } from "./actions";
@@ -18,10 +19,7 @@ function useReport() {
     if (!note) return;
     // The printer may have come back (or gone again): let the status strip look.
     window.dispatchEvent(new Event(PRINTER_RECHECK_EVENT));
-    toast.show({
-      message: note.text,
-      kind: note.tone === "fail" ? "error" : "success",
-    });
+    toast.show(reportToast(note));
   };
 }
 

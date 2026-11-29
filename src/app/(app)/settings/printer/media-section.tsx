@@ -18,7 +18,8 @@ import {
   Select,
   TextField,
 } from "@/components/ui";
-import { applyMediaAction, saveMediaAction } from "./actions";
+import { LABEL_SIZES, type LabelSize } from "@/lib/labels/sizes";
+import { applyMediaAction, saveMediaAction, setRollAction } from "./actions";
 
 const TRACKING = [
   { value: "gap", label: "Gap" },
@@ -43,7 +44,30 @@ export function dotsLine(
   return `${dots(widthMm)} × ${dots(heightMm)} dots at ${dpmm} dots per millimetre`;
 }
 
-export function MediaSection({ printer }: { printer: PrinterView }) {
+const ROLLS = [
+  { value: "35x15", label: "35 × 15 mm" },
+  { value: "50x40", label: "50 × 40 mm" },
+] as const;
+
+/**
+ * The Media card. While "Print 50 × 40 mm labels too" is on it starts with
+ * "Roll in this printer": what the owner says the printer holds. Bindex never
+ * reads the roll from the printer; it sends each size only to a printer set
+ * to that roll. The width and height below stay the 35 × 15 mm roll's.
+ */
+export function MediaSection({
+  printer,
+  largeLabels = false,
+  roll: savedRoll = "35x15",
+}: {
+  printer: PrinterView;
+  /** "Print 50 × 40 mm labels too" is on. */
+  largeLabels?: boolean;
+  /** The roll the owner said this printer holds. */
+  roll?: LabelSize;
+}) {
+  const [roll, setRoll] = useState<LabelSize>(savedRoll);
+  const rollNote = useBusyNote();
   const [width, setWidth] = useState(String(printer.labelWidthMm));
   const [height, setHeight] = useState(String(printer.labelHeightMm));
   const [dpmm, setDpmm] = useState<8 | 12>(printer.dpmm);
@@ -73,6 +97,37 @@ export function MediaSection({ printer }: { printer: PrinterView }) {
 
   return (
     <Card eyebrow="Media">
+      {largeLabels && (
+        <div className="flex flex-col gap-2">
+          <span className="type-small-strong">Roll in this printer</span>
+          <SegmentedControl
+            label="Roll in this printer"
+            items={ROLLS}
+            value={roll}
+            onChange={(next) => {
+              if (rollNote.busy !== null) return;
+              const chosen = LABEL_SIZES.find((size) => size === next);
+              if (!chosen || chosen === roll) return;
+              const before = roll;
+              setRoll(chosen);
+              void rollNote.run("roll", async () => {
+                const result = await setRollAction({
+                  printerId: printer.id,
+                  roll: chosen,
+                });
+                if (!result.ok || result.data.tone === "fail") setRoll(before);
+                return result;
+              });
+            }}
+          />
+          <ResultNote note={rollNote.note} />
+          <p className="type-caption text-muted">
+            Bindex sends each size only to a printer set to that roll. Change
+            this when you change the roll, after calibrating (hold PAUSE and
+            CANCEL for 2 seconds, or Calibrate under Test).
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <TextField
           label="Width (mm)"
@@ -93,6 +148,12 @@ export function MediaSection({ printer }: { printer: PrinterView }) {
         {dotsLine(toNumber(width), toNumber(height), dpmm) ??
           "Enter the label size in millimetres."}
       </p>
+      {largeLabels && (
+        <p className="type-caption text-muted">
+          The 35 × 15 mm roll&apos;s size. A 50 × 40 mm label always sends its
+          own size.
+        </p>
+      )}
       <Select
         label="Resolution"
         value={String(dpmm)}

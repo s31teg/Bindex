@@ -18,6 +18,7 @@ import {
   createToastController,
   type ToastInput,
   type ToastKind,
+  toastRegion,
 } from "./toast-controller";
 
 export {
@@ -137,6 +138,7 @@ export function ToastProvider({
   const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
   const kind = current?.kind ?? "success";
   const action = current?.action;
+  const region = current ? toastRegion(current) : null;
 
   return (
     <ToastContext.Provider value={api}>
@@ -155,7 +157,7 @@ export function ToastProvider({
       >
         <div className="pointer-events-auto w-full max-w-md">
           <output className="block" aria-live="polite" aria-atomic="true">
-            {current && kind !== "error" && (
+            {current && region === "status" && (
               <ToastView
                 key={current.id}
                 message={current.message}
@@ -175,7 +177,7 @@ export function ToastProvider({
             )}
           </output>
           <div role="alert" aria-atomic="true">
-            {current && kind === "error" && (
+            {current && region === "alert" && (
               <ToastView
                 key={current.id}
                 message={current.message}
@@ -195,6 +197,25 @@ export function ToastProvider({
               />
             )}
           </div>
+          {/* A toast that repeats what was just announced: shown, not announced. */}
+          {current && region === "none" && (
+            <ToastView
+              key={current.id}
+              message={current.message}
+              kind={kind}
+              action={
+                action && {
+                  label: action.label,
+                  onAction: () => {
+                    dismiss();
+                    action.onAction();
+                  },
+                }
+              }
+              onDismiss={kind === "error" ? dismiss : undefined}
+              className="animate-toast-in"
+            />
+          )}
         </div>
       </div>
     </ToastContext.Provider>

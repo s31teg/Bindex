@@ -14,6 +14,7 @@ import {
   validationFromZod,
 } from "@/server/errors";
 import { getPublicBaseUrl } from "@/server/services/settings";
+import { loadRollState, rollOf } from "./roll-state";
 import { describeStatus, offlineStatus, type PrinterStatus } from "./status";
 import {
   addressText,
@@ -36,6 +37,7 @@ import {
   FORMAT_DRIVE,
   formatPath,
   listFormats,
+  listLargeFormats,
   type PrinterFormat,
   type PrinterProfile,
 } from "./zpl";
@@ -517,11 +519,18 @@ export async function getStatus(
 
 /**
  * Format names Bindex owns: the exact grammar formatName() produces, BX, the
- * template letter, the layout version digit and the tier letter (BXP1A). Any
- * layout version matches, so an older install is still ours to remove; a
- * foreign file that merely starts with BX is not.
+ * template letter (P, L or T; W for the 50 x 40 mm label), the layout version
+ * digit and the tier letter (BXP1A, BXW1A). Any layout version matches, so an
+ * older install is still ours to remove; a foreign file that merely starts
+ * with BX is not.
  */
-const OWN_FORMAT = /^BX[PLT]\d[A-C]$/;
+const OWN_FORMAT = /^BX(?:[PLT]\d[A-C]|W\d[A-C])$/;
+
+const LARGE_FORMAT = /^BXW\d[A-C]$/;
+
+/** Whether `name` (no extension) is a stored format of the 50 x 40 mm label. */
+export const isLargeFormatName = (name: string): boolean =>
+  LARGE_FORMAT.test(name);
 
 /** Whether `name` (no extension) is a stored format Bindex installs. */
 export const isOwnFormatName = (name: string): boolean => OWN_FORMAT.test(name);
@@ -536,6 +545,53 @@ export function assertOwnFormatName(name: string): void {
 }
 
 const baseName = (file: string): string => file.replace(/\.ZPL$/i, "");
+
+/**
+ * The stored formats Bindex installs on a printer, for its resolution: the
+ * seven of the 35 x 15 mm label and, only while "Print 50 x 40 mm labels too"
+ * is on, the three of the 50 x 40 mm label (BXW1A to BXW1C).
+ *
+ * - With `names` (an install of named formats, or a batch's needs) the result
+ *   is those of them that exist; a BXW name is known only while the setting is on.
+ * - Otherwise the BXW formats are listed when the printer's roll is the
+ *   50 x 40 mm one, or when it already holds a BXW file (`present`: the names
+ *   seen on the printer or recorded for it).
+ *
+ * With the setting off the list is exactly the seven, as it always was.
+ */
+export async function expectedFormats(
+  db: Database,
+  printer: Printer,
+  options: { names?: readonly string[]; present?: Iterable<string> } = {},
+): Promise<PrinterFormat[]> {
+  const profile = profileFor(printer);
+  const state = await loadRollState(db);
+  const wanted = options.names ? new Set(options.names) : null;
+  // The 50 x 40 mm formats exist only while that size is on.
+  const large =
+    state.enabled &&
+    (wanted
+      ? [...wanted].some(isLargeFormatName)
+      : rollOf(state, printer) === "50x40" ||
+        [...(options.present ?? [])].some(isLargeFormatName));
+  const small = !wanted || [...wanted].some((name) => !isLargeFormatName(name));
+  const formats = [
+    ...(small ? listFormats(profile) : []),
+    ...(large ? listLargeFormats(profile) : []),
+  ];
+  return wanted ? formats.filter((format) => wanted.has(format.name)) : formats;
+}
+
+async function recordedNames(
+  db: Database,
+  printerId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ name: printerFormats.formatName })
+    .from(printerFormats)
+    .where(eq(printerFormats.printerId, printerId));
+  return rows.map((row) => row.name);
+}
 
 /**
  * Lists the stored formats whose names start with BX on drive E:. Null when the
@@ -610,10 +666,10 @@ export async function installFormats(
 ): Promise<InstallResult> {
   const printer = await getPrinter(db, printerId);
   const address = addressOf(printer);
-  const wanted = options.only ? new Set(options.only) : null;
-  const formats = listFormats(profileFor(printer)).filter(
-    (format) => wanted === null || wanted.has(format.name),
-  );
+  const formats = await expectedFormats(db, printer, {
+    names: options.only,
+    present: options.only ? undefined : await recordedNames(db, printer.id),
+  });
   if (formats.length === 0) {
     return { formats: [], verified: true, bytesFree: null };
   }
@@ -674,13 +730,13 @@ export async function verifyFormats(
       { details: { host: address.host, port: address.port } },
     );
   }
-  const expected = listFormats(profileFor(printer));
   const rows = await db
     .select()
     .from(printerFormats)
     .where(eq(printerFormats.printerId, printer.id));
   const recorded = new Map(rows.map((row) => [row.formatName, row]));
   const present = new Set(listing.files.map((file) => baseName(file.name)));
+  const expected = await expectedFormats(db, printer, { present });
   const result: VerifyResult = {
     ok: [],
     missing: [],

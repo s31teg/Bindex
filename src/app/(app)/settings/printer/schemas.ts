@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MEDIA_TRACKING_MODES } from "@/lib/domain";
+import { LABEL_SIZES } from "@/lib/labels/sizes";
 
 /** The zod schemas of the printer screen's server actions. Pure: no server imports. */
 
@@ -47,6 +48,12 @@ export const applyMediaSchema = z.object({
   ...mediaFields,
   /** Also save the settings in the printer (^JUS), so they survive switching it off. */
   persist: z.boolean(),
+});
+
+/** Which roll the printer holds, as the owner says. */
+export const setRollSchema = z.object({
+  printerId,
+  roll: z.enum(LABEL_SIZES, { error: "Choose a roll" }),
 });
 
 export const storedFormatsSwitchSchema = z.object({

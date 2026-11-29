@@ -10,6 +10,19 @@ const KIND_WORDS: Record<FormatRow["kind"], string> = {
   tool: "Tool label",
 };
 
+/**
+ * What a format is for. The three 50 × 40 mm formats (BXW) serve every kind of
+ * label, so they say the size, not a kind.
+ */
+export function formatDescription(
+  format: Pick<FormatRow, "name" | "kind" | "tier">,
+): string {
+  if (format.name.startsWith("BXW")) {
+    return `Label 50 × 40 mm, size ${format.tier}`;
+  }
+  return `${KIND_WORDS[format.kind]}${format.kind === "tool" ? "" : `, size ${format.tier}`}`;
+}
+
 const STATE_WORDS: Record<FormatState, string> = {
   installed: "Installed",
   outdated: "Out of date",
@@ -68,8 +81,7 @@ export function FormatList({ formats, now, className }: FormatListProps) {
           </span>
           <span className="order-last flex min-w-0 basis-full flex-col min-[360px]:order-none min-[360px]:flex-1 min-[360px]:basis-0">
             <span className="type-small text-ink">
-              {KIND_WORDS[format.kind]}
-              {format.kind === "tool" ? "" : `, size ${format.tier}`}
+              {formatDescription(format)}
             </span>
             <span className="type-caption text-muted">
               {format.verifiedAt

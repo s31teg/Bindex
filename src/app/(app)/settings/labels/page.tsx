@@ -24,6 +24,8 @@ function LabelsSettingsSkeleton() {
       <PageBody>
         <Skeleton className="h-96 w-full" />
         <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
+        <Skeleton className="h-40 w-full" />
       </PageBody>
     </>
   );

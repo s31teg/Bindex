@@ -17,6 +17,7 @@ import {
   saveMediaHandler,
   saveTuningHandler,
   sendRawHandler,
+  setRollHandler,
   setStoredFormatsHandler,
   testConnectionHandler,
 } from "./handlers";
@@ -27,6 +28,7 @@ import {
   saveConnectionSchema,
   saveMediaSchema,
   sendRawSchema,
+  setRollSchema,
   storedFormatsSwitchSchema,
   tuningSchema,
 } from "./schemas";
@@ -67,6 +69,11 @@ export async function saveMediaAction(input: unknown) {
 
 export async function applyMediaAction(input: unknown) {
   return changed(await runAction(applyMediaSchema, input, applyMediaHandler));
+}
+
+/** "Roll in this printer": which roll the owner says it holds. */
+export async function setRollAction(input: unknown) {
+  return changed(await runAction(setRollSchema, input, setRollHandler));
 }
 
 export async function setStoredFormatsAction(input: unknown) {

@@ -2,6 +2,7 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { baseUrlSchema } from "@/lib/base-url";
+import { LABEL_SIZES } from "@/lib/labels/sizes";
 import { appSettings } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { type Env, getEnv } from "@/server/env";
@@ -24,6 +25,19 @@ export const settingDefinitions = {
    * to this host and its regional siblings.
    */
   storeHost: storeHostSchema,
+  /** Whether the 50 x 40 mm label can be printed too. Unset means off. */
+  largeLabels: z.boolean(),
+  /**
+   * What a label popup does after a label is sent: close after a moment, or
+   * stay open. Unset means close.
+   */
+  labelSheetAfterPrint: z.enum(["close", "stay"]),
+  /**
+   * Which roll each printer holds, as the owner said: printer id to label
+   * size. A printer missing from it holds the 35 x 15 mm roll. Only read while
+   * `largeLabels` is on.
+   */
+  labelRolls: z.record(z.uuid(), z.enum(LABEL_SIZES)),
   /**
    * First-run setup code: only the SHA-256 of the code and its expiry are
    * stored. Present only while no user exists (src/server/auth/setup.ts).

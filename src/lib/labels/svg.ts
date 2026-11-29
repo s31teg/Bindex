@@ -5,7 +5,6 @@ import {
   DEFAULT_GLYPH_WIDTH_RATIO,
   type LabelTemplate,
   layoutFor,
-  markDotsPerUnit,
   resolveFields,
 } from "./templates";
 
@@ -117,7 +116,7 @@ export function renderLabelSvg(
   });
   if (options.showMark ?? true) {
     out.push(
-      `<path data-field="mark" fill="#000" shape-rendering="crispEdges" d="${markPath(layout.mark.x, layout.mark.y, markDotsPerUnit(layout.dpmm))}"/>`,
+      `<path data-field="mark" fill="#000" shape-rendering="crispEdges" d="${markPath(layout.mark.x, layout.mark.y, layout.mark.dotsPerUnit)}"/>`,
     );
   }
   out.push("</svg>");
