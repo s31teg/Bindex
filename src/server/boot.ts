@@ -63,6 +63,14 @@ registerStartupTask("interrupted-readings", async ({ db }) => {
   }
 });
 
+// Sign-in off: a leftover "off" row is cleared when BINDEX_SIGN_IN is set, and a
+// start while sign-in is off or mismatched says so in the log (retried until the
+// database answers). Lazy, like the others.
+registerStartupTask("sign-in", async ({ db }) => {
+  const { startSignInStartup } = await import("./auth/sign-in-startup");
+  await startSignInStartup(db, { source: process.env, write: console.warn });
+});
+
 const BOOT_FLAG = "__bindexBooted";
 const WATCH_INTERVAL_MS = 60_000;
 

@@ -26,3 +26,8 @@ export const commitSchema = z.object({
 export const searchSchema = z.object({
   query: z.string().trim().min(1).max(200),
 });
+
+/** The confirm page's "Start the check" button: the place's id or code. */
+export const confirmStartSchema = z.object({
+  place: z.string().min(1).max(64),
+});

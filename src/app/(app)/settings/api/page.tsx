@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui";
 import { API_SCOPES } from "@/lib/domain";
 import { listApiTokens } from "@/server/auth/api-tokens";
 import { requireUserOrRedirect } from "@/server/auth/guards";
+import { passwordAskedNow } from "@/server/auth/sign-in-page";
 import { getDb } from "@/server/db/client";
 import { getPublicBaseUrl } from "@/server/services/settings";
 import { mcpToolRows } from "./mcp-tools";
@@ -50,9 +51,10 @@ async function ApiContent() {
   await connection();
   const user = await requireUserOrRedirect("/settings/api");
   const db = getDb();
-  const [tokens, baseUrl] = await Promise.all([
+  const [tokens, baseUrl, signInOff] = await Promise.all([
     listApiTokens(db, user.id),
     getPublicBaseUrl(db),
+    passwordAskedNow(db),
   ]);
 
   const now = new Date();
@@ -78,6 +80,7 @@ async function ApiContent() {
       <ApiTokensPanel
         tokens={rows}
         revokedCount={tokens.filter((token) => token.revokedAt !== null).length}
+        signInOff={signInOff}
       />
       <ConnectCard baseUrl={baseUrl} />
       <ToolsCard tools={mcpToolRows()} />

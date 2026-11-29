@@ -10,6 +10,7 @@ All addresses here are placeholders. `bindex.example.com` stands for your own ho
 - [Public address and HTTPS](#public-address-and-https)
 - [Behind a reverse proxy](#behind-a-reverse-proxy)
 - [The tunnel profile](#the-tunnel-profile)
+- [Sign-in off](#sign-in-off)
 - [Backups](#backups)
 - [Restoring](#restoring)
 - [Updating](#updating)
@@ -100,6 +101,8 @@ This is how to run Bindex as a Portainer stack that Portainer builds from this r
 | `TRUSTED_PROXY_HOPS` | Behind a tunnel or proxy. | How many proxies sit in front of the app; the table in [Behind a reverse proxy](#behind-a-reverse-proxy) says which number. Leave it at `0` (unset) when the app is reached directly. Never `1` while the port is published to the network. |
 | `TZ` | Optional. | The time zone of the app container, for example `Europe/London`. The default is `UTC`. |
 | `ANTHROPIC_API_KEY` | Optional. | Lets Bindex read a packaging photo. Without it you type the fields yourself. |
+| `BINDEX_SIGN_IN` | Optional. For a server the internet can reach with nothing in front of it. | `always`: keeps sign-in on whatever Settings > Account says. Any other value stops Bindex working, with the reason in the log, and no value turns sign-in off. See [Sign-in off](#sign-in-off). |
+| `BINDEX_ACCESS_TEAM_DOMAIN` and `BINDEX_ACCESS_AUD` | Optional. Only to turn sign-in off behind Cloudflare Access. Set both or neither. | Your team domain, such as `example-team.cloudflareaccess.com`, and the Audience (AUD) tag of the Access application in front of Bindex. See [Sign-in off](#sign-in-off). |
 
 Leave the others out. The Compose file sets `DATABASE_URL`, `PGPASSWORD` (from `POSTGRES_PASSWORD`) and `MEDIA_DIR` itself. `BACKUP_KEEP`, `TUNNEL_TOKEN`, `DB_WAIT_SECONDS`, `LOG_LEVEL` and `BINDEX_VISION_MODEL` matter only for the profile or setting they belong to (see [`.env.example`](../.env.example)), and each has a default.
 
@@ -178,9 +181,51 @@ The `tunnel` profile runs `cloudflared` beside the app and exposes it as a publi
 
 Compose reads `.env` when it creates a container, so a later change to `.env` does nothing until you run `docker compose --profile tunnel up -d` again, which recreates the containers whose settings changed.
 
-This makes Bindex reachable from the whole internet. Protection is the login, the rate limit and the scoped tokens. If that is more than you want, put Cloudflare Access (or any other access control) in front of the host name, or use a tailnet instead. Claude on the web and in the phone app can only reach a server that is on the public internet over HTTPS, but see [MCP](mcp.md#claudeai-on-the-web-and-on-a-phone) for what is and is not built.
+This makes Bindex reachable from the whole internet. Protection is the login, the rate limit and the scoped tokens (only while sign-in is on; set `BINDEX_SIGN_IN=always` when you use this profile without Access). If that is more than you want, put Cloudflare Access (or any other access control) in front of the host name, or use a tailnet instead. Claude on the web and in the phone app can only reach a server that is on the public internet over HTTPS, but see [MCP](mcp.md#claudeai-on-the-web-and-on-a-phone) for what is and is not built.
 
 Cloudflare Access in front of the host name also blocks Claude Code, Claude Desktop and scripts: Access answers them with its HTML sign-in page, so they report "Unexpected content type: text/html" and Bindex never sees the request. Either give `/mcp` (and `/api/v1`, if scripts use it) its own Access application with a Bypass policy, so that the Bindex token is the only gate on those paths, or keep Access on them and send a service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers. Do not turn on Cloudflare's "Managed OAuth" for Bindex: it checks its own token and does not validate Access tokens. These steps follow Cloudflare's documentation as it stood in November 2026. The project has not run them against a Cloudflare account. The steps and the client commands are in [MCP](mcp.md#behind-a-sign-in-proxy). In the browser, a page that stays open after Access ends its session shows "Sign in again" with a Reload button.
+
+## Sign-in off
+
+Settings > Account has a switch that stops Bindex asking for its password. It needs the password to turn off and to turn on, and it is on for every new instance. There are two kinds of off, and which one a server can have depends on `.env`. [SECURITY.md](../SECURITY.md#when-sign-in-is-off) says exactly who gets in and what is not protected against; this section says how to set it up.
+
+**Behind Cloudflare Access.** This is what the switch is for when Bindex is reached through the tunnel. Bindex checks the signed token that Access adds to every request it lets through (the `Cf-Access-Jwt-Assertion` header, the one Cloudflare's documentation recommends over the `CF_Authorization` cookie), so it does not rely on a header that anyone could write. Two values go in `.env`:
+
+1. In Cloudflare Zero Trust, open the Access application that covers Bindex's address and copy its **Application Audience (AUD) tag**: 64 hexadecimal characters, shown in the application's settings.
+2. Find your **team domain**: your team name followed by `.cloudflareaccess.com`, shown in Zero Trust under Settings. To check it, open `https://example-team.cloudflareaccess.com/cdn-cgi/access/certs` with your own team name in a browser: it should answer with a list of keys (`"keys"`).
+3. In `.env`, set both and restart the stack with `docker compose up -d` (a change to `.env` does nothing until the containers are recreated):
+
+   ```
+   BINDEX_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com
+   BINDEX_ACCESS_AUD=<the 64 characters of the AUD tag>
+   ```
+
+   Set both or neither: with only one, or a value of another shape, Bindex stops working and says why in the log (`docker compose logs app`). Nothing in these two variables turns sign-in off by itself.
+4. Make sure Access covers every path Bindex serves except those you bypass for Claude and scripts (`/mcp`, `/api/v1`; see [MCP](mcp.md#behind-a-sign-in-proxy)). In particular `/enter`, `/login` and the pages stay behind Access. A bypassed path carries no token, so Bindex asks for its password there, which is safe but not what you want.
+5. Open Settings > Account **through the tunnel** and press Turn off sign-in. The card first says "Cloudflare Access is set up for this Bindex" with your team domain. Bindex checks the Access token of that very page when you press the button; from your home network, or with the variables missing, it refuses and says why.
+
+Bindex then fetches Cloudflare's public signing keys from `https://<team domain>/cdn-cgi/access/certs` (at most once an hour, and again when a token names a key it has not seen) and checks the token of every browser it lets in: the signature (RS256), your team as issuer, your application's AUD tag, and the token's times, with a minute's leeway. Cloudflare's documentation says the keys rotate about every six weeks and that the previous key stays valid for seven days; Bindex needs nothing from you when they do. The app container must be able to reach `https://<team domain>` over HTTPS. If it cannot, Bindex asks for its password and logs `Could not fetch Cloudflare Access's signing keys`.
+
+**What to check afterwards.**
+
+- `docker compose exec app node dist/cli.cjs sign-in status` says `Sign-in off since <date>, behind Cloudflare Access (<team domain>)` and lists the addresses. The same line, longer, is in `docker compose logs app` at every start while sign-in is off.
+- A browser that has never opened Bindex, at the tunnel's address, lands on the page it asked for with no password. This is the test that the token check really passes. If it shows the sign-in page, Account says why: "This page did not carry a valid Cloudflare Access token" means the team domain or the AUD tag is not the one of the application that covers that address, or Access does not cover the path; the log names a failed key fetch.
+- A device on your network that opens Bindex at its port directly (`http://192.0.2.10:3060`, when the port is published) shows the sign-in page, because that request carries no token. Binding the port to this machine (`BINDEX_PORT=127.0.0.1:3060`, as the tunnel profile already asks) is still recommended: it keeps even the sign-in page off your network.
+- Account lists the addresses at which Bindex opens. Every `Host` and `X-Forwarded-Host` value of a request must be on the list. When you turn sign-in off, the page's own address is ticked for you, unless it is a local name such as `127.0.0.1`, which the dialog leaves unticked. If a browser still gets the sign-in page and Account says "This address ... still asks for the password", use "Open here without a password" from that address. Which names the tunnel sends to Bindex has not been observed.
+
+**Access keeps its own sign-in.** Bindex's own session lasts 90 days from last use; Access's lasts 24 hours by default. Turning Bindex's sign-in off does not change Access: a label scanned with the iPhone's Camera opens in Safari, which has its own Access and Bindex cookies, separate from Bindex on the Home Screen, and asks for Access again when its session ends. Set the Access application's session duration (up to one month) for fewer interruptions. A page that stays open after Access ends its session still shows "Sign in again". Removing someone from your Access policy stops them at Cloudflare; their browser's Bindex session lasts until you sign it out under Settings > Account (Bindex checks the token when a browser first gets in, not on every request).
+
+**Not tried.** The token check follows Cloudflare's documentation "Validate JWTs" (updated 17 November 2026): the header, the keys address and the claims are taken from it. It has not been run against a Cloudflare account, a real Access token or a real tunnel. The tests sign tokens with keys they generate and give the key store a stand-in for the key address, and nothing was fetched from Cloudflare.
+
+**On a home network.** Leave both Access variables unset. This is reasonable only if you would hand everyone on the network your unlocked phone: guests on the Wi-Fi, every smart device. The addresses you tick do not keep any of them out: anything that can reach Bindex's port can name them. Requests that come through a Cloudflare tunnel keep asking for the password. The dialog says all of this in the same words.
+
+**Never on the open internet.** A tunnel without Access, a forwarded port or a public IP address: keep sign-in on, and set `BINDEX_SIGN_IN=always`. Then the switch is locked ("Sign-in always needed"), and a start with the variable set deletes a leftover off setting and signs every browser out.
+
+**Behind your own reverse proxy.** Make the proxy pass the original `Host` (as [the reverse-proxy section](#behind-a-reverse-proxy) already asks). Never tick a name your proxy writes on every request, such as `127.0.0.1`, `localhost` or `app`: every request through the proxy, including one from a website that points its own name at your server, would then carry an open name. The dialog leaves those names unticked and warns.
+
+**If the Access settings change.** After you set, remove or change `BINDEX_ACCESS_TEAM_DOMAIN` or `BINDEX_ACCESS_AUD` while sign-in is off, nothing opens without a password until you turn sign-in on and off again (Account says "Sign-in off, but closed"). Turning sign-in off again signs the other browsers out, as turning it on does. Changing an environment variable can close the door, never open it.
+
+**Locked out.** With sign-in off you can still use Bindex, but you cannot turn sign-in back on without the password. From the server, `docker compose exec app node dist/cli.cjs sign-in on` turns it on and signs every browser out; it needs no password because whoever can run it already controls the server ([the CLI](cli.md#sign-in-on)).
 
 ## Backups
 
@@ -243,7 +288,7 @@ This replaces the current data with a backup. Do it on the machine that runs Bin
    docker compose logs migrate
    ```
 
-5. **Check.** Sign in, open an item with a photo, and open Stock check or the inventory to see your data. A backup from the same release restores completely, including accounts and API tokens.
+5. **Check.** Sign in, open an item with a photo, and open Stock check or the inventory to see your data. A backup from the same release restores completely, including accounts and API tokens. Run `docker compose exec app node dist/cli.cjs sign-in status` too: a backup carries the sign-in switch, so if it says sign-in is off and others can reach the restored server, run `sign-in on` first.
 
 A backup made by a newer release than the code you are running cannot be restored into it: migrations only go forward. Update the code first.
 
@@ -287,7 +332,7 @@ There is one owner account. Reset its password from the machine that runs Bindex
 docker compose exec app node dist/cli.cjs reset-password <username>
 ```
 
-It asks for the new password twice, signs the account out everywhere and leaves API tokens alone. It also retires the "known browser" cookies, so the next sign-in from each browser counts as one from an unknown browser (see [SECURITY.md](../SECURITY.md#who-can-use-it)). [The CLI page](cli.md) has the details, including how to pipe the password in.
+It asks for the new password twice, signs the account out everywhere and leaves API tokens alone. It also retires the "known browser" cookies, so the next sign-in from each browser counts as one from an unknown browser (see [SECURITY.md](../SECURITY.md#who-can-use-it)). [The CLI page](cli.md) has the details, including how to pipe the password in. With sign-in off you can still use Bindex, but not turn sign-in back on without the password; run `docker compose exec app node dist/cli.cjs sign-in on`.
 
 ## Moving to another machine
 
@@ -301,8 +346,9 @@ It asks for the new password twice, signs the account out everywhere and leaves 
    ```
 
    Then follow [Restoring](#restoring) from step 2 to its end, with the dump and archive you copied. The `dropdb` and `createdb` lines work on a fresh database as they are, and the last step starts the stack on the image you just built.
-4. Check that the printer is reachable from the new machine (Settings > Printer > Test connection). It is the new machine that connects to it now, so a firewall rule may need to move.
-5. API tokens come across with the database. If the address changed, point Claude's configuration (see [MCP](mcp.md#2-connect-a-client)) at the new one.
+4. Run `docker compose exec app node dist/cli.cjs sign-in status`. A backup carries the sign-in switch, and the address list that goes with it; if it says sign-in is off and others can reach the new server, run `sign-in on` first. If the Access variables changed, a setting that was off behind Access reads as closed.
+5. Check that the printer is reachable from the new machine (Settings > Printer > Test connection). It is the new machine that connects to it now, so a firewall rule may need to move.
+6. API tokens come across with the database. If the address changed, point Claude's configuration (see [MCP](mcp.md#2-connect-a-client)) at the new one.
 
 ## Logs, health and housekeeping
 

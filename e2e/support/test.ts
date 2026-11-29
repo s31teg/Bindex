@@ -48,6 +48,15 @@ export type Api = {
 let cachedSession: Cookie[] | undefined;
 
 /**
+ * Forgets the session `app.signIn` reuses. A spec that turns sign-in on again
+ * ends every other session, this one's included in effect for the specs after
+ * it, so it calls this and the next `signIn` signs in with the password.
+ */
+export function forgetSession(): void {
+  cachedSession = undefined;
+}
+
+/**
  * A background prefetch that was under way when the session ended. When the
  * owner signs out, the router fetches the links on the page again; one that
  * leaves a moment after the cookie is gone is redirected to the sign-in page,

@@ -5,6 +5,11 @@ import {
   createApiToken,
   revokeApiToken,
 } from "@/server/auth/api-tokens";
+import {
+  NO_PASSWORD_CONTEXT,
+  type PasswordContext,
+  requirePasswordWhileOff,
+} from "@/server/auth/owner-password";
 import { API_SCOPES } from "@/server/auth/tokens";
 import type { Database } from "@/server/db/types";
 
@@ -21,6 +26,8 @@ export const createTokenSchema = z.object({
     .max(80, "Use 80 characters or fewer"),
   scopes: z.array(z.enum(API_SCOPES)).min(1, "Choose at least one scope"),
   expires: z.enum(EXPIRY_CHOICES).default("never"),
+  /** The owner's password: asked only while sign-in is off. */
+  password: z.string().max(1024).optional(),
 });
 
 export const revokeTokenSchema = z.object({ tokenId: z.uuid() });
@@ -49,7 +56,11 @@ export async function createTokenForUser(
   userId: string,
   data: z.output<typeof createTokenSchema>,
   now: Date = new Date(),
+  context: PasswordContext = NO_PASSWORD_CONTEXT,
 ): Promise<NewTokenResult> {
+  // A token outlives sign-in being turned back on, so while sign-in is off
+  // (or its state cannot be read) making one needs the password.
+  await requirePasswordWhileOff(db, { password: data.password, context });
   const created: CreatedApiToken = await createApiToken(
     db,
     userId,

@@ -4,6 +4,11 @@ import { checkBaseUrl } from "@/components/printing/base-url";
 import type { Note } from "@/components/printing/note";
 import { layoutFor, PART_TEMPLATE } from "@/lib/labels";
 import type { ActionContext } from "@/server/actions";
+import {
+  NO_PASSWORD_CONTEXT,
+  type PasswordContext,
+  requirePasswordWhileOff,
+} from "@/server/auth/owner-password";
 import { ValidationError } from "@/server/errors";
 import { waitingLargeCount } from "@/server/printing/jobs";
 import { getDefaultPrinter } from "@/server/printing/printers";
@@ -38,6 +43,7 @@ export async function qrTemplateFor(db: Ctx["db"]) {
 export async function saveBaseUrlHandler(
   data: z.output<typeof saveBaseUrlSchema>,
   { db }: Ctx,
+  context: PasswordContext = NO_PASSWORD_CONTEXT,
 ): Promise<Note> {
   const check = checkBaseUrl(data.baseUrl, await qrTemplateFor(db));
   if (!check.valid) throw new ValidationError(check.message);
@@ -52,6 +58,9 @@ export async function saveBaseUrlHandler(
       `Labels already printed keep the old address, ${current}. Confirm the change to save the new one.`,
     );
   }
+  // The label address decides where every printed QR code points, so while
+  // sign-in is off changing it needs the password.
+  await requirePasswordWhileOff(db, { password: data.password, context });
   await setSetting(db, "publicBaseUrl", check.baseUrl);
   return {
     tone: check.tone === "warn" ? "warn" : "ok",

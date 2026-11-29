@@ -11,10 +11,15 @@ import {
 } from "@/lib/auth-paths";
 import { getDb } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
-import { ForbiddenError, UnauthorisedError } from "@/server/errors";
+import {
+  ForbiddenError,
+  UnauthorisedError,
+  UnavailableError,
+} from "@/server/errors";
 import { verifyPresentedApiToken } from "./api-tokens";
 import { parseCookieHeader, readSessionCookie } from "./cookies";
 import { type AuthUser, type ValidSession, validateSession } from "./sessions";
+import { getSignInState } from "./sign-in";
 import { API_SCOPES, type ApiScope, hasScope } from "./tokens";
 
 /**
@@ -153,6 +158,29 @@ function isSameOrigin(request: Request): boolean {
 }
 
 /**
+ * While sign-in is off, every browser that opens Bindex holds a session, so a
+ * browser session may not use the admin and session-only endpoints (settings,
+ * printers, tokens): they need an API token. The same while the setting is
+ * mismatched (sessions from the off period may still be alive), and a setting
+ * that cannot be read is a 503. While sign-in is needed or forced nothing
+ * changes.
+ */
+async function refuseAdminWhileOff(db: Database): Promise<void> {
+  const state = await getSignInState(db);
+  if (state.state === "off" || state.state === "mismatch") {
+    throw new ForbiddenError(
+      "Sign-in is off, so a browser session cannot use this endpoint. Use an API token.",
+      { details: { signInOff: true } },
+    );
+  }
+  if (state.state === "unknown") {
+    throw new UnavailableError(
+      "Could not check the sign-in setting. Try again.",
+    );
+  }
+}
+
+/**
  * Authenticates a route handler's request and checks it may use `scope`.
  *
  * - `Authorization: Bearer <token>` present: it must be a valid API token
@@ -160,7 +188,8 @@ function isSameOrigin(request: Request): boolean {
  *   token is a 401, a missing scope a 403. Tokens never fall back to cookies.
  * - Otherwise the session cookie is used. For any method except GET, HEAD and
  *   OPTIONS the request must also be same-origin (403 if not). The owner's
- *   session holds every scope.
+ *   session holds every scope, except that while sign-in is off it is refused
+ *   `admin` (see refuseAdminWhileOff).
  *
  * Throws UnauthorisedError or ForbiddenError; adapters turn them into
  * responses with `httpStatus` and `toErrorBody`.
@@ -203,6 +232,7 @@ export async function authenticateRequest(
   }
   const valid = await validateSession(db, cookie, options.now);
   if (!valid) throw new UnauthorisedError("Sign in to continue");
+  if (options.scope === "admin") await refuseAdminWhileOff(db);
   return {
     kind: "user",
     userId: valid.user.id,

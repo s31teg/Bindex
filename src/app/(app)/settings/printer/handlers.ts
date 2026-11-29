@@ -8,6 +8,11 @@ import {
 import type { StatusResult } from "@/components/printing/types";
 import { sizeWords } from "@/lib/labels/sizes";
 import type { ActionContext } from "@/server/actions";
+import {
+  NO_PASSWORD_CONTEXT,
+  type PasswordContext,
+  requirePasswordWhileOff,
+} from "@/server/auth/owner-password";
 import { UnavailableError } from "@/server/errors";
 import {
   addressOf,
@@ -70,7 +75,10 @@ function megabytes(bytes: number | null): string {
 export async function createPrinterHandler(
   data: In<typeof createPrinterSchema>,
   { db }: Ctx,
+  context: PasswordContext = NO_PASSWORD_CONTEXT,
 ): Promise<{ printerId: string; note: Note }> {
+  // A new printer address makes the server connect somewhere new.
+  await requirePasswordWhileOff(db, { password: data.password, context });
   const printer = await createPrinter(db, {
     name: data.name,
     host: data.host,
@@ -88,7 +96,13 @@ export async function createPrinterHandler(
 export async function saveConnectionHandler(
   data: In<typeof saveConnectionSchema>,
   { db }: Ctx,
+  context: PasswordContext = NO_PASSWORD_CONTEXT,
 ): Promise<Note> {
+  // Only a changed address or port makes the server connect somewhere new.
+  const current = await getPrinter(db, data.printerId);
+  if (current.host !== data.host.trim() || current.port !== data.port) {
+    await requirePasswordWhileOff(db, { password: data.password, context });
+  }
   const printer = await updatePrinter(db, data.printerId, {
     name: data.name,
     host: data.host,
@@ -411,7 +425,11 @@ export type RawResult = Note & { reply: string | null };
 export async function sendRawHandler(
   data: In<typeof sendRawSchema>,
   { db }: Ctx,
+  context: PasswordContext = NO_PASSWORD_CONTEXT,
 ): Promise<RawResult> {
+  // Raw ZPL and SGD commands can change the printer's own network settings and
+  // passwords for good, so while sign-in is off they need the password.
+  await requirePasswordWhileOff(db, { password: data.password, context });
   const printer = await getPrinter(db, data.printerId);
   const { reply } = await sendRaw(db, data.printerId, data.text);
   if (reply === null) {

@@ -1,14 +1,17 @@
 import type { Metadata, Route } from "next";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { Button, EmptyState, Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
+import { mustConfirmStart } from "@/server/auth/sign-in";
 import { getDb } from "@/server/db/client";
 import { ConflictError, isAppError } from "@/server/errors";
 import { getLocation } from "@/server/services/locations";
 import { startCheck } from "@/server/services/stock-checks";
+import { confirmStartCheckAction } from "../actions";
 import { overlapWording } from "../overlap";
 
 export const metadata: Metadata = { title: "Start a stock check" };
@@ -46,6 +49,39 @@ function Problem({ children }: { children: string }) {
           action={<Button href="/check">Back to stock checks</Button>}
         >
           {children}
+        </EmptyState>
+      </PageBody>
+    </>
+  );
+}
+
+/**
+ * While sign-in is off (or mismatched or unreadable) a link from outside
+ * Bindex must not start a check by being opened: any browser that can get a
+ * session holds one, so a forged link would. The button posts a server action,
+ * which Next checks the Origin of.
+ */
+function ConfirmStart({ placeId, path }: { placeId: string; path: string }) {
+  return (
+    <>
+      <PageHeader title="Stock check" back={{ href: "/check" }} />
+      <PageBody className="lg:max-w-3xl">
+        <EmptyState
+          title="Start a stock check?"
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <form action={confirmStartCheckAction}>
+                <input type="hidden" name="place" value={placeId} />
+                <Button type="submit" variant="primary">
+                  Start the check
+                </Button>
+              </form>
+              <Button href="/check">Back to stock checks</Button>
+            </div>
+          }
+        >
+          This link was opened from outside Bindex. Start counting this place?
+          <span className="type-small mt-2 block break-words">{path}</span>
         </EmptyState>
       </PageBody>
     </>
@@ -102,6 +138,9 @@ async function Starter({
   const db = getDb();
   const found = await getLocation(db, wanted);
   if (!found) return <Problem>That place was not found.</Problem>;
+  if (await mustConfirmStart(db, await headers())) {
+    return <ConfirmStart placeId={found.id} path={found.pathText} />;
+  }
 
   let checkId: string;
   try {

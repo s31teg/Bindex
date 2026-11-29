@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { type ActionResult, runAction } from "@/server/actions";
+import { readPasswordContext } from "@/server/auth/password-context";
 import {
   createTokenForUser,
   createTokenSchema,
@@ -20,7 +21,14 @@ export async function createTokenAction(
   const result = await runAction(
     createTokenSchema,
     input,
-    (data, { db, user }) => createTokenForUser(db, user.id, data),
+    async (data, { db, user }) =>
+      createTokenForUser(
+        db,
+        user.id,
+        data,
+        undefined,
+        await readPasswordContext(),
+      ),
   );
   if (result.ok) refresh();
   return result;

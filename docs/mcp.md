@@ -70,6 +70,8 @@ Only do this on a network you trust: the token travels unencrypted.
 
 A sign-in proxy in front of Bindex (Cloudflare Access with Cloudflare Tunnel is the common one) answers a request that has no session with its own HTML sign-in page. An MCP client or a script is not a person at a browser, so it reports something like "Unexpected content type: text/html", and Bindex never sees the request. There are two ways to let a client through.
 
+With sign-in turned off behind Access (see [Sign-in off](deployment.md#sign-in-off)), keep `/enter` and the pages behind Access; only `/mcp` and `/api/v1` may bypass it. MCP keeps needing an API token whether sign-in is on or off.
+
 **(a) Bypass the path.** In Cloudflare, add a separate Access application for the path `/mcp` of the same hostname (and one for `/api/v1` if scripts use the REST API), with a Bypass policy that includes Everyone. A more specific path takes precedence over the application for the whole hostname, so the browser stays behind the sign-in page. The commands above then work unchanged. The trade-off: on that path the Bindex API token is the only gate. The endpoint is built for that: token, scopes and a rate limit.
 
 **(b) Keep the proxy on the path.** In Cloudflare, create an Access service token (Zero Trust > Access controls > Service credentials > Service Tokens), and add a policy with the action Service Auth that includes that token to the application. The client then sends two more headers, `CF-Access-Client-Id` and `CF-Access-Client-Secret`, beside `Authorization: Bearer <token>`. The trade-off: the proxy still checks every call, but each client holds one more secret.

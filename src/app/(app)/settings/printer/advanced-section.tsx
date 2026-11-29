@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { PasswordConfirmField } from "@/components/account/password-confirm-field";
+import { usePasswordGate } from "@/components/account/use-password-gate";
 import { CollapsibleCard } from "@/components/printing/collapsible-card";
 import { ConfirmDialog } from "@/components/printing/confirm-dialog";
 import { type Note, ResultNote } from "@/components/printing/note";
@@ -10,11 +12,19 @@ import { useBusyNote } from "@/components/printing/use-busy-note";
 import { Button, TextArea, useToast } from "@/components/ui";
 import { deletePrinterAction, sendRawAction } from "./actions";
 
-export function AdvancedSection({ printer }: { printer: PrinterView }) {
+export function AdvancedSection({
+  printer,
+  signInOff = false,
+}: {
+  printer: PrinterView;
+  /** Sign-in is off: raw commands need the password. */
+  signInOff?: boolean;
+}) {
   const [text, setText] = useState("");
   const [reply, setReply] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const { busy, note, run } = useBusyNote();
+  const gate = usePasswordGate();
   const toast = useToast();
   const printerId = printer.id;
 
@@ -38,6 +48,13 @@ export function AdvancedSection({ printer }: { printer: PrinterView }) {
             autoCapitalize="none"
             autoCorrect="off"
           />
+          <PasswordConfirmField
+            form="raw"
+            signInOff={signInOff}
+            value={gate.password}
+            onChange={gate.setPassword}
+            error={gate.error}
+          />
           <div>
             <Button
               variant="secondary"
@@ -47,7 +64,13 @@ export function AdvancedSection({ printer }: { printer: PrinterView }) {
               onClick={() => {
                 setReply(null);
                 void run("raw", async () => {
-                  const result = await sendRawAction({ printerId, text });
+                  const result = gate.settle(
+                    await sendRawAction({
+                      printerId,
+                      text,
+                      password: gate.password,
+                    }),
+                  );
                   if (!result.ok) return result;
                   const { reply: answer, ...rest } = result.data;
                   setReply(answer);

@@ -64,3 +64,43 @@ describe("docker-compose.yml", () => {
     expect(compose).toContain("TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}");
   });
 });
+
+describe("the sign-in variables", () => {
+  const compose = readFileSync(
+    fileURLToPath(new URL("../docker-compose.yml", import.meta.url)),
+    "utf8",
+  );
+
+  it("documents BINDEX_SIGN_IN and both BINDEX_ACCESS_* as optional and commented", () => {
+    expect(lines).toContain("# BINDEX_SIGN_IN=always");
+    expect(lines).toContain(
+      "# BINDEX_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com",
+    );
+    expect(lines).toContain("# BINDEX_ACCESS_AUD=");
+    // None is set in the file: an instance that copies it behaves as before.
+    expect(lines.filter((l) => /^BINDEX_(SIGN_IN|ACCESS_)/.test(l))).toEqual(
+      [],
+    );
+    expect(text).toMatch(/No value turns sign-in\s+# off/);
+    expect(text).toContain("Set both or neither");
+  });
+
+  it("passes all three to the app, each empty by default", () => {
+    const app = compose.slice(
+      compose.indexOf("\n  app:"),
+      compose.indexOf("\n  backup:"),
+    );
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a Compose variable
+    expect(app).toContain("BINDEX_SIGN_IN: ${BINDEX_SIGN_IN:-}");
+    expect(app).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a Compose variable
+      "BINDEX_ACCESS_TEAM_DOMAIN: ${BINDEX_ACCESS_TEAM_DOMAIN:-}",
+    );
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a Compose variable
+    expect(app).toContain("BINDEX_ACCESS_AUD: ${BINDEX_ACCESS_AUD:-}");
+    // None of the services that do not serve pages needs them.
+    expect(compose.slice(0, compose.indexOf("\n  app:"))).not.toContain(
+      "BINDEX_SIGN_IN",
+    );
+  });
+});

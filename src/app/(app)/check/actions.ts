@@ -1,11 +1,14 @@
 "use server";
 
+import type { Route } from "next";
 import { refresh, revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import { type ActionResult, runAction } from "@/server/actions";
 import {
   abandonHandler,
   clearHandler,
   commitHandler,
+  confirmStartHandler,
   countHandler,
   foundHandler,
   matchesHandler,
@@ -14,6 +17,7 @@ import {
 import {
   checkSchema,
   commitSchema,
+  confirmStartSchema,
   countSchema,
   lineSchema,
   searchSchema,
@@ -60,4 +64,25 @@ export async function abandonCheckAction(input: unknown) {
   const result = await runAction(checkSchema, input, abandonHandler);
   if (result.ok) revalidatePath("/check", "layout");
   return result;
+}
+
+/**
+ * The confirm page's "Start the check" (a form post). Goes to the check; when
+ * the place is not found it goes back to /check/start, which says so.
+ */
+export async function confirmStartCheckAction(
+  formData: FormData,
+): Promise<void> {
+  const place = formData.get("place");
+  const result = await runAction(
+    confirmStartSchema,
+    { place },
+    confirmStartHandler,
+  );
+  if (result.ok) {
+    revalidatePath("/check", "layout");
+    redirect(`/check/${result.data.checkId}` as Route);
+  }
+  const wanted = typeof place === "string" ? place : "";
+  redirect(`/check/start?place=${encodeURIComponent(wanted)}` as Route);
 }

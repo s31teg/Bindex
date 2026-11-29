@@ -151,3 +151,62 @@ describe("the label settings", () => {
     await clearSetting(t.db, "labelRolls");
   });
 });
+
+describe("signInOff", () => {
+  const OWNER = "00000000-0000-4000-8000-000000000001";
+  const AUD = "a".repeat(64);
+  const network = {
+    mode: "network" as const,
+    since: "2026-11-29T10:00:00.000Z",
+    ownerId: OWNER,
+    addresses: ["bindex.example.com", "192.0.2.10"],
+  };
+  const access = {
+    ...network,
+    mode: "access" as const,
+    access: { teamDomain: "example-team.cloudflareaccess.com", aud: AUD },
+  };
+
+  it("accepts a valid network value and a valid access value", async () => {
+    expect(await setSetting(t.db, "signInOff", network)).toEqual(network);
+    expect(await getSetting(t.db, "signInOff")).toEqual(network);
+    expect(await setSetting(t.db, "signInOff", access)).toEqual(access);
+    expect(await getSetting(t.db, "signInOff")).toEqual(access);
+    await clearSetting(t.db, "signInOff");
+    expect(await getSetting(t.db, "signInOff")).toBeUndefined();
+  });
+
+  it("refuses 21 addresses, an upper-case address, an unknown key, an access value without access, a network value with access, and a team domain outside cloudflareaccess.com", async () => {
+    const bad: unknown[] = [
+      {
+        ...network,
+        addresses: Array.from({ length: 21 }, (_, i) => `h${i}.example.com`),
+      },
+      { ...network, addresses: ["Bindex.Example.com"] },
+      { ...network, addresses: ["bindex.example.com:3060"] },
+      { ...network, extra: true },
+      { ...access, access: undefined },
+      { ...network, access: access.access },
+      { ...access, access: { ...access.access, teamDomain: "example.com" } },
+      { ...access, access: { ...access.access, aud: "short" } },
+      { ...access, access: { ...access.access, extra: 1 } },
+      { ...network, ownerId: "not-a-uuid" },
+      { ...network, since: "yesterday" },
+      { ...network, mode: "off" },
+    ];
+    for (const value of bad) {
+      await expect(
+        setSetting(t.db, "signInOff", value as never),
+        JSON.stringify(value),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await getSetting(t.db, "signInOff")).toBeUndefined();
+  });
+
+  it("accepts twenty addresses", async () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => `h${i}.example.com`);
+    await setSetting(t.db, "signInOff", { ...network, addresses: twenty });
+    expect((await getSetting(t.db, "signInOff"))?.addresses).toHaveLength(20);
+    await clearSetting(t.db, "signInOff");
+  });
+});

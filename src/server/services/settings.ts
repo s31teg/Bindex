@@ -3,6 +3,11 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { baseUrlSchema } from "@/lib/base-url";
 import { LABEL_SIZES } from "@/lib/labels/sizes";
+import {
+  accessAudSchema,
+  accessTeamDomainSchema,
+} from "@/server/auth/cloudflare-access";
+import { openAddressSchema } from "@/server/auth/request-addresses";
 import { appSettings } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { type Env, getEnv } from "@/server/env";
@@ -38,6 +43,33 @@ export const settingDefinitions = {
    * `largeLabels` is on.
    */
   labelRolls: z.record(z.uuid(), z.enum(LABEL_SIZES)),
+  /**
+   * Sign-in is off while this row exists, names the one account and matches
+   * the Access variables (src/server/auth/sign-in.ts, the only writer). Its
+   * `mode` is the kind of off: behind Cloudflare Access (with the team domain
+   * and audience in force then) or on a home network.
+   */
+  signInOff: z.discriminatedUnion("mode", [
+    z
+      .object({
+        mode: z.literal("network"),
+        since: z.iso.datetime(),
+        ownerId: z.uuid(),
+        addresses: z.array(openAddressSchema).max(20),
+      })
+      .strict(),
+    z
+      .object({
+        mode: z.literal("access"),
+        since: z.iso.datetime(),
+        ownerId: z.uuid(),
+        addresses: z.array(openAddressSchema).max(20),
+        access: z
+          .object({ teamDomain: accessTeamDomainSchema, aud: accessAudSchema })
+          .strict(),
+      })
+      .strict(),
+  ]),
   /**
    * First-run setup code: only the SHA-256 of the code and its expiry are
    * stored. Present only while no user exists (src/server/auth/setup.ts).

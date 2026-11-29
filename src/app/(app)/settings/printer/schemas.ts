@@ -8,6 +8,12 @@ const printerId = z.uuid();
 
 export const printerIdSchema = z.object({ printerId });
 
+/**
+ * The owner's password, asked only while sign-in is off (see
+ * src/server/auth/owner-password.ts). Not strict: callers without it still work.
+ */
+const password = z.string().max(1024).optional();
+
 export const createPrinterSchema = z.object({
   name: z.string().trim().min(1, "Give the printer a name").max(60),
   host: z.string().trim().min(1, "Enter the printer's address"),
@@ -16,6 +22,7 @@ export const createPrinterSchema = z.object({
     .int("Enter a port number, usually 9100")
     .min(1, "Enter a port number from 1 to 65535")
     .max(65535, "Enter a port number from 1 to 65535"),
+  password,
 });
 
 export const saveConnectionSchema = createPrinterSchema.extend({ printerId });
@@ -87,4 +94,5 @@ export const tuningSchema = z.object({
 export const sendRawSchema = z.object({
   printerId,
   text: z.string().max(5000, "That is more than 5000 characters"),
+  password,
 });

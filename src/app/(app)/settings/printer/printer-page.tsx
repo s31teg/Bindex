@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { SegmentedControl } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
+import { passwordAskedNow } from "@/server/auth/sign-in-page";
 import { getDb } from "@/server/db/client";
 import { labelBaseUrl } from "../../labels/base-url";
 import { AdvancedSection } from "./advanced-section";
@@ -24,15 +25,19 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
   await connection();
   await requireUserOrRedirect();
   const db = getDb();
-  const [{ choices, printer, formats, largeLabels, roll }, baseUrl] =
-    await Promise.all([loadPrinterPage(db, requestedId), labelBaseUrl(db)]);
+  const [{ choices, printer, formats, largeLabels, roll }, baseUrl, signInOff] =
+    await Promise.all([
+      loadPrinterPage(db, requestedId),
+      labelBaseUrl(db),
+      passwordAskedNow(db),
+    ]);
 
   if (!printer) {
     return (
       <>
         <Header />
         <PageBody>
-          <CreatePrinterForm />
+          <CreatePrinterForm signInOff={signInOff} />
         </PageBody>
       </>
     );
@@ -62,7 +67,11 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
           printer={printer}
           roll={largeLabels ? roll : null}
         />
-        <ConnectionSection key={`c-${printer.id}`} printer={printer} />
+        <ConnectionSection
+          key={`c-${printer.id}`}
+          printer={printer}
+          signInOff={signInOff}
+        />
         <MediaSection
           key={`m-${printer.id}`}
           printer={printer}
@@ -77,7 +86,11 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
         <TestSection key={`t-${printer.id}`} printer={printer} />
         <PreviewCard printer={printer} baseUrl={baseUrl} />
         <TuningSection key={`u-${printer.id}`} printer={printer} />
-        <AdvancedSection key={`a-${printer.id}`} printer={printer} />
+        <AdvancedSection
+          key={`a-${printer.id}`}
+          printer={printer}
+          signInOff={signInOff}
+        />
       </PageBody>
     </>
   );

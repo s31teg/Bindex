@@ -172,6 +172,11 @@ function serverEnvironment(extra: Record<string, string>): NodeJS.ProcessEnv {
     "LOG_LEVEL",
     "TEST_DATABASE_URL",
     "E2E_DATABASE_URL",
+    // The suite runs the server as a home network: sign-in needed until a
+    // spec turns it off (e2e/90-no-sign-in.spec.ts), with no Access settings.
+    "BINDEX_SIGN_IN",
+    "BINDEX_ACCESS_TEAM_DOMAIN",
+    "BINDEX_ACCESS_AUD",
   ]) {
     delete env[name];
   }

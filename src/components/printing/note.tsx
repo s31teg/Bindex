@@ -52,6 +52,18 @@ export type ActionOutcome<T> =
     };
 
 /**
+ * True when the only thing wrong is the password, which the form's own
+ * "Your password" field shows under the field. The result line would repeat
+ * it ("Not saved. Enter your password: ...", the wrong verb for a command that
+ * was to be sent), so a form that has such a field skips the line.
+ */
+export function onlyPasswordWrong(outcome: ActionOutcome<unknown>): boolean {
+  if (outcome.ok) return false;
+  const names = Object.keys(outcome.error.fields ?? {});
+  return names.length === 1 && names[0] === "password";
+}
+
+/**
  * A note from an action outcome. A thrown error becomes a failure note; a
  * validation error says which values to fix instead of "Invalid input".
  */

@@ -27,7 +27,7 @@ Every endpoint needs credentials. There is no anonymous access to inventory data
 
 A token is for scripts and for Claude. It is a long random string that starts with `bdx_`, for example `bdx_1a2b3c4d_EXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAMPLEEXAM`. Only a hash of it is stored, so it is shown once, when you create it, and cannot be recovered. Lose it and you create another.
 
-Create one in the app under Settings > API & MCP, or with the API itself from a signed-in browser session (tokens cannot create tokens):
+Create one in the app under Settings > API & MCP, or with the API itself from a signed-in browser session (tokens cannot create tokens; while sign-in is off, the API refuses a browser session here, see [Browser sessions](#browser-sessions), so make it in the app, with your password):
 
 ```sh
 curl -X POST https://bindex.example.com/api/v1/tokens \
@@ -79,6 +79,8 @@ Printers are `admin` only because a printer's address decides where the server o
 
 A signed-in browser session (the cookie the web app uses) holds every scope. Requests that change something (anything but `GET`, `HEAD` and `OPTIONS`) must also be same-origin: the `Origin` header must match the host, or be absent with `Sec-Fetch-Site: same-origin`. Otherwise the answer is `403`. This is what stops another website from using your session.
 
+**While sign-in is off** (Settings > Account, see [SECURITY.md](../SECURITY.md#when-sign-in-is-off)), every browser that opens Bindex at a chosen address holds a session, so a browser session is refused the endpoints that need the `admin` scope or a session alone (settings, printers, tokens and raw ZPL): the answer is `403` with `"details": {"signInOff": true}` and the message "Sign-in is off, so a browser session cannot use this endpoint. Use an API token.". It is the same `403` when the setting was turned off and the Cloudflare Access settings have changed since (sessions from the off period may still be alive), and `503` (`unavailable`, "Could not check the sign-in setting. Try again.") when the setting cannot be read. A browser session still holds `read`, `write` and `print`, the export included. API tokens are not affected in any state.
+
 ### Session-only endpoints
 
 A few endpoints refuse API tokens altogether, whatever their scope, with `403` and `"details": {"sessionOnly": true}`:
@@ -128,7 +130,7 @@ Every failure has the same body and the status says what kind:
 |---|---|---|
 | 400 | `validation_error` | The request is wrong. For a body or query, `details.issues` lists each problem as `{"path": "placement.locationId", "message": "..."}`. |
 | 401 | `unauthorised` | No credentials, or a bad, revoked or expired token. The answer carries `WWW-Authenticate: Bearer`. |
-| 403 | `forbidden` | Authenticated but not allowed: a missing scope, a session-only endpoint, or a cross-origin session write. |
+| 403 | `forbidden` | Authenticated but not allowed: a missing scope, a session-only endpoint, a cross-origin session write, or, while sign-in is off, a browser session on an admin or session-only endpoint (`details.signInOff`). |
 | 404 | `not_found` | Nothing has that id or code. A malformed id in the path is also a 404. |
 | 409 | `conflict` | The request is fine but clashes with the current state: an item with history cannot be deleted, a place that holds stock cannot be archived, a movement was already undone, a stock check is already open. |
 | 409 | `insufficient_stock` | A removal would take a place below zero. `details` has `available` and `requested`. |
@@ -136,7 +138,7 @@ Every failure has the same body and the status says what kind:
 | 415 | `validation_error` | The body is not sent as JSON. |
 | 429 | `rate_limited` | Too many attempts. The `Retry-After` header and `details.retryAfterSeconds` say how many seconds to wait. |
 | 500 | `internal_error` | Something unexpected. The message is generic on purpose; the detail is in the server log. |
-| 503 | `unavailable` | Something outside Bindex is not usable right now: the printer, the supplier's site, the vision model. |
+| 503 | `unavailable` | Something outside Bindex is not usable right now: the printer, the supplier's site, the vision model, or, for a browser session on an admin or session-only endpoint, the sign-in setting that could not be read. |
 
 A `409` with `"details": {"retryable": true}` means two changes collided and nothing was written. Send it again.
 

@@ -14,11 +14,19 @@ import { setLargeLabels } from "@/server/printing/rolls";
 import { setZebraTimeouts } from "@/server/printing/zebra-client";
 import { getSetting, setSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
-import { makePrinter } from "../../../../../test/helpers/factories";
+import {
+  makePrinter,
+  makeUser,
+  TEST_PASSWORD,
+} from "../../../../../test/helpers/factories";
 import {
   type FakeZebra,
   startFakeZebra,
 } from "../../../../../test/helpers/fake-zebra";
+import {
+  networkRow,
+  writeSignInRow,
+} from "../../../../../test/helpers/sign-in";
 import {
   applyMediaHandler,
   calibrateHandler,
@@ -42,7 +50,9 @@ import { loadPrinterPage } from "./load";
 import {
   applyMediaSchema,
   createPrinterSchema,
+  saveConnectionSchema,
   saveMediaSchema,
+  sendRawSchema,
   setRollSchema,
   tuningSchema,
 } from "./schemas";
@@ -569,5 +579,208 @@ describe("the roll of a printer", () => {
     );
     expect(removed.text).toContain("Removed 10 Bindex formats");
     expect(zebra.state.files.size).toBe(0);
+  });
+});
+
+// --- While sign-in is off ------------------------------------------------------
+
+describe("the changes that need the password while sign-in is off", () => {
+  const NO_FIELD = (error: { details?: { issues?: unknown[] } }) =>
+    error.details?.issues;
+  const GATED = {
+    path: "password",
+    message: "Enter your password: sign-in is off, so this change needs it.",
+  };
+
+  async function turnOff() {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    return user;
+  }
+  const connection = (
+    printer: { id: string },
+    extra: Record<string, unknown> = {},
+  ) =>
+    saveConnectionSchema.parse({
+      printerId: printer.id,
+      name: "Bench",
+      host: "127.0.0.1",
+      ...extra,
+    });
+
+  it("A5: saving a connection whose host and port did not change needs no password, in any state", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const same = connection(printer, { port: zebra.port });
+    expect((await saveConnectionHandler(same, ctx())).tone).toBe("ok");
+    await turnOff();
+    expect((await saveConnectionHandler(same, ctx())).tone).toBe("ok");
+  });
+
+  it("A6 needed: a new host is saved without a password", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const note = await saveConnectionHandler(
+      connection(printer, { host: "192.0.2.11", port: 9100 }),
+      ctx(),
+    );
+    expect(note.text).toContain("192.0.2.11:9100");
+  });
+
+  it("A6 off: a new host or a new port without the password is a field error and nothing is saved", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await turnOff();
+    for (const change of [
+      { host: "192.0.2.11", port: zebra.port },
+      { host: "127.0.0.1", port: zebra.port + 1 },
+    ]) {
+      const error = await saveConnectionHandler(
+        connection(printer, change),
+        ctx(),
+      ).catch((e) => e);
+      expect(NO_FIELD(error)).toEqual([GATED]);
+    }
+    const [row] = await t.db
+      .select()
+      .from(printers)
+      .where(eq(printers.id, printer.id));
+    expect(row?.host).toBe("127.0.0.1");
+    expect(row?.port).toBe(zebra.port);
+  });
+
+  it("A6 off: a wrong password is refused, the right one saves", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await turnOff();
+    const change = { host: "192.0.2.11", port: 9100 };
+    await expect(
+      saveConnectionHandler(
+        connection(printer, { ...change, password: "wrong password" }),
+        ctx(),
+      ),
+    ).rejects.toMatchObject({ message: "Wrong password." });
+    const note = await saveConnectionHandler(
+      connection(printer, { ...change, password: TEST_PASSWORD }),
+      ctx(),
+    );
+    expect(note.text).toContain("192.0.2.11:9100");
+  });
+
+  it("A6 off: renaming alone (same address and port) needs no password", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await turnOff();
+    const note = await saveConnectionHandler(
+      connection(printer, {
+        name: "Renamed",
+        port: zebra.port,
+        host: " 127.0.0.1 ",
+      }),
+      ctx(),
+    );
+    expect(note.tone).toBe("ok");
+  });
+
+  it("A7 needed: a printer is added without a password", async () => {
+    const result = await createPrinterHandler(
+      createPrinterSchema.parse({
+        name: "Zebra",
+        host: "192.0.2.10",
+        port: 9100,
+      }),
+      ctx(),
+    );
+    expect(result.printerId).toBeTruthy();
+  });
+
+  it("A7 off: adding a printer without the password is a field error and adds nothing; with it, it is added", async () => {
+    await turnOff();
+    const data = createPrinterSchema.parse({
+      name: "Zebra",
+      host: "192.0.2.10",
+      port: 9100,
+    });
+    const error = await createPrinterHandler(data, ctx()).catch((e) => e);
+    expect(NO_FIELD(error)).toEqual([GATED]);
+    expect(await t.db.select().from(printers)).toHaveLength(0);
+    const result = await createPrinterHandler(
+      { ...data, password: TEST_PASSWORD },
+      ctx(),
+    );
+    expect(result.note.text).toContain("192.0.2.10:9100");
+    expect(await t.db.select().from(printers)).toHaveLength(1);
+  });
+
+  it("A19 needed: raw ZPL is sent without a password", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const result = await sendRawHandler(
+      sendRawSchema.parse({ printerId: printer.id, text: "~HI" }),
+      ctx(),
+    );
+    expect(result.reply).toContain("ZD420");
+    expect(zebra.jobs).toHaveLength(1);
+  });
+
+  it("A19 off: without the password nothing reaches the printer; with it, the command is sent", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await turnOff();
+    const error = await sendRawHandler(
+      sendRawSchema.parse({ printerId: printer.id, text: "~HI" }),
+      ctx(),
+    ).catch((e) => e);
+    expect(NO_FIELD(error)).toEqual([GATED]);
+    await expect(
+      sendRawHandler(
+        sendRawSchema.parse({
+          printerId: printer.id,
+          text: "~HI",
+          password: "wrong password",
+        }),
+        ctx(),
+      ),
+    ).rejects.toMatchObject({ message: "Wrong password." });
+    expect(zebra.jobs).toHaveLength(0);
+
+    const result = await sendRawHandler(
+      sendRawSchema.parse({
+        printerId: printer.id,
+        text: "~HI",
+        password: TEST_PASSWORD,
+      }),
+      ctx(),
+    );
+    expect(result.reply).toContain("ZD420");
+    expect(zebra.jobs).toHaveLength(1);
+  });
+
+  it("D8: the actions that send to the printer already saved (test label, calibrate) and the roll setting need no password while off", async () => {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setLargeLabels(t.db, true);
+    await turnOff();
+    const calibrated = await calibrateHandler({ printerId: printer.id }, ctx());
+    expect(calibrated.tone).toBe("ok");
+    expect(zebra.jobs.length).toBeGreaterThan(0);
+    const roll = await setRollHandler(
+      { printerId: printer.id, roll: "50x40" },
+      ctx(),
+    );
+    expect(roll.tone).toBe("ok");
+    const media = await saveMediaHandler(
+      saveMediaSchema.parse({
+        printerId: printer.id,
+        dpmm: 8,
+        labelWidthMm: 35,
+        labelHeightMm: 15,
+        mediaTracking: "gap",
+        darkness: null,
+        speed: null,
+      }),
+      ctx(),
+    );
+    expect(media.tone).toBe("ok");
   });
 });

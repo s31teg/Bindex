@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runAction } from "@/server/actions";
-import { stock } from "@/server/db/schema";
+import { stock, stockChecks } from "@/server/db/schema";
+import { NotFoundError } from "@/server/errors";
 import { createItem } from "@/server/services/items";
 import { createBox, getTree } from "@/server/services/locations";
 import { adjustStock } from "@/server/services/stock";
@@ -15,6 +16,7 @@ import {
   abandonHandler,
   clearHandler,
   commitHandler,
+  confirmStartHandler,
   countHandler,
   foundHandler,
   matchesHandler,
@@ -24,6 +26,7 @@ import { checkEntries, placesToCheck } from "./list-data";
 import {
   checkSchema,
   commitSchema,
+  confirmStartSchema,
   countSchema,
   lineSchema,
   searchSchema,
@@ -362,5 +365,88 @@ describe("list data", () => {
       status: "committed",
       total: 2,
     });
+  });
+});
+
+describe("confirmStartHandler", () => {
+  const count = async () => (await t.db.select().from(stockChecks)).length;
+
+  it("starts a check and returns its id", async () => {
+    const { box } = await createBox(t.db, { name: "Box 07", rows: 1, cols: 2 });
+    const parsed = confirmStartSchema.parse({ place: box.id });
+    const result = await confirmStartHandler(parsed, ctx());
+    expect(await count()).toBe(1);
+    const [row] = await t.db.select().from(stockChecks);
+    expect(result.checkId).toBe(row?.id);
+    expect(row?.scopeLocationId).toBe(box.id);
+  });
+
+  it("takes the place by its code as well as by its id", async () => {
+    const { box } = await createBox(t.db, { name: "Box 08", rows: 1, cols: 1 });
+    const code = box.code;
+    if (!code) throw new Error("the box has no code");
+    const result = await confirmStartHandler({ place: code }, ctx());
+    expect(result.checkId).toBeTruthy();
+  });
+
+  it("returns the open check for this place", async () => {
+    const { box } = await createBox(t.db, { name: "Box 09", rows: 1, cols: 1 });
+    const first = await confirmStartHandler({ place: box.id }, ctx());
+    const second = await confirmStartHandler({ place: box.id }, ctx());
+    expect(second.checkId).toBe(first.checkId);
+    expect(await count()).toBe(1);
+  });
+
+  it("returns the open check around it without starting another", async () => {
+    const { box, compartments } = await createBox(t.db, {
+      name: "Box 10",
+      rows: 1,
+      cols: 2,
+    });
+    const around = await confirmStartHandler({ place: box.id }, ctx());
+    const inside = compartments[0];
+    if (!inside) throw new Error("no compartment");
+    const result = await confirmStartHandler({ place: inside.id }, ctx());
+    expect(result.checkId).toBe(around.checkId);
+    expect(await count()).toBe(1);
+  });
+
+  it("an unknown place is not found, and starts nothing", async () => {
+    await expect(
+      confirmStartHandler(
+        { place: "00000000-0000-4000-8000-000000000001" },
+        ctx(),
+      ),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      confirmStartHandler({ place: "NOSUCH" }, ctx()),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(await count()).toBe(0);
+  });
+
+  it("runs as an action: a failure is a result, not a throw", async () => {
+    const { box } = await createBox(t.db, { name: "Box 11", rows: 1, cols: 1 });
+    const result = await runAction(
+      confirmStartSchema,
+      { place: box.id },
+      confirmStartHandler,
+      signedIn,
+    );
+    expect(result.ok).toBe(true);
+    const missing = await runAction(
+      confirmStartSchema,
+      { place: "NOSUCH" },
+      confirmStartHandler,
+      signedIn,
+    );
+    expect(missing.ok).toBe(false);
+  });
+
+  it("refuses an empty or oversized place", () => {
+    expect(confirmStartSchema.safeParse({ place: "" }).success).toBe(false);
+    expect(
+      confirmStartSchema.safeParse({ place: "x".repeat(65) }).success,
+    ).toBe(false);
+    expect(confirmStartSchema.safeParse({}).success).toBe(false);
   });
 });

@@ -94,6 +94,11 @@ services:
       # 0 = reached directly: X-Forwarded-For is ignored. Set 1 only behind a
       # proxy that appends to it, with the port bound to 127.0.0.1.
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
+      # Sign-in. Empty unless you set them in .env, which behaves as before. See
+      # .env.example and docs/deployment.md (Sign-in off). No value turns sign-in off.
+      BINDEX_SIGN_IN: ${BINDEX_SIGN_IN:-}
+      BINDEX_ACCESS_TEAM_DOMAIN: ${BINDEX_ACCESS_TEAM_DOMAIN:-}
+      BINDEX_ACCESS_AUD: ${BINDEX_ACCESS_AUD:-}
       TZ: ${TZ:-UTC}
     volumes:
       - media:/data/media

@@ -72,6 +72,9 @@ export function sessionCookieOptions(secure: boolean): SessionCookieOptions {
 /** Exact paths (and their trailing-slash forms) that answer without a session. */
 const PUBLIC_PATHS = new Set([
   "/login",
+  // Starts a session without the password while sign-in is off (it decides
+  // itself and sends everyone else to /login).
+  "/enter",
   "/setup",
   "/api/health",
   "/mcp",
@@ -141,7 +144,8 @@ const CONTROL_OR_BACKSLASH = /[\u0000-\u001f\u007f\\]/;
 /**
  * A post-login destination that is safe to redirect to: a same-site relative
  * path ("/inventory?q=m3"). Anything else ("//host", "https://host",
- * "/\host", a path that loops back into /login or /setup, control characters)
+ * "/\host", a path that loops back into /login, /setup or /enter, control
+ * characters)
  * becomes "/". Use it for every `next` value, from the proxy and the login form.
  */
 export function safeNextPath(value: string | null | undefined): string {
@@ -157,7 +161,7 @@ export function safeNextPath(value: string | null | undefined): string {
     return "/";
   }
   if (parsed.origin !== "http://bindex.invalid") return "/";
-  if (/^\/(?:login|setup)(?:\/|$)/.test(parsed.pathname)) return "/";
+  if (/^\/(?:login|setup|enter)(?:\/|$)/.test(parsed.pathname)) return "/";
   const result = `${parsed.pathname}${parsed.search}`;
   // Dot segments can collapse "/a/..//host" into "//host".
   return result.startsWith("//") ? "/" : result;

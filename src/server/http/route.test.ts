@@ -569,3 +569,65 @@ describe("idempotency", () => {
     expect(answer.body).toEqual({ idempotencyKey: null });
   });
 });
+
+describe("session-only and admin routes while sign-in is off", () => {
+  const sessionOnly = route({
+    scope: "session",
+    handler: ({ actor }) => ({ kind: actor.kind }),
+  });
+  const admin = route({ scope: "admin", handler: () => ({ ok: true }) });
+
+  const turnOff = async () => {
+    const { appSettings } = await import("@/server/db/schema");
+    await t.db.insert(appSettings).values({
+      key: "signInOff",
+      value: {
+        mode: "network",
+        since: "2026-11-29T10:00:00.000Z",
+        ownerId: userId,
+        addresses: ["bindex.example.com"],
+      },
+    });
+  };
+
+  it("answers 403 signInOff to a cookie while off and serves it while needed", async () => {
+    const needed = await api.call(sessionOnly, { path: "/x", as: "session" });
+    expect(needed.status).toBe(200);
+
+    await turnOff();
+    const off = await api.call(sessionOnly, { path: "/x", as: "session" });
+    expect(off.status).toBe(403);
+    expect(off.body).toEqual({
+      error: {
+        code: "forbidden",
+        message:
+          "Sign-in is off, so a browser session cannot use this endpoint. Use an API token.",
+        details: { signInOff: true },
+      },
+    });
+  });
+
+  it("refuses an admin route to a cookie while off, and still serves an admin token", async () => {
+    await turnOff();
+    expect((await api.call(admin, { path: "/x", as: "session" })).status).toBe(
+      403,
+    );
+    expect((await api.call(admin, { path: "/x", as: "admin" })).status).toBe(
+      200,
+    );
+  });
+
+  it("a token on a session-only route is still the sessionOnly answer while off", async () => {
+    await turnOff();
+    const answer = await api.call(sessionOnly, { path: "/x", as: "admin" });
+    expect(answer.status).toBe(403);
+    expect(answer.body.error.details).toEqual({ sessionOnly: true });
+  });
+
+  it("read, write and print routes keep serving a cookie while off", async () => {
+    await turnOff();
+    expect((await api.call(read, { path: "/x", as: "session" })).status).toBe(
+      200,
+    );
+  });
+});

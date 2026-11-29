@@ -2,26 +2,37 @@
 
 import { Printer as PrinterIcon } from "lucide-react";
 import { useState } from "react";
+import { PasswordConfirmField } from "@/components/account/password-confirm-field";
+import { usePasswordGate } from "@/components/account/use-password-gate";
 import { ResultNote } from "@/components/printing/note";
 import { toNumber, useBusyNote } from "@/components/printing/use-busy-note";
 import { AddressField, Button, Card, TextField } from "@/components/ui";
 import { createPrinterAction } from "./actions";
 
 /** With no printer yet: a short form. The first printer becomes the default. */
-export function CreatePrinterForm() {
+export function CreatePrinterForm({
+  signInOff = false,
+}: {
+  /** Sign-in is off: where Bindex connects needs the password. */
+  signInOff?: boolean;
+}) {
   const [name, setName] = useState("");
   const [host, setHost] = useState("");
   const [port, setPort] = useState("9100");
   const { busy, note, run } = useBusyNote();
+  const gate = usePasswordGate();
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     await run("create", async () => {
-      const result = await createPrinterAction({
-        name,
-        host,
-        port: toNumber(port),
-      });
+      const result = gate.settle(
+        await createPrinterAction({
+          name,
+          host,
+          port: toNumber(port),
+          password: gate.password,
+        }),
+      );
       return result.ok ? { ok: true, data: result.data.note } : result;
     });
   }
@@ -61,6 +72,13 @@ export function CreatePrinterForm() {
           value={port}
           onChange={(event) => setPort(event.target.value)}
           required
+        />
+        <PasswordConfirmField
+          form="printer"
+          signInOff={signInOff}
+          value={gate.password}
+          onChange={gate.setPassword}
+          error={gate.error}
         />
         <div className="flex flex-col gap-3">
           <Button

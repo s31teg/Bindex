@@ -1,12 +1,29 @@
 import { ShoppingCart, Tag } from "lucide-react";
 import type { Metadata } from "next";
-import { SignOutButton } from "@/components/account/sign-out-button";
+import { headers } from "next/headers";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import { MoreAccountRowView } from "@/components/more-account-row";
 import { MoreRow, SettingsRows } from "@/components/more-row";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { RowList } from "@/components/row-list";
+import { opensWithoutPassword } from "@/server/auth/sign-in-page";
+import { getDb } from "@/server/db/client";
 import { version } from "../../../../package.json";
 
 export const metadata: Metadata = { title: "More" };
+
+/**
+ * The account row, read per request: Sign out while sign-in is on, forced or
+ * unreadable, and for a browser that would be asked for the password if it
+ * signed out; "Sign-in is off" for a browser that Bindex opens without one. Under Suspense, with Sign out
+ * as the first paint, so the page's first paint is what it always was.
+ */
+async function AccountRow() {
+  await connection();
+  const opens = await opensWithoutPassword(getDb(), await headers());
+  return <MoreAccountRowView off={opens} />;
+}
 
 /**
  * The phone's menu for everything the tab bar does not hold: the labels queue,
@@ -39,11 +56,9 @@ export default function Page() {
         </section>
 
         <RowList label="Account actions">
-          <li className="m-0 flex">
-            <div className="flex-1">
-              <SignOutButton variant="row" />
-            </div>
-          </li>
+          <Suspense fallback={<MoreAccountRowView off={false} />}>
+            <AccountRow />
+          </Suspense>
         </RowList>
 
         <p className="type-caption m-0 text-muted">Bindex {version}</p>

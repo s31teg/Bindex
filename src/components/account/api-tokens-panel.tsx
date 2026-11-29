@@ -14,10 +14,13 @@ import { TokenCards, type TokenRow, TokenTable } from "./token-list";
 export function ApiTokensPanel({
   tokens,
   revokedCount = 0,
+  signInOff = false,
 }: {
   tokens: readonly TokenRow[];
   /** Tokens that were revoked: they are not listed, but they existed. */
   revokedCount?: number;
+  /** Sign-in is off: a new token needs the password. */
+  signInOff?: boolean;
 }) {
   const toast = useToast();
   const [creating, setCreating] = useState(false);
@@ -58,7 +61,11 @@ export function ApiTokensPanel({
           <TokenCards tokens={tokens} onRevoke={setRevoking} />
         </>
       )}
-      <NewTokenDialog open={creating} onClose={() => setCreating(false)} />
+      <NewTokenDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        signInOff={signInOff}
+      />
       <Dialog
         open={revoking !== null}
         onClose={() => setRevoking(null)}

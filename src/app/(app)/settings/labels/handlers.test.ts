@@ -7,7 +7,16 @@ import {
   setSetting,
 } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
-import { makeItem, makePrinter } from "../../../../../test/helpers/factories";
+import {
+  makeItem,
+  makePrinter,
+  makeUser,
+  TEST_PASSWORD,
+} from "../../../../../test/helpers/factories";
+import {
+  networkRow,
+  writeSignInRow,
+} from "../../../../../test/helpers/sign-in";
 import { readCopies } from "./copies";
 import {
   saveAfterPrintHandler,
@@ -213,5 +222,86 @@ describe("after printing", () => {
   it("is independent of the size setting", async () => {
     await saveAfterPrintHandler({ afterPrint: "stay" }, ctx());
     expect(await getSetting(t.db, "largeLabels")).toBeUndefined();
+  });
+});
+
+describe("the label address while sign-in is off", () => {
+  const save = (
+    extra: Record<string, unknown> = {},
+    baseUrl = "https://labels.example.com",
+  ) => saveBaseUrlSchema.parse({ baseUrl, confirmChange: true, ...extra });
+  async function turnOff() {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+  }
+
+  it("needed: it is saved without a password, and a password that is sent is ignored", async () => {
+    const note = await saveBaseUrlHandler(
+      save({ password: "whatever" }),
+      ctx(),
+    );
+    expect(note.tone).toBe("ok");
+    expect(await stored()).toBe("https://labels.example.com");
+  });
+
+  it("A7 off: without the password it is a field error and nothing is saved", async () => {
+    await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+    await turnOff();
+    const error = await saveBaseUrlHandler(save(), ctx()).catch((e) => e);
+    expect(error.details.issues).toEqual([
+      {
+        path: "password",
+        message:
+          "Enter your password: sign-in is off, so this change needs it.",
+      },
+    ]);
+    await expect(
+      saveBaseUrlHandler(save({ password: "wrong password" }), ctx()),
+    ).rejects.toMatchObject({ message: "Wrong password." });
+    expect(await stored()).toBe("https://bindex.example.com");
+  });
+
+  it("A7 off: with the password it is saved", async () => {
+    await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+    await turnOff();
+    const note = await saveBaseUrlHandler(
+      save({ password: TEST_PASSWORD }),
+      ctx(),
+    );
+    expect(note.tone).toBe("ok");
+    expect(await stored()).toBe("https://labels.example.com");
+  });
+
+  it("off: the same address needs no password", async () => {
+    await setSetting(t.db, "publicBaseUrl", "https://bindex.example.com");
+    await turnOff();
+    const note = await saveBaseUrlHandler(
+      save({}, "https://bindex.example.com"),
+      ctx(),
+    );
+    expect(note.text).toBe(
+      "The label address is already https://bindex.example.com.",
+    );
+  });
+
+  it("D8: copies, large labels and after-print are not gated: they open nothing", async () => {
+    await turnOff();
+    expect(
+      (
+        await saveLargeLabelsHandler(
+          saveLargeLabelsSchema.parse({ largeLabels: true }),
+          ctx(),
+        )
+      ).tone,
+    ).toBe("ok");
+    expect(
+      (
+        await saveAfterPrintHandler(
+          saveAfterPrintSchema.parse({ afterPrint: "stay" }),
+          ctx(),
+        )
+      ).tone,
+    ).toBe("ok");
+    expect(await getSetting(t.db, "labelSheetAfterPrint")).toBe("stay");
   });
 });

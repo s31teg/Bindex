@@ -1,11 +1,11 @@
 import { getURLFromRedirectError } from "next/dist/client/components/redirect";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RETURN_TO_HEADER, SESSION_COOKIE_NAME } from "@/lib/auth-paths";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
 import { makeUser } from "../../../test/helpers/factories";
 import type { Database } from "../db/types";
-import { ForbiddenError, UnauthorisedError } from "../errors";
+import { ForbiddenError, UnauthorisedError, UnavailableError } from "../errors";
 import { createApiToken, revokeApiToken } from "./api-tokens";
 import { createSession } from "./sessions";
 
@@ -604,5 +604,175 @@ describe("authenticateRequest with the session cookie", () => {
         ),
       ).rejects.toBeInstanceOf(UnauthorisedError);
     });
+  });
+});
+
+describe("authenticateRequest while sign-in is off", () => {
+  const offRow = (ownerId: string) => ({
+    mode: "network",
+    since: "2026-11-29T10:00:00.000Z",
+    ownerId,
+    addresses: [HOST],
+  });
+  const turnOff = async (ownerId: string) => {
+    const { appSettings } = await import("@/server/db/schema");
+    await t.db
+      .insert(appSettings)
+      .values({ key: "signInOff", value: offRow(ownerId) });
+  };
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("a cookie asking for admin while off is refused with signInOff", async () => {
+    const { user, session } = await signedInUser();
+    await turnOff(user.id);
+    const { authenticateRequest } = await load();
+    const error = await authenticateRequest(
+      req("GET", withCookie(session.token)),
+      { scope: "admin", db: t.db },
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(ForbiddenError);
+    expect(error.message).toBe(
+      "Sign-in is off, so a browser session cannot use this endpoint. Use an API token.",
+    );
+    expect(error.details).toEqual({ signInOff: true });
+  });
+
+  it("the same while mismatched", async () => {
+    const { user, session } = await signedInUser();
+    await turnOff(user.id);
+    vi.stubEnv(
+      "BINDEX_ACCESS_TEAM_DOMAIN",
+      "example-team.cloudflareaccess.com",
+    );
+    vi.stubEnv("BINDEX_ACCESS_AUD", "a".repeat(64));
+    const { authenticateRequest } = await load();
+    await expect(
+      authenticateRequest(req("GET", withCookie(session.token)), {
+        scope: "admin",
+        db: t.db,
+      }),
+    ).rejects.toMatchObject({ details: { signInOff: true } });
+  });
+
+  it("503 unavailable while the state read throws", async () => {
+    const { session } = await signedInUser();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const real = t.db;
+    // The session check works; reading the setting fails.
+    const flaky = new Proxy(real, {
+      get(target, property, receiver) {
+        if (property === "select") {
+          return (...args: unknown[]) => {
+            const fields = args[0] as Record<string, unknown> | undefined;
+            if (fields && "value" in fields) throw new Error("down");
+            return (target.select as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    }) as Database;
+    const { authenticateRequest } = await load();
+    const error = await authenticateRequest(
+      req("GET", withCookie(session.token)),
+      { scope: "admin", db: flaky },
+    ).catch((e) => e);
+    expect(error).toBeInstanceOf(UnavailableError);
+    expect(error.status).toBe(503);
+    expect(error.message).toBe(
+      "Could not check the sign-in setting. Try again.",
+    );
+  });
+
+  it("read, write and print with a cookie while off are allowed", async () => {
+    const { user, session } = await signedInUser();
+    await turnOff(user.id);
+    const { authenticateRequest } = await load();
+    for (const scope of ["read", "write", "print"] as const) {
+      await expect(
+        authenticateRequest(
+          req(
+            "POST",
+            withCookie(session.token, {
+              origin: `https://${HOST}`,
+              host: HOST,
+            }),
+          ),
+          { scope, db: t.db },
+        ),
+      ).resolves.toMatchObject({ kind: "user" });
+    }
+  });
+
+  it("an admin token while off is allowed", async () => {
+    const { user } = await signedInUser();
+    await turnOff(user.id);
+    const { token } = await createApiToken(t.db, user.id, {
+      name: "admin",
+      scopes: ["admin"],
+    });
+    const { authenticateRequest } = await load();
+    await expect(
+      authenticateRequest(req("GET", { authorization: `Bearer ${token}` }), {
+        scope: "admin",
+        db: t.db,
+      }),
+    ).resolves.toMatchObject({ kind: "token" });
+  });
+
+  it("a cookie asking for admin while needed is allowed (fresh database)", async () => {
+    const { session } = await signedInUser();
+    const { authenticateRequest } = await load();
+    await expect(
+      authenticateRequest(req("GET", withCookie(session.token)), {
+        scope: "admin",
+        db: t.db,
+      }),
+    ).resolves.toMatchObject({ kind: "user" });
+  });
+
+  it("a cookie asking for admin while forced is allowed, row or no row", async () => {
+    const { user, session } = await signedInUser();
+    await turnOff(user.id);
+    vi.stubEnv("BINDEX_SIGN_IN", "always");
+    const { authenticateRequest } = await load();
+    await expect(
+      authenticateRequest(req("GET", withCookie(session.token)), {
+        scope: "admin",
+        db: t.db,
+      }),
+    ).resolves.toMatchObject({ kind: "user" });
+  });
+
+  it("the state is read fresh each time, never cached", async () => {
+    const { user, session } = await signedInUser();
+    const { authenticateRequest } = await load();
+    const ask = () =>
+      authenticateRequest(req("GET", withCookie(session.token)), {
+        scope: "admin",
+        db: t.db,
+      });
+    await expect(ask()).resolves.toBeDefined();
+    await turnOff(user.id);
+    await expect(ask()).rejects.toBeInstanceOf(ForbiddenError);
+    const { appSettings } = await import("@/server/db/schema");
+    await t.db.delete(appSettings);
+    await expect(ask()).resolves.toBeDefined();
+  });
+
+  it("a revoked session is still 401, not 403", async () => {
+    const { user, session } = await signedInUser();
+    await turnOff(user.id);
+    const { revokeSessionByToken } = await import("./sessions");
+    await revokeSessionByToken(t.db, session.token);
+    const { authenticateRequest } = await load();
+    await expect(
+      authenticateRequest(req("GET", withCookie(session.token)), {
+        scope: "admin",
+        db: t.db,
+      }),
+    ).rejects.toBeInstanceOf(UnauthorisedError);
   });
 });

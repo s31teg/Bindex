@@ -178,3 +178,91 @@ describe("getEnv", () => {
     }
   });
 });
+
+describe("BINDEX_SIGN_IN", () => {
+  it("accepts always, TRUE, yes, on, 1 and blank", () => {
+    for (const value of ["always", "TRUE", " Yes ", "on", "1", "", "  "]) {
+      expect(
+        () => parseEnv({ DATABASE_URL, BINDEX_SIGN_IN: value }),
+        value,
+      ).not.toThrow();
+    }
+    expect(parseEnv({ DATABASE_URL }).BINDEX_SIGN_IN).toBeUndefined();
+    expect(
+      parseEnv({ DATABASE_URL, BINDEX_SIGN_IN: "ALWAYS" }).BINDEX_SIGN_IN,
+    ).toBe("ALWAYS");
+  });
+
+  it("refuses never, false and any other value, with the message", () => {
+    for (const value of ["never", "false", "0", "off", "no", "x"]) {
+      expect(
+        () => parseEnv({ DATABASE_URL, BINDEX_SIGN_IN: value }),
+        value,
+      ).toThrow(
+        /BINDEX_SIGN_IN can only be "always" \(or true, yes, on, 1\), or left unset\. No value turns sign-in off: that is done in Settings > Account, with the password\./,
+      );
+    }
+  });
+
+  it("names the variable and never the value in the error", () => {
+    try {
+      parseEnv({ DATABASE_URL, BINDEX_SIGN_IN: "hunter2-secret-value" });
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(EnvError);
+      expect((error as EnvError).issues[0]?.variable).toBe("BINDEX_SIGN_IN");
+      expect((error as Error).message).not.toContain("hunter2-secret-value");
+    }
+  });
+});
+
+describe("BINDEX_ACCESS_TEAM_DOMAIN and BINDEX_ACCESS_AUD", () => {
+  const TEAM = "example-team.cloudflareaccess.com";
+  const AUD = "a".repeat(64);
+
+  it("accept a valid pair and both blank", () => {
+    const env = parseEnv({
+      DATABASE_URL,
+      BINDEX_ACCESS_TEAM_DOMAIN: `https://${TEAM}/`,
+      BINDEX_ACCESS_AUD: AUD.toUpperCase(),
+    });
+    expect(env.BINDEX_ACCESS_TEAM_DOMAIN).toBe(`https://${TEAM}/`);
+    expect(() =>
+      parseEnv({
+        DATABASE_URL,
+        BINDEX_ACCESS_TEAM_DOMAIN: "",
+        BINDEX_ACCESS_AUD: " ",
+      }),
+    ).not.toThrow();
+    expect(parseEnv({ DATABASE_URL }).BINDEX_ACCESS_AUD).toBeUndefined();
+  });
+
+  it("refuse one alone, a bad domain and a bad tag, with the message", () => {
+    const message = /Set both or neither\./;
+    expect(() =>
+      parseEnv({ DATABASE_URL, BINDEX_ACCESS_TEAM_DOMAIN: TEAM }),
+    ).toThrow(/BINDEX_ACCESS_AUD/);
+    expect(() => parseEnv({ DATABASE_URL, BINDEX_ACCESS_AUD: AUD })).toThrow(
+      /BINDEX_ACCESS_TEAM_DOMAIN/,
+    );
+    expect(() =>
+      parseEnv({ DATABASE_URL, BINDEX_ACCESS_TEAM_DOMAIN: TEAM }),
+    ).toThrow(message);
+    expect(() =>
+      parseEnv({
+        DATABASE_URL,
+        BINDEX_ACCESS_TEAM_DOMAIN: "example.com",
+        BINDEX_ACCESS_AUD: AUD,
+      }),
+    ).toThrow(
+      /BINDEX_ACCESS_TEAM_DOMAIN must be your Cloudflare Access team domain/,
+    );
+    expect(() =>
+      parseEnv({
+        DATABASE_URL,
+        BINDEX_ACCESS_TEAM_DOMAIN: TEAM,
+        BINDEX_ACCESS_AUD: "not-a-tag",
+      }),
+    ).toThrow(/Audience \(AUD\) tag/);
+  });
+});

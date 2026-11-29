@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { type ActionResult, runAction } from "@/server/actions";
+import { readPasswordContext } from "@/server/auth/password-context";
 import {
   applyMediaHandler,
   calibrateHandler,
@@ -42,13 +43,17 @@ function changed<T>(result: ActionResult<T>): ActionResult<T> {
 
 export async function createPrinterAction(input: unknown) {
   return changed(
-    await runAction(createPrinterSchema, input, createPrinterHandler),
+    await runAction(createPrinterSchema, input, async (data, ctx) =>
+      createPrinterHandler(data, ctx, await readPasswordContext()),
+    ),
   );
 }
 
 export async function saveConnectionAction(input: unknown) {
   return changed(
-    await runAction(saveConnectionSchema, input, saveConnectionHandler),
+    await runAction(saveConnectionSchema, input, async (data, ctx) =>
+      saveConnectionHandler(data, ctx, await readPasswordContext()),
+    ),
   );
 }
 
@@ -113,7 +118,9 @@ export async function saveTuningAction(input: unknown) {
 }
 
 export async function sendRawAction(input: unknown) {
-  return runAction(sendRawSchema, input, sendRawHandler);
+  return runAction(sendRawSchema, input, async (data, ctx) =>
+    sendRawHandler(data, ctx, await readPasswordContext()),
+  );
 }
 
 export async function deletePrinterAction(input: unknown) {

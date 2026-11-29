@@ -80,6 +80,7 @@ src/
   instrumentation.ts     runs server/boot.ts once per server process
   app/
     (auth)/              login, setup, sign-out
+    enter/               GET /enter: a session without the password while sign-in is off
     (app)/               the signed-in UI (routes below)
     i/[code]/            what a label opens: an item page, with edit and movements (a place code redirects to its place page)
     media/[photoId]/[variant]/   photo files, authenticated
@@ -95,7 +96,8 @@ src/
                          tab bar, top bar)
   server/                every file starts with import "server-only"
     db/                  schema.ts, client (pool, transaction), types
-    auth/                passwords, sessions, API tokens, guards, rate limits, first-run setup, client address
+    auth/                passwords, sessions, API tokens, guards, rate limits, first-run setup, client address,
+                         sign-in off (sign-in.ts, request-addresses.ts, cloudflare-access.ts, owner-password.ts)
     services/            items, stock, locations, codes, suppliers, intake, media, vision,
                          stock-checks, availability, settings, health, store/ (supplier adapter)
     printing/            zpl.ts (ZPL builders), zebra-client.ts (TCP), zebra-parsers.ts,
@@ -153,13 +155,14 @@ Signed-in screens. The phone has five tabs (Inventory, Places, Scan, Check, More
 | `/reorder` | What is low or out ("Low and out"), or every item with a store link ("All with a link"), with pack sizes, store links and a copyable list |
 | `/more` | The phone's overflow: Labels, Reorder, the settings sections (Printer, Label settings, API & MCP, Account), sign out |
 | `/settings/printer`, `/settings/labels`, `/settings/api`, `/settings/account` | Printer control panel; the public address and default copies; API tokens and the MCP connection; password and devices |
-| `/login`, `/setup` | Sign in; claim a fresh instance with the setup code |
+| `/login`, `/setup` | Sign in (it forwards to `/enter` where that opens, except for a browser `/enter` has just sent to it); claim a fresh instance with the setup code |
 
 Public, or authenticating themselves:
 
 | Path | Notes |
 |---|---|
-| `/I/<code>` | What a label's QR code opens. Rewritten to `/i/<code>` (the code is upper case in the QR). Needs a session |
+| `/I/<code>` | What a label's QR code opens. Rewritten to `/i/<code>` (the code is upper case in the QR). Needs a session (given without the password while sign-in is off) |
+| `/enter` | Starts a session without the password while sign-in is off, at a chosen address and, behind Cloudflare Access, with a verified Access token; otherwise sends to `/login`. It checks that the browser kept the cookie before sending it on: it starts the session, sends the browser to itself with `back=1`, and goes on to the page only when the cookie has come back. A browser it sends to `/login` is shown the form and is not sent back (every such redirect carries `entered=0`). `GET` and `HEAD` only, never cached |
 | `/api/health` | Liveness, configuration and database state, and the id of the running build (`build`), no session |
 | `/mcp` | MCP over Streamable HTTP, `POST` only, bearer token |
 | `/api/v1/**` | REST, bearer token or session cookie. The resources are items, stock, availability, locations, codes, stock-checks, intakes, photos, supplier-links, labels, print-jobs, printers, settings, tokens and export. [api.md](api.md) lists every endpoint |
@@ -207,7 +210,7 @@ Every item and location has a six-character **short code** (Crockford base32, no
 | `public_codes` | Short code to item or location |
 | `printers`, `printer_formats`, `label_print_jobs` | Printer settings, formats installed on each printer, print history and the waiting tray |
 | `store_products` | The product index: one row per product page of the supplier's sitemap (handle, address, host), with the page's title and, once a lookup has seen it, the product code the page carries. A trigram index on the handle makes matching a name to a page one query |
-| `app_settings` | Non-secret settings: the public base URL, the store host, the hashed first-run setup code, and the label settings (`largeLabels`, `labelSheetAfterPrint` and `labelRolls`, see [Labels](#labels)) |
+| `app_settings` | Non-secret settings: the public base URL, the store host, the hashed first-run setup code, the label settings (`largeLabels`, `labelSheetAfterPrint` and `labelRolls`, see [Labels](#labels)) and `signInOff`, the row that exists only while sign-in is turned off (its mode, the account it names, the addresses at which a session starts and, behind Access, the team domain and audience). Only `src/server/auth/sign-in.ts` writes it, and the start-up task and the command line delete it |
 
 ### Categories
 
@@ -225,7 +228,7 @@ Every item and location has a six-character **short code** (Crockford base32, no
 
 ## Flows
 
-**A request.** `proxy.ts` redirects a request with no plausible session cookie to `/login` (REST and MCP answer 401 themselves). A page or action then validates the session against the database (`requireUserOrRedirect`, `requireUser`); a route handler calls `authenticateRequest` with the scope it needs, which accepts a bearer token or a session cookie plus a same-origin check. The adapter validates input with zod, calls a service with the database and the actor (`user:<id>` or `token:<id>`), and serialises the result. Services throw the typed errors in `src/server/errors.ts`, which adapters map to HTTP statuses, action results or MCP tool errors.
+**A request.** `proxy.ts` redirects a request with no plausible session cookie to `/login` (REST and MCP answer 401 themselves). A page or action then validates the session against the database (`requireUserOrRedirect`, `requireUser`); a route handler calls `authenticateRequest` with the scope it needs, which accepts a bearer token or a session cookie plus a same-origin check. While sign-in is off, `/login` forwards a request that `/enter` would open to `/enter`, which starts the session; a request with no cookie still gets the proxy's redirect to `/login` first. The adapter validates input with zod, calls a service with the database and the actor (`user:<id>` or `token:<id>`), and serialises the result. Services throw the typed errors in `src/server/errors.ts`, which adapters map to HTTP statuses, action results or MCP tool errors.
 
 **A stock change.** Take out, add, set a count, move and undo are all services in `services/stock.ts`. Each runs in one transaction, inserts `stock_movements` rows (a move is two legs sharing a `transfer_id`; an undo is the reversing rows), and the trigger updates `stock`. A client-supplied idempotency key is stored on the movement, so a repeat writes nothing. A stock check (`services/stock-checks.ts`) snapshots the expected quantities, records counts on its own lines without touching stock, and on commit writes one `count` movement per counted line whose stock is not already right. A count describes the place when it was made, so the quantity a commit sets is the counted number plus the movements recorded after that line was counted (`commitQty`, which the review shows beforehand). Two open checks cannot cover the same stock: a place that contains, or sits inside, an open check's scope is refused.
 
@@ -354,7 +357,10 @@ One component, `PartPicture` in `src/components/part-picture.tsx`, takes an item
 - Sign-in is limited per user name, and per address only behind a proxy counted by `TRUSTED_PROXY_HOPS` (default 0: `X-Forwarded-For` is ignored). A browser that has signed in before carries a signed `bindex_device` cookie and is held to its own limit, so guessing the user name cannot lock the owner's own browsers out.
 - A production build sends a Content-Security-Policy (`next.config.ts`): same-origin sources, with `'unsafe-inline'` for the framework's inline scripts and styles and `'wasm-unsafe-eval'` for the scanner's decoder.
 - API tokens carry scopes (`read`, `write`, `print`, `admin`) and authenticate REST and MCP only, never the UI.
-- A label's short code is not a secret and grants nothing: `/I/<code>` requires a session.
+- **Sign-in off.** Bindex keeps checking who you are; it stops asking for the password before it starts a session. While the owner has turned sign-in off in Settings > Account (with the password), a browser that opens Bindex at an address the owner chose gets an ordinary session from `GET /enter`: the same cookie (`HttpOnly`, `SameSite=Lax`), the same proxy, page guards, action wrapper and origin checks, and the same `user:<id>` actor. What decides whether `/enter` opens (`decideOpen` in `src/server/auth/sign-in.ts`, shared by `/enter`, `/login` and the Account page so they cannot disagree) depends on the server's environment: behind Cloudflare Access (`BINDEX_ACCESS_TEAM_DOMAIN` and `BINDEX_ACCESS_AUD` set) the request must carry a Cloudflare Access token that Bindex verifies itself with `node:crypto` (RS256, the team's published keys, issuer, audience, times; `src/server/auth/cloudflare-access.ts`); on a home network (neither set) the request must not have come through Cloudflare (`Cf-Ray`), and every device that can reach the port gets in. The address list does not decide who gets in, only which names a session may start at (every `Host` and `X-Forwarded-Host` value must be listed): a request names its own address, so it stops DNS rebinding and look-alike names, not a device that can reach the port. A third variable, `BINDEX_SIGN_IN`, keeps sign-in on whatever the screen says, and no value of any variable turns it off. Every failure means sign-in is needed: an unreadable setting, a key address that does not answer, a token that does not verify, a setting that no longer matches the environment (the "mismatch" state, which opens nothing but keeps the protective gates, because sessions from the off period may be alive; turning sign-in off over such a row signs the other browsers out, as turning on does, so they cannot carry over into the new off period). Nothing caches the state; `src/proxy.ts` is unchanged and imports nothing from `src/server`. A start with `BINDEX_SIGN_IN` set deletes a leftover `signInOff` row and signs every browser out, trying again every minute while the database does not answer (meanwhile the variable alone keeps sign-in on); with no row it changes nothing, and a start while sign-in is off logs a line saying so. Account and More hide Sign out only from a browser that `decideOpen` would let straight in again; a browser that would be asked for the password keeps it.
+- While sign-in is off, these still need the password (`requirePasswordWhileOff`, through the sign-in limiter): turning sign-in on, changing the password, making an API token, adding an address, changing a printer's address or port, changing the label address, and sending raw ZPL. The rule: anything that lets someone keep access after sign-in is back on, keep the owner out, widen who gets in, or make the server connect somewhere new. The REST endpoints that need `admin` or a session alone refuse a browser session while sign-in is off (`authenticateRequest`, 403 `signInOff`, 503 when the state cannot be read). `/check/start`, the one GET that makes a change the owner would notice, asks before starting a check while sign-in is off unless the request is a click on a page of this Bindex (`Sec-Fetch-Site` same-origin or absent and a `Referer` of this Bindex other than `/login`, `/enter` and `/setup`, compared after decoding, lower-casing and collapsing the path, so no spelling of those pages counts); that rule relies on no page other than `/login` and `/enter` redirecting to a path taken from the request, so a page that redirects must build its target from stored codes and ids.
+- Outbound, only behind Access with sign-in off, or when the owner presses a button that checks the token: a plain request for Cloudflare's public signing keys to `https://<team domain>/cdn-cgi/access/certs`, through the store's guarded fetch (only that host, at most once an hour, and once a minute for a key it has not seen). [SECURITY.md](../SECURITY.md#when-sign-in-is-off) has the full model.
+- A label's short code is not a secret and grants nothing by itself: `/I/<code>` requires a session, which while sign-in is off is given to whoever can open Bindex without a password.
 - Uploaded photos have their metadata stripped and are served only to signed-in users. Part pictures are drawn by the server from fixed tables, need a session or a `read` token too, and take only checked parameters that never form a path.
 - Outbound requests for supplier pages go only to an allow-list of hosts, with size and time limits.
 - No secret is stored in the repository, the image or the database. Configuration comes from the environment; see `.env.example`.

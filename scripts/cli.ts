@@ -34,6 +34,7 @@ const context: CliContext = {
     return (await import("@/server/db/client")).getDb();
   },
   publicBaseUrl: () => process.env.PUBLIC_BASE_URL?.trim() || undefined,
+  environment: () => process.env,
 };
 
 async function main(): Promise<number> {

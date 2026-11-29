@@ -1,7 +1,12 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { type ActionOutcome, type Note, noteFrom } from "./note";
+import {
+  type ActionOutcome,
+  type Note,
+  noteFrom,
+  onlyPasswordWrong,
+} from "./note";
 
 export const UNREACHABLE_NOTE: Note = {
   tone: "fail",
@@ -11,7 +16,8 @@ export const UNREACHABLE_NOTE: Note = {
 /**
  * Runs one server action at a time for a section and keeps its result in
  * words. `busy` is the key of the action in flight (so only its button shows
- * a progress word); `note` is the last result. A rejected call (the network
+ * a progress word); `note` is the last result (none when the only error is
+ * the password, which its field shows). A rejected call (the network
  * dropped) becomes a failure note: nothing ends silently.
  */
 export function useBusyNote() {
@@ -27,7 +33,10 @@ export function useBusyNote() {
       setNote(null);
       let result: Note;
       try {
-        result = noteFrom(await work());
+        const outcome = await work();
+        // The password field carries its own error: no second line below.
+        if (onlyPasswordWrong(outcome)) return null;
+        result = noteFrom(outcome);
       } catch {
         result = UNREACHABLE_NOTE;
       } finally {

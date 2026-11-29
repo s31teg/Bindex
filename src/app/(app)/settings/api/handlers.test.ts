@@ -1,12 +1,20 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   listApiTokens,
   verifyPresentedApiToken,
 } from "@/server/auth/api-tokens";
+import { isKnownDevice } from "@/server/auth/device";
+import type { PasswordContext } from "@/server/auth/owner-password";
+import { apiTokens } from "@/server/db/schema";
+import type { Database } from "@/server/db/types";
 import { NotFoundError } from "@/server/errors";
 import { TOOL_NAMES } from "@/server/mcp";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
-import { makeUser } from "../../../../../test/helpers/factories";
+import { makeUser, TEST_PASSWORD } from "../../../../../test/helpers/factories";
+import {
+  networkRow,
+  writeSignInRow,
+} from "../../../../../test/helpers/sign-in";
 import {
   createTokenForUser,
   createTokenSchema,
@@ -126,5 +134,134 @@ describe("mcpToolRows", () => {
     expect(rows.filter((row) => row.access === "read")).toHaveLength(
       TOOL_NAMES.read.length,
     );
+  });
+});
+
+describe("createTokenForUser while sign-in is off (A3, A4, A21)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const input = (password?: string) =>
+    createTokenSchema.parse({
+      name: "Claude Code",
+      scopes: ["read"],
+      ...(password === undefined ? {} : { password }),
+    });
+  const tokenCount = async () =>
+    (await t.db.select({ id: apiTokens.id }).from(apiTokens)).length;
+  const remembering = () => {
+    const tokens: string[] = [];
+    const context: PasswordContext = {
+      ip: null,
+      deviceToken: undefined,
+      remember: async (token) => void tokens.push(token),
+    };
+    return { tokens, context };
+  };
+
+  it("needed: no password is asked, and one that is sent is ignored", async () => {
+    const user = await makeUser(t.db);
+    await createTokenForUser(t.db, user.id, input(), NOW);
+    await createTokenForUser(t.db, user.id, input("not the password"), NOW);
+    expect(await tokenCount()).toBe(2);
+  });
+
+  it("needed: no device cookie is set by making a token", async () => {
+    const user = await makeUser(t.db);
+    const { tokens, context } = remembering();
+    await createTokenForUser(t.db, user.id, input(TEST_PASSWORD), NOW, context);
+    expect(tokens).toEqual([]);
+  });
+
+  it("A3 off: no password is a field error on password, and no token is made", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    const error = await createTokenForUser(t.db, user.id, input(), NOW).catch(
+      (e) => e,
+    );
+    expect(error.details.issues).toEqual([
+      {
+        path: "password",
+        message:
+          "Enter your password: sign-in is off, so this change needs it.",
+      },
+    ]);
+    expect(await tokenCount()).toBe(0);
+  });
+
+  it("A4 off: a wrong password is 'Wrong password.' and a failure on the limiter; the right one makes the token and sets a device cookie", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    const { tokens, context } = remembering();
+    const wrong = await createTokenForUser(
+      t.db,
+      user.id,
+      input("not the password"),
+      NOW,
+      context,
+    ).catch((e) => e);
+    expect(wrong.details.issues).toEqual([
+      { path: "password", message: "Wrong password." },
+    ]);
+    expect(await tokenCount()).toBe(0);
+    expect(tokens).toEqual([]);
+
+    const created = await createTokenForUser(
+      t.db,
+      user.id,
+      input(TEST_PASSWORD),
+      NOW,
+      context,
+    );
+    expect(created.token).toMatch(/^bdx_/);
+    expect(await tokenCount()).toBe(1);
+    expect(tokens).toHaveLength(1);
+    expect(isKnownDevice(tokens[0], user, new Date())).toBe(true);
+  });
+
+  it("the password never reaches the stored token or the result", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    const created = await createTokenForUser(
+      t.db,
+      user.id,
+      input(TEST_PASSWORD),
+      NOW,
+      { ip: null, deviceToken: undefined },
+    );
+    expect(JSON.stringify(created)).not.toContain(TEST_PASSWORD);
+  });
+
+  it("A21: without a password while the state read throws, it is refused with the password field error (unknown acts as off)", async () => {
+    const user = await makeUser(t.db);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const flaky = new Proxy(t.db, {
+      get(target, property, receiver) {
+        if (property === "select") {
+          return (...args: unknown[]) => {
+            const fields = args[0] as Record<string, unknown> | undefined;
+            if (fields && "value" in fields) throw new Error("down");
+            return (target.select as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        const value = Reflect.get(target, property, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as Database;
+    const error = await createTokenForUser(flaky, user.id, input(), NOW).catch(
+      (e) => e,
+    );
+    expect(error.details.issues[0].path).toBe("password");
+    expect(await tokenCount()).toBe(0);
+  });
+
+  it("A18: revoking a token needs no password while off", async () => {
+    const user = await makeUser(t.db);
+    const created = await createTokenForUser(t.db, user.id, input(), NOW);
+    await writeSignInRow(t.db, networkRow(user.id));
+    const [row] = await t.db.select().from(apiTokens);
+    await revokeTokenForUser(t.db, user.id, { tokenId: row?.id as string });
+    expect(await verifyPresentedApiToken(t.db, created.token)).toBeNull();
   });
 });

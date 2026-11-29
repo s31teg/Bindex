@@ -30,8 +30,28 @@ function ThisDeviceTag() {
   );
 }
 
+/** The words that name what the list holds: devices while sign-in is needed, browsers while it is off. */
+export function deviceWords(browsers: boolean) {
+  const noun = browsers ? "browser" : "device";
+  return {
+    signOutAll: `Sign out all other ${noun}s`,
+    none: browsers
+      ? "No other browsers have Bindex open."
+      : "No other devices are signed in.",
+    one: `Signed out that ${noun}.`,
+    others: (count: number) =>
+      count === 1
+        ? `Signed out 1 other ${noun}.`
+        : `Signed out ${count} other ${noun}s.`,
+  };
+}
+
 export type DeviceListViewProps = {
   devices: readonly DeviceRow[];
+  /** While sign-in is off the list holds browsers, and the words say so. */
+  browsers?: boolean;
+  /** A sentence above the list (while sign-in is off, what the list now is). */
+  intro?: string | undefined;
   /** Id of the device being signed out, if any. */
   busyId?: string | null;
   allBusy?: boolean;
@@ -42,6 +62,8 @@ export type DeviceListViewProps = {
 /** The presentational list: this device marked, a Sign out per other device, and Sign out all others. */
 export function DeviceListView({
   devices: unsorted,
+  browsers = false,
+  intro,
   busyId = null,
   allBusy = false,
   onSignOut,
@@ -49,8 +71,10 @@ export function DeviceListView({
 }: DeviceListViewProps) {
   const devices = sortDevices(unsorted);
   const others = devices.filter((device) => !device.current);
+  const words = deviceWords(browsers);
   return (
     <div className="flex flex-col gap-3">
+      {intro && <p className="type-small m-0 text-muted">{intro}</p>}
       <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
         {devices.map((device) => (
           <li
@@ -98,20 +122,27 @@ export function DeviceListView({
             disabled={busyId !== null}
             onClick={() => onSignOutOthers?.()}
           >
-            Sign out all other devices
+            {words.signOutAll}
           </Button>
         </div>
       ) : (
-        <p className="type-small m-0 text-muted">
-          No other devices are signed in.
-        </p>
+        <p className="type-small m-0 text-muted">{words.none}</p>
       )}
     </div>
   );
 }
 
 /** The signed-in devices with their actions wired to the server. */
-export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
+export function DeviceList({
+  devices,
+  intro,
+  browsers = false,
+}: {
+  devices: readonly DeviceRow[];
+  intro?: string | undefined;
+  browsers?: boolean;
+}) {
+  const words = deviceWords(browsers);
   const toast = useToast();
   const [, startTransition] = useTransition();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -124,7 +155,7 @@ export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
       setBusyId(null);
       toast.show(
         result.ok
-          ? { message: "Signed out that device." }
+          ? { message: words.one }
           : { message: result.error.message, kind: "error" },
       );
     });
@@ -138,10 +169,7 @@ export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
       toast.show(
         result.ok
           ? {
-              message:
-                result.data.count === 1
-                  ? "Signed out 1 other device."
-                  : `Signed out ${result.data.count} other devices.`,
+              message: words.others(result.data.count),
             }
           : { message: result.error.message, kind: "error" },
       );
@@ -151,6 +179,8 @@ export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
   return (
     <DeviceListView
       devices={devices}
+      browsers={browsers}
+      intro={intro}
       busyId={busyId}
       allBusy={allBusy}
       onSignOut={signOut}

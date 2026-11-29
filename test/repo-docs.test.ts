@@ -1710,3 +1710,308 @@ describe("pictures of parts: what the documents say is what the code does", () =
     );
   });
 });
+
+describe("turning sign-in off: what the documents say is what the code does", () => {
+  const security = read("SECURITY.md");
+  const readme = read("README.md");
+  const deployment = read("docs/deployment.md");
+  const cli = read("docs/cli.md");
+  const api = read("docs/api.md");
+  const architecture = read("docs/architecture.md");
+  const mcp = read("docs/mcp.md");
+  const login = read("src/server/auth/login.ts");
+  const access = read("src/server/auth/cloudflare-access.ts");
+  const section = (text: string, heading: string) => {
+    const start = text.indexOf(`\n${heading}\n`);
+    expect(start, heading).toBeGreaterThan(-1);
+    const next = text.slice(start + 1).search(/\n#{2,3} /);
+    return next === -1
+      ? text.slice(start)
+      : text.slice(start, start + 1 + next);
+  };
+  const constant = (source: string, name: string) => {
+    const match = new RegExp(`export const ${name} = (\\d+)`).exec(source);
+    expect(match, `${name} not found`).not.toBeNull();
+    return Number(match?.[1]);
+  };
+
+  it("has a SECURITY.md section with both ways, the three variables, the seven password-protected changes and the sentence that the addresses keep nobody out, and still every pinned limit", () => {
+    const when = section(security, "### When sign-in is off");
+    expect(when).toContain("**Behind Cloudflare Access.**");
+    expect(when).toContain("**On a home network.**");
+    expect(when).toContain("Cf-Access-Jwt-Assertion");
+    expect(when).toContain("Cf-Ray");
+    expect(when).toContain("`BINDEX_SIGN_IN=always`");
+    expect(security).toContain("BINDEX_ACCESS_TEAM_DOMAIN");
+    expect(security).toContain("BINDEX_ACCESS_AUD");
+    expect(when).toContain("The chosen addresses do not keep anyone out");
+    expect(when).toContain("no environment variable turns sign-in off");
+    // The seven changes that still need the password, as the handlers have them.
+    for (const change of [
+      "turning sign-in back on",
+      "changing the password",
+      "making an API token",
+      "adding an address",
+      "changing a printer's address or port",
+      "the label address",
+      "sending raw ZPL to a printer",
+    ]) {
+      expect(when, change).toContain(change);
+    }
+    // What the code gives the browser that types the password, and what it refuses a cookie.
+    expect(when).toContain("known-device cookie");
+    expect(when).toContain("(403, and 503 when the setting cannot be read)");
+    // The limits the document already pinned are still said.
+    expect(security).toContain(
+      `${constant(login, "LOGIN_USER_BURST_LIMIT")} failures a minute and ${constant(login, "LOGIN_USER_LIMIT")} an hour`,
+    );
+    expect(security).toContain(
+      `${constant(login, "LOGIN_KNOWN_DEVICE_LIMIT")} failures in 15 minutes`,
+    );
+    expect(security).toContain("SameSite=Lax");
+  });
+
+  it("lists the Access keys in the outbound table, with the times the key store has", () => {
+    const row = security
+      .split("\n")
+      .find((line) =>
+        line.startsWith("| Sign-in is off behind Cloudflare Access"),
+      );
+    expect(row).toBeDefined();
+    expect(row).toContain("/cdn-cgi/access/certs");
+    expect(row).toContain("at most once an hour");
+    expect(row).toContain("at most once a minute");
+    expect(row).toContain("no cookies");
+    expect(access).toContain("const KEY_LIFETIME_MS = 60 * 60 * 1000;");
+    expect(access).toContain("const FETCH_INTERVAL_MS = 60 * 1000;");
+    expect(access).toContain("/cdn-cgi/access/certs");
+    expect(access).toContain("const LEEWAY_SECONDS = 60;");
+    expect(security).toContain("(with a minute's leeway)");
+    expect(security).toContain("Nothing is sent anywhere by default.");
+  });
+
+  it("no longer says that nothing is open at an IP address, or that a tick keeps anyone out", () => {
+    for (const [name, text] of [
+      ["SECURITY.md", security],
+      ["docs/deployment.md", deployment],
+      ["README.md", readme],
+    ] as const) {
+      expect(text, name).not.toMatch(/not its IP address/i);
+      expect(text, name).not.toMatch(/if you tick that address/i);
+      expect(text, name).not.toMatch(/nothing is open at an ip address/i);
+    }
+    expect(security).toContain("a request names its own address");
+    expect(deployment).toContain(
+      "The addresses you tick do not keep any of them out",
+    );
+  });
+
+  it("says plainly what each kind of off does not protect against", () => {
+    const when = section(security, "### When sign-in is off");
+    expect(when).toContain(
+      "What the Access kind does not protect against: anyone who passes your Access policy",
+    );
+    expect(when).toContain("not on every request afterwards");
+    expect(when).toContain(
+      "What the home-network kind does not protect against: every device and program that can reach Bindex's port",
+    );
+    expect(when).toContain("A proxy other than Cloudflare adds no `Cf-Ray`");
+  });
+
+  it("says that the Access check follows Cloudflare's documentation and was never run against Cloudflare", () => {
+    for (const [name, text] of [
+      ["SECURITY.md", security],
+      ["README.md", readme],
+      ["docs/deployment.md", deployment],
+    ] as const) {
+      expect(text, name).toContain(
+        '"Validate JWTs" (updated 17 November 2026)',
+      );
+      expect(text, name).toMatch(/real (Access token|Cloudflare tunnel)/);
+    }
+    // The statement about the MCP steps stays as it was in all three places.
+    expect(deployment).toContain(
+      "Cloudflare's documentation as it stood in November 2026. The project has not run them against a Cloudflare account.",
+    );
+  });
+
+  it("tells an owner behind Access, step by step, where the two values are and what to check", () => {
+    const sign = section(deployment, "## Sign-in off");
+    expect(sign).toContain("**Application Audience (AUD) tag**");
+    expect(sign).toContain("64 hexadecimal characters");
+    expect(sign).toContain("**team domain**");
+    expect(sign).toContain(
+      "BINDEX_ACCESS_TEAM_DOMAIN=example-team.cloudflareaccess.com",
+    );
+    expect(sign).toContain(
+      "BINDEX_ACCESS_AUD=<the 64 characters of the AUD tag>",
+    );
+    expect(sign).toContain("/cdn-cgi/access/certs");
+    expect(sign).toContain("**What to check afterwards.**");
+    expect(sign).toContain("sign-in status");
+    expect(sign).toContain("Cf-Access-Jwt-Assertion");
+    expect(sign).toContain("Could not fetch Cloudflare Access's signing keys");
+    expect(sign).toContain("**On a home network.**");
+    expect(sign).toContain("**Never on the open internet.**");
+    expect(sign).toContain("**Behind your own reverse proxy.**");
+    expect(sign).toContain("`BINDEX_SIGN_IN=always`");
+    // The log line the key store writes, as deployment.md quotes it.
+    expect(access).toContain(
+      "Could not fetch Cloudflare Access's signing keys",
+    );
+    // The proxy rule asks for the names a proxy writes on every request to stay unticked.
+    expect(sign).toContain(
+      "Never tick a name your proxy writes on every request",
+    );
+  });
+
+  it("tells a restore, a move and a lost password about the switch", () => {
+    const restore = section(deployment, "## Restoring");
+    expect(restore).toContain(
+      "docker compose exec app node dist/cli.cjs sign-in status",
+    );
+    expect(restore).toContain("`sign-in on` first");
+    const moving = section(deployment, "## Moving to another machine");
+    expect(moving).toContain(
+      "docker compose exec app node dist/cli.cjs sign-in status",
+    );
+    const lost = section(deployment, "## Lost password");
+    expect(lost).toContain("dist/cli.cjs sign-in on");
+    expect(deployment).toContain("BINDEX_ACCESS_TEAM_DOMAIN");
+    expect(deployment).toContain("BINDEX_ACCESS_AUD");
+    expect(deployment).toContain(
+      "(only while sign-in is on; set `BINDEX_SIGN_IN=always`",
+    );
+  });
+
+  it("documents the three variables in the README with the values the code accepts", () => {
+    const rowOf = (name: string) =>
+      readme.split("\n").find((line) => line.startsWith(`| \`${name}\` |`));
+    for (const name of [
+      "BINDEX_SIGN_IN",
+      "BINDEX_ACCESS_TEAM_DOMAIN",
+      "BINDEX_ACCESS_AUD",
+    ]) {
+      const row = rowOf(name);
+      expect(row, name).toBeDefined();
+      expect(row?.trim().endsWith("| none |"), name).toBe(true);
+    }
+    expect(rowOf("BINDEX_SIGN_IN")).toContain("`always`");
+    expect(rowOf("BINDEX_SIGN_IN")).toContain("no value turns sign-in off");
+    expect(read("src/server/env.ts")).toContain('"always"');
+    expect(rowOf("BINDEX_ACCESS_TEAM_DOMAIN")).toContain("Set both or neither");
+    expect(readme).toContain("[Sign-in off](docs/deployment.md#sign-in-off)");
+    expect(readme).toContain(
+      "has not been run through a real Cloudflare tunnel",
+    );
+  });
+
+  it("documents sign-in on and sign-in status in the words the command prints", () => {
+    const source = read("scripts/cli/sign-in.ts");
+    const run = read("scripts/cli/run.ts");
+    expect(cli).toContain("### `sign-in on`");
+    expect(cli).toContain("### `sign-in status`");
+    for (const line of [
+      "Sign-in was already on.",
+      "Sign-in needed.",
+      "Sign-in always needed (BINDEX_SIGN_IN is set).",
+      "Sign-in is needed: the setting could not be read.",
+      "Sign-in was turned off, but the Cloudflare Access settings have changed since, so it is needed.",
+      "for a home network. Anything that can reach Bindex gets in without a password at:",
+      "A valid Access token gets in without a password at:",
+    ]) {
+      expect(source, `code: ${line}`).toContain(line);
+      expect(cli, `docs: ${line}`).toContain(line);
+    }
+    expect(source).toContain("Sign-in is on. Signed out ${plural(");
+    expect(cli).toContain("Sign-in is on. Signed out 4 browsers.");
+    const usage =
+      'sign-in: use "sign-in on" or "sign-in status". Sign-in is turned off in Settings > Account, with the password.';
+    expect(run).toContain(usage);
+    expect(cli).toContain(usage);
+  });
+
+  it("describes the REST refusal, its 503 and the routes as the guard has them", () => {
+    const guards = read("src/server/auth/guards.ts");
+    for (const message of [
+      "Sign-in is off, so a browser session cannot use this endpoint. Use an API token.",
+      "Could not check the sign-in setting. Try again.",
+    ]) {
+      expect(guards, message).toContain(message);
+      expect(api, message).toContain(message);
+    }
+    expect(api).toContain('"details": {"signInOff": true}');
+    expect(api).toContain("(`unavailable`,");
+    expect(api).toContain(
+      "A browser session still holds `read`, `write` and `print`",
+    );
+  });
+
+  it("puts /enter, the signInOff row and the redirect rule in the architecture page", () => {
+    expect(architecture).toMatch(
+      /^\| `\/enter` \| Starts a session without the password while sign-in is off/m,
+    );
+    expect(architecture).toContain("`/I/<code>`");
+    expect(architecture).toContain(
+      "given without the password while sign-in is off",
+    );
+    expect(architecture).toContain("`signInOff`");
+    expect(architecture).toContain(
+      "no page other than `/login` and `/enter` redirecting to a path taken from the request",
+    );
+    expect(architecture).toContain(
+      "https://<team domain>/cdn-cgi/access/certs",
+    );
+    expect(read("src/app/enter/route.ts")).toContain("GET /enter");
+    expect(read("src/proxy.ts")).not.toMatch(/@\/server/);
+  });
+
+  it("says in the architecture page that /enter checks the cookie came back and never sends a browser round in a circle", () => {
+    expect(architecture).toContain(
+      "It checks that the browser kept the cookie before sending it on",
+    );
+    expect(architecture).toContain(
+      "A browser it sends to `/login` is shown the form and is not sent back",
+    );
+    expect(architecture).toContain(
+      "except for a browser `/enter` has just sent to it",
+    );
+  });
+
+  it("says in the design where the sign-in page does not go on to /enter", () => {
+    expect(read("design/design-spec.md")).toContain(
+      "the one exception is a browser that `/enter` has just sent back to `/login` (`entered=0`), which is shown the form with no new words and is not sent on again",
+    );
+    expect(read("design/screens.md")).toContain(
+      "except for a browser that /enter has just sent back (it could not give it a session): that browser sees the form, with no new words, and is not sent on again",
+    );
+  });
+
+  it("keeps /enter and the pages behind Access in the MCP document, which still names no team", () => {
+    expect(mcp).toContain(
+      "keep `/enter` and the pages behind Access; only `/mcp` and `/api/v1` may bypass it",
+    );
+    expect(mcp).not.toMatch(/cloudflareaccess\.com/);
+  });
+
+  it("uses only placeholder team names and audience tags", () => {
+    for (const page of [
+      "README.md",
+      "SECURITY.md",
+      "docs/deployment.md",
+      "docs/cli.md",
+      "docs/api.md",
+      "docs/architecture.md",
+      ".env.example",
+    ]) {
+      const text = read(page);
+      for (const match of text.matchAll(/([\w<>-]+)\.cloudflareaccess\.com/g)) {
+        expect(match[1], `${page}: ${match[0]}`).toMatch(
+          /^(example-team|<team>)$/,
+        );
+      }
+      // No audience tag: a run of 64 hexadecimal characters is not a placeholder.
+      expect(text, page).not.toMatch(/\b[0-9a-f]{64}\b/);
+    }
+  });
+});

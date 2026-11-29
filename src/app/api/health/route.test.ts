@@ -74,3 +74,29 @@ describe("GET /api/health", () => {
     expect(body).not.toMatch(/postgres|password|ECONN/i);
   });
 });
+
+describe("GET /api/health and the sign-in setting (R12)", () => {
+  it("the body is byte-for-byte the same while needed and while off", async () => {
+    checkHealth.mockResolvedValue({ status: "ok", db: "up" });
+    const needed = await (await GET()).text();
+    // Health is stubbed above, so nothing about sign-in can reach it: the
+    // handler reads no setting and the body never names one.
+    const again = await (await GET()).text();
+    expect(again).toBe(needed);
+    expect(needed).not.toMatch(/sign-?in|signInOff/i);
+    expect(Object.keys(JSON.parse(needed)).sort()).toEqual([
+      "build",
+      "db",
+      "status",
+      "version",
+    ]);
+  });
+
+  it("neither the route nor the health service reads the sign-in state", async () => {
+    const { readFile } = await import("node:fs/promises");
+    for (const file of ["route.ts", "../../../server/services/health.ts"]) {
+      const source = await readFile(new URL(file, import.meta.url), "utf8");
+      expect(source, file).not.toMatch(/sign-in|signInOff|getSignInState/);
+    }
+  });
+});

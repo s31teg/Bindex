@@ -14,6 +14,7 @@ import {
   TextField,
 } from "@/components/ui";
 import { FormMessage } from "./form-message";
+import { PasswordConfirmField } from "./password-confirm-field";
 
 /** What each scope allows, in one line. */
 export const SCOPE_CHOICES = [
@@ -62,14 +63,18 @@ type FormError = { message?: string; fields: Record<string, string> };
 export function NewTokenDialog({
   open,
   onClose,
+  signInOff = false,
 }: {
   open: boolean;
   onClose: () => void;
+  /** Sign-in is off: making a token needs the password. */
+  signInOff?: boolean;
 }) {
   const formId = useId();
   const [created, setCreated] = useState<NewTokenResult | null>(null);
   const [error, setError] = useState<FormError | null>(null);
   const [pending, startTransition] = useTransition();
+  const [password, setPassword] = useState("");
   // A new key remounts the form, so the next time it opens it is blank.
   const [round, setRound] = useState(0);
 
@@ -77,6 +82,7 @@ export function NewTokenDialog({
     onClose();
     setCreated(null);
     setError(null);
+    setPassword("");
     setRound((value) => value + 1);
   }
 
@@ -87,9 +93,11 @@ export function NewTokenDialog({
       name: String(form.get("name") ?? ""),
       scopes: form.getAll("scopes").map(String),
       expires: String(form.get("expires") ?? "never"),
+      password,
     };
     startTransition(async () => {
       const result = await createTokenAction(input);
+      setPassword("");
       if (result.ok) {
         setError(null);
         setCreated(result.data);
@@ -196,6 +204,13 @@ export function NewTokenDialog({
             </option>
           ))}
         </Select>
+        <PasswordConfirmField
+          form="token"
+          signInOff={signInOff}
+          value={password}
+          onChange={setPassword}
+          error={error?.fields.password}
+        />
         {error?.message && (
           <FormMessage kind="error">{error.message}</FormMessage>
         )}

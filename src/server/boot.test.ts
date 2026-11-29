@@ -9,6 +9,7 @@ import {
   resetBootFlag,
   startupTaskNames,
 } from "./boot";
+import { appSettings } from "./db/schema";
 import { getSetting } from "./services/settings";
 
 const t = setupTestDb();
@@ -343,5 +344,58 @@ describe("setup code watcher", () => {
     await makeUser(t.db);
     await boot({ source: VALID_ENV, db: t.db, write: () => {} });
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("the sign-in start-up task", () => {
+  it("registers the sign-in task", () => {
+    expect(startupTaskNames()).toContain("sign-in");
+  });
+
+  it("clears a leftover signInOff row while BINDEX_SIGN_IN is set", async () => {
+    const user = await makeUser(t.db);
+    await t.db.insert(appSettings).values({
+      key: "signInOff",
+      value: {
+        mode: "network",
+        since: "2026-11-29T10:00:00.000Z",
+        ownerId: user.id,
+        addresses: ["bindex.example.com"],
+      },
+    });
+    vi.stubEnv("BINDEX_SIGN_IN", "always");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await boot({
+        source: { ...VALID_ENV, BINDEX_SIGN_IN: "always" },
+        db: t.db,
+        write: () => {},
+        watchSetupCode: false,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await t.db.select().from(appSettings)).toEqual([]);
+  });
+
+  it("an invalid BINDEX_SIGN_IN runs no task and touches no row", async () => {
+    const user = await makeUser(t.db);
+    await t.db.insert(appSettings).values({
+      key: "signInOff",
+      value: {
+        mode: "network",
+        since: "2026-11-29T10:00:00.000Z",
+        ownerId: user.id,
+        addresses: ["bindex.example.com"],
+      },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await boot({
+      source: { ...VALID_ENV, BINDEX_SIGN_IN: "never" },
+      db: t.db,
+      write: () => {},
+    });
+    expect(result).toEqual({ status: "invalid-env" });
+    expect(await t.db.select().from(appSettings)).toHaveLength(1);
   });
 });

@@ -4,6 +4,7 @@ import { type CliIo, UsageError } from "./io";
 import { resetPassword } from "./reset-password";
 import { checkDemoUser, seedDemo } from "./seed-demo";
 import { setupCode } from "./setup-code";
+import { signInOn, signInStatus } from "./sign-in";
 
 /**
  * The command line, as a function: `runCli(argv, context)` returns the exit
@@ -17,6 +18,8 @@ export type CliContext = {
   getDb: () => Database | Promise<Database>;
   /** The environment's PUBLIC_BASE_URL, which seed-demo treats as "already set". */
   publicBaseUrl?: () => string | undefined;
+  /** The server's environment, for `sign-in status` (BINDEX_SIGN_IN and the Access variables). */
+  environment?: () => Record<string, string | undefined>;
   /** Replaces housekeeping, which is loaded lazily because it needs the photo libraries. */
   loadHousekeeping?: () => Promise<
     typeof import("@/server/jobs/housekeeping")["runHousekeeping"]
@@ -32,6 +35,8 @@ Commands:
                               The password is read from standard input.
   setup-code                  Print a fresh first-run setup code (only while no
                               account exists).
+  sign-in on                  Turn sign-in back on and sign every browser out.
+  sign-in status              Say whether sign-in is needed, off or forced.
   housekeeping                Run the hourly clean-up once and print the result.
   seed-demo [--force] [--with-user <name>]
                               Fill an empty database with the demo data. With
@@ -81,6 +86,23 @@ async function cmdSetupCode(args: string[], ctx: CliContext) {
       "Open /setup in your browser and enter it.",
       "",
     ].join("\n"),
+  );
+}
+
+const SIGN_IN_USAGE =
+  'sign-in: use "sign-in on" or "sign-in status". Sign-in is turned off in Settings > Account, with the password.';
+
+async function cmdSignIn(args: string[], ctx: CliContext) {
+  const [sub, ...rest] = args;
+  if ((sub !== "on" && sub !== "status") || rest.length > 0) {
+    throw new UsageError(SIGN_IN_USAGE);
+  }
+  const environment = ctx.environment?.() ?? {};
+  const db = await ctx.getDb();
+  ctx.io.out(
+    sub === "on"
+      ? await signInOn(db, environment)
+      : await signInStatus(db, environment),
   );
 }
 
@@ -216,6 +238,9 @@ export async function runCli(
         return 0;
       case "setup-code":
         await cmdSetupCode(args, ctx);
+        return 0;
+      case "sign-in":
+        await cmdSignIn(args, ctx);
         return 0;
       case "housekeeping":
         return await cmdHousekeeping(args, ctx);

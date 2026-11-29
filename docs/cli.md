@@ -72,6 +72,40 @@ Open /setup in your browser and enter it.
 
 It works only while no account exists. Afterwards it refuses and points to `reset-password`.
 
+### `sign-in on`
+
+Turns sign-in back on and signs every browser out. Use it when sign-in was turned off in Settings > Account (see [Sign-in off](deployment.md#sign-in-off)) and you want the password asked again, or cannot turn it on from the screen. It needs no password: whoever can run it already controls the server. It deletes the setting, so it also clears a setting that is no longer valid, and every browser session ends: the switch on the screen keeps the one browser you are using, but the command line has none to keep.
+
+```
+Sign-in is on. Signed out 4 browsers.
+```
+
+It says `1 browser` or `0 browsers` when that is the count. When nothing was turned off, it changes nothing and says:
+
+```
+Sign-in was already on.
+```
+
+Turning sign-in off is not a command: it is done in Settings > Account, with the password. `sign-in off`, `sign-in` alone and any other word are refused with exit status 2. The command prints the error and then the usage text of the whole tool:
+
+```
+error: sign-in: use "sign-in on" or "sign-in status". Sign-in is turned off in Settings > Account, with the password.
+```
+
+### `sign-in status`
+
+Says whether sign-in is needed, off or kept on by the server's settings. It reads the environment of the process it runs in (`BINDEX_SIGN_IN` and the two `BINDEX_ACCESS_*` variables), so run it with `docker compose exec`, which has the app's environment. It prints one line:
+
+| State | Line |
+|---|---|
+| Needed (the default) | `Sign-in needed.` |
+| Off on a home network | `Sign-in off since 2026-11-29, for a home network. Anything that can reach Bindex gets in without a password at: 192.0.2.10, bindex.example.com.` |
+| Off behind Cloudflare Access | `Sign-in off since 2026-11-29, behind Cloudflare Access (example-team.cloudflareaccess.com). A valid Access token gets in without a password at: bindex.example.com.` |
+| Off, with no address left | The same line, ending `at: no address.` |
+| Turned off, but the Access settings changed since | `Sign-in was turned off, but the Cloudflare Access settings have changed since, so it is needed. Run "sign-in on" to clear it.` |
+| Kept on by `BINDEX_SIGN_IN` | `Sign-in always needed (BINDEX_SIGN_IN is set).` |
+| The setting could not be read | `Sign-in is needed: the setting could not be read.` |
+
 ### `housekeeping`
 
 Runs the hourly clean-up once and prints a line per task. The app runs the same clean-up itself every hour; use this to run it on demand.

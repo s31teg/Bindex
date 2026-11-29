@@ -251,3 +251,20 @@ describe("isPublicPath: photo bytes", () => {
     expect(isPublicPath("/mediax/abc/full.jpg")).toBe(false);
   });
 });
+
+describe("/enter", () => {
+  it("/enter and /enter/ are public; /enter/x is gated", () => {
+    expect(isPublicPath("/enter")).toBe(true);
+    expect(isPublicPath("/enter/")).toBe(true);
+    expect(isPublicPath("/enter/x")).toBe(false);
+    expect(isPublicPath("/entering")).toBe(false);
+  });
+
+  it("safeNextPath turns /enter and /enter?next=… into /", () => {
+    expect(safeNextPath("/enter")).toBe("/");
+    expect(safeNextPath("/enter/")).toBe("/");
+    expect(safeNextPath("/enter?next=%2Finventory")).toBe("/");
+    expect(safeNextPath("/enter/x")).toBe("/");
+    expect(safeNextPath("/entering")).toBe("/entering");
+  });
+});

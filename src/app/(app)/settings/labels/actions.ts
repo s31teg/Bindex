@@ -3,6 +3,7 @@
 import { refresh } from "next/cache";
 import { cookies } from "next/headers";
 import { runAction } from "@/server/actions";
+import { readPasswordContext } from "@/server/auth/password-context";
 import { COPIES_COOKIE } from "./copies";
 import {
   saveAfterPrintHandler,
@@ -18,7 +19,9 @@ import {
 } from "./schemas";
 
 export async function saveBaseUrlAction(input: unknown) {
-  const result = await runAction(saveBaseUrlSchema, input, saveBaseUrlHandler);
+  const result = await runAction(saveBaseUrlSchema, input, async (data, ctx) =>
+    saveBaseUrlHandler(data, ctx, await readPasswordContext()),
+  );
   if (result.ok) refresh();
   return result;
 }

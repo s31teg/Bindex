@@ -6,6 +6,8 @@ export const saveBaseUrlSchema = z.object({
   baseUrl: baseUrlSchema,
   /** The owner confirmed changing an address that was already set. */
   confirmChange: z.boolean(),
+  /** The owner's password, asked only while sign-in is off. */
+  password: z.string().max(1024).optional(),
 });
 
 export const saveCopiesSchema = z.object({

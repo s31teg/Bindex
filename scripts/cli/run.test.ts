@@ -19,9 +19,15 @@ import {
 import { resetEnvCache } from "@/server/env";
 import type { HousekeepingReport } from "@/server/jobs/housekeeping";
 import { makeMediaDir } from "@/server/services/media.fixtures";
-import { getPublicBaseUrl } from "@/server/services/settings";
+import { getPublicBaseUrl, getSetting } from "@/server/services/settings";
+import { AUD, TEAM } from "../../test/helpers/access";
 import { assertNoDrift, resetData, setupTestDb } from "../../test/helpers/db";
 import { makeItem, makeUser } from "../../test/helpers/factories";
+import {
+  accessRow,
+  networkRow,
+  writeSignInRow,
+} from "../../test/helpers/sign-in";
 import { type CliIo, readSecret } from "./io";
 import { type CliContext, runCli } from "./run";
 import { seedDemo } from "./seed-demo";
@@ -699,5 +705,126 @@ describe("readSecret", () => {
     second.write("ab\u0003");
     await expectation;
     expect(second.raw.at(-1)).toBe(false);
+  });
+});
+
+describe("sign-in", () => {
+  const env = <C extends CliContext>(
+    ctx: C,
+    values: Record<string, string | undefined> = {},
+  ): C => {
+    ctx.environment = () => values;
+    return ctx;
+  };
+
+  it("C1: sign-in on while off signs out 4 browsers and deletes the row", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    for (let i = 0; i < 4; i++) await createSession(t.db, user.id);
+    const ctx = env(harness());
+    expect(await runCli(["sign-in", "on"], ctx)).toBe(0);
+    expect(text(ctx.stdout)).toBe("Sign-in is on. Signed out 4 browsers.\n");
+    expect(await getSetting(t.db, "signInOff")).toBeUndefined();
+    expect(await listSessions(t.db, user.id)).toHaveLength(0);
+  });
+
+  it("C1: one browser and none are said in the singular and with 0", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    await createSession(t.db, user.id);
+    const one = env(harness());
+    await runCli(["sign-in", "on"], one);
+    expect(text(one.stdout)).toBe("Sign-in is on. Signed out 1 browser.\n");
+    await writeSignInRow(t.db, networkRow(user.id));
+    const none = env(harness());
+    await runCli(["sign-in", "on"], none);
+    expect(text(none.stdout)).toBe("Sign-in is on. Signed out 0 browsers.\n");
+  });
+
+  it("C2: sign-in on while needed says it was already on and revokes nothing", async () => {
+    const user = await makeUser(t.db);
+    await createSession(t.db, user.id);
+    const ctx = env(harness());
+    expect(await runCli(["sign-in", "on"], ctx)).toBe(0);
+    expect(text(ctx.stdout)).toBe("Sign-in was already on.\n");
+    expect(await listSessions(t.db, user.id)).toHaveLength(1);
+  });
+
+  it("C3: sign-in status in needed, off (home network), off (Access), forced and mismatch", async () => {
+    const user = await makeUser(t.db);
+    const status = async (values: Record<string, string | undefined> = {}) => {
+      const ctx = env(harness(), values);
+      expect(await runCli(["sign-in", "status"], ctx)).toBe(0);
+      return text(ctx.stdout);
+    };
+    expect(await status()).toBe("Sign-in needed.\n");
+
+    await writeSignInRow(
+      t.db,
+      networkRow(user.id, ["192.0.2.10", "bindex.local"]),
+    );
+    expect(await status()).toBe(
+      "Sign-in off since 2026-11-29, for a home network. Anything that can reach Bindex gets in without a password at: 192.0.2.10, bindex.local.\n",
+    );
+
+    await writeSignInRow(t.db, accessRow(user.id, ["bindex.example.com"]));
+    expect(
+      await status({ BINDEX_ACCESS_TEAM_DOMAIN: TEAM, BINDEX_ACCESS_AUD: AUD }),
+    ).toBe(
+      "Sign-in off since 2026-11-29, behind Cloudflare Access (example-team.cloudflareaccess.com). A valid Access token gets in without a password at: bindex.example.com.\n",
+    );
+
+    await writeSignInRow(t.db, networkRow(user.id, []));
+    expect(await status()).toBe(
+      "Sign-in off since 2026-11-29, for a home network. Anything that can reach Bindex gets in without a password at: no address.\n",
+    );
+
+    expect(await status({ BINDEX_SIGN_IN: "always" })).toBe(
+      "Sign-in always needed (BINDEX_SIGN_IN is set).\n",
+    );
+
+    expect(
+      await status({ BINDEX_ACCESS_TEAM_DOMAIN: TEAM, BINDEX_ACCESS_AUD: AUD }),
+    ).toBe(
+      'Sign-in was turned off, but the Cloudflare Access settings have changed since, so it is needed. Run "sign-in on" to clear it.\n',
+    );
+  });
+
+  it("C3: without an environment in the context, status reads it as empty", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    const ctx = harness();
+    expect(await runCli(["sign-in", "status"], ctx)).toBe(0);
+    expect(text(ctx.stdout)).toContain(
+      "Sign-in off since 2026-11-29, for a home network.",
+    );
+  });
+
+  it("C4: sign-in off, sign-in alone and sign-in x are a usage error, exit 2, and change nothing", async () => {
+    const user = await makeUser(t.db);
+    await writeSignInRow(t.db, networkRow(user.id));
+    for (const argv of [
+      ["sign-in", "off"],
+      ["sign-in"],
+      ["sign-in", "x"],
+      ["sign-in", "on", "extra"],
+    ]) {
+      const ctx = env(harness());
+      ctx.getDb = () => {
+        throw new Error("the database must not be opened for a usage error");
+      };
+      expect(await runCli(argv, ctx), argv.join(" ")).toBe(2);
+      expect(text(ctx.stderr)).toContain(
+        'sign-in: use "sign-in on" or "sign-in status". Sign-in is turned off in Settings > Account, with the password.',
+      );
+    }
+    expect(await getSetting(t.db, "signInOff")).toBeDefined();
+  });
+
+  it("lists the two commands in the usage", async () => {
+    const ctx = harness();
+    await runCli(["--help"], ctx);
+    expect(text(ctx.stdout)).toContain("sign-in on");
+    expect(text(ctx.stdout)).toContain("sign-in status");
   });
 });

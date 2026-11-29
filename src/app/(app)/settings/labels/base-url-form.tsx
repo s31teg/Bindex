@@ -2,6 +2,8 @@
 
 import { Check, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { PasswordConfirmField } from "@/components/account/password-confirm-field";
+import { usePasswordGate } from "@/components/account/use-password-gate";
 import { checkBaseUrl } from "@/components/printing/base-url";
 import { ConfirmDialog } from "@/components/printing/confirm-dialog";
 import { ResultNote } from "@/components/printing/note";
@@ -13,21 +15,31 @@ import { saveBaseUrlAction } from "./actions";
 export function BaseUrlForm({
   current,
   template,
+  signInOff = false,
 }: {
   /** The address in use, or null when none is set. */
   current: string | null;
   template: LabelTemplate;
+  /** Sign-in is off: a new label address needs the password. */
+  signInOff?: boolean;
 }) {
   const [input, setInput] = useState(current ?? "");
   const [confirming, setConfirming] = useState(false);
   const { busy, note, run } = useBusyNote();
+  const gate = usePasswordGate();
   const check = input.trim() === "" ? null : checkBaseUrl(input, template);
   const changed = check?.valid === true && check.baseUrl !== current;
   const canSave = changed && check?.valid === true && check.tone !== "fail";
 
   function save(confirmChange: boolean) {
-    void run("save", () =>
-      saveBaseUrlAction({ baseUrl: input, confirmChange }),
+    void run("save", async () =>
+      gate.settle(
+        await saveBaseUrlAction({
+          baseUrl: input,
+          confirmChange,
+          password: gate.password,
+        }),
+      ),
     );
   }
 
@@ -67,6 +79,13 @@ export function BaseUrlForm({
           Changing it later does not change them.
         </span>
       </p>
+      <PasswordConfirmField
+        form="label"
+        signInOff={signInOff && changed}
+        value={gate.password}
+        onChange={gate.setPassword}
+        error={gate.error}
+      />
       <div>
         <Button
           variant="primary"
