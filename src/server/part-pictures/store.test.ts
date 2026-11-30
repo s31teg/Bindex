@@ -134,6 +134,20 @@ describe("PictureStore keys of the new types", () => {
       });
       expect(() => store.pathFor(key), key).not.toThrow();
     }
+    const nylocKey = pictureKey({
+      drawing: {
+        type: "nylocnut",
+        thread: "M3",
+        length: null,
+        outerDiameter: null,
+        material: "steel",
+      },
+      size: PICTURE_SIZES[0],
+      ratio: 2,
+      scheme: "light",
+    });
+    expect(nylocKey).toMatch(/^v2_nylocnut_M3_-_-_steel_40x40_r2_light$/);
+    expect(() => store.pathFor(nylocKey), nylocKey).not.toThrow();
     for (const type of ["squarenut", "washerdim"] as const) {
       const key = pictureKey({
         drawing:

@@ -461,6 +461,10 @@ test("at 320 px every target is 44 px, a wide table scrolls inside its card and 
   await expect(
     table.getByRole("columnheader").nth(2).locator("img[data-part-picture]"),
   ).toHaveCount(1);
+  // The Nyloc column's head has a picture now that a nylon-insert nut is drawn.
+  await expect(
+    table.getByRole("columnheader").nth(1).locator("img[data-part-picture]"),
+  ).toHaveCount(1);
   await expect(
     page.getByText("Swipe sideways for more columns."),
   ).toBeVisible();

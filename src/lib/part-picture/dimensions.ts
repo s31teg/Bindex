@@ -28,6 +28,10 @@
  *    Plungers, round magnets and BT self-tapping screws have no standard:
  *    their tables say "catalogue tables, no standard" and mark each row that
  *    is an estimate.
+ *  - DIN 985 (nylon-insert lock nut): the width across flats s and the
+ *    greatest height h for M3 to M10, agreeing in two published dimension
+ *    tables of the standard (for M10 it gives 17 across flats, and ISO 10511
+ *    gives 16).
  *  - Heat-set inserts: there is no ISO standard for them. The outside
  *    diameters are from a distributor's published specification table for
  *    brass heat-set inserts; the lengths are a typical choice within the
@@ -393,3 +397,43 @@ export function insertOdRange(thread: ThreadSize): {
 export function typicalScrewLength(thread: ThreadSize): number {
   return Math.round(THREAD_DIAMETER[thread] * 3 * 2) / 2;
 }
+
+/** The threads a nylon-insert lock nut is drawn for. */
+export const NYLOC_THREADS = ["M3", "M4", "M5", "M6", "M8", "M10"] as const;
+export type NylocThread = (typeof NYLOC_THREADS)[number];
+export function isNylocThread(value: string): value is NylocThread {
+  return (NYLOC_THREADS as readonly string[]).includes(value);
+}
+
+/**
+ * Nylon-insert lock nut, DIN 985 (prevailing torque type hexagon thin nut
+ * with non-metallic insert): width across flats s and total height h (max),
+ * M3 to M10. For M10 DIN 985 gives 17 and the ISO width 16; 16 is drawn, the
+ * width of the ISO 4032 hex nut. M2 and M2.5 are not drawn: their numbers are
+ * not established here.
+ */
+export const NYLOC_NUT_BODY: Record<NylocThread, { s: number; h: number }> = {
+  M3: { s: 5.5, h: 4 },
+  M4: { s: 7, h: 5 },
+  M5: { s: 8, h: 5 },
+  M6: { s: 10, h: 6 },
+  M8: { s: 13, h: 8 },
+  M10: { s: 16, h: 10 },
+};
+
+/**
+ * The drawn shape of a nylon-insert nut inside s and h: the collar, the
+ * rolled lip and the nylon ring, in fixed proportions. No standard gives
+ * them: every value is an estimate.
+ */
+export const NYLOC_SHAPE = {
+  /** Collar height, a fraction of h; the hex body is the rest. */
+  collar: 0.32,
+  /** Collar diameter, a fraction of s. */
+  collarDiameter: 0.88,
+  /** Radius of the lip rolled over the top, a fraction of s. */
+  lip: 0.05,
+  /** How far the lip reaches in over the ring, a fraction of s. */
+  lipWidth: 0.1,
+  estimate: true,
+} as const;

@@ -72,3 +72,22 @@ const DARK_SCHEME: Record<PartMaterial, Look> = {
 export function lookFor(material: PartMaterial, scheme: ColourScheme): Look {
   return (scheme === "dark" ? DARK_SCHEME : LIGHT_SCHEME)[material];
 }
+
+/**
+ * Natural nylon, the ring of a nylon-insert lock nut: an off-white, matt
+ * plastic, never Index Blue. The same in both schemes: it sits inside the
+ * nut's metal, never on the ground.
+ */
+const NYLON: Look = {
+  base: [0.94, 0.88, 0.72],
+  spec: 0.12,
+  gloss: 10,
+  env: 0.15,
+  rim: 0.2,
+  edgeColor: DARK_EDGE,
+  edgeStrength: 1,
+};
+
+export function nylonLook(_scheme: ColourScheme): Look {
+  return NYLON;
+}

@@ -355,8 +355,8 @@ const hideFrom = (px: number) => `<span class="block @min-[${px}px]:hidden">`;
 const hexNut: Partial<MapCompartment> = {
   state: "occupied",
   quantity: 20,
-  itemName: "Nyloc nut M3",
-  words: { size: "M3", name: "Nyloc nut" },
+  itemName: "Wing nut M3",
+  words: { size: "M3", name: "Wing nut" },
   itemCount: 1,
 };
 
@@ -392,7 +392,7 @@ describe("a cell with words", () => {
     // The words of the cell itself, not its spoken label.
     expect(words(html.replace(/aria-label="[^"]*"/, ""))).toEqual([
       "M3",
-      "Nyloc nut",
+      "Wing nut",
       "20",
     ]);
     expect(html).not.toContain('aria-label="In stock"');
@@ -562,8 +562,8 @@ describe("a cell with words", () => {
   it("several items: the first size with a '+1' that is never cut, '2 items', no quantity", () => {
     const html = one({
       state: "occupied",
-      itemName: "2 items: Nyloc nut M5, Washer M5",
-      words: { size: "M5", name: "Nyloc nut" },
+      itemName: "2 items: Wing nut M5, Washer M5",
+      words: { size: "M5", name: "Wing nut" },
       itemCount: 2,
     });
     // The "+1" stands at the end of the size's first line, in its own type.
@@ -573,7 +573,7 @@ describe("a cell with words", () => {
     expect(html).toMatch(
       /hidden truncate @min-\[48px\]:block text-muted">2 items</,
     );
-    expect(html).not.toContain(">Nyloc nut<");
+    expect(html).not.toContain(">Wing nut<");
     expect(html).not.toContain("type-code block");
   });
 
@@ -684,7 +684,7 @@ describe("a cell's quantity line", () => {
   });
 
   it("several items, low: the low glyph alone; out: the out glyph with 0", () => {
-    const several = { words: { size: "M5", name: "Nyloc nut" }, itemCount: 2 };
+    const several = { words: { size: "M5", name: "Wing nut" }, itemCount: 2 };
     const low = one({ state: "low", ...several });
     expect(low).toContain('aria-label="Low stock"');
     expect(low).not.toMatch(/type-code font-bold">\d/);
@@ -717,7 +717,7 @@ describe("the range of a merged compartment", () => {
   it("an occupied merged cell shows its words and not its range", () => {
     const html = one({ ...hexNut, colSpan: 2, rowSpan: 2 });
     expect(html).not.toContain(">A1-B2<");
-    expect(html).toContain(">Nyloc nut<");
+    expect(html).toContain(">Wing nut<");
   });
 });
 
@@ -725,7 +725,7 @@ describe("compartmentLabel with words", () => {
   it("always names the whole item and its size, in every state", () => {
     const spoken = (rest: Partial<MapCompartment>, sel = false) =>
       compartmentLabel(c("1", 0, 0, rest), sel);
-    expect(spoken(hexNut)).toBe("A1, Nyloc nut M3, 20 left");
+    expect(spoken(hexNut)).toBe("A1, Wing nut M3, 20 left");
     expect(
       spoken({
         state: "low",
@@ -739,9 +739,9 @@ describe("compartmentLabel with words", () => {
     expect(
       spoken({
         state: "occupied",
-        itemName: "2 items: Nyloc nut M5, Washer M5",
+        itemName: "2 items: Wing nut M5, Washer M5",
       }),
-    ).toBe("A1, 2 items: Nyloc nut M5, Washer M5, occupied");
+    ).toBe("A1, 2 items: Wing nut M5, Washer M5, occupied");
     expect(
       spoken(
         {

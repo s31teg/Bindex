@@ -965,10 +965,10 @@ describe("the tables of dowel pins, magnets, plungers and self-tapping screws", 
     expect(table?.cols[0]?.spoken).toBe("Smooth body");
   });
 
-  it("BT3 screws with no head sit in the Unnamed column, with a hint line and no head picture", () => {
+  it("BT3 screws whose name speaks of a cap but not which head sit in the Unnamed column, with a hint line and no head picture", () => {
     const [table] = tableOf(
       [8, 10, 12].map((length) => ({
-        name: "Self Tapping Screw",
+        name: "Cap Self Tapping Screw",
         spec: `BT3×${length}`,
       })),
     );
@@ -984,7 +984,7 @@ describe("the tables of dowel pins, magnets, plungers and self-tapping screws", 
 
   it("a table of self-tapping screws puts BHCS, SHCS and Unnamed in that order, one table per size and finish", () => {
     const tables = tableOf([
-      { name: "Self Tapping Screw", spec: "BT3×8" },
+      { name: "Cap Self Tapping Screw", spec: "BT3×8" },
       { name: "SHCS Self Tapping Screw", spec: "BT3×8", material: "Black" },
       { name: "BHCS Self Tapping Screw", spec: "BT3×8" },
       { name: "BHCS Self Tapping Screw", spec: "BT3×10" },
@@ -1003,6 +1003,35 @@ describe("the tables of dowel pins, magnets, plungers and self-tapping screws", 
     ]);
     expect(bt3?.hint).not.toBeNull();
     expect(tables[0]?.hint).toBeNull();
+  });
+
+  it("BT3 screws whose name states no head are button heads: one BHCS column with its picture, and no hint", () => {
+    const [table] = tableOf(
+      [8, 10, 12].map((length) => ({
+        name: "Self Tapping Screw",
+        spec: `BT3×${length}`,
+      })),
+    );
+    expect(table?.title).toBe("BT3 self-tapping screws");
+    expect(labels(table?.rows ?? [])).toEqual(["×8", "×10", "×12"]);
+    expect(labels(table?.cols ?? [])).toEqual(["BHCS"]);
+    expect(table?.picture.map((m) => m?.spec ?? null)).toEqual(["BT3×8"]);
+    expect(table?.hint).toBeNull();
+  });
+
+  it("a self-locking nut sits in the Nyloc column of the Nuts table, and that column has a picture", () => {
+    const [table] = tableOf([
+      { name: "Hex Nut", spec: "M3", material: "Carbon Steel" },
+      { name: "Self Locking Nut", spec: "M3", material: "Carbon Steel" },
+      { name: "Square Nut", spec: "M3", material: "Carbon Steel" },
+    ]);
+    expect(table?.title).toBe("Nuts");
+    expect(labels(table?.cols ?? [])).toEqual(["Hex", "Nyloc", "Square"]);
+    expect(table?.picture.map((m) => m?.name ?? null)).toEqual([
+      "Hex Nut",
+      "Self Locking Nut",
+      "Square Nut",
+    ]);
   });
 
   it("a ring magnet sits in no cell, reason no-shape; a metric self-tapping screw has no size", () => {
@@ -1055,6 +1084,9 @@ describe("the tables of dowel pins, magnets, plungers and self-tapping screws", 
       "Self-tapping SHCS BT2.5×6",
     );
     expect(short("Self Tapping Screw", "BT3×8", "×8")).toBe(
+      "Self-tapping BHCS BT3×8",
+    );
+    expect(short("Cap Self Tapping Screw", "BT3×8", "×8")).toBe(
       "Self-tapping screw BT3×8, head not named",
     );
   });

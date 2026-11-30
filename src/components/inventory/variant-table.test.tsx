@@ -204,8 +204,8 @@ describe("VariantTable", () => {
   it("the Unnamed column's visible label is 'Unnamed' and its hint line is shown", () => {
     const out = html(
       tableOf([
-        { name: "Self Tapping Screw", spec: "BT3×8", step: "A1" },
-        { name: "Self Tapping Screw", spec: "BT3×10", step: "B1" },
+        { name: "Cap Self Tapping Screw", spec: "BT3×8", step: "A1" },
+        { name: "Cap Self Tapping Screw", spec: "BT3×10", step: "B1" },
       ]),
     );
     expect(out).toContain(">Unnamed<");

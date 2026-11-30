@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  allMetalMark,
   inchMark,
+  metalLockMark,
   newKindOf,
+  nylocMark,
   readBtSize,
   readPlainSize,
+  selfLockingMark,
   smoothMark,
   splitStandards,
   threadedMark,
@@ -124,5 +128,48 @@ describe("the words of the newer kinds", () => {
     // two kinds at once
     expect(kind("Dowel Pin Magnet")).toBe("conflict");
     expect(kind("Self Tapping Plunger")).toBe("conflict");
+  });
+});
+
+describe("selfLockingMark, allMetalMark and nylocMark", () => {
+  const w = wordsOf;
+
+  it("selfLockingMark reads self locking, self-locking and self lock", () => {
+    expect(selfLockingMark(w("Self Locking Nut"))).toBe(true);
+    expect(selfLockingMark(w("Self-Locking Nut"))).toBe(true);
+    expect(selfLockingMark(w("Self Lock Nut"))).toBe(true);
+    expect(selfLockingMark(w("Selflocking Nut"))).toBe(false);
+    expect(selfLockingMark(w("Locking Self Nut"))).toBe(false);
+  });
+
+  it("allMetalMark reads metal in the name and all metal in the name or the material", () => {
+    expect(allMetalMark(w("Metal Self Locking Nut"), [])).toBe(true);
+    expect(allMetalMark(w("Self Locking Nut"), w("All metal"))).toBe(true);
+    expect(allMetalMark(w("Self Locking Nut"), w("All-metal"))).toBe(true);
+    expect(allMetalMark(w("Self Locking Nut"), w("Metal"))).toBe(false);
+    expect(allMetalMark(w("Self Locking Nut"), w("Carbon Steel"))).toBe(false);
+  });
+
+  it("nylocMark is true for a nylon-insert name and for self locking unless it says all metal", () => {
+    expect(nylocMark(w("Self Locking Nut"), w("Carbon Steel"))).toBe(true);
+    expect(nylocMark(w("Nylon Insert Lock Nut"), [])).toBe(true);
+    expect(nylocMark(w("Nylon Lock Nut"), [])).toBe(true);
+    expect(nylocMark(w("Metal Self Locking Nut"), [])).toBe(false);
+    expect(nylocMark(w("Nylon Nut"), [])).toBe(false);
+    expect(nylocMark(w("Lock Nut"), [])).toBe(false);
+    // the standard number is the caller's to read
+    expect(nylocMark(w("Nut DIN 985"), [])).toBe(false);
+  });
+
+  it("metalLockMark is true for an all-metal lock nut, unless the name says nylon", () => {
+    expect(metalLockMark(w("Metal Lock Nut"), [])).toBe(true);
+    expect(metalLockMark(w("Metallic Locknut"), [])).toBe(true);
+    expect(metalLockMark(w("Metal Self Locking Nut"), [])).toBe(true);
+    expect(metalLockMark(w("Lock Nut"), w("All metal"))).toBe(true);
+    expect(metalLockMark(w("Nut"), w("All-metal"))).toBe(true);
+    expect(metalLockMark(w("Metal Nut"), [])).toBe(false);
+    expect(metalLockMark(w("Lock Nut"), w("Metal"))).toBe(false);
+    expect(metalLockMark(w("Metal Nylon Lock Nut"), [])).toBe(false);
+    expect(metalLockMark(w("Self Locking Nut"), [])).toBe(false);
   });
 });

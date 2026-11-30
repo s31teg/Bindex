@@ -18,6 +18,7 @@ export const NEW_PART_TYPES = [
   "plunger",
   "btbhcs",
   "btshcs",
+  "nylocnut",
 ] as const;
 
 export const PICTURE_TYPES = [...PART_TYPES, ...NEW_PART_TYPES] as const;
@@ -29,7 +30,7 @@ export type PlainType = "dowel" | "magnet" | "plunger" | "btbhcs" | "btshcs";
 export type PictureDrawing =
   | PartDrawing
   | {
-      type: "squarenut";
+      type: "squarenut" | "nylocnut";
       thread: ThreadSize;
       length: null;
       outerDiameter: null;

@@ -10,7 +10,7 @@ import {
 import type { PictureDrawing } from "@/lib/part-picture/picture-drawing";
 import type { PictureRequest } from "@/lib/part-picture/url";
 import { tessellate } from "./geometry";
-import { lookFor } from "./materials";
+import { lookFor, nylonLook } from "./materials";
 import { buildModel, longestDimension } from "./models";
 import { type RasteriseOptions, rasterise } from "./rasterise";
 
@@ -38,6 +38,7 @@ const STANDING: ReadonlySet<string> = new Set([
   "magnet",
   "squarenut",
   "washerdim",
+  "nylocnut",
 ]);
 
 /** The thread pitch that decides how coarse the thread is drawn; null for a part with no thread. */
@@ -63,6 +64,7 @@ function pitchOf(drawing: PictureDrawing): number | null {
     case "insert":
     case "squarenut":
     case "washerdim":
+    case "nylocnut":
       return THREAD_PITCH[drawing.thread];
   }
 }
@@ -85,6 +87,7 @@ function nominalDiameter(drawing: PictureDrawing): number {
     case "insert":
     case "squarenut":
     case "washerdim":
+    case "nylocnut":
       return THREAD_DIAMETER[drawing.thread];
   }
 }
@@ -129,6 +132,7 @@ export function settingsFor(request: PictureRequest): DrawSettings {
       yaw: standing ? 24 : 38,
       pitch: standing ? 36 : 30,
       look: lookFor(drawing.material, scheme),
+      ...(drawing.type === "nylocnut" ? { nylon: nylonLook(scheme) } : {}),
       line: big ? 1.6 : mid ? 0.9 : 0.6,
       edgeAlpha: big ? 0.8 : mid ? 0.6 : 0.45,
       depthJump: Math.max(0.25, (0.5 * nominalDiameter(drawing)) / 3),

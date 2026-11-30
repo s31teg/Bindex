@@ -345,7 +345,13 @@ const ROWS: Row[] = [
     "outside diameter on a tenth",
   ),
   // --- found by the verifiers: standard numbers, hex bolts, sizes in the name, plurals, pitches ---
-  row("Nut DIN 985", "M3", "Steel", null, "DIN 985 is a nyloc nut"),
+  row(
+    "Nut DIN 985",
+    "M3",
+    "Steel",
+    ["nylocnut", "M3", null, null, "steel"],
+    "DIN 985 is a nyloc nut: the nylon-insert nut is drawn",
+  ),
   row("Nut DIN 1587", "M4", "Steel", null, "DIN 1587 is an acorn nut"),
   row("Nut DIN 562", "M4", "Steel", null, "DIN 562 is a square nut"),
   row("Nut DIN 439", "M4", "Steel", null, "DIN 439 is a thin nut"),
@@ -671,8 +677,20 @@ const ROWS: Row[] = [
     "a grey metal is plain steel (decision 4)",
   ),
   // --- names that give nothing -------------------------------------------------
-  row("Nyloc Nut", "M3", "Steel", null, "lock nut"),
-  row("Nylon Lock Nut", "M4", "Steel", null, "lock nut"),
+  row(
+    "Nyloc Nut",
+    "M3",
+    "Steel",
+    ["nylocnut", "M3", null, null, "steel"],
+    "a nylon-insert lock nut is drawn",
+  ),
+  row(
+    "Nylon Lock Nut",
+    "M4",
+    "Steel",
+    ["nylocnut", "M4", null, null, "steel"],
+    "a nylon-insert lock nut is drawn",
+  ),
   row("Flange Nut", "M5", "Steel", null, "flange nut"),
   row("Wing Nut", "M4", "Steel", null, "wing nut"),
   row(
@@ -877,9 +895,9 @@ const NEW_ROWS: Record<string, [string, string, string | null, string][]> = {
     ["Round Steel Magnet", "10×3", "N52", "null"],
   ],
   tapping: [
-    ["Self Tapping Screw", "BT3×8", null, "null"],
-    ["Self Tapping Screw", "BT3×10", null, "null"],
-    ["Self Tapping Screw", "BT3×12", null, "null"],
+    ["Self Tapping Screw", "BT3×8", null, "btbhcs null 8 3 steel"],
+    ["Self Tapping Screw", "BT3×10", null, "btbhcs null 10 3 steel"],
+    ["Self Tapping Screw", "BT3×12", null, "btbhcs null 12 3 steel"],
     ["BHCS Self Tapping Screw", "BT3×8", null, "btbhcs null 8 3 steel"],
     ["BHCS Self Tapping Screw", "BT3×8", "Black", "btbhcs null 8 3 black"],
     ["BHCS Self Tapping Screw", "BT3×10", "Black", "btbhcs null 10 3 black"],
@@ -920,6 +938,11 @@ const NEW_ROWS: Record<string, [string, string, string | null, string][]> = {
     ["BHCS Self Tapping Screw", "BT4×10", null, "null"],
     ["BHCS Self Tapping Screw", "BT3×30", null, "null"],
     ["Self Tapping Sheet Metal Screw", "ST3.5×13", null, "null"],
+    ["Self Tapping Screw for Metal", "BT3×8", null, "null"],
+    ["Self Tapping Screw for Metallic", "BT3×8", null, "null"],
+    ["BHCS Self Tapping Screw for Metal", "BT3×8", null, "null"],
+    ["Metal Self Tapping Screw", "BT3×8", null, "btbhcs null 8 3 steel"],
+    ["Self Tapping Screw for Plastic", "BT3×8", null, "btbhcs null 8 3 steel"],
     ["BHCS SHCS Self Tapping Screw", "BT3×8", null, "null"],
     ["BHCS Self Tapping Screw", "BT3×8", "Brass", "null"],
     ["Countersunk Self Tapping Screw", "BT3×10", null, "null"],
@@ -1003,18 +1026,18 @@ const NEW_ROWS: Record<string, [string, string, string | null, string][]> = {
     ["Square Nut", "", null, "null"],
   ],
   locknut: [
-    ["Self Locking Nut", "M3", "Carbon Steel", "null"],
-    ["Self Locking Hex Nut", "M3", null, "null"],
-    ["Self-Locking Nut", "M4", "Steel", "null"],
-    ["Nyloc Nut", "M3", "Steel", "null"],
-    ["Nylock Nut", "M3", null, "null"],
-    ["Nylon Insert Lock Nut", "M4", null, "null"],
-    ["Nut DIN 985", "M3", "Steel", "null"],
+    ["Self Locking Nut", "M3", "Carbon Steel", "nylocnut M3 null null steel"],
+    ["Self Locking Hex Nut", "M3", null, "nylocnut M3 null null steel"],
+    ["Self-Locking Nut", "M4", "Steel", "nylocnut M4 null null steel"],
+    ["Nyloc Nut", "M3", "Steel", "nylocnut M3 null null steel"],
+    ["Nylock Nut", "M3", null, "nylocnut M3 null null steel"],
+    ["Nylon Insert Lock Nut", "M4", null, "nylocnut M4 null null steel"],
+    ["Nut DIN 985", "M3", "Steel", "nylocnut M3 null null steel"],
     [
       "M3 Hexagon Nylon Locking Nuts (DIN 985) - Stainless Steel (A2)",
       "",
       null,
-      "null",
+      "nylocnut M3 null null steel",
     ],
     ["Lock Nut", "M5", null, "null"],
     ["Locknut", "M5", null, "null"],
@@ -1130,14 +1153,60 @@ describe("the types added after the six", () => {
     });
   }
 
-  it("a self-locking nut gets no picture, whatever the name", () => {
-    for (const [name, spec, material] of NEW_ROWS.locknut ?? []) {
-      expect(partDrawing({ name, spec, material, kind: "part" })).toBeNull();
+  it("a self-locking nut is a nylon-insert nut unless it says all metal, another style or a size not drawn", () => {
+    const show2 = (name: string, spec: string, material: string | null) =>
+      show(partDrawing({ name, spec, material, kind: "part" }));
+    expect(show2("Self Locking Nut", "M3", "Black")).toBe(
+      "nylocnut M3 null null black",
+    );
+    expect(show2("Self Locking Nut", "M10", null)).toBe(
+      "nylocnut M10 null null steel",
+    );
+    for (const [name, spec, material] of [
+      ["Metal Self Locking Nut", "M3", null],
+      ["Self Locking Nut", "M3", "All metal"],
+      ["Self Locking Nut", "M3", "Nylon"],
+      ["Self Locking Nut", "M2", null],
+      ["Self Locking Nut", "M2.5", null],
+      ["Self Locking Nut", "M12", null],
+      ["Self Locking Nut", "M3×12", null],
+      ["Square Self Locking Nut", "M3", null],
+      ["Self Locking Flange Nut", "M5", null],
+      ["Self Locking Nut DIN 934", "M3", null],
+      ["Self Locking Nut ISO 7040", "M3", null],
+      ["Nylon Insert Nut", "M3", null],
+      ["Nylon Nut", "M3", null],
+    ] as const) {
+      expect(show2(name, spec, material), `${name} ${spec}`).toBe("null");
     }
     expect(NEW_ROWS.locknut).toHaveLength(15);
   });
 
-  it("the thirty sample items: 26 drawn, 4 not", () => {
+  it("an all-metal lock nut that names DIN 985 has no picture: the words and the number contradict", () => {
+    const show2 = (name: string, spec: string, material: string | null) =>
+      show(partDrawing({ name, spec, material, kind: "part" }));
+    for (const [name, spec, material] of [
+      ["Metal Self Locking Nut DIN 985", "M3", null],
+      ["Metal Lock Nut DIN 985", "M3", null],
+      ["Metallic Lock Nut DIN 985", "M3", null],
+      ["Lock Nut DIN 985", "M3", "All metal"],
+      ["Nut DIN 985", "M3", "All metal"],
+    ] as const) {
+      expect(show2(name, spec, material), `${name} ${spec}`).toBe("null");
+    }
+    // Still drawn: DIN 985 alone, or with nylon in the name.
+    expect(show2("Nut DIN 985", "M3", null)).toBe(
+      "nylocnut M3 null null steel",
+    );
+    expect(show2("Metal Nut DIN 985", "M3", null)).toBe(
+      "nylocnut M3 null null steel",
+    );
+    expect(show2("Metal Nylon Lock Nut DIN 985", "M3", null)).toBe(
+      "nylocnut M3 null null steel",
+    );
+  });
+
+  it("the thirty sample items: all 30 drawn", () => {
     const items: [string, string, string | null][] = [
       ...[6, 8, 10, 12, 16, 20, 25, 30, 35, 40, 50].map(
         (length): [string, string, string | null] => [
@@ -1171,13 +1240,8 @@ describe("the types added after the six", () => {
       ([name, spec, material]) =>
         partDrawing({ name, spec, material, kind: "part" }) === null,
     );
-    expect(undrawn.map(([name, spec]) => `${name} ${spec}`)).toEqual([
-      "Self Tapping Screw BT3×8",
-      "Self Tapping Screw BT3×10",
-      "Self Tapping Screw BT3×12",
-      "Self Locking Nut M3",
-    ]);
-    expect(items.length - undrawn.length).toBe(26);
+    expect(undrawn).toEqual([]);
+    expect(items.length - undrawn.length).toBe(30);
   });
 
   it("draws what todayDrawing draws wherever that draws: the newer rules look only where it gave null", () => {

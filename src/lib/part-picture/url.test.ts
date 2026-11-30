@@ -315,6 +315,13 @@ const squareNut: PictureDrawing = {
   outerDiameter: null,
   material: "brass",
 };
+const nylocNut: PictureDrawing = {
+  type: "nylocnut",
+  thread: "M3",
+  length: null,
+  outerDiameter: null,
+  material: "steel",
+};
 const sizedWasher: PictureDrawing = {
   type: "washerdim",
   thread: "M3",
@@ -329,6 +336,7 @@ const NEW_DRAWINGS = [
   btScrew,
   btCap,
   squareNut,
+  nylocNut,
   sizedWasher,
 ];
 
@@ -369,6 +377,7 @@ describe("the address of the types added for plain parts", () => {
       "plunger",
       "btbhcs",
       "btshcs",
+      "nylocnut",
     ]);
   });
 
@@ -511,6 +520,64 @@ describe("the address of the types added for plain parts", () => {
     expect(parsePictureQuery(washerQuery).ok).toBe(true);
     refusedAs({ ...washerQuery, od: undefined }, "od");
     refusedAs({ ...washerQuery, length: undefined }, "length");
+  });
+
+  it("a nylon-insert nut's address has a thread and no length or od, and parses back to the same drawing", () => {
+    const url = partPictureUrl(nylocNut, {
+      size: size("40x40"),
+      ratio: 2,
+      scheme: "light",
+    });
+    expect(url).toBe(
+      `/api/v1/part-pictures?v=${PICTURE_VERSION}&type=nylocnut&thread=M3&material=steel&size=40x40&ratio=2&scheme=light`,
+    );
+    const query = Object.fromEntries(new URL(url, "http://x").searchParams);
+    const parsed = parsePictureQuery(query);
+    expect(parsed.ok && parsed.request.drawing).toEqual(
+      canonicalDrawing(nylocNut),
+    );
+    refusedAs({ ...query, thread: undefined }, "thread");
+  });
+
+  it("a nylon-insert nut of M2 or M2.5 is refused, on thread", () => {
+    const query = {
+      ...good,
+      type: "nylocnut",
+      length: undefined,
+      od: undefined,
+    };
+    for (const thread of ["M3", "M4", "M5", "M6", "M8", "M10"]) {
+      expect(parsePictureQuery({ ...query, thread }).ok, thread).toBe(true);
+    }
+    for (const thread of ["M2", "M2.5", "M12"]) {
+      refusedAs({ ...query, thread }, "thread");
+    }
+  });
+
+  it("a nylon-insert nut with a length is refused", () => {
+    const query = {
+      ...good,
+      type: "nylocnut",
+      thread: "M3",
+      length: undefined,
+      od: undefined,
+    };
+    refusedAs({ ...query, length: "2" }, "length");
+    refusedAs({ ...query, od: "6" }, "od");
+  });
+
+  it("a nylon-insert nut takes steel, black and brass", () => {
+    const query = {
+      ...good,
+      type: "nylocnut",
+      thread: "M3",
+      length: undefined,
+      od: undefined,
+    };
+    for (const material of ["steel", "black", "brass"]) {
+      expect(parsePictureQuery({ ...query, material }).ok, material).toBe(true);
+    }
+    refusedAs({ ...query, material: "nylon" }, "material");
   });
 
   it("every type's canonical drawing is a fixed point", () => {

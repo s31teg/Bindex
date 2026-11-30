@@ -25,6 +25,7 @@ import {
 import { drawPicture, drawRaw, settingsFor } from "./draw";
 import { tessellate } from "./geometry";
 import { buildModel } from "./models";
+import { rasterise } from "./rasterise";
 
 /**
  * Rendering tests that do not depend on exact bytes (processors differ in the
@@ -107,6 +108,14 @@ function sample(
         thread: null,
         length: 10,
         outerDiameter: 3,
+        material,
+      });
+    case "nylocnut":
+      return canonicalDrawing({
+        type,
+        thread: "M3",
+        length: null,
+        outerDiameter: null,
         material,
       });
     default:
@@ -249,7 +258,10 @@ describe("a drawn picture", () => {
       const steel = measure(
         request(sample(type, "steel"), 120, 120, 1, "dark"),
       ).brightness;
-      expect(black, type).toBeLessThan(steel * 0.55);
+      // The nylon ring of a lock nut is ivory in every finish: its metal is as dark as the rest.
+      expect(black, type).toBeLessThan(
+        steel * (type === "nylocnut" ? 0.65 : 0.55),
+      );
     }
     // At list size too (the 40 px picture of every row)
     const black40 = measure(
@@ -630,5 +642,94 @@ describe("the types of parts that have no metric thread", () => {
       request(drawing("bhcs", "steel", 10), 40, 40),
     ).pitchScale;
     expect(bt).toBeLessThan(metric);
+  });
+});
+
+describe("the nylon-insert lock nut", () => {
+  it("only the nylon-insert nut has surfaces 40 to 49, the ones shaded in nylon", () => {
+    for (const type of TYPES) {
+      const ids = buildModel(sample(type), {
+        pitchScale: 1,
+        detail: 1,
+      }).patches.map((p) => p.id);
+      expect(
+        ids.some((id) => id >= 40 && id < 50),
+        type,
+      ).toBe(type === "nylocnut");
+    }
+  });
+
+  it.each([
+    "light",
+    "dark",
+  ] as const)("its ring is ivory at 40 px at 1x, %s", (scheme) => {
+    const req = request(sample("nylocnut"), 40, 40, 1, scheme);
+    const settings = settingsFor(req);
+    const model = buildModel(req.drawing, {
+      pitchScale: settings.pitchScale,
+      detail: settings.detail,
+    });
+    const mesh = tessellate(model.patches);
+    const withNylon = rasterise(mesh, {
+      ...settings.options,
+      pose: model.pose,
+    });
+    const { nylon: _nylon, ...plain } = settings.options;
+    const asMetal = rasterise(mesh, { ...plain, pose: model.pose });
+    let ring = 0;
+    let warm = 0;
+    let metalWarm = 0;
+    for (let i = 0; i < withNylon.length; i += 4) {
+      const diff = [0, 1, 2].some(
+        (c) =>
+          Math.abs((withNylon[i + c] as number) - (asMetal[i + c] as number)) >
+          24,
+      );
+      if (!diff || (withNylon[i + 3] as number) < 128) continue;
+      ring++;
+      warm += (withNylon[i] as number) - (withNylon[i + 2] as number);
+      metalWarm += (asMetal[i] as number) - (asMetal[i + 2] as number);
+    }
+    expect(ring).toBeGreaterThanOrEqual(100);
+    expect(warm / ring).toBeGreaterThanOrEqual(30);
+    expect(metalWarm / ring).toBeLessThanOrEqual(0);
+  });
+
+  it.each([
+    "light",
+    "dark",
+  ] as const)("it differs from the hex nut in at least 45%% of the pixels at 40 px, %s", (scheme) => {
+    const a = drawRaw(request(sample("nylocnut"), 40, 40, 1, scheme)).data;
+    const b = drawRaw(request(sample("nut"), 40, 40, 1, scheme)).data;
+    let either = 0;
+    let differ = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if ((a[i + 3] as number) === 0 && (b[i + 3] as number) === 0) continue;
+      either++;
+      if (
+        [0, 1, 2, 3].some(
+          (c) => Math.abs((a[i + c] as number) - (b[i + c] as number)) > 32,
+        )
+      )
+        differ++;
+    }
+    expect(differ / either).toBeGreaterThanOrEqual(0.45);
+  });
+
+  it("an M2 or M2.5 nylon-insert nut is a mistake of the caller", () => {
+    for (const thread of ["M2", "M2.5"] as const) {
+      expect(() =>
+        buildModel(
+          {
+            type: "nylocnut",
+            thread,
+            length: null,
+            outerDiameter: null,
+            material: "steel",
+          },
+          { pitchScale: 1, detail: 1 },
+        ),
+      ).toThrow();
+    }
   });
 });

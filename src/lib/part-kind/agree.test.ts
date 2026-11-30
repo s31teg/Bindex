@@ -7,6 +7,7 @@ import {
   GOLDEN_SPECS,
 } from "@/lib/part-picture/golden-corpus";
 import {
+  LOCKNUT_TAPPING_NAMES,
   NEW_KINDS_KINDS,
   NEW_KINDS_MATERIALS,
   NEW_KINDS_NAMES,
@@ -19,10 +20,12 @@ import {
   COMMON,
   DOWEL_WORDS,
   MAGNET_WORDS,
+  NYLOC_NUT_WORDS,
   PLUNGER_WORDS,
   SCREW_ALLOWED,
   SQUARE_NUT_WORDS,
   STEEL_WORDS,
+  TAPPING_UNSETTLED,
   TAPPING_WORDS,
   wordsOf,
 } from "./words";
@@ -86,6 +89,7 @@ function disagreement(input: {
     switch (drawing.type) {
       case "nut":
       case "squarenut":
+      case "nylocnut":
         return "nut";
       case "washer":
       case "washerdim":
@@ -112,7 +116,12 @@ function disagreement(input: {
     return `head ${reading.head}`;
   }
   if (reading.kind === "nut") {
-    const style = drawing.type === "squarenut" ? "square" : "hex";
+    const style =
+      drawing.type === "squarenut"
+        ? "square"
+        : drawing.type === "nylocnut"
+          ? "nyloc"
+          : "hex";
     if (reading.style !== style) return `nut style ${reading.style}`;
   }
   if (reading.kind === "washer") {
@@ -221,6 +230,8 @@ describe("the reader and partDrawing", () => {
       ...PLUNGER_WORDS,
       ...SQUARE_NUT_WORDS,
       ...TAPPING_WORDS,
+      ...NYLOC_NUT_WORDS,
+      ...TAPPING_UNSETTLED,
     ]);
     words.delete("set");
     const bases: [string, string, string | null][] = [
@@ -234,6 +245,9 @@ describe("the reader and partDrawing", () => {
       ["BHCS Self Tapping Screw", "BT3×8", null],
       ["Square Nut", "M3", null],
       ["Flat Washer", "M3×6×0.5", null],
+      ["Self Tapping Screw", "BT3×8", null],
+      ["Self Locking Nut", "M3", null],
+      ["Nyloc Nut", "M3", null],
     ];
     const failures: string[] = [];
     let drawn = 0;
@@ -255,7 +269,7 @@ describe("the reader and partDrawing", () => {
     const failures: string[] = [];
     let drawn = 0;
     for (const kind of NEW_KINDS_KINDS) {
-      for (const name of NEW_KINDS_NAMES) {
+      for (const name of [...NEW_KINDS_NAMES, ...LOCKNUT_TAPPING_NAMES]) {
         for (const spec of NEW_KINDS_SPECS) {
           for (const material of NEW_KINDS_MATERIALS) {
             const input = { name, spec, material, kind };
@@ -271,7 +285,7 @@ describe("the reader and partDrawing", () => {
         }
       }
     }
-    expect(drawn).toBeGreaterThanOrEqual(199);
+    expect(drawn).toBeGreaterThanOrEqual(346);
     expect(failures.slice(0, 20)).toEqual([]);
   });
 

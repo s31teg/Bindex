@@ -30,14 +30,10 @@ const DRAWN = [
   "Smooth Ball Spring Plunger",
   "Square Nut",
   "Plain Washer",
-];
-const UNDRAWN = [
-  "Deburring Tool",
-  "Kapton Tape",
-  "Compression Spring",
   "Self Tapping Screw",
   "Self Locking Nut",
 ];
+const UNDRAWN = ["Deburring Tool", "Kapton Tape", "Compression Spring"];
 /** Every item the spec makes: the rows of a list that holds only them. */
 const TOTAL = DRAWN.length + UNDRAWN.length;
 
@@ -104,8 +100,8 @@ async function seed(app: Parameters<typeof createBox>[0]): Promise<Seed> {
     spec: "8×20",
   });
   // The newer types: a dowel pin, a magnet, a plunger, a square nut and a washer
-  // with its own size are drawn; a self-tapping screw that names no head and a
-  // self-locking nut are not.
+  // with its own size are drawn, and so are a self-tapping screw that names no
+  // head (a button head) and a self-locking nut (a nylon-insert nut).
   codes["D3 Dowel Pin"] = await make("D3 Dowel Pin", "B3", 11, {
     spec: "3×16 mm",
     material: "Stainless Steel",
@@ -240,6 +236,11 @@ test.describe("phone 390, dark: the owner's parts", () => {
         "type=plunger&length=4&od=3&material=steel&size=40x40",
       ],
       ["Square Nut", "type=squarenut&thread=M3&material=steel&size=40x40"],
+      [
+        "Self Tapping Screw",
+        "type=btbhcs&length=8&od=3&material=steel&size=40x40",
+      ],
+      ["Self Locking Nut", "type=nylocnut&thread=M3&material=steel&size=40x40"],
       [
         "Plain Washer",
         "type=washerdim&thread=M3&length=0.5&od=6&material=steel&size=40x40",

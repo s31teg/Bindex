@@ -178,6 +178,17 @@ describe("GET /api/v1/part-pictures", () => {
     ]);
   });
 
+  it("answers 200 image/webp for type=nylocnut&thread=M3&material=steel&size=40x40&ratio=3&scheme=light", async () => {
+    const answer = await get(
+      `v=${PICTURE_VERSION}&type=nylocnut&thread=M3&material=steel&size=40x40&ratio=3&scheme=light`,
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("content-type")).toBe("image/webp");
+    expect(answer.headers.get("etag")).toBe(
+      `"v${PICTURE_VERSION}_nylocnut_M3_-_-_steel_40x40_r3_light"`,
+    );
+  });
+
   it("answers a picture of every other new type", async () => {
     const base = `v=${PICTURE_VERSION}&material=steel&size=40x40&ratio=1&scheme=dark`;
     for (const query of [
@@ -186,6 +197,7 @@ describe("GET /api/v1/part-pictures", () => {
       "type=btbhcs&length=8&od=3",
       "type=btshcs&length=12&od=2.5",
       "type=squarenut&thread=M3",
+      "type=nylocnut&thread=M3",
       "type=washerdim&thread=M3&length=0.5&od=6",
     ]) {
       const answer = await get(`${query}&${base}`);
@@ -346,6 +358,11 @@ describe("GET /api/v1/part-pictures", () => {
       "a magnet in black",
       `v=${PICTURE_VERSION}&type=magnet&od=10&length=3&material=black&size=64x64&ratio=1&scheme=light`,
       "material",
+    ],
+    [
+      "a nylon-insert nut of M2",
+      `v=${PICTURE_VERSION}&type=nylocnut&thread=M2&material=steel&size=64x64&ratio=1&scheme=light`,
+      "thread",
     ],
     [
       "a dowel of a diameter ISO 2338 does not list",

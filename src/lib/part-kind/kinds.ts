@@ -47,7 +47,7 @@ export type WasherStyle = "flat" | "spring" | "large" | "serrated";
 export type LeverLine = "221-4" | "221-6" | "222" | "221";
 export type CrimpType = "ring" | "fork" | "butt" | "female" | "male";
 export type CrimpColour = "red" | "blue" | "yellow";
-/** The head a self-tapping screw's name states: "other" is a head that is not drawn (pan, countersunk, hex ...). */
+/** The head of a self-tapping screw: "bhcs" also when the name states no head; "other" is a head that is not drawn (pan, countersunk, hex ...) or another screw (sheet metal, wood). */
 export type TappingHead = "bhcs" | "shcs" | "other";
 export const FERRULE_COLOURS = [
   "white",

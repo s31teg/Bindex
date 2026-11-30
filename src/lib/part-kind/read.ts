@@ -2,13 +2,16 @@ import {
   COMMON,
   DOWEL_WORDS,
   dWordsAgree,
+  forMetalMark,
   GRADE,
   inchMark,
   isSizeWord,
   knownWords,
   MAGNET_WORDS,
+  metalLockMark,
   N_GRADE,
   newKindOf,
+  nylocMark,
   onlyKnownWords,
   type PartType,
   PLUNGER_WORDS,
@@ -18,6 +21,7 @@ import {
   STEEL_WORDS,
   smoothMark,
   splitStandards,
+  TAPPING_UNSETTLED,
   TAPPING_WORDS,
   threadedMark,
   typeOf,
@@ -128,7 +132,7 @@ export type PartReading =
     }
   | {
       kind: "self-tapping-screw";
-      /** The head the name states; null when it names none. */
+      /** The head the name states; "bhcs" when it states none; null when it speaks of a cap or a head without saying which. */
       head: TappingHead | null;
       /** "BT3" when the size is a BT size, else null. */
       size: string | null;
@@ -424,17 +428,7 @@ function readNut(
   const has = (word: string) => words.includes(word);
   const lock = words.some((word) => LOCK_WORDS.has(word) || word === "self");
   const styles = new Set<NutStyle>();
-  const nylonInsert = words.some(
-    (word, i) => word === "insert" && words[i - 1] === "nylon",
-  );
-  if (
-    has("nyloc") ||
-    has("nylock") ||
-    nylonInsert ||
-    (has("nylon") && words.some((word) => LOCK_WORDS.has(word)))
-  ) {
-    styles.add("nyloc");
-  }
+  if (nylocMark(words, wordsOf(input.material ?? ""))) styles.add("nyloc");
   if (has("square")) styles.add("square");
   if (has("flange") || has("flanged")) styles.add("flange");
   if (has("thin") || has("jam")) styles.add("thin");
@@ -444,6 +438,13 @@ function readNut(
     const implied = NUT_NUMBER_STYLE[n];
     if (!implied) return null;
     styles.add(implied);
+  }
+  // "Metal Lock Nut DIN 985": the words say all metal, the number says nylon.
+  if (
+    styles.has("nyloc") &&
+    metalLockMark(words, wordsOf(input.material ?? ""))
+  ) {
+    return null;
   }
   let style: NutStyle | null;
   if (lock && !styles.has("nyloc")) style = null;
@@ -931,6 +932,8 @@ const TAPPING_EXTRA = wordSet(
 const TAPPING_OTHER_HEADS = wordSet(
   "pan phillips cross pozi torx countersunk csk flat wafer truss flange",
 );
+/** Words (and "for metal", see forMetalMark) that name another screw than a self-tapping screw for plastics: with no head named, its head is "other", never the button head. */
+const TAPPING_OTHER_SCREWS = wordSet("sheet wood");
 
 const round1 = (value: number): number => Number(value.toFixed(1));
 
@@ -1074,8 +1077,15 @@ function readTapping(input: PartFacts, cleaned: string): PartReading | null {
     // A named head beside another head's word names two heads.
     if (other) return null;
     head = button ? "bhcs" : "shcs";
-  } else if (other) {
+  } else if (
+    other ||
+    forMetalMark(words) ||
+    words.some((word) => TAPPING_OTHER_SCREWS.has(word))
+  ) {
     head = "other";
+  } else if (!words.some((word) => TAPPING_UNSETTLED.has(word))) {
+    // No head stated: the owner's self-tapping screws are button heads.
+    head = "bhcs";
   }
   const size = readBtSize(words, input.spec);
   return {

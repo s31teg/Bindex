@@ -57,7 +57,7 @@ describe("PartPicture", () => {
       ["Compression Spring", "8×20"],
       ["Deburring Tool", null],
       ["Kapton Tape", "10mm × 33m"],
-      ["Nyloc nut", "M3"],
+      ["Wing nut", "M3"],
       ["Spring washer", "M4"],
       ["Hex Nut", "M7"],
       ["Hex Nut", null],
@@ -149,12 +149,12 @@ describe("PartPicture, the newer types", () => {
     }
   });
 
-  it("renders nothing for Self Tapping Screw BT3×8, whose head is not named, or for a self-locking nut", () => {
+  it("draws Self Tapping Screw BT3×8 as a button head and Self Locking Nut M3 as a nylon-insert nut", () => {
     expect(
       render(
         <PartPicture name="Self Tapping Screw" spec="BT3×8" slot={slot} />,
       ),
-    ).toBe("");
+    ).toContain("type=btbhcs&amp;length=8&amp;od=3&amp;material=steel");
     expect(
       render(
         <PartPicture
@@ -163,6 +163,19 @@ describe("PartPicture, the newer types", () => {
           material="Carbon Steel"
           slot={slot}
         />,
+      ),
+    ).toContain("type=nylocnut&amp;thread=M3&amp;material=steel");
+  });
+
+  it("renders nothing for a self-tapping screw whose name speaks of a cap but not which head, or for a self-locking nut that says it is all metal", () => {
+    expect(
+      render(
+        <PartPicture name="Cap Self Tapping Screw" spec="BT3×8" slot={slot} />,
+      ),
+    ).toBe("");
+    expect(
+      render(
+        <PartPicture name="Metal Self Locking Nut" spec="M3" slot={slot} />,
       ),
     ).toBe("");
   });

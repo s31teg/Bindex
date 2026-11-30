@@ -809,6 +809,24 @@ describe("names", () => {
     expect(nut.nyloc).toEqual({ name: "Nyloc Nut", source: "default" });
   });
 
+  it("a run of nyloc nuts takes the name of the owner's self-locking nut", () => {
+    const named = proposeNames(
+      "nut",
+      { finish: "plain" },
+      ticks("nut", { finish: "plain" }, [
+        ["M4", "nyloc"],
+        ["M5", "nyloc"],
+      ]),
+      [siblingOf("Self Locking Nut", "M3", "Carbon Steel")],
+    );
+    expect(named.nyloc).toEqual({
+      name: "Self Locking Nut",
+      source: "sibling",
+    });
+    // a self-locking nut that says it is all metal sits in no column: not a sibling
+    expect(() => siblingOf("Metal Self Locking Nut", "M3")).toThrow();
+  });
+
   it("a sibling with a digit or that does not read back is passed over", () => {
     // digits: the owner's bag names are shop names, not names to copy
     const bag = [

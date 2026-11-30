@@ -75,6 +75,11 @@ test("part pictures: a session gets a WebP, a stranger gets 401, a bad address g
       "squarenut_M3_-_-_brass",
     ],
     [
+      "nylocnut",
+      "type=nylocnut&thread=M3&material=steel",
+      "nylocnut_M3_-_-_steel",
+    ],
+    [
       "washerdim",
       "type=washerdim&thread=M3&length=0.5&od=6&material=steel",
       "washerdim_M3_0.5_6_steel",
@@ -101,6 +106,11 @@ test("part pictures: a session gets a WebP, a stranger gets 401, a bad address g
     "/api/v1/part-pictures?v=2&type=dowel&thread=M3&od=3&length=16&material=steel&size=40x40&ratio=1&scheme=light",
   );
   expect(threaded.status()).toBe(400);
+  // A nylon-insert nut of M2 has no DIN 985 numbers here: refused.
+  const noNyloc = await page.request.get(
+    "/api/v1/part-pictures?v=2&type=nylocnut&thread=M2&material=steel&size=40x40&ratio=1&scheme=light",
+  );
+  expect(noNyloc.status()).toBe(400);
 
   const stranger = await playwright.request.newContext({
     baseURL: e2eEnv("E2E_APP_URL"),

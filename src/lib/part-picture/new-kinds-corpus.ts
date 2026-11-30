@@ -107,6 +107,57 @@ export const NEW_KINDS_NAMES: readonly string[] = [
   "M3 Carbon Steel Self Locking Hex Nut (20PCS) - AB903",
 ];
 
+/**
+ * The names added when a self-tapping screw that states no head became a
+ * button head and the nylon-insert lock nut got its picture: the near misses
+ * of both rules. Their lines follow the lines of NEW_KINDS_NAMES in the
+ * golden file, so the lines recorded before keep their place.
+ */
+export const LOCKNUT_TAPPING_NAMES: readonly string[] = [
+  "Allen Self Tapping Screw",
+  "Hex Socket Self Tapping Screw",
+  "Socket Self Tapping Screw",
+  "Self Tapping Screw for Plastic",
+  "Self Tapping Screw BT3x8",
+  "Tapping Screw",
+  "Black Self Tapping Screw",
+  "Allen Head Self Tapping Screw",
+  "Self Tapping Screw Head",
+  "Hex Self Tapping Screw",
+  "Button Socket Cap Self Tapping Screw",
+  "Wood Self Tapping Screw",
+  "Domed Self Tapping Screw",
+  "Self Tapping Screw BT4x10",
+  "Self Tapping Screw BT3x30",
+  "Self Tapping Screw M3",
+  "Self Lock Nut",
+  "Steel Self Locking Nut",
+  "Nylon Lock Nut",
+  "Nylon Self Locking Nut",
+  "Lock Nut Nylon",
+  "Self Locking Nut M3",
+  "Self Locking Nut M10",
+  "Self Locking Nut M2",
+  "Self Locking Nut M12",
+  "Self Locking Nut DIN 985",
+  "Self Locking Nut DIN 934",
+  "Self Locking Nut ISO 7040",
+  "Metal Self Locking Nut",
+  "All Metal Self Locking Nut",
+  "Square Self Locking Nut",
+  "Self Locking Flange Nut",
+  "Thin Self Locking Nut",
+  "Nylon Insert Nut",
+  "Locking Nut",
+  "Self Locking Washer",
+  "Nylon Nut",
+  "Selflocking Nut",
+  "Metal Self Locking Nut DIN 985",
+  "Metal Lock Nut DIN 985",
+  "Metallic Lock Nut DIN 985",
+  "Self Tapping Screw for Metal",
+];
+
 export const NEW_KINDS_SPECS: readonly string[] = [
   "",
   "3×6 mm",

@@ -8,9 +8,11 @@ import {
   insertOdRange,
   isBtDiameter,
   isDowelDiameter,
+  isNylocThread,
   isThreadSize,
   MAGNET_RANGE,
   magnetThicknessRange,
+  NYLOC_THREADS,
   PLUNGER_BODY,
   plungerKey,
   SCREW_LENGTH_RANGE,
@@ -161,7 +163,8 @@ export function canonicalDrawing(drawing: PictureDrawing): PictureDrawing {
         material,
       };
     }
-    case "squarenut": {
+    case "squarenut":
+    case "nylocnut": {
       const { type, thread, material } = drawing;
       return { type, thread, length: null, outerDiameter: null, material };
     }
@@ -260,6 +263,7 @@ const PARAMS_OF: Record<
   plunger: { thread: false, length: true, od: true },
   btbhcs: { thread: false, length: true, od: true },
   btshcs: { thread: false, length: true, od: true },
+  nylocnut: { thread: true, length: false, od: false },
 };
 
 /** The materials an address of each type may name: a magnet or a plunger is drawn steel only, a BT screw steel or black. */
@@ -277,6 +281,7 @@ const MATERIALS_OF: Record<PictureType, readonly PartMaterial[]> = {
   plunger: ["steel"],
   btbhcs: ["steel", "black"],
   btshcs: ["steel", "black"],
+  nylocnut: PART_MATERIALS,
 };
 
 /** The materials an address of a type may name. */
@@ -310,6 +315,13 @@ function sizeRefusal(
         : {
             field: "od",
             message: `The diameter of a BT screw must be one of ${BT_DIAMETERS.join(", ")}.`,
+          };
+    case "nylocnut":
+      return isNylocThread(drawing.thread)
+        ? null
+        : {
+            field: "thread",
+            message: `The thread of a nylon-insert nut must be one of ${NYLOC_THREADS.join(", ")}.`,
           };
     default:
       return null;

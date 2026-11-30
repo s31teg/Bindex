@@ -1,15 +1,19 @@
 import {
   DOWEL_WORDS,
   dWordsAgree,
+  forMetalMark,
   GRADE,
   inchMark,
   isSizeWord,
   knownWords,
   MAGNET_MATERIAL_WORDS,
   MAGNET_WORDS,
+  metalLockMark,
   N_GRADE,
   NEODYMIUM_WORDS,
+  NYLOC_NUT_WORDS,
   newKindOf,
+  nylocMark,
   onlyKnownWords,
   type PartType,
   PLUNGER_WORDS,
@@ -20,6 +24,7 @@ import {
   STEEL_WORDS,
   smoothMark,
   splitStandards,
+  TAPPING_UNSETTLED,
   TAPPING_WORDS,
   threadedMark,
   typeOf,
@@ -34,6 +39,7 @@ import {
   insertOdRange,
   isBtDiameter,
   isDowelDiameter,
+  isNylocThread,
   MAGNET_RANGE,
   magnetThicknessRange,
   PLUNGER_BODY,
@@ -54,7 +60,7 @@ import type { PictureDrawing } from "./picture-drawing";
  * The rule is "no picture rather than a wrong one". A part is drawn only when
  * every word of its name is either one that names the type or one that is
  * known to change nothing (a material, "machine", "metric"...). A word that
- * is not known ("nyloc", "wing", "spring", "flange", "grub") stops the
+ * is not known ("wing", "spring", "flange", "grub") stops the
  * picture, so a name that says more than Bindex understands gets none. A
  * standard's number ("DIN 985", "ISO 4017") is not a neutral word either: it
  * is accepted only when it is the number of the standard the picture follows
@@ -386,14 +392,20 @@ function tappingDrawing(
 ): PictureDrawing | null {
   if (standards.length > 0) return null;
   if (!words.includes("screw")) return null;
+  // "for metal": a sheet metal screw, not the BT screw for plastics.
+  if (forMetalMark(words)) return null;
   const has = (word: string) => words.includes(word);
   const adjacent = (a: string, b: string) =>
     words.some((word, i) => word === a && words[i + 1] === b);
   const button = has("bhcs") || has("button");
   const socket =
     has("shcs") || adjacent("socket", "cap") || adjacent("socket", "head");
-  // No head named, or two: no picture rather than a guess.
-  if (button === socket) return null;
+  // Two heads named: no picture rather than a guess.
+  if (button && socket) return null;
+  // No head named: a button head, unless a word speaks of a head or a cap without saying which.
+  if (!button && !socket && words.some((word) => TAPPING_UNSETTLED.has(word))) {
+    return null;
+  }
   // "Hex Head ...": a hex head, not a socket, unless the socket is named.
   if (
     (has("hex") || has("hexagon") || has("hexagonal")) &&
@@ -424,7 +436,7 @@ function tappingDrawing(
   const material = materialOf(input.material, words);
   if (material !== "steel" && material !== "black") return null;
   return {
-    type: button ? "btbhcs" : "btshcs",
+    type: socket ? "btshcs" : "btbhcs",
     thread: null,
     length,
     outerDiameter: size.d,
@@ -492,6 +504,40 @@ function squareNutDrawing(
   };
 }
 
+/** A nylon-insert lock nut ("Nyloc Nut", "Self Locking Nut", "Nut DIN 985"), M3 to M10. */
+function nylocNutDrawing(
+  input: PartInput,
+  words: string[],
+  standards: number[],
+): PictureDrawing | null {
+  if (standards.some((n) => n !== 985)) return null;
+  // "Metal Lock Nut DIN 985": all metal and the nylon-insert standard at once.
+  if (metalLockMark(words, wordsOf(input.material ?? ""))) return null;
+  if (
+    !knownWords(
+      words,
+      NYLOC_NUT_WORDS,
+      { metals: true, grade: true },
+      (word, i) => word === "insert" && words[i - 1] === "nylon",
+    )
+  ) {
+    return null;
+  }
+  const material = materialOf(input.material, words);
+  if (!material) return null;
+  const spec = threadSpec(input, words);
+  if (!spec || spec.numbers.length > 0 || !isNylocThread(spec.thread)) {
+    return null;
+  }
+  return {
+    type: "nylocnut",
+    thread: spec.thread,
+    length: null,
+    outerDiameter: null,
+    material,
+  };
+}
+
 /** A flat washer whose name gives its own outside diameter and thickness ("M3×6×0.5"). */
 function sizedWasherDrawing(
   input: PartInput,
@@ -549,6 +595,12 @@ function newDrawing(input: PartInput): PictureDrawing | null {
   const type = typeOf(words);
   if (type === "nut" && words.includes("square")) {
     return squareNutDrawing(input, words, standards);
+  }
+  if (
+    type === "nut" &&
+    (nylocMark(words, wordsOf(input.material ?? "")) || standards.includes(985))
+  ) {
+    return nylocNutDrawing(input, words, standards);
   }
   if (type === "washer") return sizedWasherDrawing(input, words, standards);
   return null;

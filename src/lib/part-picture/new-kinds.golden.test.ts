@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { partDrawing } from "@/lib/part-picture";
 import {
+  LOCKNUT_TAPPING_NAMES,
   NEW_KINDS_KINDS,
   NEW_KINDS_MATERIALS,
   NEW_KINDS_NAMES,
@@ -24,18 +25,19 @@ const GOLDEN_FILE = fileURLToPath(
 
 function goldenLines(): string[] {
   const lines: string[] = [];
-  for (const kind of NEW_KINDS_KINDS) {
-    for (const name of NEW_KINDS_NAMES) {
-      for (const spec of NEW_KINDS_SPECS) {
-        for (const material of NEW_KINDS_MATERIALS) {
-          const d = partDrawing({ name, spec, material, kind });
-          lines.push(
-            `${name}|${spec}|${material}|${kind} => ${d ? `${d.type} ${d.thread} ${d.length} ${d.outerDiameter} ${d.material}` : "null"}`,
-          );
+  for (const names of [NEW_KINDS_NAMES, LOCKNUT_TAPPING_NAMES])
+    for (const kind of NEW_KINDS_KINDS) {
+      for (const name of names) {
+        for (const spec of NEW_KINDS_SPECS) {
+          for (const material of NEW_KINDS_MATERIALS) {
+            const d = partDrawing({ name, spec, material, kind });
+            lines.push(
+              `${name}|${spec}|${material}|${kind} => ${d ? `${d.type} ${d.thread} ${d.length} ${d.outerDiameter} ${d.material}` : "null"}`,
+            );
+          }
         }
       }
     }
-  }
   return lines;
 }
 
@@ -57,18 +59,19 @@ describe("partDrawing, against the golden file of the newer types", () => {
       .update(readFileSync(GOLDEN_FILE))
       .digest("hex");
     expect(hash).toBe(
-      "21a06a737db08cf057eab9069c01b0fd2c759ab01accf467b6325af1a825a71a",
+      "2ca48a63732bf21d69db4260e59b34b3932c0ef112173e94aa3da6fd382d87e8",
     );
   });
 
   it("covers every combination of the corpus", () => {
     expect(goldenLines()).toHaveLength(
       NEW_KINDS_KINDS.length *
-        NEW_KINDS_NAMES.length *
+        (NEW_KINDS_NAMES.length + LOCKNUT_TAPPING_NAMES.length) *
         NEW_KINDS_SPECS.length *
         NEW_KINDS_MATERIALS.length,
     );
     expect(NEW_KINDS_NAMES).toHaveLength(98);
+    expect(LOCKNUT_TAPPING_NAMES).toHaveLength(42);
     expect(NEW_KINDS_SPECS).toHaveLength(13);
     expect(NEW_KINDS_MATERIALS).toHaveLength(6);
     expect(NEW_KINDS_KINDS).toHaveLength(2);
@@ -81,10 +84,11 @@ describe("partDrawing, against the golden file of the newer types", () => {
       if (type !== "null") counts.set(type, (counts.get(type) ?? 0) + 1);
     }
     expect(Object.fromEntries([...counts].sort())).toEqual({
-      btbhcs: 27,
+      btbhcs: 90,
       btshcs: 18,
       dowel: 70,
       magnet: 22,
+      nylocnut: 84,
       plunger: 26,
       squarenut: 16,
       washer: 16,

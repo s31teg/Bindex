@@ -247,7 +247,7 @@ const HEAD_COLUMNS: Record<string, { label: string; spoken: string }> = {
   shcs: { label: "SHCS", spoken: "Socket head (SHCS)" },
   fhcs: { label: "FHCS", spoken: "Flat head (FHCS)" },
 };
-/** The columns of a table of self-tapping screws: "none" is the screws whose name states no head. */
+/** The columns of a table of self-tapping screws: "none" is the screws whose name speaks of a cap or a head without saying which ("Cap Self Tapping Screw"). */
 const TAPPING_COLUMNS: Record<string, { label: string; spoken: string }> = {
   bhcs: { label: "BHCS", spoken: "Button head (BHCS)" },
   shcs: { label: "SHCS", spoken: "Socket head (SHCS)" },

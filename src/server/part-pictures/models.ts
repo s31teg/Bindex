@@ -10,7 +10,10 @@ import {
   INSERT_TYPICAL,
   isBtDiameter,
   isDowelDiameter,
+  isNylocThread,
   NUT_BODY,
+  NYLOC_NUT_BODY,
+  NYLOC_SHAPE,
   PLUNGER_BODY,
   plungerKey,
   type ScrewHead,
@@ -766,6 +769,108 @@ function squareNut(
   ];
 }
 
+// --- Nylon-insert lock nut ---
+
+/**
+ * A nylon-insert lock nut (DIN 985 s and h): the hex nut's body (its chamfers
+ * and flats, the ISO 4032 hex nut's own patches) over a height of h less the
+ * collar, then a round collar on top whose rim is rolled in over a ring of
+ * natural nylon. Standing like the hex nut, with the collar towards the
+ * viewer (model z < 0 is up). The ring's patches have ids 40 and 41, which the
+ * renderer shades with the nylon look.
+ */
+function nylocNut(
+  o: { d: number; P: number; s: number; h: number },
+  opt: ModelOptions,
+): Patch[] {
+  const { s, h } = o;
+  const hc = NYLOC_SHAPE.collar * h;
+  const mh = h - hc;
+  const rc = (s / 2) * 0.97;
+  const rb = o.d / 2 - 0.54 * o.P;
+  const Rc = (NYLOC_SHAPE.collarDiameter * s) / 2;
+  const el = NYLOC_SHAPE.lip * s;
+  const rl = Rc - NYLOC_SHAPE.lipWidth * s;
+  const el2 = Math.min(el * 0.5, (rl - rb) * 0.3);
+  const zTop = -hc;
+  const zRing = zTop + el2;
+  const nu = steps(96, opt.detail);
+  const body = nut({ d: o.d, P: o.P, s, m: mh }, opt).filter(
+    (p) => p.id !== 4 && p.id !== 30,
+  );
+  return [
+    // the hex nut's top face, outside the collar
+    {
+      id: 4,
+      smooth: false,
+      nu,
+      nv: 2,
+      f: (u, v) => polar(Rc + v * (rc - Rc), TAU * u, 0),
+    },
+    ...body,
+    // the collar
+    {
+      id: 2,
+      smooth: true,
+      nu,
+      nv: 2,
+      f: (u, v) => polar(Rc, TAU * u, -v * (hc - el)),
+    },
+    // the rolled lip: a quarter round over the top, then the flat of the lip
+    {
+      id: 2,
+      smooth: true,
+      nu,
+      nv: 6,
+      f: (u, v) => {
+        const a = (v * Math.PI) / 2;
+        return polar(
+          Rc - el + el * Math.cos(a),
+          TAU * u,
+          zTop + el - el * Math.sin(a),
+        );
+      },
+    },
+    {
+      id: 8,
+      smooth: true,
+      nu,
+      nv: 4,
+      f: (u, v) => {
+        if (v <= 0.5) {
+          return polar(
+            Rc - el + (v / 0.5) * (rl + el2 - (Rc - el)),
+            TAU * u,
+            zTop,
+          );
+        }
+        const a = ((v - 0.5) / 0.5) * (Math.PI / 2);
+        return polar(
+          rl + el2 - el2 * Math.sin(a),
+          TAU * u,
+          zTop + el2 - el2 * Math.cos(a),
+        );
+      },
+    },
+    // the nylon ring: its top face inside the lip, and its bore
+    {
+      id: 40,
+      smooth: false,
+      nu,
+      nv: 2,
+      f: (u, v) => polar(rl + v * (rb - rl), TAU * u, zRing),
+    },
+    {
+      id: 41,
+      smooth: true,
+      nu,
+      nv: 2,
+      f: (u, v) => polar(rb, TAU * u, zRing + v * (0 - zRing)),
+    },
+    ...bore(o.d, o.P, 0, mh, opt),
+  ];
+}
+
 // --- Washer with its own size ---
 
 /** A flat washer whose outside diameter and thickness are the item's own ("M3×6×0.5"); the hole is ISO 7089's d1. */
@@ -939,6 +1044,22 @@ export function buildModel(drawing: PictureDrawing, opt: ModelOptions): Model {
         pose: "standing",
       };
     }
+    case "nylocnut": {
+      const { thread } = drawing;
+      if (!isNylocThread(thread))
+        throw new Error("no nylon-insert nut of that thread");
+      return {
+        patches: nylocNut(
+          {
+            d: THREAD_DIAMETER[thread],
+            P: THREAD_PITCH[thread],
+            ...NYLOC_NUT_BODY[thread],
+          },
+          opt,
+        ),
+        pose: "standing",
+      };
+    }
     case "washerdim":
       return {
         patches: sizedWasher(
@@ -1006,6 +1127,10 @@ export function longestDimension(drawing: PictureDrawing): number {
       return Math.max(drawing.outerDiameter ?? 0, drawing.length ?? 0);
     case "squarenut":
       return row(SQUARE_NUT_BODY, drawing.thread).s;
+    case "nylocnut":
+      if (!isNylocThread(drawing.thread))
+        throw new Error("no nylon-insert nut of that thread");
+      return NYLOC_NUT_BODY[drawing.thread].s;
     case "washerdim":
       return drawing.outerDiameter;
     case "dowel":

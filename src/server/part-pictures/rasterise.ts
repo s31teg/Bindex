@@ -21,6 +21,8 @@ export type RasteriseOptions = {
   yaw: number;
   pitch: number;
   look: Look;
+  /** The look of the surfaces with ids 40 to 49 (the nylon ring of a lock nut); `look` when absent. */
+  nylon?: Look;
   /** Edge line width in output pixels and how opaque it is (0 to 1). */
   line: number;
   edgeAlpha: number;
@@ -230,7 +232,7 @@ export function rasterise(mesh: Mesh, opt: RasteriseOptions): Buffer {
   }
 
   // shading
-  const m = opt.look;
+  const look = opt.look;
   const col = new Float32Array(W * H * 3);
   const covered = new Uint8Array(W * H);
   const Hk = norm3([Lk[0], Lk[1], Lk[2] + 1]);
@@ -260,11 +262,12 @@ export function rasterise(mesh: Mesh, opt: RasteriseOptions): Buffer {
         : ry > -0.1
           ? 0.18 + (0.37 * (ry + 0.1)) / 0.35
           : 0.3;
+    const id = idb[i] as number;
+    const m = id >= 40 && id < 50 && opt.nylon ? opt.nylon : look;
     const spec =
       (nx * Hk[0] + ny * Hk[1] + nz * Hk[2] > 0
         ? (nx * Hk[0] + ny * Hk[1] + nz * Hk[2]) ** m.gloss
         : 0) * m.spec;
-    const id = idb[i] as number;
     // inside a socket or a bore it is darker
     const deep = id >= 10 && id < 30 ? 0.5 : id >= 30 && id < 40 ? 0.6 : 1;
     for (let c = 0; c < 3; c++) {
@@ -350,8 +353,8 @@ export function rasterise(mesh: Mesh, opt: RasteriseOptions): Buffer {
 
   // composite, and filter down to the final size
   const out = Buffer.alloc(width * height * 4);
-  const [er, eg, eb] = m.edgeColor;
-  const ea = opt.edgeAlpha * m.edgeStrength;
+  const [er, eg, eb] = look.edgeColor;
+  const ea = opt.edgeAlpha * look.edgeStrength;
   const sa = opt.shadowAlpha;
   const samples = ss * ss;
   for (let y = 0; y < height; y++) {

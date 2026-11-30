@@ -16,6 +16,9 @@ import {
   MAGNET_RANGE,
   magnetThicknessRange,
   NUT_BODY,
+  NYLOC_NUT_BODY,
+  NYLOC_SHAPE,
+  NYLOC_THREADS,
   PLUNGER_BODY,
   SHCS_HEAD,
   SQUARE_NUT_BODY,
@@ -197,6 +200,8 @@ describe("the tables for the plain parts", () => {
       "BT_HEAD",
       "BT_PITCH",
       "WASHER_DIM_RANGE",
+      "NYLOC_NUT_BODY",
+      "NYLOC_SHAPE",
     ]) {
       // DOWEL_C shares the note of the diameters above it, as the type and guard come between
       const note =
@@ -225,6 +230,20 @@ describe("the tables for the plain parts", () => {
     expect(Object.values(DOWEL_C).every((c) => typeof c === "number")).toBe(
       true,
     );
+  });
+
+  it("NYLOC_NUT_BODY has DIN 985's M3 to M10, as wide as the hex nut and taller", () => {
+    expect([...NYLOC_THREADS]).toEqual(["M3", "M4", "M5", "M6", "M8", "M10"]);
+    expect(Object.keys(NYLOC_NUT_BODY)).toEqual([...NYLOC_THREADS]);
+    for (const thread of NYLOC_THREADS) {
+      expect(NYLOC_NUT_BODY[thread].s, thread).toBe(NUT_BODY[thread].s);
+      expect(NYLOC_NUT_BODY[thread].h, thread).toBeGreaterThan(
+        NUT_BODY[thread].m,
+      );
+    }
+    expect(NYLOC_SHAPE.estimate).toBe(true);
+    expect(noteAbove("NYLOC_NUT_BODY")).toContain("DIN 985");
+    expect(noteAbove("NYLOC_SHAPE")).toMatch(/no standard/i);
   });
 
   it("cites no web address, so no supplier is named", () => {

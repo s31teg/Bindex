@@ -109,7 +109,7 @@ const FASTENERS: Row[] = [
     null,
     nut("nyloc", "M3", true),
   ),
-  row("Self Locking Hex Nut", "M3", null, nut(null, "M3", true)),
+  row("Self Locking Hex Nut", "M3", null, nut("nyloc", "M3", true)),
   row("Lock nut", "M3", null, nut(null, "M3", true)),
   row("Square Nut", "M3", null, nut("square", "M3", true)),
   row("Hex Nut", "M3×5", null, nut("hex", "M3", false)),
@@ -890,7 +890,7 @@ describe("readPart, the dowel pins, magnets, plungers and self-tapping screws", 
     }
     for (const length of [8, 10, 12]) {
       expect(read("Self Tapping Screw", `BT3×${length}`)).toEqual(
-        tapping(null, "BT3", length),
+        tapping("bhcs", "BT3", length),
       );
     }
     for (const [d, length] of [
@@ -909,7 +909,7 @@ describe("readPart, the dowel pins, magnets, plungers and self-tapping screws", 
       nut("square", "M3", true),
     );
     expect(read("Self Locking Nut", "M3", "Carbon Steel")).toEqual(
-      nut(null, "M3", true),
+      nut("nyloc", "M3", true),
     );
   });
 
@@ -997,13 +997,84 @@ describe("readPart, the dowel pins, magnets, plungers and self-tapping screws", 
       tapping("bhcs", "BT3", 8),
     );
     expect(read("Self Tapping Screw", "BT2.5×6")).toEqual(
-      tapping(null, "BT2.5", 6),
+      tapping("bhcs", "BT2.5", 6),
     );
     expect(read("Self Tapping Screw M3×12", "M3×12")).toEqual(
-      tapping(null, null, null),
+      tapping("bhcs", null, null),
     );
     expect(read("BT3x8 BHCS Self Tapping Screw", "")).toEqual(
       tapping("bhcs", "BT3", 8),
+    );
+  });
+
+  it("reads a self-tapping screw whose name speaks of a cap or a head but not which with no head", () => {
+    expect(read("Cap Self Tapping Screw", "BT3×8")).toEqual(
+      tapping(null, "BT3", 8),
+    );
+    expect(read("Self Tapping Screw Cap", "BT3×8")).toEqual(
+      tapping(null, "BT3", 8),
+    );
+    expect(read("Allen Head Self Tapping Screw", "BT3×8")).toEqual(
+      tapping(null, "BT3", 8),
+    );
+    expect(read("Hex Socket Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("bhcs", "BT3", 8),
+    );
+  });
+
+  it("reads a sheet metal or wood screw with the head other", () => {
+    expect(read("Self Tapping Sheet Metal Screw", "BT3×8")).toEqual(
+      tapping("other", "BT3", 8),
+    );
+    expect(read("Wood Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("other", "BT3", 8),
+    );
+  });
+
+  it("reads a screw for metal with the head other, and a metal screw as a button head", () => {
+    expect(read("Self Tapping Screw for Metal", "BT3×8")).toEqual(
+      tapping("other", "BT3", 8),
+    );
+    expect(read("Self Tapping Screw for Metallic", "BT3×8")).toEqual(
+      tapping("other", "BT3", 8),
+    );
+    expect(read("Metal Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("bhcs", "BT3", 8),
+    );
+    expect(read("Self Tapping Screw for Plastic", "BT3×8")).toEqual(
+      tapping("bhcs", "BT3", 8),
+    );
+  });
+
+  it("reads a self-locking nut as nyloc unless it says metal", () => {
+    expect(read("Self Locking Nut", "M3")).toEqual(nut("nyloc", "M3", true));
+    expect(read("Self-Locking Nut", "M4", "Steel")).toEqual(
+      nut("nyloc", "M4", true),
+    );
+    expect(read("Self Lock Nut", "M3")).toEqual(nut("nyloc", "M3", true));
+    expect(read("Metal Self Locking Nut", "M3")).toEqual(nut(null, "M3", true));
+    expect(read("Self Locking Nut", "M3", "All metal")).toEqual(
+      nut(null, "M3", true, "all metal"),
+    );
+    expect(read("Self Locking Nut", "M3", "Metal")).toEqual(
+      nut("nyloc", "M3", true),
+    );
+    expect(read("Square Self Locking Nut", "M3")).toEqual(
+      nut(null, "M3", true),
+    );
+    expect(read("Lock Nut", "M5")).toEqual(nut(null, "M5", true));
+    expect(read("Self Locking Nut DIN 934", "M3")).toBeNull();
+    expect(read("Self Locking Nut ISO 7040", "M3")).toBeNull();
+  });
+
+  it("reads an all-metal lock nut with DIN 985 as nothing: the words and the number contradict", () => {
+    expect(read("Metal Self Locking Nut DIN 985", "M3")).toBeNull();
+    expect(read("Metal Lock Nut DIN 985", "M3")).toBeNull();
+    expect(read("Metallic Lock Nut DIN 985", "M3")).toBeNull();
+    expect(read("Lock Nut DIN 985", "M3", "All metal")).toBeNull();
+    expect(read("Nut DIN 985", "M3")).toEqual(nut("nyloc", "M3", true));
+    expect(read("Metal Nylon Lock Nut DIN 985", "M3")).toEqual(
+      nut("nyloc", "M3", true),
     );
   });
 

@@ -62,3 +62,33 @@ describe("a word of the newer kinds does not make an older part draw", () => {
     }
   });
 });
+
+describe("a word of the nylon-insert nut makes no older type draw", () => {
+  it("draws nothing, or the nylon-insert nut where the base is a hex nut", () => {
+    const drawnNames: string[] = [];
+    for (const word of "nyloc nylock nylon lock locking locknut self".split(
+      " ",
+    )) {
+      for (const base of BASES) {
+        for (const [name, material] of [
+          [`${word} ${base.name}`, base.material],
+          [`${base.name} ${word}`, base.material],
+          [base.name, [base.material, word].filter(Boolean).join(" ")],
+        ] as const) {
+          const d = drawn(name, base.spec, material);
+          if (d === null) continue;
+          expect(d.type, name).toBe("nylocnut");
+          drawnNames.push(
+            material === base.material ? name : `${name} (${material})`,
+          );
+        }
+      }
+    }
+    expect(drawnNames).toEqual([
+      "nyloc Hex Nut",
+      "Hex Nut nyloc",
+      "nylock Hex Nut",
+      "Hex Nut nylock",
+    ]);
+  });
+});

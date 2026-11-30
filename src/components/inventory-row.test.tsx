@@ -124,7 +124,7 @@ describe("InventoryRow", () => {
 
   it("shows the photo frame only when asked", () => {
     // A part Bindex cannot draw: no picture, so no <img> unless a photo is asked for.
-    const undrawn = { ...part, name: "Nyloc nut", spec: "M3" };
+    const undrawn = { ...part, name: "Wing nut", spec: "M3" };
     expect(render(<InventoryRow {...undrawn} />)).not.toContain("<img");
     const withPhoto = render(
       <InventoryRow {...undrawn} photo={{ src: "/media/items/1.jpg" }} />,

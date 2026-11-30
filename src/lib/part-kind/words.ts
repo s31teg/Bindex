@@ -317,6 +317,106 @@ export const PLUNGER_WORDS = wordSet(
   "smooth ball balls spring loaded plunger plungers press push fit unthreaded non without body nose light heavy",
 );
 export const SQUARE_NUT_WORDS = wordSet("square nut nuts");
+/**
+ * Words that leave the head of a self-tapping screw unsettled when no head is
+ * named: "cap" and "head" speak of a head without saying which ("Cap Self
+ * Tapping Screw", "Allen Head Self Tapping Screw"). Without them (and without
+ * a word of another head or another screw), a name that states no head is a
+ * button head.
+ */
+export const TAPPING_UNSETTLED = wordSet("cap head");
+
+/**
+ * "for metal" ("Self Tapping Screw for Metal"): a screw for sheet metal, another
+ * screw than the self-tapping screw for plastics that the BT sizes belong to,
+ * as "sheet metal" and "wood" say. ("Metal Self Tapping Screw" says the
+ * material, not the use.)
+ */
+export function forMetalMark(words: string[]): boolean {
+  return words.some(
+    (word, i) =>
+      word === "for" &&
+      (words[i + 1] === "metal" || words[i + 1] === "metallic"),
+  );
+}
+/** The words of a nylon-insert lock nut's name beyond the hex nut's own ("insert" only after "nylon"). */
+export const NYLOC_NUT_WORDS = wordSet(
+  "nut nuts hex hexagon hexagonal full nyloc nylock nylon lock locking locknut self",
+);
+const NUT_LOCK_WORDS = wordSet("lock locking locknut");
+
+/** "self locking", "self-locking", "self lock": the name calls the nut self-locking. */
+export function selfLockingMark(words: string[]): boolean {
+  return words.some(
+    (word, i) =>
+      word === "self" &&
+      (words[i + 1] === "locking" || words[i + 1] === "lock"),
+  );
+}
+
+/**
+ * The nut is said to be all metal: "metal" or "metallic" in the name, or "all
+ * metal" ("all-metal", "allmetal") in the Material field. A self-locking nut
+ * that says so is a prevailing torque nut with no nylon.
+ */
+export function allMetalMark(
+  nameWords: string[],
+  materialWords: string[],
+): boolean {
+  const allMetal = (list: string[]) =>
+    list.some(
+      (word, i) =>
+        word === "allmetal" ||
+        (word === "all" &&
+          (list[i + 1] === "metal" || list[i + 1] === "metallic")),
+    );
+  return (
+    nameWords.some((word) => word === "metal" || word === "metallic") ||
+    allMetal(nameWords) ||
+    allMetal(materialWords)
+  );
+}
+
+/**
+ * The name calls the nut a lock nut and says it is all metal ("Metal Lock Nut
+ * DIN 985"), or the Material field says all metal, and nothing in the name
+ * says nylon ("Metal Nylon Lock Nut" is not this). DIN 985 is the standard of
+ * the nylon-insert nut, so the words and the number contradict each other:
+ * the reader and the drawing give no picture rather than pick one.
+ */
+export function metalLockMark(
+  nameWords: string[],
+  materialWords: string[],
+): boolean {
+  if (!allMetalMark(nameWords, materialWords)) return false;
+  if (nylocMark(nameWords, materialWords)) return false;
+  return (
+    allMetalMark([], materialWords) ||
+    selfLockingMark(nameWords) ||
+    nameWords.some((word) => NUT_LOCK_WORDS.has(word))
+  );
+}
+
+/**
+ * The name says a nylon-insert lock nut: "nyloc", "nylock", "nylon insert",
+ * "nylon" with a lock word, or "self locking" when nothing says all metal.
+ * (DIN 985, the standard, says it too; the caller checks the numbers.)
+ */
+export function nylocMark(
+  nameWords: string[],
+  materialWords: string[],
+): boolean {
+  const has = (word: string) => nameWords.includes(word);
+  return (
+    has("nyloc") ||
+    has("nylock") ||
+    nameWords.some(
+      (word, i) => word === "insert" && nameWords[i - 1] === "nylon",
+    ) ||
+    (has("nylon") && nameWords.some((word) => NUT_LOCK_WORDS.has(word))) ||
+    (selfLockingMark(nameWords) && !allMetalMark(nameWords, materialWords))
+  );
+}
 
 /** The kind of a part the shared vocabulary does not know, by its trigger words. */
 export type NewKind = "self-tapping" | "dowel" | "magnet" | "plunger";

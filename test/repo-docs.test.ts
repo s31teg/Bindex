@@ -1673,11 +1673,14 @@ describe("pictures of parts: what the documents say is what the code does", () =
     expect(section).toContain("dimensions the standards publish");
     expect(section).toContain("No supplier's CAD file or picture is used");
     expect(section).toContain("A part Bindex cannot recognise gets no picture");
-    // The two parts that look drawable and are not, and why.
+    // The two parts that the owner's answers now draw, and the lock nut that stays undrawn.
     expect(section).toContain(
-      'A "Self Tapping Screw" whose name does not say the head gets no picture',
+      'A "Self Tapping Screw" whose name does not say the head is drawn with a button head',
     );
-    expect(section).toContain('A "Self Locking Nut" gets none either');
+    expect(section).toContain(
+      'A "Self Locking Nut" is drawn as a nylon-insert nut',
+    );
+    expect(section).toContain("an all-metal lock nut gets none");
     expect(readme).toContain("The labels do not change");
   });
 
@@ -1694,6 +1697,13 @@ describe("pictures of parts: what the documents say is what the code does", () =
     expect(spec).toContain("`PICTURE_VERSION` stays 2");
     expect(read("docs/api.md")).toContain("`squarenut`");
     expect(read("docs/architecture.md")).toContain("**Dowel pin** (`dowel`");
+    expect(spec).toMatch(
+      /^39\. \*\*Self-tapping screws that name no head, and the nylon-insert lock nut\./m,
+    );
+    expect(read("docs/api.md")).toContain("`nylocnut`");
+    expect(read("docs/architecture.md")).toContain(
+      "**Nylon-insert lock nut** (`nylocnut`",
+    );
   });
 
   it("is on the design side as amendment 30, in screens.md and in the architecture page", () => {
