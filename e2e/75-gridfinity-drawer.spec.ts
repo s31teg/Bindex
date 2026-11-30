@@ -637,7 +637,7 @@ test("a bin is moved to another place off the grid with Undo, and an empty grid 
   await expect(page.getByRole("button", { name: "Add a grid" })).toBeVisible();
 });
 
-test("a bin whose label was printed is archived, never deleted; and its Move card never offers a bin", async ({
+test("a bin whose label was printed is archived, never deleted (its Delete says why); and its Move card never offers a bin", async ({
   app,
   page,
 }) => {
@@ -663,15 +663,22 @@ test("a bin whose label was printed is archived, never deleted; and its Move car
     await expect(toast(page, /Label sent to/)).toBeVisible();
     await label.getByRole("button", { name: "Close" }).first().click();
 
-    // Edit: Archive, and the reason; no Delete.
+    // Edit: Archive and Delete are both there; Delete says why it cannot, and offers Archive instead.
     await page.getByRole("button", { name: "Edit place" }).click();
-    await expect(
-      page.getByText(
-        "Bin 1 cannot be deleted because it has a printed label. Archive it instead.",
-      ),
-    ).toBeVisible();
-    await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Archive" })).toBeVisible();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    const warning = page.getByRole("dialog", {
+      name: "Bin 1 cannot be deleted",
+    });
+    await expect(warning).toBeVisible();
+    await expect(
+      warning.getByText("It has a printed label. Archive it instead."),
+    ).toBeVisible();
+    await expect(
+      warning.getByRole("button", { name: "Archive instead" }),
+    ).toBeVisible();
+    await warning.getByRole("button", { name: "Close" }).click();
+    await expect(warning).toBeHidden();
     // The API says the same, and the printed code still opens the bin.
     const refused = await page.request.delete(
       `/api/v1/locations/${first?.id}`,

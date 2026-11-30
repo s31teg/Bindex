@@ -718,6 +718,70 @@ export async function binDelete(run: Run): Promise<void> {
   );
 }
 
+/**
+ * 13a. The "Archive or delete" card of a place (amendment 43): its row of two
+ * buttons, and the warnings they open. A box with stock in a compartment says
+ * why it can be neither archived nor deleted (one closing button each); a shelf
+ * that once held stock and is empty now offers "Archive instead" beside Close;
+ * an archived place keeps its Delete under Unarchive.
+ */
+export async function archiveOrDelete(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const card = async (noun: "box" | "place") => {
+    await page.getByRole("button", { name: `Edit ${noun}` }).click();
+    await expect(
+      page.getByRole("heading", { name: "Archive or delete" }),
+    ).toBeVisible();
+  };
+  const warn = async (button: "Archive" | "Delete", where: string) => {
+    await openAndLook(
+      run,
+      () => page.getByRole("button", { name: button, exact: true }).click(),
+      where,
+    );
+  };
+
+  await app.visit(`/places/${scene.box.box.code}`);
+  await app.hydrated();
+  await card("box");
+  await rows.look(page, "the card's row: Archive and Delete of a stocked box");
+  await warn("Delete", "a Delete warning with one button");
+  await warn("Archive", "an Archive warning with one button");
+
+  const id = tag();
+  const shelf = await createPlace(app.api, {
+    kind: "shelf",
+    name: `Used shelf ${id}`,
+    parentId: scene.room.id,
+  });
+  const item = await createItem(app.api, {
+    name: `Used washer ${id}`,
+    tags: [id],
+    placement: { locationId: shelf.id, quantity: 3 },
+  });
+  await app.api.post("/api/v1/stock/adjust", {
+    itemId: item.id,
+    locationId: shelf.id,
+    delta: -3,
+    reason: "consume",
+  });
+  await app.api.post("/api/v1/stock/unassign", {
+    itemId: item.id,
+    locationId: shelf.id,
+  });
+  await app.visit(`/places/${shelf.code}`);
+  await app.hydrated();
+  await card("place");
+  await rows.look(page, "the card's row: Archive and Delete of a used shelf");
+  await warn("Delete", "a Delete warning with Close and Archive instead");
+
+  await page.getByRole("button", { name: "Archive", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Unarchive" })).toBeVisible();
+  await rows.look(page, "an archived place: Unarchive and Delete");
+  await warn("Delete", "an archived place's Delete warning");
+}
+
 /** 13c. The place picker on a drawer's map, in the sheet that moves an item. */
 export async function pickerDrawer(run: Run): Promise<void> {
   const { app, scene, rows } = run;

@@ -11,8 +11,9 @@ import { choosePlace, toast } from "./support/ui";
  * fit one column at that width spans both ("Print box label" and "Print place
  * label" need more than a 140 px column at 320 px and a 160 px one at 360 px).
  * No label is clipped, every button is
- * at least 44 px tall. The "Archive or delete" card says what is true: no
- * Delete while something blocks it, and the advice it gives works.
+ * at least 44 px tall. The "Archive or delete" card always offers both
+ * buttons; one that cannot do its job opens a warning that says what is true,
+ * and the advice it gives works.
  */
 
 const ORDER = [
@@ -305,21 +306,29 @@ test("deleting a place: the card and the API tell the same true thing, and the a
     stockOnHand: false,
   });
 
-  // The screen says the same, and offers no Delete.
+  // The screen offers both buttons; Delete opens a warning that says the same.
   await app.visit(`/places/${shelf.code}`);
   await page.getByRole("button", { name: "Edit place" }).click();
+  await expect(page.getByRole("button", { name: "Archive" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  const warning = page.getByRole("dialog", {
+    name: `Shelf ${id} cannot be deleted`,
+  });
   await expect(
-    page.getByText("it has an item assigned to it", { exact: false }),
+    warning.getByText("It has an item assigned to it.", { exact: false }),
   ).toBeVisible();
   await expect(
-    page.getByText(
+    warning.getByText(
       "Move the item assigned to it to another place first, then it can be deleted.",
       { exact: false },
     ),
   ).toBeVisible();
-  await expect(page.getByText(/holds stock|stock history/)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Archive" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
+  await expect(warning.getByText(/holds stock|stock history/)).toHaveCount(0);
+  await expect(
+    warning.getByRole("button", { name: "Archive instead" }),
+  ).toBeVisible();
+  await warning.getByRole("button", { name: "Close" }).click();
+  await expect(warning).toBeHidden();
 
   // Follow the advice: move the item to another place from its own page.
   await app.visit(`/i/${item.code}`);
@@ -337,7 +346,7 @@ test("deleting a place: the card and the API tell the same true thing, and the a
   // Now the card offers Delete, and it works.
   await app.visit(`/places/${shelf.code}`);
   await page.getByRole("button", { name: "Edit place" }).click();
-  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: `Delete Shelf ${id}?` });
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(toast(page, `Deleted Shelf ${id}.`)).toBeVisible();

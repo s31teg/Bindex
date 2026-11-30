@@ -1,6 +1,7 @@
 import {
   addGrid,
   addRun,
+  archiveOrDelete,
   arrangeBins,
   ButtonRows,
   begin,
@@ -60,6 +61,10 @@ const groups = [
   ],
   ["a bin's page, its label sheet and its Edit panel", binPage],
   ["a bin that holds nothing: Edit and Delete", binDelete],
+  [
+    "the Archive or delete card: its two buttons and both warnings",
+    archiveOrDelete,
+  ],
   ["the place picker on a drawer's map, in Move", pickerDrawer],
   ["Add a run into a drawer's bins", runDrawer],
   ["a stock check of a drawer", checkDrawer],

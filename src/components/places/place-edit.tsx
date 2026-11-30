@@ -24,6 +24,12 @@ import type { RemovalState } from "@/server/services/locations";
 import { PlaceActions, PlaceEditButton } from "./place-actions";
 import { PlacePicker } from "./place-picker";
 import { archiveWouldWork, removalRefusal } from "./refusals";
+import { RemovalWarningDialog } from "./removal-warning";
+import {
+  deleteParagraph,
+  removalParagraph,
+  removalWarnings,
+} from "./removal-warnings";
 import { FormError, useRunner } from "./use-runner";
 
 export type EditablePlace = {
@@ -41,28 +47,6 @@ export type EditablePlace = {
   afterDeleteHref: string;
 };
 
-/**
- * The text above the archive button of a place that is not archived. A place
- * that can be deleted says what archiving does (the delete paragraph comes
- * below the divider). One that cannot says why and the step that works; where
- * stock is on hand, why it cannot be archived first, then why it cannot be
- * deleted.
- */
-function removalParagraphs(removal: RemovalState): string[] {
-  const { sentences } = removal;
-  if (removal.canDelete) return [sentences.archive];
-  const onHand = removal.stockOnHand.here || removal.stockOnHand.inside;
-  if (
-    onHand &&
-    !removal.canArchive &&
-    removal.kind !== "compartment" &&
-    sentences.deleteWhy
-  ) {
-    return [sentences.archive, sentences.deleteWhy];
-  }
-  return [sentences.delete];
-}
-
 export type PlaceEditPanelProps = {
   place: EditablePlace;
   /** Places it can move to: no compartments, no gridded boxes, nothing inside itself. */
@@ -76,13 +60,21 @@ export type PlaceEditPanelProps = {
   moveAsBin?: boolean;
 };
 
+function DeleteButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button variant="danger-ghost" icon={Trash2} onClick={onClick}>
+      Delete
+    </Button>
+  );
+}
+
 /**
  * The edit panel of a place: rename and notes, move to another parent,
- * archive (or bring back) and delete. The "Archive or delete" card says what
- * the service says (`place.removal`): a button is there only when its action
- * would succeed, and the sentence names what blocks the rest and the one step
- * that works. When the service still refuses (the place changed meanwhile),
- * its message is shown.
+ * archive (or bring back) and delete. The "Archive or delete" card always
+ * offers both buttons (design-spec amendment 43). A button whose action would
+ * fail, by what the service says (`place.removal`), opens a warning with the
+ * service's own reason and the step that works; a warning changes nothing. When
+ * the service still refuses (the place changed meanwhile), its message is shown.
  */
 export function PlaceEditPanel({
   place,
@@ -99,17 +91,31 @@ export function PlaceEditPanel({
   const archive = useRunner();
   const remove = useRunner();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The warning a button opened because it cannot do its job.
+  const [warning, setWarning] = useState<"archive" | "delete" | null>(null);
   const removal = place.removal;
+  const warnings = removalWarnings(removal);
+  const closeWarning = () => {
+    setWarning(null);
+    archive.clear();
+  };
 
   const archiveInstead = () =>
     archive.run(
       () => archivePlace({ id: place.id }),
       () => {
         setConfirmDelete(false);
+        setWarning(null);
         remove.clear();
         toast.show({ message: `Archived ${place.name}.` });
       },
     );
+
+  /** Delete: the confirmation when it can happen, otherwise the warning that says why. */
+  const openDelete = () => {
+    if (removal.canDelete) setConfirmDelete(true);
+    else setWarning("delete");
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -227,51 +233,65 @@ export function PlaceEditPanel({
           </>
         ) : (
           <>
-            {removalParagraphs(removal).map((text) => (
-              <p key={text} className="type-body m-0 text-muted">
-                {text}
-              </p>
-            ))}
+            <p className="type-body m-0 text-muted">
+              {removalParagraph(removal)}
+            </p>
             <FormError
               failure={archive.failure}
               message={
                 archive.failure ? removalRefusal(archive.failure) : undefined
               }
             />
-            {removal.canArchive && (
-              <div>
-                <Button
-                  icon={Archive}
-                  busy={archive.pending}
-                  busyLabel="Archiving…"
-                  onClick={archiveInstead}
-                >
-                  Archive
-                </Button>
-              </div>
-            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                icon={Archive}
+                busy={archive.pending}
+                busyLabel="Archiving…"
+                onClick={
+                  removal.canArchive
+                    ? archiveInstead
+                    : () => setWarning("archive")
+                }
+              >
+                Archive
+              </Button>
+              <DeleteButton onClick={openDelete} />
+            </div>
           </>
         )}
-        {(place.archived || removal.canDelete) && (
+        {place.archived && (
           <>
             <hr className="m-0 border-0 border-line border-t" />
             <p className="type-body m-0 text-muted">
-              {removal.sentences.delete}
+              {deleteParagraph(removal)}
             </p>
-            {removal.canDelete && (
-              <div>
-                <Button
-                  variant="danger-ghost"
-                  icon={Trash2}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  Delete
-                </Button>
-              </div>
-            )}
+            <div>
+              <DeleteButton onClick={openDelete} />
+            </div>
           </>
         )}
       </Card>
+
+      {warnings.archive && (
+        <RemovalWarningDialog
+          warning={warnings.archive}
+          open={warning === "archive"}
+          onClose={closeWarning}
+          onArchiveInstead={archiveInstead}
+          archiving={archive.pending}
+          failure={warning === "archive" ? archive.failure : null}
+        />
+      )}
+      {warnings.delete && (
+        <RemovalWarningDialog
+          warning={warnings.delete}
+          open={warning === "delete"}
+          onClose={closeWarning}
+          onArchiveInstead={archiveInstead}
+          archiving={archive.pending}
+          failure={warning === "delete" ? archive.failure : null}
+        />
+      )}
 
       <Dialog
         open={confirmDelete}
