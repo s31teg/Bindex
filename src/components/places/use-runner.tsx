@@ -15,6 +15,25 @@ export type Failure = {
   details?: Record<string, unknown>;
 };
 
+/** What the card says when a request got no answer at all. */
+export const UNREACHABLE =
+  "Could not reach the server. Check the connection and try again.";
+
+/** A refusal in the shape the screens show. */
+export function failureOf(error: {
+  message: string;
+  fields?: Record<string, string>;
+  code?: string;
+  details?: Record<string, unknown>;
+}): Failure {
+  return {
+    message: error.message,
+    fields: error.fields ?? {},
+    code: error.code,
+    details: error.details,
+  };
+}
+
 /**
  * Runs a server action in a transition: `pending` while it runs, `failure`
  * with the service's own message when it refuses. `run` resolves true when the
@@ -33,23 +52,14 @@ export function useRunner() {
       try {
         result = await action();
       } catch {
-        setFailure({
-          message:
-            "Could not reach the server. Check the connection and try again.",
-          fields: {},
-        });
+        setFailure({ message: UNREACHABLE, fields: {} });
         return;
       }
       if (result.ok) {
         setFailure(null);
         await onOk?.(result.data);
       } else {
-        setFailure({
-          message: result.error.message,
-          fields: result.error.fields ?? {},
-          code: result.error.code,
-          details: result.error.details,
-        });
+        setFailure(failureOf(result.error));
       }
     });
   }

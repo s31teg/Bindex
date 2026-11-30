@@ -3,10 +3,11 @@
 import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import {
   archivePlace,
   deletePlace,
+  loadRemovalState,
   movePlace,
   unarchivePlace,
   updatePlace,
@@ -24,13 +25,20 @@ import type { RemovalState } from "@/server/services/locations";
 import { PlaceActions, PlaceEditButton } from "./place-actions";
 import { PlacePicker } from "./place-picker";
 import { archiveWouldWork, removalRefusal } from "./refusals";
+import { openingFor, type RemovalButton } from "./removal-press";
 import { RemovalWarningDialog } from "./removal-warning";
 import {
   deleteParagraph,
   removalParagraph,
   removalWarnings,
 } from "./removal-warnings";
-import { FormError, useRunner } from "./use-runner";
+import {
+  type Failure,
+  FormError,
+  failureOf,
+  UNREACHABLE,
+  useRunner,
+} from "./use-runner";
 
 export type EditablePlace = {
   id: string;
@@ -60,9 +68,26 @@ export type PlaceEditPanelProps = {
   moveAsBin?: boolean;
 };
 
-function DeleteButton({ onClick }: { onClick: () => void }) {
+function DeleteButton({
+  onClick,
+  busy,
+  held,
+}: {
+  onClick: () => void;
+  /** The press is being answered (the server is asked what Delete would do now). */
+  busy: boolean;
+  /** The other button is being answered: this one waits. */
+  held: boolean;
+}) {
   return (
-    <Button variant="danger-ghost" icon={Trash2} onClick={onClick}>
+    <Button
+      variant="danger-ghost"
+      icon={Trash2}
+      busy={busy}
+      held={held}
+      busyLabel="Checking…"
+      onClick={onClick}
+    >
       Delete
     </Button>
   );
@@ -71,10 +96,14 @@ function DeleteButton({ onClick }: { onClick: () => void }) {
 /**
  * The edit panel of a place: rename and notes, move to another parent,
  * archive (or bring back) and delete. The "Archive or delete" card always
- * offers both buttons (design-spec amendment 43). A button whose action would
- * fail, by what the service says (`place.removal`), opens a warning with the
- * service's own reason and the step that works; a warning changes nothing. When
- * the service still refuses (the place changed meanwhile), its message is shown.
+ * offers both buttons (design-spec amendment 43). Its words come from the state
+ * the page loaded with (`place.removal`), but a press asks the server what the
+ * button would do now (`loadRemovalState`) and opens what that answer calls for
+ * (`openingFor`): a button whose action would fail opens a warning with the
+ * service's own reason and the step that works, and a warning changes nothing.
+ * While the answer is on its way the pressed button is busy and presses do
+ * nothing; if it does not come, the card says so and opens nothing. When the
+ * service still refuses (the place changed in between), its message is shown.
  */
 export function PlaceEditPanel({
   place,
@@ -93,8 +122,17 @@ export function PlaceEditPanel({
   const [confirmDelete, setConfirmDelete] = useState(false);
   // The warning a button opened because it cannot do its job.
   const [warning, setWarning] = useState<"archive" | "delete" | null>(null);
+  // The button whose press is being answered, and why no answer came.
+  // (Not a transition's `pending`: that also waits for the page's own refresh
+  // to land, which is the very thing a press must not wait for.)
+  const [asking, setAsking] = useState<RemovalButton | null>(null);
+  const askingNow = useRef(false);
+  const [askFailure, setAskFailure] = useState<Failure | null>(null);
+  // What the server said at the last press: the dialogs show this, and until a
+  // press the state the page loaded with.
+  const [asked, setAsked] = useState<RemovalState | null>(null);
   const removal = place.removal;
-  const warnings = removalWarnings(removal);
+  const warnings = removalWarnings(asked ?? removal);
   const closeWarning = () => {
     setWarning(null);
     archive.clear();
@@ -111,11 +149,35 @@ export function PlaceEditPanel({
       },
     );
 
-  /** Delete: the confirmation when it can happen, otherwise the warning that says why. */
-  const openDelete = () => {
-    if (removal.canDelete) setConfirmDelete(true);
-    else setWarning("delete");
+  /**
+   * A press of Archive or Delete: ask the server what it would do now, then
+   * open what the answer calls for. Not what the page knew when it loaded: a
+   * printed label or moved stock may have changed it since.
+   */
+  const press = async (button: RemovalButton) => {
+    if (askingNow.current) return;
+    askingNow.current = true;
+    setAskFailure(null);
+    setAsking(button);
+    let state: RemovalState | null = null;
+    try {
+      const result = await loadRemovalState({ id: place.id });
+      if (result.ok) state = result.data;
+      else setAskFailure(failureOf(result.error));
+    } catch {
+      setAskFailure({ message: UNREACHABLE, fields: {} });
+    }
+    askingNow.current = false;
+    setAsking(null);
+    if (!state) return;
+    setAsked(state);
+    const opening = openingFor(button, state);
+    if (opening.kind === "archive-now") archiveInstead();
+    else if (opening.kind === "confirm-delete") setConfirmDelete(true);
+    else setWarning(opening.which);
   };
+  const answering = (button: RemovalButton) => asking === button;
+  const openDelete = () => press("delete");
 
   return (
     <div className="flex flex-col gap-4">
@@ -237,25 +299,28 @@ export function PlaceEditPanel({
               {removalParagraph(removal)}
             </p>
             <FormError
-              failure={archive.failure}
+              failure={askFailure ?? archive.failure}
               message={
-                archive.failure ? removalRefusal(archive.failure) : undefined
+                !askFailure && archive.failure
+                  ? removalRefusal(archive.failure)
+                  : undefined
               }
             />
             <div className="flex flex-wrap gap-2">
               <Button
                 icon={Archive}
-                busy={archive.pending}
-                busyLabel="Archiving…"
-                onClick={
-                  removal.canArchive
-                    ? archiveInstead
-                    : () => setWarning("archive")
-                }
+                busy={archive.pending || answering("archive")}
+                held={answering("delete")}
+                busyLabel={answering("archive") ? "Checking…" : "Archiving…"}
+                onClick={() => press("archive")}
               >
                 Archive
               </Button>
-              <DeleteButton onClick={openDelete} />
+              <DeleteButton
+                onClick={openDelete}
+                busy={answering("delete")}
+                held={answering("archive")}
+              />
             </div>
           </>
         )}
@@ -265,8 +330,13 @@ export function PlaceEditPanel({
             <p className="type-body m-0 text-muted">
               {deleteParagraph(removal)}
             </p>
+            {askFailure && <FormError failure={askFailure} />}
             <div>
-              <DeleteButton onClick={openDelete} />
+              <DeleteButton
+                onClick={openDelete}
+                busy={answering("delete")}
+                held={false}
+              />
             </div>
           </>
         )}

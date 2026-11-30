@@ -1,5 +1,20 @@
 import type { Page } from "@playwright/test";
-import { cell, createBox, createItem, createPlace, tag } from "./support/data";
+import {
+  cell,
+  createBox,
+  createItem,
+  createPlace,
+  ensurePrinter,
+  tag,
+} from "./support/data";
+import { e2eEnv } from "./support/env";
+import {
+  holdNext,
+  installFlightHold,
+  releaseAll,
+  waitUntilHeld,
+} from "./support/flight-hold";
+import { fakePrinter } from "./support/printer-control";
 import { expect, test } from "./support/test";
 import { toast } from "./support/ui";
 
@@ -222,4 +237,172 @@ test("a place that never held anything: Delete opens the confirmation and delete
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(toast(page, `Deleted Del rack ${id}.`)).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/places/${room.code}`));
+});
+
+test("a press acts on what is true now: a label printed a moment ago, with the page's refresh still on its way, gives the warning and not the confirmation", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  await app.signIn("/places");
+  const room = await createPlace(app.api, {
+    kind: "room",
+    name: `Hold shop ${id}`,
+  });
+  const drawer = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Hold drawer ${id}`,
+    parentId: room.id,
+  });
+  await app.api.post(`/api/v1/locations/${drawer.id}/grid`, {
+    across: 9,
+    deep: 6,
+  });
+  const made = await app.api.post<{ bins: { id: string; code: string }[] }>(
+    `/api/v1/locations/${drawer.id}/bins`,
+    { changes: [{ op: "add", rect: { col: 0, row: 0, across: 1, deep: 1 } }] },
+  );
+  const bin = made.bins[0];
+  await ensurePrinter(app.api, Number(e2eEnv("E2E_PRINTER_PORT")));
+  await fakePrinter.setMode("online");
+  await installFlightHold(page);
+  try {
+    await app.visit(`/places/${bin?.code}`);
+    await page.getByRole("button", { name: "Print bin label" }).click();
+    const label = page.getByRole("dialog", { name: "Bin label" });
+    // The server's answer to the print reaches the page, and the page's new
+    // data (the bin now has a printed label) is held back after it, for as
+    // long as this test says, as on a slow phone.
+    await holdNext(page, {
+      request: "action",
+      cuts: [{ pattern: "(^|\\n)1:", at: "end" }],
+    });
+    await label.getByRole("button", { name: "Print label" }).click();
+    await waitUntilHeld(page);
+    await expect(toast(page, /Label sent to/)).toBeVisible();
+    await label.getByRole("button", { name: "Close" }).first().click();
+    await openEdit(page, "place");
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    // The page has not got its new data (the answer is still held), and the
+    // button has asked the server.
+    expect(
+      await page.evaluate(() => window.__flightHold?.waiting.length),
+    ).toBeGreaterThan(0);
+    const warning = page.getByRole("dialog", {
+      name: "Bin 1 cannot be deleted",
+    });
+    await expect(warning).toBeVisible();
+    await expect(
+      warning.getByText("It has a printed label. Archive it instead."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "Delete Bin 1?" }),
+    ).toHaveCount(0);
+    await warning.getByRole("button", { name: "Close" }).click();
+    await expect(warning).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Delete", exact: true }),
+    ).toBeFocused();
+  } finally {
+    await releaseAll(page);
+    await fakePrinter.clearJobs();
+  }
+});
+
+test("a press asks the server first: the pressed button is busy, a second press does nothing, and the answer opens the dialog it calls for", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  await app.signIn("/places");
+  const room = await createPlace(app.api, {
+    kind: "room",
+    name: `Ask hall ${id}`,
+  });
+  const shelf = await createPlace(app.api, {
+    kind: "shelf",
+    name: `Ask rack ${id}`,
+    parentId: room.id,
+  });
+  await app.visit(`/places/${shelf.code}`);
+  await openEdit(page, "place");
+
+  let asked = 0;
+  let answer: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/places/**", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    asked += 1;
+    await gate;
+    await route.continue();
+  });
+  const del = page.getByRole("button", { name: "Delete", exact: true });
+  const archive = page.getByRole("button", { name: "Archive", exact: true });
+  await del.click();
+  // While the answer is on its way: the pressed button says so, the other waits.
+  const busy = page.getByRole("button", { name: "Checking…" });
+  await expect(busy).toHaveCount(1);
+  await expect(busy).toHaveAttribute("aria-busy", "true");
+  await expect(archive).toHaveAttribute("aria-disabled", "true");
+  await archive.click({ force: true });
+  await busy.click({ force: true });
+  await page.waitForTimeout(300);
+  expect(asked).toBe(1);
+  await expect(page.getByRole("dialog").filter({ visible: true })).toHaveCount(
+    0,
+  );
+  answer();
+  const confirm = page.getByRole("dialog", { name: `Delete Ask rack ${id}?` });
+  await expect(confirm).toBeVisible();
+  expect(asked).toBe(1);
+  await expect(page.getByRole("button", { name: "Checking…" })).toHaveCount(0);
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toBeHidden();
+  await expect(del).toBeFocused();
+});
+
+test("if the answer does not come, the card says so and opens nothing", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  await app.signIn("/places");
+  const room = await createPlace(app.api, {
+    kind: "room",
+    name: `Lost hall ${id}`,
+  });
+  const shelf = await createPlace(app.api, {
+    kind: "shelf",
+    name: `Lost rack ${id}`,
+    parentId: room.id,
+  });
+  await app.visit(`/places/${shelf.code}`);
+  await openEdit(page, "place");
+  app.allowConsoleError(/Failed to load resource|net::ERR/);
+  await page.route("**/places/**", (route) =>
+    route.request().method() === "POST" ? route.abort() : route.fallback(),
+  );
+  for (const name of ["Delete", "Archive"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(
+      page.getByRole("alert").filter({
+        hasText:
+          "Could not reach the server. Check the connection and try again.",
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("dialog").filter({ visible: true }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Checking…" })).toHaveCount(
+      0,
+    );
+  }
+  // Nothing was archived or deleted by a press that got no answer.
+  await page.unroute("**/places/**");
+  const place = await app.api.get<{ archivedAt: string | null }>(
+    `/api/v1/locations/${shelf.id}`,
+  );
+  expect(place.archivedAt).toBeNull();
 });

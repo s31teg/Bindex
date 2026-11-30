@@ -14,10 +14,12 @@ import {
   deleteLocation,
   getBoxGrid,
   getLocation,
+  getRemovalState,
   getResizePlan,
   getSplitPlan,
   mergeCompartments,
   moveLocation,
+  type RemovalState,
   type ResizePlan,
   resizeBox,
   type SplitPlacement,
@@ -124,6 +126,14 @@ export async function movePlaceHandler(
 }
 
 export const placeIdSchema = z.object({ id });
+
+/** What archiving or deleting the place would do right now: a read. */
+export async function removalStateHandler(
+  data: z.output<typeof placeIdSchema>,
+  { db }: ActionContext,
+): Promise<RemovalState> {
+  return getRemovalState(db, data.id);
+}
 
 export async function archivePlaceHandler(
   data: z.output<typeof placeIdSchema>,

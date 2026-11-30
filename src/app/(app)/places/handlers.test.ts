@@ -3,7 +3,7 @@ import { partDrawing } from "@/lib/part-picture";
 import { type ActionContext, runAction } from "@/server/actions";
 import { ConflictError, ValidationError } from "@/server/errors";
 import { addGrid, arrangeBins } from "@/server/services/bins";
-import { createLocation } from "@/server/services/locations";
+import { createLocation, getRemovalState } from "@/server/services/locations";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
 import { makeItem, makeMovement } from "../../../../test/helpers/factories";
 import {
@@ -20,6 +20,8 @@ import {
   mergeHandler,
   mergeSchema,
   movePlaceHandler,
+  placeIdSchema,
+  removalStateHandler,
   resizeBoxHandler,
   resizeBoxSchema,
   resizePlanHandler,
@@ -153,6 +155,41 @@ describe("editing a place", () => {
     await expect(deletePlaceHandler({ id: garage.id }, ctx())).rejects.toThrow(
       /Move the stock out first, then archive it\./,
     );
+  });
+
+  it("answers what archiving or deleting would do now, with the service's own sentences, and follows the place as it changes", async () => {
+    const garage = await room();
+    const shelf = await createPlaceHandler(
+      { kind: "shelf", name: "Shelf A", parentId: garage.id },
+      ctx(),
+    );
+    const before = await removalStateHandler({ id: shelf.id }, ctx());
+    expect(before).toEqual(await getRemovalState(t.db, shelf.id));
+    expect(before.canDelete).toBe(true);
+    // Stock arrives after the page was loaded: the next answer says so.
+    const item = await makeItem(t.db);
+    await makeMovement(t.db, item.id, shelf.id, 5);
+    const after = await removalStateHandler({ id: shelf.id }, ctx());
+    expect(after.canDelete).toBe(false);
+    expect(after.canArchive).toBe(false);
+    expect(after.sentences).toEqual(
+      (await getRemovalState(t.db, shelf.id)).sentences,
+    );
+    expect(after.sentences.refusal).toMatch(/Move the stock out first/);
+  });
+
+  it("the removal state is refused for a place that does not exist, in the action's own shape", async () => {
+    const result = await runAction(
+      placeIdSchema,
+      { id: "no-such-place" },
+      removalStateHandler,
+      {
+        requireUser: async () => ({ id: "test" }) as never,
+        getDb: () => t.db,
+      },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("not_found");
   });
 
   it("deletes an empty place with everything inside it", async () => {

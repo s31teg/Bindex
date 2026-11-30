@@ -28,6 +28,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/app/(app)/places/actions", () => ({
   archivePlace: async () => ({ ok: false }),
   deletePlace: async () => ({ ok: false }),
+  loadRemovalState: async () => ({ ok: false }),
   movePlace: async () => ({ ok: false }),
   unarchivePlace: async () => ({ ok: false }),
   updatePlace: async () => ({ ok: false }),

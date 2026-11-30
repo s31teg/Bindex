@@ -20,6 +20,7 @@ import {
   movePlaceHandler,
   movePlaceSchema,
   placeIdSchema,
+  removalStateHandler,
   resizeBoxHandler,
   resizeBoxSchema,
   resizePlanHandler,
@@ -83,6 +84,15 @@ export async function archivePlace(input: unknown) {
     await runAction(placeIdSchema, input, archivePlaceHandler),
     true,
   );
+}
+
+/**
+ * What archiving or deleting the place would do right now (getRemovalState):
+ * a read, so nothing is refreshed. A press of Archive or Delete asks it, so
+ * the card acts on what is true now and not on what the page loaded with.
+ */
+export async function loadRemovalState(input: unknown) {
+  return runAction(placeIdSchema, input, removalStateHandler);
 }
 
 export async function unarchivePlace(input: unknown) {

@@ -7,6 +7,13 @@ import {
   tag,
 } from "./support/data";
 import { e2eEnv } from "./support/env";
+import {
+  holdNext,
+  installFlightHold,
+  releaseAll,
+  releaseStage,
+  waitUntilHeld,
+} from "./support/flight-hold";
 import { fakePrinter } from "./support/printer-control";
 import { expect, test } from "./support/test";
 import { mapCells, toast } from "./support/ui";
@@ -369,4 +376,133 @@ test("desktop at 1024 px: the detail panel is a modal over the table", async ({
   await expect(page).not.toHaveURL(/item=/);
   await expect(panel).toHaveCount(0);
   await expect(link).toBeFocused();
+});
+
+test("desktop at 1024 px: focus never leaves the detail panel while it fills in, whatever the speed", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  await app.signIn("/inventory");
+  const box = await createBox(app.api, {
+    name: `Piece box ${id}`,
+    rows: 2,
+    cols: 2,
+  });
+  const item = await createItem(app.api, {
+    name: `Piece bearing ${id}`,
+    spec: "608",
+    placement: { locationId: cell(box, "A1").id, quantity: 5 },
+  });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await installFlightHold(page);
+  await app.visit(`/inventory?q=${encodeURIComponent(item.name)}`);
+  const link = page
+    .getByRole("table", { name: "Inventory" })
+    .getByRole("link", { name: item.name });
+  await link.focus();
+  // The panel arrives in three pieces, each held until this test lets it
+  // through: a placeholder, the item's details, then the label block.
+  await holdNext(page, {
+    request: "navigation",
+    url: "[?&]item=",
+    cuts: [
+      { pattern: "Open the item page", at: "start" },
+      { pattern: "dpmm", at: "start" },
+    ],
+  });
+  try {
+    await page.keyboard.press("Enter");
+    await waitUntilHeld(page);
+    const panel = page.getByRole("dialog", { name: "Details" });
+    await expect(panel.getByRole("heading", { name: "Loading" })).toBeVisible();
+
+    const inside = () =>
+      page.evaluate(() =>
+        document
+          .querySelector('[role="dialog"][aria-label="Details"]')
+          ?.contains(document.activeElement),
+      );
+    // Every moment of the page, not only the ones after a key: a sample on
+    // each change of the page and on each frame says where the focus was.
+    await page.evaluate(() => {
+      const left: string[] = [];
+      (window as unknown as { __left: string[] }).__left = left;
+      const sample = (when: string) => {
+        const dialog = document.querySelector(
+          '[role="dialog"][aria-label="Details"]',
+        );
+        if (dialog && !dialog.contains(document.activeElement)) {
+          const now = document.activeElement;
+          left.push(`${when}: ${now?.tagName ?? "nothing"}`);
+        }
+      };
+      new MutationObserver(() => sample("a change")).observe(
+        document.documentElement,
+        { childList: true, subtree: true },
+      );
+      const frame = () => {
+        sample("a frame");
+        requestAnimationFrame(frame);
+      };
+      frame();
+    });
+    const everLeft = () =>
+      page.evaluate(() => (window as unknown as { __left: string[] }).__left);
+
+    // On the placeholder: Tab goes to its Close link, which the next piece replaces.
+    await expect.poll(inside).toBe(true);
+    await page.keyboard.press("Tab");
+    expect(await inside(), "after Tab on the placeholder").toBe(true);
+    await expect(
+      page.getByRole("link", { name: "Close details" }),
+    ).toBeFocused();
+
+    // The details arrive: the Close link that held the focus is replaced.
+    expect(await releaseStage(page)).toBe(1);
+    await expect(panel.getByRole("heading", { name: item.name })).toBeVisible();
+    expect(await inside(), "after the details arrived").toBe(true);
+    await expect(
+      page.getByRole("link", { name: "Close details" }),
+    ).toBeFocused();
+
+    // Keys with the next piece arriving among them.
+    const keys = [
+      "Tab",
+      "Tab",
+      "Shift+Tab",
+      "release",
+      "Tab",
+      "Shift+Tab",
+      "Shift+Tab",
+      "Shift+Tab",
+      "Shift+Tab",
+    ];
+    for (const key of keys) {
+      if (key === "release") {
+        expect(await releaseStage(page)).toBe(0);
+        await expect(
+          panel
+            .getByText("Print in browser")
+            .or(panel.getByRole("button", { name: "Print label" }))
+            .first(),
+        ).toBeVisible();
+      } else {
+        await page.keyboard.press(key);
+      }
+      expect(await inside(), `after ${key}`).toBe(true);
+    }
+    expect(
+      await everLeft(),
+      "samples with the focus outside the panel",
+    ).toEqual([]);
+
+    // Escape closes it and focus returns to the row's link.
+    await page.keyboard.press("Escape");
+    await expect(page).not.toHaveURL(/item=/);
+    await expect(panel).toHaveCount(0);
+    await expect(link).toBeFocused();
+  } finally {
+    await releaseAll(page);
+  }
 });
