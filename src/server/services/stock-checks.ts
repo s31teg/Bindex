@@ -87,8 +87,9 @@ export type CheckResult = {
 };
 
 export type CheckGrid = {
-  /** "B2" or, for a merged compartment, "A3-C4". */
+  /** "B2" or, for a merged compartment, "A3-C4"; a bin's own name ("Bin 2"). */
   name: string;
+  /** Cells: a bin on a drawer's grid counts cells of 21 mm. */
   rowIdx: number;
   colIdx: number;
   rowSpan: number;
@@ -127,7 +128,7 @@ export type CheckGroup = {
   path: string;
   code: string | null;
   kind: string;
-  /** Position in its box when the place is a compartment. */
+  /** Position on its place's map: a compartment in its box, or a bin with a spot on a drawer's grid (cells of 21 mm, named by the bin's name). */
   grid: CheckGrid | null;
   lines: CheckLine[];
 };
@@ -652,12 +653,17 @@ export async function getCheck(db: Database, id: string): Promise<CheckDetail> {
           grid:
             isCell && r.rowIdx !== null && r.colIdx !== null
               ? {
-                  name: spanName({
-                    rowIdx: r.rowIdx,
-                    colIdx: r.colIdx,
-                    rowSpan: r.rowSpan,
-                    colSpan: r.colSpan,
-                  }),
+                  // A compartment is named by its cell ("B2"); a bin by its own
+                  // name ("Bin 2"), because its spans count cells of 21 mm.
+                  name:
+                    r.kind === "compartment"
+                      ? spanName({
+                          rowIdx: r.rowIdx,
+                          colIdx: r.colIdx,
+                          rowSpan: r.rowSpan,
+                          colSpan: r.colSpan,
+                        })
+                      : r.name,
                   rowIdx: r.rowIdx,
                   colIdx: r.colIdx,
                   rowSpan: r.rowSpan,

@@ -10,9 +10,11 @@ import {
 import { Button, Icon, SearchField, Skeleton } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { FieldFrame } from "@/components/ui/field";
-import type { PlaceOption } from "@/lib/place-options";
+import { binMapAxes, binPlace, spotAt } from "@/lib/bin-grid";
+import type { Span } from "@/lib/grid";
+import { isMapSpace, type PlaceOption } from "@/lib/place-options";
 import { KindIcon } from "./kind-icon";
-import { kindLabel } from "./model";
+import { optionKindLabel } from "./model";
 import { PlaceName } from "./place-name";
 
 export type PlacePickerProps = {
@@ -24,9 +26,58 @@ export type PlacePickerProps = {
   required?: boolean;
   help?: string;
   error?: string;
+  /** Called with the chosen place's id, or "" when nothing is chosen. */
+  onChange?: (placeId: string) => void;
+  /**
+   * Moving a bin: on another drawer's map a tap on a free unit says where the
+   * bin goes (the bins there are not targets), instead of a tap on a bin
+   * choosing it.
+   */
+  binSpot?: BinSpot;
+  /**
+   * Whole places only: no map of a drawer's bins opens to tap one. Used where a
+   * bin is moved: it goes to a place, off the grid, and never into a bin (its
+   * spot is chosen with Arrange bins).
+   */
+  wholePlaces?: boolean;
 };
 
-type BoxMap = { rows: number; cols: number; compartments: MapCompartment[] };
+/** The bin that is being moved, and the spot on the chosen drawer's grid it is moving to. */
+export type BinSpot = {
+  name: string;
+  /** Its size in cells. */
+  rowSpan: number;
+  colSpan: number;
+  /** The spot tapped (cells), or null. Set to null whenever the place changes. */
+  value: Span | null;
+  onChange: (spot: Span | null) => void;
+  /** The grid the bin is on now: a spot on it is chosen with Arrange bins, not here. */
+  exceptId?: string;
+};
+
+type BoxMap = {
+  rows: number;
+  cols: number;
+  compartments: MapCompartment[];
+  /** "bins" for a Gridfinity grid (cells of 21 mm, half units drawn where a bin has one). */
+  gridKind?: "organiser" | "bins";
+};
+
+/** The word for a place that has a bin grid: "drawer", "shelf" or, for any other place, "place". */
+export function binGridWord(kind: PlaceOption["kind"]): string {
+  return kind === "drawer" || kind === "shelf" ? kind : "place";
+}
+
+/** The map a bin grid draws: the units a half edge cuts are split, so every bin is a 44 px target. */
+export function binMapProps(map: BoxMap) {
+  const spans = map.compartments.map<Span>((c) => ({
+    rowIdx: c.rowIdx,
+    colIdx: c.colIdx,
+    rowSpan: c.rowSpan ?? 1,
+    colSpan: c.colSpan ?? 1,
+  }));
+  return { axes: binMapAxes(map.rows, map.cols, spans) };
+}
 
 /** Index of the options: by id, with each one's parent and its browsable children. */
 function indexPlaces(places: readonly PlaceOption[]) {
@@ -40,7 +91,7 @@ function indexPlaces(places: readonly PlaceOption[]) {
     stack.length = place.depth;
     stack[place.depth] = place.id;
     parentOf.set(place.id, parent);
-    if (place.kind === "compartment") continue;
+    if (isMapSpace(place)) continue;
     const list = childrenOf.get(parent) ?? [];
     list.push(place);
     childrenOf.set(parent, list);
@@ -60,7 +111,7 @@ export function matchPlaces(
   return places
     .filter(
       (place) =>
-        place.kind !== "compartment" &&
+        !isMapSpace(place) &&
         (place.code?.toUpperCase() === code ||
           words.every((word) =>
             `${place.path} ${place.description ?? ""}`
@@ -90,6 +141,9 @@ export function PlacePicker({
   required,
   help,
   error,
+  onChange,
+  binSpot,
+  wholePlaces,
 }: PlacePickerProps) {
   const triggerId = useId();
   const panelId = useId();
@@ -106,12 +160,17 @@ export function PlacePicker({
   const index = useMemo(() => indexPlaces(places), [places]);
 
   const chosen = value ? index.byId.get(value) : undefined;
-  const boxId =
-    chosen?.kind === "box"
-      ? chosen.id
-      : chosen?.kind === "compartment"
-        ? chosen.boxId
-        : null;
+  // The place whose map is shown: a place with a grid, or the place a chosen
+  // compartment or bin is a cell of. A bin with no spot on a grid is a plain place.
+  const boxId = wholePlaces
+    ? null
+    : chosen
+      ? chosen.gridKind !== null
+        ? chosen.id
+        : isMapSpace(chosen)
+          ? chosen.boxId
+          : null
+      : null;
   const box = boxId ? index.byId.get(boxId) : undefined;
 
   // The map of the chosen box (or of the box holding the chosen compartment).
@@ -159,6 +218,8 @@ export function PlacePicker({
     for (const type of ["input", "change"]) {
       hiddenRef.current?.dispatchEvent(new Event(type, { bubbles: true }));
     }
+    onChange?.(value);
+    binSpot?.onChange(null);
   }, [value]);
 
   // With `required`, an empty choice must stop the form and say so.
@@ -180,9 +241,7 @@ export function PlacePicker({
     const ancestors: string[] = [];
     let at = chosen
       ? (index.parentOf.get(
-          chosen.kind === "compartment"
-            ? (chosen.boxId ?? chosen.id)
-            : chosen.id,
+          isMapSpace(chosen) ? (chosen.boxId ?? chosen.id) : chosen.id,
         ) ?? null)
       : null;
     while (at) {
@@ -265,7 +324,7 @@ export function PlacePicker({
           <>
             <KindIcon kind={chosen.kind} className="text-muted" />
             <span className="type-body min-w-0 flex-1">
-              <span className="sr-only">{kindLabel(chosen.kind)}: </span>
+              <span className="sr-only">{optionKindLabel(chosen)}: </span>
               {chosen.path}
             </span>
           </>
@@ -392,53 +451,153 @@ export function PlacePicker({
       )}
 
       {box && (
-        <div className="flex flex-col gap-2">
-          {mapFor === null ? (
-            <Skeleton className="h-40 w-full" />
-          ) : "failed" in mapFor ? (
-            <p className="type-small m-0 text-muted">
-              The compartments of {box.name} could not be loaded. The whole box
-              is chosen.
-            </p>
-          ) : (
-            <>
-              <p className="type-small m-0 text-muted">
-                {chosen?.kind === "compartment"
-                  ? `Compartment ${chosen.name} chosen.`
-                  : "Tap a compartment, or keep the whole box."}
-              </p>
-              <CompartmentMap
-                rows={mapFor.map.rows}
-                cols={mapFor.map.cols}
-                compartments={mapFor.map.compartments}
-                selectedId={chosen?.kind === "compartment" ? chosen.id : null}
-                onSelect={(id) => setValue(id)}
-                label={`${box.name} compartments`}
-              />
-              {chosen?.kind === "compartment" && (
-                <WholeBoxLink onUse={() => setValue(box.id)} />
-              )}
-            </>
-          )}
-        </div>
+        <PickerMap
+          box={box}
+          chosen={chosen}
+          state={mapFor}
+          onSelect={(id) => setValue(id)}
+          onUseWhole={() => setValue(box.id)}
+          spot={
+            binSpot && box.gridKind === "bins" && box.id !== binSpot.exceptId
+              ? binSpot
+              : undefined
+          }
+        />
       )}
     </FieldFrame>
   );
 }
 
 /**
- * "Use the whole box": a link-style action (accent, underlined) under the map,
- * at the map's left edge, with the same 44 px target as "Add link" in the
- * supplier card.
+ * The map under the picker: the place that has one (`box`), what is chosen in
+ * it, and what was loaded (`state`: null while loading, `failed`, or the map).
+ * An organiser box shows its compartments; a drawer, shelf or other place with
+ * a Gridfinity grid shows its bins, free units inert, and "Use the whole drawer"
+ * keeps the item in the place itself.
  */
-export function WholeBoxLink({ onUse }: { onUse: () => void }) {
+export function PickerMap({
+  box,
+  chosen,
+  state,
+  onSelect,
+  onUseWhole,
+  spot,
+}: {
+  box: PlaceOption;
+  chosen: PlaceOption | undefined;
+  state: { map: BoxMap } | { failed: true } | null;
+  onSelect: (id: string) => void;
+  onUseWhole: () => void;
+  /** A bin is moving here: free units are the targets, bins are not. */
+  spot?: BinSpot;
+}) {
+  const [note, setNote] = useState<string | null>(null);
+  const isBins = box.gridKind === "bins";
+  const wholeWord = isBins ? binGridWord(box.kind) : "box";
+  const cellChosen = chosen ? isMapSpace(chosen) : false;
+  return (
+    <div className="flex flex-col gap-2">
+      {state === null ? (
+        <Skeleton className="h-40 w-full" />
+      ) : "failed" in state ? (
+        <p className="type-small m-0 text-muted">
+          {isBins
+            ? `The bins of ${box.name} could not be loaded. The whole ${wholeWord} is chosen.`
+            : `The compartments of ${box.name} could not be loaded. The whole box is chosen.`}
+        </p>
+      ) : (
+        <>
+          <p
+            className="type-small m-0 text-muted"
+            aria-live={isBins ? "polite" : undefined}
+          >
+            {spot
+              ? spot.value
+                ? `${spot.name} goes to ${binPlace(spot.value)}.`
+                : (note ??
+                  `Tap where ${spot.name} goes, or leave it off the grid.`)
+              : isBins
+                ? cellChosen
+                  ? `${chosen?.name} chosen.`
+                  : `Tap a bin, or keep the whole ${wholeWord}.`
+                : cellChosen
+                  ? `Compartment ${chosen?.name} chosen.`
+                  : "Tap a compartment, or keep the whole box."}
+          </p>
+          <CompartmentMap
+            rows={state.map.rows}
+            cols={state.map.cols}
+            compartments={state.map.compartments}
+            selectedId={cellChosen && !spot ? (chosen?.id ?? null) : null}
+            {...(spot
+              ? {
+                  onFree: (area: Span) => {
+                    const placed = spotAt(
+                      spot,
+                      { rowIdx: area.rowIdx, colIdx: area.colIdx },
+                      state.map,
+                      state.map.compartments.map((c) => ({
+                        name: c.name ?? "A bin",
+                        span: {
+                          rowIdx: c.rowIdx,
+                          colIdx: c.colIdx,
+                          rowSpan: c.rowSpan ?? 1,
+                          colSpan: c.colSpan ?? 1,
+                        },
+                      })),
+                    );
+                    if (placed.kind === "ok") {
+                      setNote(null);
+                      spot.onChange(placed.rect);
+                    } else {
+                      spot.onChange(null);
+                      setNote(
+                        placed.kind === "outside"
+                          ? `${spot.name} does not fit there: it would go past the edge of the grid.`
+                          : `${spot.name} does not fit there: ${placed.by[0]} is in the way.`,
+                      );
+                    }
+                  },
+                  outline: spot.value
+                    ? { span: spot.value, text: binPlace(spot.value) }
+                    : null,
+                }
+              : { onSelect })}
+            label={
+              isBins
+                ? `${box.name} bins, back at the top`
+                : `${box.name} compartments`
+            }
+            {...(state.map.gridKind === "bins" ? binMapProps(state.map) : {})}
+          />
+          {cellChosen && !spot && (
+            <WholeBoxLink word={wholeWord} onUse={onUseWhole} />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * "Use the whole box" ("Use the whole drawer" under a bin grid's map): a
+ * link-style action (accent, underlined) under the map, at the map's left edge,
+ * with the same 44 px target as "Add link" in the supplier card.
+ */
+export function WholeBoxLink({
+  onUse,
+  word = "box",
+}: {
+  onUse: () => void;
+  word?: string;
+}) {
   return (
     <button
       type="button"
       onClick={onUse}
       className="type-small-strong inline-flex min-h-11 w-fit items-center gap-2 rounded-md text-accent underline underline-offset-4"
     >
-      Use the whole box
+      Use the whole {word}
     </button>
   );
 }
@@ -468,6 +627,7 @@ export function PickRow({
       <span className="flex min-w-0 flex-1 flex-col">
         <PlaceName
           kind={place.kind}
+          bin={place.bin}
           name={place.name}
           description={place.description}
         />

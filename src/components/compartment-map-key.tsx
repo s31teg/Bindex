@@ -12,6 +12,7 @@ const SWATCH =
 export function CompartmentMapKey({
   className,
   run = false,
+  free = false,
 }: {
   className?: string;
   /**
@@ -19,6 +20,11 @@ export function CompartmentMapKey({
    * place of "Selected", because nothing is selected there.
    */
   run?: boolean;
+  /**
+   * The key of a bin grid: "Free unit", a dashed square, after the others. It
+   * also covers a free half or quarter.
+   */
+  free?: boolean;
 }) {
   return (
     <ul
@@ -62,6 +68,14 @@ export function CompartmentMapKey({
             aria-hidden="true"
           />
           Selected
+        </li>
+      )}
+      {free && (
+        <li className="flex items-center gap-2">
+          <span className={cx(SWATCH, "bg-bg p-1")} aria-hidden="true">
+            <span className="block size-full border border-muted border-dashed" />
+          </span>
+          Free unit
         </li>
       )}
     </ul>

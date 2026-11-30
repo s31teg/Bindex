@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { factsOfKind } from "@/lib/category-chips";
 import { ITEM_KINDS } from "@/lib/domain";
+import { hasMap, isGridSpace } from "@/lib/grid";
 import {
   chooseSplit,
   normaliseSplit,
@@ -17,7 +18,11 @@ import {
   tableKeyOf,
 } from "@/lib/item-run";
 import { readPartMemo } from "@/lib/part-kind/read";
-import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
+import {
+  flattenPlaces,
+  isMapSpace,
+  type PlaceOption,
+} from "@/lib/place-options";
 import { foldText, normaliseSpec } from "@/lib/spec";
 import {
   isTablePlace,
@@ -224,16 +229,23 @@ async function placeIssues(
     id: string;
     kind: string;
     name: string;
+    row_idx: number | null;
+    parent_kind: string | null;
+    parent_grid_rows: number | null;
+    parent_grid_cols: number | null;
     holds: string | null;
   }>(
     await tx.execute(sql`
-      select l.id, l.kind, l.name,
+      select l.id, l.kind, l.name, l.row_idx,
+        p.kind as parent_kind, p.grid_rows as parent_grid_rows,
+        p.grid_cols as parent_grid_cols,
         (select i.name || coalesce(' ' || i.spec, '')
            from stock s join items i on i.id = s.item_id
           where s.location_id = l.id
           order by (i.archived_at is null) desc, s.qty desc, i.name
           limit 1) as holds
-      from locations l where l.id = any(${`{${ids.join(",")}}`}::uuid[])
+      from locations l left join locations p on p.id = l.parent_id
+      where l.id = any(${`{${ids.join(",")}}`}::uuid[])
     `),
   );
   const places = new Map(rows.map((row) => [row.id, row]));
@@ -270,7 +282,28 @@ async function placeIssues(
       issues.push({ index, code: "archived", place: archivedName });
       continue;
     }
-    if (place.kind === "compartment") {
+    // A space on a map: a compartment, or a bin that has a spot on a drawer's grid.
+    if (
+      isGridSpace(
+        {
+          kind: place.kind,
+          rowIdx: place.row_idx === null ? null : Number(place.row_idx),
+        },
+        place.parent_kind === null
+          ? null
+          : {
+              kind: place.parent_kind,
+              gridRows:
+                place.parent_grid_rows === null
+                  ? null
+                  : Number(place.parent_grid_rows),
+              gridCols:
+                place.parent_grid_cols === null
+                  ? null
+                  : Number(place.parent_grid_cols),
+            },
+      )
+    ) {
       if (place.holds !== null && !line.share) {
         issues.push({
           index,
@@ -431,7 +464,7 @@ type RunPlace = {
   code: string | null;
   name: string;
   path: string;
-  /** An organiser box (compartments are chosen on its map). False for a shelf, a drawer and the like. */
+  /** A place with a map (an organiser box's compartments, a drawer's bins), where each line is placed by a tap. False for a plain place. */
   isBox: boolean;
 };
 
@@ -440,9 +473,10 @@ const placePage = (place: { code: string | null; id: string }) =>
   `/places/${place.code ?? place.id}`;
 
 /**
- * The place a run goes in: a box or a plain place that can take new items. A
- * compartment is its box. Null for an unknown, archived or nested-in-archived
- * place.
+ * The place a run goes in: a place with a map (an organiser box, or a drawer,
+ * shelf or other place with a Gridfinity grid) or a plain place that can take
+ * new items. A compartment is its box, and a bin with a spot on a grid is its
+ * drawer. Null for an unknown, archived or nested-in-archived place.
  */
 async function runPlace(
   db: Database,
@@ -451,11 +485,12 @@ async function runPlace(
   const found = await findPlaceForNewItem(db, idOrCode);
   if (!found) return null;
   let place = await getLocation(db, found.id);
-  if (place?.kind === "compartment") {
-    const box = place.parentId
+  const parent = place?.parentId ? await getLocation(db, place.parentId) : null;
+  if (place && isGridSpace(place, parent)) {
+    const owner = place.parentId
       ? await findPlaceForNewItem(db, place.parentId)
       : null;
-    place = box ? await getLocation(db, box.id) : null;
+    place = owner ? await getLocation(db, owner.id) : null;
   }
   if (!place) return null;
   return {
@@ -463,13 +498,13 @@ async function runPlace(
     code: place.code,
     name: place.name,
     path: place.pathText,
-    isBox: place.kind === "box",
+    isBox: hasMap(place),
   };
 }
 
 export type RunSetup = {
   place: RunPlace | null;
-  /** Every box and every plain place, by path, for the place Select ("No place yet" is the screen's own). */
+  /** Every place with a map and every plain place, by path (a compartment, and a bin with a spot on a grid, is chosen on its place's map, so it is left out), for the place Select ("No place yet" is the screen's own). */
   places: PlaceOption[];
   /** The place's page, else /inventory. */
   backHref: string;
@@ -486,7 +521,7 @@ export async function runSetup(
 ): Promise<RunSetup> {
   const place = await runPlace(db, params.place);
   const places = flattenPlaces(await getTree(db)).filter(
-    (option) => option.kind !== "compartment",
+    (option) => !isMapSpace(option),
   );
   return {
     place,
@@ -553,7 +588,7 @@ export async function runGrid(
   let placeBoxId: string | null = null;
   if (input.placeId) {
     const chosen = await getLocation(db, input.placeId);
-    if (chosen?.kind === "box") placeBoxId = chosen.id;
+    if (chosen && hasMap(chosen)) placeBoxId = chosen.id;
   }
   const split = normaliseSplit(
     kind,

@@ -1,12 +1,21 @@
 import {
+  addGrid,
   addRun,
+  arrangeBins,
   ButtonRows,
   begin,
+  binDelete,
+  binPage,
   boxScreen,
+  checkDrawer,
+  drawerPage,
+  gridPage,
   itemMenu,
   itemPage,
+  pickerDrawer,
   placeSheets,
   printerPage,
+  runDrawer,
   wayForwardScreens,
 } from "./support/button-rows-states";
 import { expect, test } from "./support/test";
@@ -33,6 +42,21 @@ const groups = [
   ["Add place and Add organiser box", placeSheets],
   ["a box: Put something here and the label popup", boxScreen],
   ["Add a run: Change to, a compartment that holds, another box", addRun],
+  [
+    "a drawer with a grid: at rest, a bin chosen, Put in a bin, its label",
+    drawerPage,
+  ],
+  ["Add a grid: by units and by inside size", addGrid],
+  [
+    "Arrange bins: at rest, a spot, a bin, every sheet, Half units",
+    arrangeBins,
+  ],
+  ["a bin's page, its label sheet and its Edit panel", binPage],
+  ["a bin that holds nothing: Edit and Delete", binDelete],
+  ["the place picker on a drawer's map, in Move", pickerDrawer],
+  ["Add a run into a drawer's bins", runDrawer],
+  ["a stock check of a drawer", checkDrawer],
+  ["an organiser box's grid page: merge, split and shrink sheets", gridPage],
 ] as const;
 
 for (const [name, states] of groups as readonly Group[]) {

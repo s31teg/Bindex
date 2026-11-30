@@ -160,8 +160,29 @@ export function GridTools({
   // A refusal of the plan or of the resize shows in the card; the sheet shows its own.
   const resizeFailure = resize.failure ?? resizeAsk.failure;
 
-  // After an undo or a refresh the page has another size: show it.
+  // The card streams in after the page's root, so a size may have been typed
+  // into its fields before this component hydrated, when no handler heard it.
+  // The fields show what is typed, but the state still holds the size the page
+  // was drawn with, and the next render would put that back. Once, on mount,
+  // the state takes what the fields show.
+  const sizeFormRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
+    const fields = sizeFormRef.current?.elements;
+    const typedRows = fields?.namedItem("rows");
+    const typedCols = fields?.namedItem("cols");
+    if (typedRows instanceof HTMLInputElement) setRowsText(typedRows.value);
+    if (typedCols instanceof HTMLInputElement) setColsText(typedCols.value);
+  }, []);
+  // After an undo or a refresh the page has another size: show it. Only when
+  // the size really changed: on mount the fields already show what they show.
+  const shownSizeRef = useRef({ rows, cols });
+  useEffect(() => {
+    if (
+      shownSizeRef.current.rows === rows &&
+      shownSizeRef.current.cols === cols
+    )
+      return;
+    shownSizeRef.current = { rows, cols };
     setRowsText(String(rows));
     setColsText(String(cols));
   }, [rows, cols]);
@@ -509,6 +530,7 @@ export function GridTools({
 
       <Card eyebrow="Grid size" headingLevel={2}>
         <form
+          ref={sizeFormRef}
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -552,6 +574,7 @@ export function GridTools({
           <div className="grid grid-cols-2 gap-3">
             <TextField
               label="Columns"
+              name="cols"
               type="number"
               inputMode="numeric"
               min={GRID_LIMITS.minCols}
@@ -562,6 +585,7 @@ export function GridTools({
             />
             <TextField
               label="Rows"
+              name="rows"
               type="number"
               inputMode="numeric"
               min={GRID_LIMITS.minRows}

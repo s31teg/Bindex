@@ -299,14 +299,14 @@ function RunSession({
       lines,
       placing,
       quantities,
-      place ? { id: place.id, isBox: place.kind === "box" } : null,
+      place ? { id: place.id, isBox: place.gridKind !== null } : null,
     );
     try {
       const result = await createRunAction(input);
       if (result.ok) {
         const placedAny =
           place !== null &&
-          (place.kind !== "box" || Object.keys(placing.placed).length > 0);
+          (place.gridKind === null || Object.keys(placing.placed).length > 0);
         router.replace(
           doneHref({
             added: result.data.added,

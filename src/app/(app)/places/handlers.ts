@@ -1,8 +1,10 @@
 import "server-only";
 import { z } from "zod";
+import { toBinMap } from "@/components/places/bin-model";
 import { PLACE_KINDS, toMapCompartments } from "@/components/places/model";
-import type { Span } from "@/lib/grid";
+import { isBinGrid, type Span } from "@/lib/grid";
 import type { ActionContext } from "@/server/actions";
+import { getBinGrid } from "@/server/services/bins";
 import { searchItems } from "@/server/services/items";
 import {
   archiveLocation,
@@ -11,6 +13,7 @@ import {
   createLocation,
   deleteLocation,
   getBoxGrid,
+  getLocation,
   getResizePlan,
   getSplitPlan,
   mergeCompartments,
@@ -28,6 +31,7 @@ import {
   assignLocation,
   undoMovement,
 } from "@/server/services/stock";
+import { loadBinView } from "./_data";
 import { itemFacts } from "./_facts";
 
 /**
@@ -374,10 +378,25 @@ export async function assignHomeHandler(
 
 export const boxMapSchema = z.object({ boxId: id });
 
+/**
+ * The map a picker or a run draws for a place: an organiser box's compartments,
+ * or a drawer's (shelf's, other place's) bins, in cells of 21 mm with
+ * `gridKind: "bins"` so the screen draws them with their half units.
+ */
 export async function boxMapHandler(
   data: z.output<typeof boxMapSchema>,
   { db }: ActionContext,
 ) {
+  const place = await getLocation(db, data.boxId);
+  if (place && isBinGrid(place)) {
+    const view = await loadBinView(db, await getBinGrid(db, place.id));
+    return {
+      gridKind: "bins" as const,
+      rows: view.data.rows,
+      cols: view.data.cols,
+      compartments: toBinMap(view.data.bins),
+    };
+  }
   const grid = await getBoxGrid(db, data.boxId);
   // The cells draw a picture of the one part they hold; the material and the
   // kind decide which picture (a black part is black, a tool has none).
@@ -386,6 +405,7 @@ export async function boxMapHandler(
     grid.compartments.flatMap((c) => c.items.map((item) => item.itemId)),
   );
   return {
+    gridKind: "organiser" as const,
     rows: grid.rows,
     cols: grid.cols,
     compartments: toMapCompartments(

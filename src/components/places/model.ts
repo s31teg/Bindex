@@ -48,6 +48,14 @@ export function kindLabel(kind: LocationKind): string {
   return KIND_LABEL[kind];
 }
 
+/** What a screen reader hears for a place option's kind: "Bin" for a bin, else its kind's word. */
+export function optionKindLabel(option: {
+  kind: LocationKind;
+  bin?: boolean;
+}): string {
+  return option.bin ? "Bin" : KIND_LABEL[option.kind];
+}
+
 /** One place in the tree, with what it holds. Compartments are left out. */
 export type PlaceTreeNode = {
   id: string;
@@ -58,6 +66,8 @@ export type PlaceTreeNode = {
   description: string | null;
   /** What kind of grid it has, when it has one: "organiser" (compartments) or "bins" (a Gridfinity grid). */
   gridKind?: "organiser" | "bins" | null;
+  /** How many bins stand in it, on its grid or off it; they are not rows of the tree. Left out when none. */
+  binCount?: number;
   /** Distinct items held in it or anything inside it. */
   itemCount: number;
   /** Of those, how many are low (above 0, at or under their minimum). */
@@ -72,14 +82,20 @@ export function itemsPhrase(count: number, noun = "item"): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/** "Empty", "9 items", "9 items · 1 low · 2 out": words first, never colour. */
+/**
+ * "Empty", "9 items", "9 items · 1 low · 2 out": words first, never colour.
+ * A place with bins leads with them: "12 bins · 9 items · 1 low", "12 bins · no items".
+ */
 export function holdingText(node: {
   itemCount: number;
   lowCount: number;
   outCount: number;
+  binCount?: number;
 }): string {
-  if (node.itemCount === 0) return "Empty";
-  const parts = [itemsPhrase(node.itemCount)];
+  const bins = node.binCount ? [itemsPhrase(node.binCount, "bin")] : [];
+  if (node.itemCount === 0)
+    return bins.length ? `${bins[0]} · no items` : "Empty";
+  const parts = [...bins, itemsPhrase(node.itemCount)];
   if (node.lowCount > 0) parts.push(`${node.lowCount} low`);
   if (node.outCount > 0) parts.push(`${node.outCount} out`);
   return parts.join(" · ");

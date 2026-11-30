@@ -4,7 +4,9 @@ import { InventoryRow } from "@/components/inventory-row";
 import { LabelledSection } from "@/components/labelled-section";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { anyPartPicture } from "@/components/part-picture";
+import { AddGridButton } from "@/components/places/add-grid";
 import { AddBoxButton, AddPlaceButton } from "@/components/places/add-place";
+import { BinEditor, HeightCard } from "@/components/places/bin-editor";
 import {
   holdingText,
   itemHref,
@@ -18,18 +20,25 @@ import {
 } from "@/components/places/place-actions";
 import { PlaceEditor } from "@/components/places/place-edit";
 import { PrintLabelSheet } from "@/components/places/print-label-sheet";
+import { WhereItSits } from "@/components/places/where-it-sits";
 import { RowList } from "@/components/row-list";
 import {
+  Breadcrumb,
   Button,
   Card,
   EmptyState,
   InverseBar,
   Skeleton,
 } from "@/components/ui";
+import { Pressable } from "@/components/ui/pressable";
+import { binPlace, binSize, binSizeAndHeight } from "@/lib/bin-grid";
+import { isBinGrid, type Span } from "@/lib/grid";
 import { getDb } from "@/server/db/client";
+import { getBinGrid } from "@/server/services/bins";
 import {
   type ContentRow,
   getContents,
+  getLocation,
   getRemovalState,
   type LocationDetail,
   listChildren,
@@ -39,10 +48,38 @@ import { containerOptions, loadTree } from "./_data";
 import { itemFacts } from "./_facts";
 import { barTitle, contentsText, firstLine, parentOf } from "./_view";
 
-/** A cabinet, drawer, shelf, room or other place (design/screens.md M6). */
+/**
+ * A cabinet, drawer, shelf, room or other place (design/screens.md M6). A bin
+ * (a box without a grid whose parent is a bin grid, M21) adds where it sits, its
+ * height and a link to Arrange bins; any box that has a height shows its Height
+ * card in the Edit panel.
+ */
 export async function PlainPlaceView({ place }: { place: LocationDetail }) {
   const db = getDb();
   const depth = place.path.length;
+  const gridPlace =
+    place.kind === "box" && place.gridRows === null && place.parentId
+      ? await getLocation(db, place.parentId)
+      : null;
+  const bin = gridPlace && isBinGrid(gridPlace) ? gridPlace : null;
+  const binGrid = bin ? await getBinGrid(db, bin.id) : null;
+  const span: Span | null =
+    place.rowIdx !== null && place.colIdx !== null
+      ? {
+          rowIdx: place.rowIdx,
+          colIdx: place.colIdx,
+          rowSpan: place.rowSpan,
+          colSpan: place.colSpan,
+        }
+      : null;
+  const binWhere = span ? binPlace(span) : null;
+  const hasHeight = place.kind === "box" && place.heightUnits !== null;
+  const showHeight = (bin !== null || hasHeight) && !place.archivedAt;
+  // A drawer, shelf or other place with no grid can get a Gridfinity grid, unless it is archived or inside an archived place.
+  const canAddGrid =
+    ["drawer", "shelf", "other"].includes(place.kind) &&
+    place.gridRows === null &&
+    !place.archivedAt;
   const [children, rows, tree, removal] = await Promise.all([
     listChildren(db, place.id),
     getContents(db, place.id, { recursive: true }),
@@ -95,15 +132,23 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
   const options = containerOptions(tree, place.id);
   const addOptions = containerOptions(tree);
   const code = place.code ?? place.id;
+  const gridCode = bin ? (bin.code ?? bin.id) : null;
+  const arrangeHref = gridCode ? `/places/${gridCode}/bins` : null;
   const checkHref = `/check/start?place=${encodeURIComponent(code)}`;
   const nothing = places.length === 0 && here.length === 0;
   const lines = place.notes?.split("\n") ?? [];
+  // A bin (or a box with a height) has extra sections in its Edit panel.
+  const Editor = showHeight ? BinEditor : PlaceEditor;
 
   return (
     <>
       <PageHeader
         title={place.name}
-        subtitle={firstLine(place.notes) ?? kindLabel(place.kind)}
+        subtitle={
+          bin
+            ? `Bin · ${binWhere ?? "off the grid"} · ${binSize(place)} units${place.heightUnits === null ? "" : ` · ${place.heightUnits}U`}`
+            : (firstLine(place.notes) ?? kindLabel(place.kind))
+        }
         back={{ href: parentHref, label: parent?.name ?? "Places" }}
       />
       <PageBody className="lg:max-w-4xl lg:gap-6">
@@ -115,7 +160,42 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
             </p>
           </Card>
         )}
-        <InverseBar>{barTitle(place)}</InverseBar>
+        {bin && (
+          <Breadcrumb
+            items={place.ancestors.map((step) => ({
+              label: step.name,
+              href: placeHref(step),
+            }))}
+          />
+        )}
+        <InverseBar
+          meta={bin ? binSizeAndHeight(place, place.heightUnits) : undefined}
+        >
+          {bin ? `${place.name} · ${bin.name}` : barTitle(place)}
+        </InverseBar>
+        {bin && binGrid && arrangeHref && (
+          <WhereItSits
+            gridName={bin.name}
+            gridHref={`${placeHref(bin)}?bin=${encodeURIComponent(place.code ?? place.name)}`}
+            arrangeHref={arrangeHref}
+            rows={binGrid.rows}
+            cols={binGrid.cols}
+            others={binGrid.bins.flatMap((b) =>
+              b.rowIdx === null || b.colIdx === null
+                ? []
+                : [
+                    {
+                      rowIdx: b.rowIdx,
+                      colIdx: b.colIdx,
+                      rowSpan: b.rowSpan,
+                      colSpan: b.colSpan,
+                    },
+                  ],
+            )}
+            bin={span}
+            place={binWhere}
+          />
+        )}
         {lines.length > 1 && (
           <p className="type-body m-0 whitespace-pre-line text-muted">
             {place.notes}
@@ -209,13 +289,22 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
           </LabelledSection>
         )}
 
+        {bin && arrangeHref && (
+          <Pressable
+            href={arrangeHref}
+            className="type-button inline-flex min-h-11 items-center self-start text-accent underline underline-offset-4"
+          >
+            Arrange bins in {bin.name}
+          </Pressable>
+        )}
+
         {nothing && (
           <EmptyState title="Nothing here yet">
             Add a part or a tool to this place, or add a place inside it.
           </EmptyState>
         )}
 
-        <PlaceEditor
+        <Editor
           actions={
             <>
               <Button
@@ -232,20 +321,29 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
               >
                 {PLACE_ACTIONS["add-tool"].label}
               </Button>
-              <AddPlaceButton
-                options={addOptions}
-                parentId={place.id}
-                label={PLACE_ACTIONS["add-place"].label}
-                icon="map-pin"
-                className={placeActionClass("add-place")}
-              />
-              {place.kind !== "drawer" && (
+              {!bin && (
+                <AddPlaceButton
+                  options={addOptions}
+                  parentId={place.id}
+                  label={PLACE_ACTIONS["add-place"].label}
+                  icon="map-pin"
+                  className={placeActionClass("add-place")}
+                />
+              )}
+              {!bin && place.kind !== "drawer" && (
                 <AddBoxButton
                   options={addOptions}
                   parentId={place.id}
                   label={PLACE_ACTIONS["add-box"].label}
                   icon="layout-grid"
                   className={placeActionClass("add-box")}
+                />
+              )}
+              {canAddGrid && (
+                <AddGridButton
+                  placeId={place.id}
+                  placeName={place.name}
+                  className={placeActionClass("add-grid")}
                 />
               )}
               <Button
@@ -256,8 +354,8 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
                 {PLACE_ACTIONS.check.label}
               </Button>
               <PrintLabelSheet
-                label={PLACE_ACTIONS.print.label}
-                title="Place label"
+                label={bin ? "Print bin label" : PLACE_ACTIONS.print.label}
+                title={bin ? "Bin label" : "Place label"}
                 className={placeActionClass("print")}
               >
                 <Suspense fallback={<Skeleton className="h-40 w-full" />}>
@@ -276,7 +374,21 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
             afterDeleteHref: parentHref,
           }}
           moveOptions={options}
-        />
+          moveAsBin={bin !== null}
+        >
+          {showHeight && (
+            <HeightCard
+              binId={place.id}
+              binName={place.name}
+              heightUnits={place.heightUnits}
+            />
+          )}
+          {bin && (
+            <p className="type-body m-0 text-muted">
+              To move it on the grid, use Arrange bins.
+            </p>
+          )}
+        </Editor>
       </PageBody>
     </>
   );

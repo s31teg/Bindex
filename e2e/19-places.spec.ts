@@ -117,11 +117,20 @@ test("place pages: one block of actions in one order, never clipped, at 320, 360
   });
 
   const noBox = ORDER.filter((l) => l !== "Add organiser box here");
+  // A drawer, shelf or other place with no grid also has "Add a grid", before "Start stock check".
+  const withGrid = (labels: string[]) =>
+    labels.flatMap((l) =>
+      l === "Start stock check" ? ["Add a grid", l] : [l],
+    );
   const pages: { name: string; path: string; labels: string[] }[] = [
     { name: "room", path: `/places/${room.code}`, labels: ORDER },
-    { name: "shelf", path: `/places/${shelf.code}`, labels: ORDER },
+    { name: "shelf", path: `/places/${shelf.code}`, labels: withGrid(ORDER) },
     { name: "cabinet", path: `/places/${cabinet.code}`, labels: ORDER },
-    { name: "drawer", path: `/places/${drawer.code}`, labels: noBox },
+    {
+      name: "drawer",
+      path: `/places/${drawer.code}`,
+      labels: withGrid(noBox),
+    },
     {
       name: "organiser box",
       path: `/places/${box.box.code}`,

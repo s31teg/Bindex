@@ -39,6 +39,8 @@ vi.mock("@/server/printing/printers", async (importOriginal) => {
 
 import { ConflictError } from "@/server/errors";
 import { setLargeLabels, setRoll } from "@/server/printing/rolls";
+import { addGrid, arrangeBins } from "@/server/services/bins";
+import { createLocation } from "@/server/services/locations";
 import { loadLabelBlock, rollLine } from "./block";
 
 const t = setupTestDb();
@@ -167,6 +169,31 @@ describe("loadLabelBlock", () => {
       status: "error",
       message: "The printer is being changed",
     });
+  });
+
+  it("carries a bin's advice, and no other block has the key", async () => {
+    await makePrinter(t.db, { name: "Workshop Zebra" });
+    const place = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+    });
+    await addGrid(t.db, place.id, 12, 18);
+    const made = await arrangeBins(t.db, place.id, [
+      { op: "add", rect: { rowIdx: 0, colIdx: 0, rowSpan: 10, colSpan: 2 } },
+      { op: "add", rect: { rowIdx: 0, colIdx: 2, rowSpan: 2, colSpan: 1 } },
+    ]);
+    const [whole, half] = made.bins;
+    const wide = await ready({ locationId: whole?.id as string });
+    expect(wide.advice).toBe(
+      "Stick it on the bin's label tab, where you see it from above, or on the front wall of a bin 3U or taller.",
+    );
+    expect(wide.data.lines.at(-1)).toBe("BIN 1x5");
+    const narrow = await ready({ locationId: half?.id as string });
+    expect(narrow.advice).toBe(
+      "Stick it on the side wall or on top of a lid: it is wider than this bin's front.",
+    );
+    const plain = await ready({ locationId: place.id });
+    expect("advice" in plain).toBe(false);
   });
 
   it("lets an unexpected error through", async () => {

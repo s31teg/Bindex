@@ -1,11 +1,18 @@
 import "server-only";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import {
+  binDescription,
+  gridDescription,
+  gridUnitsRowsByCols,
+} from "@/lib/bin-grid";
+import { gridKind, isBinGrid } from "@/lib/grid";
 import { NotFoundError } from "@/server/errors";
 import {
   type AvailabilityLine,
   checkAvailability,
 } from "@/server/services/availability";
+import { binPlaceWords } from "@/server/services/bins";
 import {
   findItem,
   type ItemSummary,
@@ -363,7 +370,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "list_locations",
     title: "List places",
     description:
-      "Browse the tree of places (rooms, cabinets, drawers, shelves, organiser boxes and their compartments) with how many items and how much stock each holds. Use it to find a place id or to see how the workshop is organised. Start with no arguments for the top level, then pass parentId to go deeper.",
+      "Browse the tree of places (rooms, cabinets, drawers, shelves, organiser boxes and their compartments, Gridfinity drawers and their bins) with how many items and how much stock each holds. Use it to find a place id or to see how the workshop is organised. Start with no arguments for the top level, then pass parentId to go deeper.",
     scope: "read",
     inputSchema: z.object({
       parentId: z
@@ -403,7 +410,16 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           grid: z
             .string()
             .nullable()
-            .describe("Rows x columns, for an organiser box."),
+            .describe(
+              "Rows x columns: an organiser box's compartments, or a drawer's Gridfinity units (6x9 is 9 units across and 6 front to back; a half unit is .5).",
+            ),
+          heightUnits: z
+            .number()
+            .int()
+            .nullable()
+            .describe(
+              "A bin's height in Gridfinity units of 7 mm, when one is recorded.",
+            ),
         }),
       ),
       total: z.number().int(),
@@ -430,23 +446,40 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       const maxDepth = input.depth ?? 1;
       const flat: {
         node: TreeNode;
+        parent: TreeNode | null;
         depth: number;
         path: string;
       }[] = [];
-      const walk = (nodes: TreeNode[], depth: number, trail: string[]) => {
+      const walk = (
+        nodes: TreeNode[],
+        depth: number,
+        trail: string[],
+        above: TreeNode | null,
+      ) => {
         for (const node of nodes) {
           const names = [...trail, node.name];
-          flat.push({ node, depth, path: names.join(PATH_SEPARATOR) });
-          if (depth < maxDepth) walk(node.children, depth + 1, names);
+          flat.push({
+            node,
+            parent: above,
+            depth,
+            path: names.join(PATH_SEPARATOR),
+          });
+          if (depth < maxDepth) walk(node.children, depth + 1, names, node);
         }
       };
-      walk(roots, 1, prefix);
+      walk(roots, 1, prefix, parent ? findNode(tree, parent.id) : null);
       const { page, total, nextCursor } = pageOf(
         flat,
         input.limit,
         input.cursor,
       );
-      const locations = page.map(({ node, depth, path }) => ({
+      // A bin: a box with no grid in a drawer, shelf or other place that has one.
+      const isBin = (node: TreeNode, above: TreeNode | null) =>
+        above !== null &&
+        node.kind === "box" &&
+        gridKind(node) === null &&
+        isBinGrid(above);
+      const locations = page.map(({ node, parent: above, depth, path }) => ({
         id: node.id,
         code: node.code,
         name: node.name,
@@ -457,10 +490,31 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
         itemCount: node.itemCount,
         totalQty: node.totalQty,
         lowOrOutCount: node.lowOrOutCount,
+        // A bin grid counts cells of 21 mm; the answer gives units, never cells.
         grid:
           node.gridRows !== null && node.gridCols !== null
-            ? `${node.gridRows}x${node.gridCols}`
+            ? isBinGrid(node)
+              ? gridUnitsRowsByCols(node.gridRows, node.gridCols)
+              : `${node.gridRows}x${node.gridCols}`
             : null,
+        heightUnits: node.heightUnits,
+        // Words for the text: what the place is, beyond its kind.
+        words: isBin(node, above)
+          ? binDescription(
+              node.rowIdx === null || node.colIdx === null
+                ? null
+                : {
+                    rowIdx: node.rowIdx,
+                    colIdx: node.colIdx,
+                    rowSpan: node.rowSpan,
+                    colSpan: node.colSpan,
+                  },
+              node,
+              node.heightUnits,
+            )
+          : isBinGrid(node) && node.gridRows !== null && node.gridCols !== null
+            ? `${node.kind}, ${gridDescription(node.gridRows, node.gridCols)}`
+            : node.kind,
       }));
       const head =
         locations.length === 0
@@ -470,7 +524,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           : `${locations.length} of ${plural(total, "place")}${parent ? ` beneath ${quote(parent.pathText, 200)}` : " at the top level"}:`;
       const lines = locations.map(
         (l) =>
-          `${"  ".repeat(l.depth - 1)}- ${l.code ? `[${l.code}] ` : ""}${quote(l.name)} (${l.kind}): ${plural(l.itemCount, "item")}${l.lowOrOutCount ? `, ${l.lowOrOutCount} low or out` : ""}`,
+          `${"  ".repeat(l.depth - 1)}- ${l.code ? `[${l.code}] ` : ""}${quote(l.name)} (${l.words}): ${plural(l.itemCount, "item")}${l.lowOrOutCount ? `, ${l.lowOrOutCount} low or out` : ""}`,
       );
       return {
         data: {
@@ -483,7 +537,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
                 path: parent.pathText,
               }
             : null,
-          locations,
+          locations: locations.map(({ words: _words, ...rest }) => rest),
           total,
           nextCursor,
         },
@@ -546,18 +600,26 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
         input.limit,
         input.cursor,
       );
-      const items = page.map((row) => ({
-        itemId: row.itemId,
-        name: row.name,
-        spec: row.spec,
-        kind: row.kind,
-        unit: row.unit,
-        quantity: row.qty,
-        minQty: row.minQty,
-        state: row.state,
-        locationId: row.locationId,
-        path: row.pathText,
-      }));
+      // A bin's place on its drawer follows its name: ".../ Drawer 2 / Bin 3 (C1-C5)".
+      const binPlaces = await binPlaceWords(
+        db,
+        page.map((row) => row.locationId),
+      );
+      const items = page.map((row) => {
+        const at = binPlaces.get(row.locationId);
+        return {
+          itemId: row.itemId,
+          name: row.name,
+          spec: row.spec,
+          kind: row.kind,
+          unit: row.unit,
+          quantity: row.qty,
+          minQty: row.minQty,
+          state: row.state,
+          locationId: row.locationId,
+          path: at?.place ? `${row.pathText} (${at.place})` : row.pathText,
+        };
+      });
       const head =
         items.length === 0
           ? `${quote(place.pathText, 200)} holds nothing${input.recursive ? "" : " directly; try recursive: true to include the places beneath it"}.`

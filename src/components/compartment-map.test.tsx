@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { binMapAxes } from "@/lib/bin-grid";
 import { SIZE_STEPS_PX, sizeLevels } from "@/lib/size-lines";
 import {
   CompartmentMap,
@@ -1044,5 +1045,334 @@ describe("a run mark", () => {
     expect(list).toEqual(["Empty", "Low", "Out", "In this run"]);
     expect(html).toContain("bg-inverse");
     expect(html).not.toContain("Selected");
+  });
+});
+
+// --- An organiser box's map is what it always was ------------------------------------------
+
+/** Box 01 of the sample: 6 x 4 with E3-F4 merged, a part in B2, a low one in B1, an out one, and a selected cell. */
+const ORGANISER_CELLS: MapCompartment[] = (() => {
+  const cells: MapCompartment[] = [];
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 6; c++) {
+      if (r >= 2 && c >= 4) continue;
+      cells.push({ id: `${r}-${c}`, rowIdx: r, colIdx: c, state: "empty" });
+    }
+  }
+  cells.push({
+    id: "merged",
+    rowIdx: 2,
+    colIdx: 4,
+    rowSpan: 2,
+    colSpan: 2,
+    state: "empty",
+  });
+  const set = (id: string, over: Partial<MapCompartment>) => {
+    const i = cells.findIndex((x) => x.id === id);
+    cells[i] = { ...(cells[i] as MapCompartment), ...over };
+  };
+  set("1-1", {
+    state: "occupied",
+    quantity: 132,
+    itemName: "Heat-set insert M3×5×4",
+    words: {
+      size: "M3×5×4",
+      name: "Heat-set insert",
+      material: "brass",
+      kind: "part",
+    },
+    itemCount: 1,
+  });
+  set("0-1", {
+    state: "low",
+    quantity: 8,
+    words: { size: "M2×3.5×4", name: "Heat-set insert" },
+    itemCount: 1,
+  });
+  set("0-2", {
+    state: "out",
+    words: { size: null, name: "Hex nut" },
+    itemCount: 1,
+  });
+  set("2-0", {
+    state: "occupied",
+    quantity: 4,
+    words: { size: null, name: "2.5 mm hex driver" },
+    itemCount: 2,
+  });
+  return cells;
+})();
+
+describe("an organiser box's map with the Gridfinity code in the project", () => {
+  it("is exactly the markup the map drew before bin grids (a file taken from the code as it was)", async () => {
+    const html = render(
+      <>
+        <CompartmentMap
+          rows={4}
+          cols={6}
+          compartments={ORGANISER_CELLS}
+          selectedId="1-1"
+          onSelect={() => {}}
+          label="Box 01 compartments"
+        />
+        <CompartmentMap
+          rows={4}
+          cols={6}
+          compartments={ORGANISER_CELLS}
+          label="Box 01 compartments, static"
+        />
+      </>,
+    );
+    await expect(html).toMatchFileSnapshot(
+      "../../test/fixtures/organiser-map.html",
+    );
+  });
+
+  it("draws no Front, no free area and no split unit, whatever the bin props are", () => {
+    const html = render(
+      <CompartmentMap
+        rows={4}
+        cols={6}
+        compartments={ORGANISER_CELLS}
+        onSelect={() => {}}
+        rowPx={60}
+        windowed
+      />,
+    );
+    expect(html).not.toContain("Front");
+    expect(html).not.toContain("data-free");
+    expect(html).not.toContain("data-bin-map");
+  });
+});
+
+// --- A bin grid --------------------------------------------------------------------------------
+
+/** A bin as the map gets it: cells of 21 mm, so a 1 x 5 unit bin is 2 x 10 cells. */
+const bin = (
+  id: string,
+  rowIdx: number,
+  colIdx: number,
+  rowSpan: number,
+  colSpan: number,
+  rest: Partial<MapCompartment> = {},
+): MapCompartment => ({
+  id,
+  rowIdx,
+  colIdx,
+  rowSpan,
+  colSpan,
+  state: "empty",
+  name: id,
+  spoken: `${id}, place`,
+  ...rest,
+});
+
+const spansOf = (cells: readonly MapCompartment[]) =>
+  cells.map((x) => ({
+    rowIdx: x.rowIdx,
+    colIdx: x.colIdx,
+    rowSpan: x.rowSpan ?? 1,
+    colSpan: x.colSpan ?? 1,
+  }));
+
+describe("a bin one unit tall that holds a part with a picture", () => {
+  const screw = (rest: Partial<MapCompartment> = {}) =>
+    bin("Bin 5", 0, 0, 2, 2, {
+      state: "occupied",
+      quantity: 12,
+      itemName: "Socket cap screw M4×10",
+      itemCount: 1,
+      words: {
+        size: "M4×10",
+        name: "Socket Cap Screw",
+        material: "Steel",
+        kind: "part",
+      },
+      ...rest,
+    });
+  const draw = (cell: MapCompartment, rowPx?: 44 | 60, half = false) =>
+    render(
+      <CompartmentMap
+        rows={4}
+        cols={4}
+        compartments={[cell]}
+        axes={binMapAxes(4, 4, spansOf([cell]), half)}
+        onSelect={() => {}}
+        {...(rowPx ? { rowPx } : {})}
+      />,
+    );
+
+  it("shows its size and its quantity only: 36 px inside holds two lines, not three", () => {
+    const html = draw(screw());
+    expect(html).toContain("M4");
+    expect(html).toContain(">12<");
+    expect(html).not.toContain("data-cell-picture");
+    expect(html).not.toContain("<picture");
+    expect(html).not.toContain("Socket Cap Screw</span>");
+  });
+
+  it("keeps the picture where the unit is 60 px (Arrange bins), where the bin is two units tall, and on a half-unit map", () => {
+    expect(draw(screw(), 60)).toContain("data-cell-picture");
+    expect(draw({ ...screw(), rowSpan: 4 })).toContain("data-cell-picture");
+    expect(draw(screw(), 44, true)).toContain("data-cell-picture");
+  });
+});
+
+describe("a bin grid's map", () => {
+  // 3 x 2 units: Bin 1 is 1 x 2, two 0.5 x 1 bins sit in D... column unit 1.
+  const bins = [
+    bin("Bin 1", 0, 0, 4, 2),
+    bin("Bin 2", 0, 2, 2, 1),
+    bin("Bin 3", 0, 3, 2, 1),
+  ];
+  const axes = binMapAxes(4, 6, spansOf(bins));
+  const html = render(
+    <CompartmentMap
+      rows={4}
+      cols={6}
+      compartments={bins}
+      axes={axes}
+      onSelect={() => {}}
+      label="Drawer 2 bins, back at the top"
+    />,
+  );
+
+  it("says Front under it and names its group", () => {
+    expect(html).toContain("Front");
+    expect(html).toContain('aria-label="Drawer 2 bins, back at the top"');
+  });
+
+  it("draws a whole unit as one track and a split unit as two, each at least 44 px", () => {
+    // Columns: unit A whole, unit B split in two, unit C whole = 4 tracks.
+    expect(html).toContain(
+      "grid-template-columns:repeat(4, minmax(44px, 1fr))",
+    );
+    // Rows: two units, both whole; 44 px each on the drawer page.
+    expect(html).toContain("grid-template-rows:44px 44px");
+  });
+
+  it("keeps the letters per unit, centred over the split unit", () => {
+    expect(html).toContain("grid-column:2 / span 2");
+    expect(html).toMatch(/data-col-head=""[^>]*>B</);
+  });
+
+  it("draws a free area for every track nothing covers, spoken by its name", () => {
+    expect(html).toContain('aria-label="C1, free unit"');
+    expect(html).toContain('aria-label="B2, left half, free"');
+    expect(html).toContain('aria-label="B2, right half, free"');
+    expect(html).not.toContain('aria-label="A1, free unit"');
+  });
+
+  it("says a bin's place with its name, and shows an empty bin's name", () => {
+    expect(html).toContain('aria-label="Bin 1, place, empty"');
+    expect(html).toContain(">Bin 2<");
+  });
+
+  it("makes free areas buttons only when told, and chosen ones ink", () => {
+    expect(html).not.toContain('data-free="" tabindex');
+    const withFree = render(
+      <CompartmentMap
+        rows={4}
+        cols={6}
+        compartments={bins}
+        axes={axes}
+        onSelect={() => {}}
+        onFree={() => {}}
+        chosen={[{ rowIdx: 0, colIdx: 4, rowSpan: 2, colSpan: 2 }]}
+        label="x"
+      />,
+    );
+    expect(withFree).toMatch(
+      /<button[^>]*data-free=""[^>]*aria-label="C1, free unit, chosen"/,
+    );
+    expect(withFree).toContain("bg-inverse");
+  });
+
+  it("draws an outline at the target with its range", () => {
+    const out = render(
+      <CompartmentMap
+        rows={4}
+        cols={6}
+        compartments={bins}
+        axes={axes}
+        outline={{
+          span: { rowIdx: 2, colIdx: 2, rowSpan: 2, colSpan: 2 },
+          text: "B2",
+        }}
+        label="x"
+      />,
+    );
+    expect(out).toContain("data-outline");
+    expect(out).toContain(">B2<");
+  });
+
+  it("shows a height line only when the cell has one, and keeps a tool's leading number and unit together", () => {
+    const tall = bin("Bin 1", 0, 0, 10, 2, {
+      state: "occupied",
+      quantity: 1,
+      itemName: "2.5 mm hex driver",
+      words: { size: null, name: "2.5 mm hex driver", kind: "tool" },
+      itemCount: 1,
+      height: "6U",
+    });
+    const out = render(
+      <CompartmentMap
+        rows={12}
+        cols={2}
+        compartments={[tall]}
+        axes={binMapAxes(12, 2, spansOf([tall]))}
+        label="x"
+      />,
+    );
+    expect(out).toContain("data-cell-height");
+    expect(out).toContain(">6U<");
+    expect(out).toContain(">2.5 mm<");
+    expect(out).toContain(">hex driver<");
+    expect(
+      render(
+        <CompartmentMap
+          rows={4}
+          cols={6}
+          compartments={bins}
+          axes={axes}
+          label="x"
+        />,
+      ),
+    ).not.toContain("data-cell-height");
+  });
+
+  it("windows a map with split rows at eight rows when asked, and not a whole-unit one", () => {
+    const halfRows = bin("Bin 1", 0, 0, 3, 2);
+    const split = render(
+      <CompartmentMap
+        rows={12}
+        cols={4}
+        compartments={[halfRows]}
+        axes={binMapAxes(12, 4, spansOf([halfRows]))}
+        windowed
+        rowPx={60}
+        label="x"
+      />,
+    );
+    expect(split).toContain("data-windowed");
+    const whole = render(
+      <CompartmentMap
+        rows={12}
+        cols={4}
+        compartments={[bin("Bin 1", 0, 0, 4, 2)]}
+        axes={binMapAxes(12, 4, [])}
+        windowed
+        rowPx={60}
+        label="x"
+      />,
+    );
+    expect(whole).not.toContain("data-windowed");
+    // Whole units on the Arrange page are 60 px rows, split rows 44 px.
+    expect(split).toContain("60px");
+    expect(split).toContain("44px");
+  });
+
+  it("every track is a 44 px target at least", () => {
+    expect(html).not.toMatch(/minmax\((?!44px)\d+px/);
   });
 });

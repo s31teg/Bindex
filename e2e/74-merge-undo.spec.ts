@@ -988,3 +988,47 @@ test("the sheet's refusal reads as the card's does, and Enter in a field still g
   await expect(sheet.getByRole("alert")).not.toContainText("Cannot shrink");
   await expect(map.getByRole("button")).toHaveCount(25);
 });
+
+test("a size typed into the Grid size card before the page is interactive is kept", async ({
+  app,
+  page,
+}) => {
+  // The page streams its Grid size card, which becomes interactive after the
+  // page's root has hydrated: a field filled in between (a script, a fast
+  // thumb) was overwritten with the size the page was drawn with. The scripts
+  // are held back here so the field is filled in that gap every time.
+  const made = await makeBox(app, 5, 5);
+  const path = `/places/${made.box.box.code}/grid`;
+  await app.signIn(path);
+  await app.hydrated();
+
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.goto(path, { waitUntil: "commit" });
+  const columns = page.getByRole("spinbutton", { name: "Columns" });
+  await columns.fill("4");
+  await expect(columns).toHaveValue("4");
+  release();
+
+  // Interactive once a tap on the map is answered.
+  await expect(async () => {
+    await gridCell(page, "A1").click();
+    await expect(strip(page)).toHaveText(
+      "A1 chosen. Tap the opposite corner to choose more.",
+      { timeout: 1000 },
+    );
+  }).toPass();
+
+  // Nothing overwrote the field, and the resize the card sends is to 4 columns.
+  await expect(columns).toHaveValue("4");
+  await page.getByRole("button", { name: "Resize grid" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Remove 5 compartments?" }),
+  ).toBeVisible();
+});

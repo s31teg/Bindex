@@ -742,7 +742,7 @@ curl -X POST https://bindex.example.com/api/v1/availability \
 
 ## Locations
 
-One tree of places covers rooms, furniture, organiser boxes and their compartments. A **box** has a grid (`gridRows` by `gridCols`) whose cells are child places of kind `compartment`, named like a spreadsheet: column letter, then row number (`A1`, `B1`, `C2`). Merged cells have a span and a range name (`A3-C4`). A merge **hides** the cells it covers instead of deleting them: a hidden cell is a compartment with `archivedAt` set. It keeps its code, name and history, holds no stock, and is covered by the merged compartment (the one on the map). `GET /locations/{idOrCode}` of a hidden cell carries `mergedInto` (`{ id, code, name }` of the compartment that covers it), and a place's `children` list hidden cells as archived compartments only with `includeArchived=true`. A box's `grid.compartments` leave them out; each merged one carries `mergedFrom`, what a split would bring back (`["D3", "D4", "E3-F4"]`; `null` for a single cell and for a compartment merged before cells were hidden). Every tree node and place also carries `heightUnits` (null: nothing records a height yet) and, in the tree, `cellsPerUnit` (1 for a box with a grid, null for a place with none). A place's `kind` is one of `room`, `cabinet`, `drawer`, `shelf`, `box`, `compartment`, `other`.
+One tree of places covers rooms, furniture, organiser boxes and their compartments. A **box** has a grid (`gridRows` by `gridCols`) whose cells are child places of kind `compartment`, named like a spreadsheet: column letter, then row number (`A1`, `B1`, `C2`). Merged cells have a span and a range name (`A3-C4`). A merge **hides** the cells it covers instead of deleting them: a hidden cell is a compartment with `archivedAt` set. It keeps its code, name and history, holds no stock, and is covered by the merged compartment (the one on the map). `GET /locations/{idOrCode}` of a hidden cell carries `mergedInto` (`{ id, code, name }` of the compartment that covers it), and a place's `children` list hidden cells as archived compartments only with `includeArchived=true`. A box's `grid.compartments` leave them out; each merged one carries `mergedFrom`, what a split would bring back (`["D3", "D4", "E3-F4"]`; `null` for a single cell and for a compartment merged before cells were hidden). A **drawer, shelf or other place** can also have a grid: a **Gridfinity grid**, with **bins** (child places of kind `box`, with no grid of their own) placed on it by position and span. **A bin grid counts in cells of 21 mm, half a Gridfinity unit of 42 mm**: its `gridRows` and `gridCols`, and the `rowIdx`, `colIdx`, `rowSpan` and `colSpan` of every bin on it, are cells, so a 9 × 6 drawer is 18 × 12 and a bin 1 unit across and 5 deep spans 10 rows and 2 columns. The routes that name a size or a position for a bin grid (`grid`, `grid/resize`, `bins`) take **units of 42 mm in steps of 0.5**, counted from the back-left corner and 0-based (`col` 0 is column A, `row` 0 is row 1, the back), and answer in units too; everything else keeps the stored cells (the raw fields above, and the tree's), which is why a node says `cellsPerUnit`: 2 for a bin grid, 1 for an organiser box (whose cells are compartments, one each), `null` for a place with no grid. A place's kind never changes, so neither does its `cellsPerUnit`. A bin may have a **height** in Gridfinity units of 7 mm (`heightUnits`, a whole number from 1 to 30, or `null` when it is not recorded); only a box has one. Every tree node and place carries `heightUnits`, and in the tree `cellsPerUnit`. Moving a bin moves no stock: it keeps its stock rows, its code and its history. A place's `kind` is one of `room`, `cabinet`, `drawer`, `shelf`, `box`, `compartment`, `other`.
 
 ### `GET /locations` (read)
 
@@ -816,7 +816,7 @@ Fields: `name`, `rows`, `cols` (required), `parentId`, `notes`, `sort`.
 
 ### `GET /locations/{idOrCode}` (read)
 
-A place with its `path` (the whole way from the top of the tree, this place last), `ancestors` (the same without this place), `pathText`, its direct `children` and, when it is a box, its `grid`: every compartment with its span and the items in it, plus any `uncovered` cells and items stocked on the box itself. `includeArchived=true` includes archived children.
+A place with its `path` (the whole way from the top of the tree, this place last), `ancestors` (the same without this place), `pathText`, its direct `children` and, when it has a grid, its `grid`: for an organiser box every compartment with its span and the items in it, plus any `uncovered` cells and items stocked on the box itself; for a drawer, shelf or other place with a Gridfinity grid, the bins (below). `includeArchived=true` includes archived children.
 
 A box's `grid` carries the box's own `id`, `name` and `code` as well as `rows`, `cols`, its `compartments` (each with its `id`, `name`, `code`, `rowIdx`, `colIdx`, `rowSpan`, `colSpan` and `items`), the `uncovered` cells (`{rowIdx, colIdx}`) and the `items` stocked on the box itself. Archived items are left out of it.
 
@@ -848,11 +848,31 @@ curl https://bindex.example.com/api/v1/locations/19T337 -H "Authorization: Beare
 }
 ```
 
-For a place that is not a box, `grid` is `null`.
+For a place with no grid, `grid` is `null`.
+
+A **bin grid's** `grid` is told apart by `gridKind: "bins"` and `cellsPerUnit: 2`. It carries the place's `id`, `name` and `code`; `rows` and `cols` (cells) and `across` and `deep` (units, so 18 × 12 cells is 9 across and 6 deep, and a grid ending in half a unit is 9.5); `bins`, the bins on the grid row by row; `free`, the cells (`{rowIdx, colIdx}`) no bin covers; `freeUnits`, the free space in units of area (4 free cells make 1, so halves are decimals: 26.5); `offGrid`, the bins in the place that have no position (lifted out, or there before the grid); `items`, the items stocked on the place itself; `newBinHeight`, the height a new bin starts with (the newest bin's in this place or, while it has none, in any bin grid; `null` when there is none or it has none recorded); `nextBinNumber`, the number the next bin is named with (one more than the highest "Bin <n>" any child of the place has, a removed bin's too); and, for a reader written for organiser boxes, `compartments: []` and `uncovered: []`, which are always empty here. Each bin has its `id`, `code`, `name`, `parentId`, `archived`, `heightUnits`; its position and size in **cells** (`rowIdx`, `colIdx`, `rowSpan`, `colSpan`; `rowIdx` and `colIdx` are `null` off the grid) and in **units** (`col`, `row`, `across`, `deep`); `place`, the position in words (`A1-A5`, `B2, right half`, `D3-E4, left half of E`; `null` off the grid); `size` (`1×5`, `0.5×1`); and `items`, what is in the bin and in any place inside it (a part in two of them is one entry with the sum). A removed (archived) bin is not listed.
+
+```json
+{
+  "id": "5d2a...", "name": "Drawer 2", "code": "R4T9XW", "kind": "drawer", "heightUnits": null,
+  "grid": {
+    "id": "5d2a...", "name": "Drawer 2", "code": "R4T9XW", "gridKind": "bins", "cellsPerUnit": 2,
+    "rows": 12, "cols": 18, "across": 9, "deep": 6,
+    "bins": [
+      { "id": "a1c3...", "code": "Q7M2KD", "name": "Bin 1", "parentId": "5d2a...", "archived": false,
+        "rowIdx": 0, "colIdx": 0, "rowSpan": 10, "colSpan": 2, "col": 0, "row": 0, "across": 1, "deep": 5,
+        "place": "A1-A5", "size": "1×5", "heightUnits": 6,
+        "items": [ { "itemId": "2751...", "name": "2.5 mm hex driver", "spec": null, "qty": 1, "totalQty": 1, "minQty": null, "state": "ok" } ] }
+    ],
+    "free": [ { "rowIdx": 0, "colIdx": 2 }, "..." ], "freeUnits": 49, "offGrid": [], "items": [],
+    "newBinHeight": 6, "compartments": [], "uncovered": []
+  }
+}
+```
 
 ### `PATCH /locations/{idOrCode}` (write)
 
-Renames a place, edits its notes (`null` clears) or changes its `sort`. Answers with the place.
+Renames a place, edits its notes (`null` clears) or changes its `sort`. For a box it also takes `heightUnits`: a whole number from 1 to 30 (units of 7 mm), or `null` to clear it. A height that is not a whole number from 1 to 30 is `400` (`A height is a whole number of units of 7 mm, 1 to 30.`, in `details.issues`); a place that is not a box is `400` (`Only a bin has a height.`); an archived box is `409`. The height and the other fields are written together or not at all, and a height writes no stock movement and moves nothing. Answers with the place.
 
 ```sh
 curl -X PATCH https://bindex.example.com/api/v1/locations/19T337 \
@@ -868,7 +888,7 @@ curl -X PATCH https://bindex.example.com/api/v1/locations/19T337 \
 
 Deletes a place and everything beneath it, but only when nothing in that subtree has a stock row, any stock history or a stock check (the cells a merge hid count: a used one blocks deleting its box). Otherwise `409`. A compartment that covers hidden cells (`A3-B4 covers the hidden cells B3, A4 and B4. Split it first.`) and a hidden cell itself (`B3 is part of A3-B4. Split A3-B4 first`) are refused with `409`. The `message` names what blocks it, the place's own reasons first and then the places inside it, and ends with the next step that works:
 
-- A blocker is described as "it holds stock" (a quantity above 0), "it has an item assigned to it" (a stock row at quantity 0), "it has stock history" or "it has a stock check". The place itself is not counted among the places inside it: `it has a stock check, and 1 place in it has stock history (Box 05 / A1)`.
+- A blocker is described as "it holds stock" (a quantity above 0), "it has an item assigned to it" (a stock row at quantity 0), "it has stock history", "it has a stock check" or, for a bin of a Gridfinity grid, "it has a printed label" (a print that was not cancelled: the printed code must keep opening the bin, so it is archived, never deleted; a drawer holding such a bin is refused the same way). Organiser boxes and other places with a printed label are deleted as before. **A limit:** the guard looks at the bin's parent as it is now. A bin whose label was printed and that was then moved to a plain place, or whose drawer's grid was removed after it was lifted off, is a plain box again and is deleted like any box that never held stock; its printed code then opens nothing. The place itself is not counted among the places inside it: `it has a stock check, and 1 place in it has stock history (Box 05 / A1)`.
 - The places inside are listed by path, the first 5, then `; ...`. When they differ, the message names every reason found: `3 places in it hold stock, have stock history or have an item assigned to them (Office / A; Office / B; Office / C)`.
 - Only an assigned item blocks it: `Move the item assigned to it to another place first, then it can be deleted.`, with ` Or archive it instead.` added when archiving would work. (There is no "unassign" button in the app. A quantity-0 item is taken off a place by moving it elsewhere: Move on the item page, or the Where field in its edit form. Over the API it is `POST /stock/unassign`.)
 - Stock is on hand: `Move the stock out first, then archive it.` For a compartment: `Move the stock out first. A compartment that has been used stays part of its box and can be left empty.`
@@ -879,7 +899,7 @@ Deletes a place and everything beneath it, but only when nothing in that subtree
 | Field | Meaning |
 |---|---|
 | `archive` | Boolean. Archiving would work now: the place is not a compartment, is not archived, and has no stock on hand in it or below it. |
-| `next` | What will really work: `unassign` (only assigned items block it), `move-stock`, `archive`, `stays` (a used compartment stays part of its box) or `none`. |
+| `next` | What will really work: `unassign` (only assigned items block it), `move-stock`, `archive` (history, a stock check or a printed bin label blocks it), `stays` (a used compartment stays part of its box) or `none`. |
 | `stockOnHand` | Boolean. Stock is on hand in the place or below it. |
 | `locations` | The ids of up to 20 blocking places, the place itself first when it blocks. |
 
@@ -965,13 +985,75 @@ The same `409` refusals as the merge apply (an open check says `... then split.`
 
 ### `POST /locations/{boxIdOrCode}/resize` (write)
 
-Changes a box's grid: `{"rows": 3, "cols": 3}`. Growing adds compartments; shrinking removes those past the edge, but only if none has been used and no merged compartment straddles the edge. A merged compartment counts with the cells it hid: past the new edge it is removed (with them) only when none of them was ever used, and one that straddles the edge is refused (`Split it first`). This route does not ask before it shrinks a grid: the question is a sheet of the app, and a script that shrinks a grid means it.
+Changes an organiser box's grid: `{"rows": 3, "cols": 3}`. A drawer, shelf or other place with a Gridfinity grid is `400` (`Drawer 2 is a bin grid; resize it with POST /locations/{place}/grid/resize.`). Growing adds compartments; shrinking removes those past the edge, but only if none has been used and no merged compartment straddles the edge. A merged compartment counts with the cells it hid: past the new edge it is removed (with them) only when none of them was ever used, and one that straddles the edge is refused (`Split it first`). This route does not ask before it shrinks a grid: the question is a sheet of the app, and a script that shrinks a grid means it.
 
 ```json
 {
   "box": { "id": "5506f9e9-...", "gridRows": 3, "gridCols": 3, "...": "..." },
   "added": [ { "name": "A2", "...": "..." } ],
   "removed": []
+}
+```
+
+### `POST /locations/{placeIdOrCode}/grid` (write)
+
+Gives a drawer, shelf or other place a Gridfinity grid. The body is `{"across": 9, "deep": 6}` in units of 42 mm, whole or half (`9.5`): 1 to 24 across and 1 to 12 front to back. Every box already in the place that is not archived and has the footprint of one cell takes one unit (2 × 2 cells), off the grid: a box made in the drawer before its grid would otherwise read, in cells, as a 0.5 × 0.5 bin. `201` with the place (`id`, `code`, `name`, `kind`, `rows` and `cols` in cells, `across` and `deep` in units, `cellsPerUnit: 2`), `arrived` (the ids of the boxes that took one unit) and `undo`, `{ "removeGrid": true }` (`DELETE` below, which works while no bin is on the grid).
+
+Refused with `400`: an organiser box (`Box 01 is an organiser box; change its compartments with Merge or split.`), a room, a cabinet or a plain box (`A grid goes on a drawer, a shelf or another flat place.`), a size outside the limits or a number that is not a multiple of 0.5 (`Positions and sizes are in units of 42 mm, in steps of 0.5.`). `409` for a place that has a grid (`Drawer 2 already has a grid.`), an archived place and a place inside an archived place (`Drawer 2 is archived. Unarchive it first.`).
+
+```sh
+curl -X POST https://bindex.example.com/api/v1/locations/R4T9XW/grid \
+  -H "Authorization: Bearer bdx_..." -H "Content-Type: application/json" \
+  -d '{"across": 9, "deep": 6}'
+```
+
+```json
+{ "id": "5d2a...", "code": "R4T9XW", "name": "Drawer 2", "kind": "drawer", "rows": 12, "cols": 18, "across": 9, "deep": 6, "cellsPerUnit": 2, "arrived": [], "undo": { "removeGrid": true } }
+```
+
+### `DELETE /locations/{placeIdOrCode}/grid` (write)
+
+Takes the grid off a drawer, shelf or other place. `409` while any bin has a position on it (`Lift the bins off the grid first: 12 bins sit on it.`); an organiser box is `400`. The children's spans are left as they are (nothing reads the spans of a box in a plain place, and the next grid keeps them as one unit). The answer is the place (`rows`, `cols`, `across` and `deep` are `null`) and `undo`, `{ "addGrid": { "across": 9, "deep": 6 } }`.
+
+### `POST /locations/{placeIdOrCode}/grid/resize` (write)
+
+Changes a Gridfinity grid's size: `{"across": 10, "deep": 6, "at": {"cols": "left", "rows": "front"}}`, in units, whole or half. `at` says where the change is made (`cols`: `right` or `left`, `rows`: `front` or `back`; each defaults to `right` and `front`). At the right or the front nothing moves. At the left or the back every bin is shifted by the same amount, keeping its name, code and stock, so growing by a unit at the left puts every bin one column to the right. **A change of half a unit is made only at the right or the front**, because units are counted from the back-left corner: at the left or the back it is `400` (`A half unit can be added or removed only at the right or the front. Choose Right, or add a whole unit at the left.`, or `... Choose Front, or add a whole unit at the back.`). Shrinking is `409` while a bin sits in, or straddles, a line that would go (`Cannot shrink to 8 × 6: Bin 8 and Bin 12 sit in column I. Move or lift them out first.`). An organiser box is `400`. The answer is the place, as above, and `undo`: `{ "resizeGrid": { "across", "deep", "at" } }` (send it back to this route as the body), or `null` when the size did not change.
+
+### `POST /locations/{placeIdOrCode}/bins` (write)
+
+Changes the bins of a Gridfinity grid. The body is `{"changes": [...]}` (at most 500), applied in order **in one transaction**: if any change is refused, none is written. A change is an object with an `op` and, depending on it:
+
+| `op` | Fields | What it does |
+|---|---|---|
+| `add` | `rect`, optional `name`, optional `heightUnits` | Makes a box at `rect`, named `Bin <n>` (one more than the highest number any child of the place uses, archived ones too) or `name`, with a short code. |
+| `place` | `binId`, `rect` | Sets the bin's position and size: puts a lifted-out bin back, moves it, or changes its size. |
+| `moveTo` | `binId`, `parentId`, optional `rect`, optional `size` | Moves the bin under another place (`null` for the top level). With `rect`, and a target that has a Gridfinity grid, it is placed there at the size of `rect`; without, it is off the grid. A box arriving with a 1 × 1 cell footprint from a place that is not a bin grid takes one unit, unless `size` (`{across, deep}`, units) names the footprint it lands with instead; `size` and `rect` together are `400`. When a move changes the bin's footprint (the arrival rule, a `rect` of another size, a `size`) and the bin was not on a grid, its `undo` carries `size`, the footprint it had, so it goes back as it was. Refused while an open stock check covers the old or the new place. |
+| `liftOut` | `binId`, optional `size` | Clears the position; the bin stays in the place with its stock. `size` (`{across, deep}`, units) is the footprint it keeps off the grid; undo answers use it. |
+| `remove` | `binId`, optional `size` | Archives the bin (never deletes it) and clears its position; its label still opens it. Refused while it holds stock above 0 (`Bin 1 still holds 2.5 mm hex driver. Put it in another bin first.`) or an open stock check covers it. `size` is the footprint it keeps while removed (undo answers use it). |
+| `restore` | `binId`, optional `rect`, optional `ifTaken`, optional `size` | Brings a removed bin back, at `rect` when given; `size` is the footprint it has when it comes back off the grid. Refused while an open stock check covers the drawer (`A stock check of Drawer 2 is open. Finish or abandon it, then put the bin back.`), as a remove is. When those units are taken, `ifTaken: "offGrid"` (the default) leaves it off the grid and says so in `notes`; `"refuse"` is `409`. |
+| `delete` | `binId` | Deletes a bin that has no stock row, movement, check line or check, no photo, no place inside and no printed label (a cancelled print does not count). It is for the undo of an add; anything else is `409` (`Bin 1 is in use now. Lift it out or remove it instead.`). |
+| `setHeight` | `binId`, `heightUnits` | Sets the height (1 to 30) or clears it (`null`). Writes no movement and no position. |
+
+A position is `rect`: `{ "col", "row", "across", "deep" }` in **units of 42 mm** from the back-left corner, 0-based, each a multiple of 0.5 (a bin 1 across and 5 deep at the back-left is `{"col": 0, "row": 0, "across": 1, "deep": 5}`; the right half of unit F3 is `{"col": 5.5, "row": 2, "across": 0.5, "deep": 1}`). Anything else is `400` (`Positions and sizes are in units of 42 mm, in steps of 0.5.`), a rectangle outside the grid is `400` (`A1-A7 does not fit: the grid is 6 units front to back.`), and a bin over another is `409` (`Bin 4 does not fit at D4-E5: Bin 3 is in the way.`); a negative position or a size of 0 is `400` in units (`A position is 0 units or more, in units of 42 mm.`, `A size is more than 0 units, in units of 42 mm.`); a grid one unit across or deep says `1 unit`, not `1 units`. Several changes in one call see each other, and every position that changes is cleared before any is set, so two bins can swap places in one call. `heightUnits` is a whole number from 1 to 30 or `null`. An organiser box is `400` (`Box 01 is an organiser box; change its compartments with Merge or split.`), a place with no grid is `400` (`Drawer 2 has no grid. Add a grid first.`), an archived place is `409`. Two requests at once cannot leave a bin outside the grid or two over one cell: the loser is refused, with `That place on the grid is taken now; try again.` (`409`) if the database's index is what caught it. Every body is a strict object, so a misspelt field is `400`.
+
+The answer is `{ "gridId", "bins", "notes", "undo" }`:
+
+- `bins`: every bin the changes touched, as it is now, in the shape of a bin above (without `items`), cells and units.
+- `notes`: things to tell the owner that are not errors, such as `D4-E5 is taken now, so Bin 4 stays off the grid.`
+- `undo`: the exact reverse, in the same units, in the order to apply it; **send it back as `changes`** to this route on the same place and the grid, the bins' stock and the ledger are as they were. An undo that cannot be exact is refused rather than made inexact (a removed bin whose old units are now taken: `D4-E5 is taken now, so Bin 4 cannot go back there.`; the undo of an add after the bin was used or labelled: `Bin 1 is in use now. Lift it out or remove it instead.`). A `delete` has no undo (`[]`).
+
+```sh
+curl -X POST https://bindex.example.com/api/v1/locations/R4T9XW/bins \
+  -H "Authorization: Bearer bdx_..." -H "Content-Type: application/json" \
+  -d '{"changes": [{"op": "add", "rect": {"col": 0, "row": 0, "across": 1, "deep": 5}, "heightUnits": 6}]}'
+```
+
+```json
+{
+  "gridId": "5d2a...",
+  "bins": [ { "id": "a1c3...", "code": "Q7M2KD", "name": "Bin 1", "rowIdx": 0, "colIdx": 0, "rowSpan": 10, "colSpan": 2, "col": 0, "row": 0, "across": 1, "deep": 5, "place": "A1-A5", "size": "1×5", "heightUnits": 6, "...": "..." } ],
+  "notes": [],
+  "undo": [ { "op": "delete", "binId": "a1c3..." } ]
 }
 ```
 
@@ -1334,7 +1416,7 @@ curl "https://bindex.example.com/api/v1/labels/preview?itemId=Y2SFJW" -H "Author
 }
 ```
 
-`warnings` says things the owner should know: a line shortened to fit (`Line 1 is too long and was shortened to "..."`), a line that would print blank because ASCII folding leaves nothing printable, a smaller QR code because the address is long, an address too long for the label (then `svg` is `""`), or characters the QR code cannot carry. Printing needs the public address set (see [settings](#get-settings-and-put-settings-admin)), because it is what the QR code points at; without it the answer is a `400` that says so.
+`advice` is where to stick a bin's 35 × 15 mm label (`Stick it on the bin's label tab, where you see it from above, or on the front wall of a bin 3U or taller.`, or the side-wall sentence for a bin under one unit across) and `null` for every other label. `warnings` says things the owner should know: a line shortened to fit (`Line 1 is too long and was shortened to "..."`), a line that would print blank because ASCII folding leaves nothing printable, a smaller QR code because the address is long, an address too long for the label (then `svg` is `""`), or characters the QR code cannot carry. Printing needs the public address set (see [settings](#get-settings-and-put-settings-admin)), because it is what the QR code points at; without it the answer is a `400` that says so.
 
 ### `POST /labels/print` (print)
 

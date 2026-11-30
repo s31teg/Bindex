@@ -329,6 +329,7 @@ describe("PlacePicker", () => {
       description: null,
       path: "Office",
       boxId: null,
+      gridKind: null,
       depth: 0,
     },
     {
@@ -339,6 +340,7 @@ describe("PlacePicker", () => {
       description: null,
       path: "Office / Box 01",
       boxId: null,
+      gridKind: "organiser",
       depth: 1,
     },
     {
@@ -349,6 +351,7 @@ describe("PlacePicker", () => {
       description: null,
       path: "Office / Box 01 / B2",
       boxId: "b",
+      gridKind: null,
       depth: 2,
     },
   ];
@@ -439,6 +442,7 @@ describe("PickRow", () => {
     description: "Screws & Nuts",
     path: "Office / Box 01",
     boxId: null,
+    gridKind: "organiser",
     depth: 1,
   };
 

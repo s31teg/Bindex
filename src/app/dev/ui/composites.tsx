@@ -18,6 +18,7 @@ import { LabelPreview } from "@/components/label-preview";
 import { MovementList, MovementRow } from "@/components/movement-row";
 import { PhoneHeader } from "@/components/phone-header";
 import { EmptyPhoto, PhotoFrame } from "@/components/photo-frame";
+import { type BinData, toBinMap } from "@/components/places/bin-model";
 import { PlaceName } from "@/components/places/place-name";
 import {
   PrinterChip,
@@ -42,6 +43,7 @@ import {
   SegmentedControl,
   StockGlyph,
 } from "@/components/ui";
+import { binMapAxes } from "@/lib/bin-grid";
 import { layoutGrid } from "@/lib/grid";
 import { partLabel, placeLabel, toolLabel } from "@/lib/labels/data";
 import { fitLabel } from "@/lib/labels/fit";
@@ -51,7 +53,7 @@ import {
   PLACE_TEMPLATE,
   TOOL_TEMPLATE,
 } from "@/lib/labels/templates";
-import { SelectableMap } from "./composites-client";
+import { SelectableBinMap, SelectableMap } from "./composites-client";
 
 const BASE_URL = "https://bindex.example.com";
 
@@ -329,6 +331,70 @@ const BOX_01 = fillBox(4, 6, [
   },
   { id: "e3", rowIdx: 2, colIdx: 4, rowSpan: 2, colSpan: 2, state: "empty" },
 ]);
+
+/** One tool in a bin of the sample drawer, for the bin-grid map. */
+function toolIn(name: string): BinData["items"] {
+  return [
+    {
+      itemId: `item-${name}`,
+      name,
+      spec: null,
+      material: null,
+      qty: 1,
+      minQty: null,
+      state: "ok",
+      unit: "pcs",
+      kind: "tool",
+      href: "#",
+    },
+  ];
+}
+
+/** A bin of the sample drawer, in cells (two to a unit): col, row, across and deep are in units. */
+function sampleBin(
+  id: string,
+  name: string,
+  col: number,
+  row: number,
+  across: number,
+  deep: number,
+  items: BinData["items"] = [],
+  heightUnits: number | null = null,
+): BinData {
+  return {
+    id,
+    code: null,
+    name,
+    rowIdx: row * 2,
+    colIdx: col * 2,
+    rowSpan: deep * 2,
+    colSpan: across * 2,
+    place: null,
+    size: `${across}×${deep}`,
+    heightUnits,
+    items,
+  };
+}
+
+/** Drawer 2 of design/screens.md: a 9 × 6 grid with 12 bins, two 0.5 × 1 bins in F3 and 27 units free. */
+const DRAWER_2_BINS: BinData[] = [
+  sampleBin("b1", "Bin 1", 0, 0, 1, 5, toolIn("2.5 mm hex driver"), 6),
+  sampleBin("b2", "Bin 2", 1, 0, 1, 5, toolIn("3 mm hex driver"), 6),
+  sampleBin("b3", "Bin 3", 2, 0, 1, 5, toolIn("T10 Torx driver"), 6),
+  sampleBin("b4", "Bin 4", 3, 0, 2, 2, [], 6),
+  sampleBin("b5", "Bin 5", 5, 0, 1, 1, [], 3),
+  sampleBin("b6", "Bin 6", 6, 0, 1, 1, [], 3),
+  sampleBin("b9", "Bin 9", 5, 1, 1, 1, [], 3),
+  sampleBin("b10", "Bin 10", 6, 1, 1, 1, [], 3),
+  {
+    ...sampleBin("b13", "Bin 13", 5, 2, 0.5, 1, [], 3),
+    colIdx: 10,
+  },
+  {
+    ...sampleBin("b14", "Bin 14", 5.5, 2, 0.5, 1, [], 3),
+    colIdx: 11,
+  },
+];
 
 /** Box 02, with the sample low and out parts. */
 const BOX_02 = fillBox(3, 6, [
@@ -714,6 +780,33 @@ export function PhoneComposites() {
             </li>
           ))}
         </ul>
+      </Group>
+
+      <Group title="Bin grid · Drawer 2, 9 × 6 units, a split unit (F) and free units dashed">
+        <InverseBar meta="9×6">Drawer 2 · Garage / Tool cabinet</InverseBar>
+        <SelectableBinMap
+          rows={12}
+          cols={18}
+          bins={toBinMap(DRAWER_2_BINS)}
+          axes={binMapAxes(
+            12,
+            18,
+            DRAWER_2_BINS.flatMap((b) =>
+              b.rowIdx === null || b.colIdx === null
+                ? []
+                : [
+                    {
+                      rowIdx: b.rowIdx,
+                      colIdx: b.colIdx,
+                      rowSpan: b.rowSpan,
+                      colSpan: b.colSpan,
+                    },
+                  ],
+            ),
+          )}
+          label="Drawer 2 bins, back at the top"
+        />
+        <CompartmentMapKey free />
       </Group>
 
       <Group title="Compartment map · Box 02, selected + low and selected + out">

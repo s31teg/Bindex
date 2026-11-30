@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { partDrawing } from "@/lib/part-picture";
 import { type ActionContext, runAction } from "@/server/actions";
 import { ConflictError, ValidationError } from "@/server/errors";
+import { addGrid, arrangeBins } from "@/server/services/bins";
+import { createLocation } from "@/server/services/locations";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
 import { makeItem, makeMovement } from "../../../../test/helpers/factories";
 import {
@@ -645,5 +647,63 @@ describe("through runAction", () => {
         message: expect.stringContaining("already a place called"),
       },
     });
+  });
+});
+
+describe("the map of a drawer with a grid", () => {
+  it("gives the bins in cells, named, marked as a bin grid, with what each holds", async () => {
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+    });
+    await addGrid(t.db, drawer.id, 12, 18);
+    const made = await arrangeBins(t.db, drawer.id, [
+      { op: "add", rect: { rowIdx: 0, colIdx: 0, rowSpan: 10, colSpan: 2 } },
+      { op: "add", rect: { rowIdx: 4, colIdx: 11, rowSpan: 2, colSpan: 1 } },
+    ]);
+    const [one] = made.bins;
+    if (!one) throw new Error("no bins");
+    const item = await makeItem(t.db, {
+      kind: "tool",
+      name: "T10 Torx driver",
+    });
+    await makeMovement(t.db, item.id, one.id, 1);
+
+    const map = await boxMapHandler({ boxId: drawer.id }, ctx());
+    expect(map).toMatchObject({ gridKind: "bins", rows: 12, cols: 18 });
+    expect(map.compartments).toHaveLength(2);
+    expect(map.compartments[0]).toMatchObject({
+      id: one.id,
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 10,
+      colSpan: 2,
+      name: "Bin 1",
+      spoken: "Bin 1, A1-A5",
+      state: "occupied",
+      itemName: "T10 Torx driver",
+    });
+    expect(map.compartments[1]).toMatchObject({
+      name: "Bin 2",
+      spoken: "Bin 2, F3, right half",
+      state: "empty",
+    });
+  });
+
+  it("keeps an organiser box's map and marks it as one", async () => {
+    const made = await createBoxHandler(
+      { name: "Box 01", rows: 2, cols: 2 },
+      ctx(),
+    );
+    const map = await boxMapHandler({ boxId: made.id }, ctx());
+    expect(map.gridKind).toBe("organiser");
+    expect(map.compartments.map((c) => c.id)).toHaveLength(4);
+  });
+
+  it("refuses a place that has no grid, as before", async () => {
+    const shelf = await createLocation(t.db, { kind: "shelf", name: "Shelf" });
+    await expect(
+      boxMapHandler({ boxId: shelf.id }, ctx()),
+    ).rejects.toBeTruthy();
   });
 });

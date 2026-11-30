@@ -21,6 +21,7 @@ import {
   stockMovements,
 } from "../db/schema";
 import { ConflictError, ValidationError } from "../errors";
+import { addGrid, arrangeBins } from "./bins";
 import {
   createRun,
   MAX_RUN_LINES,
@@ -1582,5 +1583,160 @@ describe("runDone", () => {
     ).toHaveLength(1);
     // reading it writes nothing
     expect(await countOf("items")).toBe(3);
+  });
+});
+
+describe("a drawer with a grid", () => {
+  /** A drawer with a 4 x 2 unit grid and three bins: Bin 1 and Bin 2 on it, Bin 3 off it. */
+  async function gridded() {
+    const room = await createLocation(t.db, { kind: "room", name: "Garage" });
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+      parentId: room.id,
+    });
+    await addGrid(t.db, drawer.id, 4, 8);
+    const made = await arrangeBins(t.db, drawer.id, [
+      { op: "add", rect: { rowIdx: 0, colIdx: 0, rowSpan: 2, colSpan: 2 } },
+      { op: "add", rect: { rowIdx: 0, colIdx: 2, rowSpan: 2, colSpan: 2 } },
+      { op: "add", rect: { rowIdx: 2, colIdx: 0, rowSpan: 2, colSpan: 2 } },
+    ]);
+    const [one, two, three] = made.bins;
+    if (!one || !two || !three) throw new Error("no bins");
+    await arrangeBins(t.db, drawer.id, [{ op: "liftOut", binId: three.id }]);
+    return { drawer, one, two, three };
+  }
+
+  it("is a place with a map: its page, and a bin on its grid, name it", async () => {
+    const { drawer, one, three } = await gridded();
+    const asDrawer = await runSetup(t.db, {
+      place: drawer.id,
+      kind: null,
+      step: "what",
+    });
+    expect(asDrawer.place).toMatchObject({ id: drawer.id, isBox: true });
+    // a bin with a spot is its drawer, as a compartment is its box
+    const asBin = await runSetup(t.db, {
+      place: one.id,
+      kind: null,
+      step: "what",
+    });
+    expect(asBin.place).toMatchObject({ id: drawer.id, isBox: true });
+    // a bin off the grid is a plain place
+    const off = await runSetup(t.db, {
+      place: three.id,
+      kind: null,
+      step: "what",
+    });
+    expect(off.place).toMatchObject({ id: three.id, isBox: false });
+  });
+
+  it("leaves the bins that have a spot out of the places to choose, and keeps the drawer and a bin off the grid", async () => {
+    const { three } = await gridded();
+    const setup = await runSetup(t.db, {
+      place: null,
+      kind: null,
+      step: "what",
+    });
+    expect(setup.places.map((p) => p.path)).toEqual([
+      "Garage",
+      "Garage / Drawer 2",
+      `Garage / Drawer 2 / ${three.name}`,
+    ]);
+  });
+
+  it("refuses a line in a bin that holds something, and two lines in one bin, without share", async () => {
+    const { one, two } = await gridded();
+    const held = await makeItem(t.db, { name: "Hex Nut", spec: "M5" });
+    await makeMovement(t.db, held.id, two.id, 4);
+    const request = (share: boolean) => ({
+      lines: [
+        line({
+          name: "SHCS Machine Screw",
+          spec: "M4×6",
+          placement: { locationId: one.id, quantity: 0 },
+        }),
+        line({
+          name: "SHCS Machine Screw",
+          spec: "M4×8",
+          placement: { locationId: two.id, quantity: 0, share },
+        }),
+        line({
+          name: "SHCS Machine Screw",
+          spec: "M4×10",
+          placement: { locationId: one.id, quantity: 0, share },
+        }),
+      ],
+    });
+    const error = await refusal(createRun(t.db, request(false), "user:test"));
+    expect((error as ConflictError).details).toEqual({
+      lines: [
+        { index: 1, code: "now_used", place: two.name, holds: "Hex Nut M5" },
+        { index: 2, code: "twice", place: one.name },
+      ],
+    });
+    expect(await t.db.select().from(items)).toHaveLength(1); // only the one that was there
+    const shared = await createRun(t.db, request(true), "user:test");
+    expect(shared.lines.map((l) => l.status)).toEqual([
+      "created",
+      "created",
+      "created",
+    ]);
+    expect(
+      await t.db.select().from(stock).where(eq(stock.locationId, two.id)),
+    ).toHaveLength(2);
+  });
+
+  it("does not count a bin off the grid, or a box in a plain place, as a space on a map", async () => {
+    const { three } = await gridded();
+    const held = await makeItem(t.db, { name: "Hex Nut", spec: "M5" });
+    await makeMovement(t.db, held.id, three.id, 4);
+    // a plain place takes any number of lines
+    const made = await createRun(
+      t.db,
+      {
+        lines: [
+          line({
+            name: "SHCS Machine Screw",
+            spec: "M4×6",
+            placement: { locationId: three.id, quantity: 0 },
+          }),
+          line({
+            name: "SHCS Machine Screw",
+            spec: "M4×8",
+            placement: { locationId: three.id, quantity: 0 },
+          }),
+        ],
+      },
+      "user:test",
+    );
+    expect(made.lines.map((l) => l.status)).toEqual(["created", "created"]);
+  });
+
+  it("suggests the drawer for a kind whose parts are in its bins", async () => {
+    const { drawer, one, two } = await gridded();
+    for (const [bin, spec] of [
+      [one, "M4×6"],
+      [two, "M4×8"],
+    ] as const) {
+      await createItem(
+        t.db,
+        {
+          kind: "part",
+          name: "SHCS Machine Screw",
+          spec,
+          placement: { locationId: bin.id, quantity: 3 },
+        },
+        "user:test",
+      );
+    }
+    const grid = await runGrid(t.db, { kind: "machine-screw" });
+    expect(grid.suggestedPlaceId).toBe(drawer.id);
+    // and a drawer chosen as the place is a place with a map for the split's default
+    const inDrawer = await runGrid(t.db, {
+      kind: "machine-screw",
+      placeId: drawer.id,
+    });
+    expect(inDrawer.suggestedPlaceId).toBe(drawer.id);
   });
 });

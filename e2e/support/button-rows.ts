@@ -225,9 +225,21 @@ export async function buttonProblems(
       if (controls.length === 0) {
         problems.push("no button was found to look at");
       }
+      // Buttons that are not the Button component (a link-style action, an icon button): only listed, for a person reading the log.
+      const others: string[] = [];
+      for (const el of document.querySelectorAll(
+        "button:not([data-size]):not([data-stepper])",
+      )) {
+        if (el.closest("[role=group], [role=img]")) continue;
+        const rect = visible(el);
+        if (!rect) continue;
+        others.push(
+          `${nameOf(el)} (${Math.round(rect.width)} x ${Math.round(rect.height)} px, not Button)`,
+        );
+      }
       return {
         problems,
-        seen: controls.map((c) => `${label(c)}`),
+        seen: [...controls.map((c) => `${label(c)}`), ...others],
       };
     },
     { allowed: WAY_FORWARD, takePhoto: TAKE_PHOTO, tolerance: 0.5 },

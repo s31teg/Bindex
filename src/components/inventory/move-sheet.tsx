@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import { PlacePicker } from "@/components/places/place-picker";
 import { BottomSheet, Button, QuantityStepper } from "@/components/ui";
-import type { PlaceOption } from "@/lib/place-options";
+import { isMapSpace, type PlaceOption } from "@/lib/place-options";
 import type { PlaceStock } from "./stock-model";
 
 export type MoveSheetProps = {
@@ -17,6 +17,13 @@ export type MoveSheetProps = {
   /** Called with the chosen place and how many to move. */
   onMove: (toLocationId: string, quantity: number) => void;
 };
+
+/** The primary of the sheet: "Move", or "Move to Bin 4" when the destination is a bin chosen on a drawer's map. */
+export function moveLabel(destination: PlaceOption | undefined): string {
+  return destination && destination.kind === "box" && isMapSpace(destination)
+    ? `Move to ${destination.name}`
+    : "Move";
+}
 
 /**
  * "Move": choose a destination and how many. A place that holds none has
@@ -52,6 +59,8 @@ function MoveForm({
     {},
   );
   const empty = place.quantity === 0;
+  const [chosenId, setChosenId] = useState("");
+  const primary = moveLabel(destinations.find((o) => o.id === chosenId));
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -89,7 +98,7 @@ function MoveForm({
             Cancel
           </Button>
           <Button type="submit" form={formId} variant="primary" size="lg">
-            Move
+            {primary}
           </Button>
         </>
       }
@@ -105,6 +114,7 @@ function MoveForm({
           label="Move to"
           places={destinations}
           error={errors.place}
+          onChange={setChosenId}
           required
         />
         {!empty && (

@@ -1,5 +1,8 @@
 import { z } from "zod";
+import { isBinGrid } from "@/lib/grid";
 import { boolQuery, idOrCodeParam, locationFor, route } from "@/server/http";
+import { heightSchema } from "@/server/http/bin-units";
+import { getBinGrid, setHeight } from "@/server/services/bins";
 import {
   deleteLocation,
   getBoxGrid,
@@ -9,7 +12,11 @@ import {
 
 /**
  * A place by id or short code. GET answers with the place, its path, its
- * children and, for a box with a grid, the grid with each compartment's items.
+ * children and its grid: an organiser box's compartments with their items, or a
+ * Gridfinity grid's bins (from a drawer, shelf or other place with a grid; its
+ * raw rows, columns and positions count cells of 21 mm, and `across`, `deep`,
+ * `col`, `row` and `size` are in units of 42 mm). PATCH also takes
+ * `heightUnits` for a box.
  */
 
 const params = z.object({ idOrCode: idOrCodeParam });
@@ -24,7 +31,9 @@ export const GET = route({
     const grid =
       location.kind === "box" && location.gridRows !== null
         ? await getBoxGrid(db, location.id)
-        : null;
+        : isBinGrid(location)
+          ? await getBinGrid(db, location.id)
+          : null;
     return { ...location, children, grid };
   },
 });
@@ -36,9 +45,18 @@ export const PATCH = route({
     name: z.string().optional(),
     notes: z.string().nullable().optional(),
     sort: z.number().optional(),
+    heightUnits: heightSchema.optional(),
   }),
-  handler: async ({ db, params, body }) =>
-    updateLocation(db, (await locationFor(db, params.idOrCode)).id, body),
+  handler: async ({ db, params, body }) => {
+    const id = (await locationFor(db, params.idOrCode)).id;
+    const { heightUnits, ...rest } = body;
+    if (heightUnits === undefined) return updateLocation(db, id, rest);
+    // The height and the other fields are written together or not at all.
+    return db.transaction(async (tx) => {
+      await setHeight(tx, id, heightUnits);
+      return updateLocation(tx, id, rest);
+    });
+  },
 });
 
 export const DELETE = route({

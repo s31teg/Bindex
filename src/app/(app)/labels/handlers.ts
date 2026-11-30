@@ -174,14 +174,20 @@ function rollRefusal(error: RollMismatchError, load: LabelSize): Note {
 }
 
 /**
- * The label block of an item: the same data the item page renders its Label
- * card from, for the sheet that opens in a compartment.
+ * The label block of an item or a place: the same data the item or place page
+ * renders its Label card from, for the sheet that opens in a compartment or
+ * on a bin of a drawer.
  */
 export async function loadLabelBlockHandler(
   data: In<typeof loadLabelBlockSchema>,
   { db }: Ctx,
 ): Promise<LabelBlockData> {
-  return loadLabelBlock(db, { itemId: data.itemId });
+  return loadLabelBlock(
+    db,
+    "itemId" in data
+      ? { itemId: data.itemId }
+      : { locationId: data.locationId },
+  );
 }
 
 export async function printLabelHandler(

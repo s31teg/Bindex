@@ -155,7 +155,8 @@ export function ToastProvider({
           } as CSSProperties
         }
       >
-        <div className="pointer-events-auto w-full max-w-md">
+        {/* data-toast-box: the box a toast takes (no height while none shows), for a screen that keeps a field clear of it (keep-above-toast.ts). */}
+        <div data-toast-box="" className="pointer-events-auto w-full max-w-md">
           <output className="block" aria-live="polite" aria-atomic="true">
             {current && region === "status" && (
               <ToastView

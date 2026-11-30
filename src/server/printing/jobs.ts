@@ -12,7 +12,14 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
+import {
+  binLabelAdvice,
+  binLabelFull,
+  binLabelText,
+  gridLabelText,
+} from "@/lib/bin-grid";
 import type { LocationKind, PrintJobStatus } from "@/lib/domain";
+import { gridKind, isBinGrid } from "@/lib/grid";
 import {
   buildLabelUrl,
   checkQrPayload,
@@ -33,6 +40,7 @@ import {
   largePlace,
   largeTool,
   layoutFor,
+  PLACE_TEMPLATE,
   parseJobTemplate,
   partLabel,
   placeLabel,
@@ -115,6 +123,11 @@ export interface LabelSource {
   /** The base (8 dots/mm) template; the generators scale it to the printer. */
   template: LabelTemplate;
   text: LabelText;
+  /**
+   * Where to stick the label, for a bin's 35 x 15 mm label (shown under the
+   * label); null for every other label.
+   */
+  advice: string | null;
   /** What a 50 x 40 mm label says (its hero is the name); null for a 35 x 15 mm label. */
   large: LargeContent | null;
   code: string;
@@ -150,14 +163,44 @@ function pathTail(ancestors: readonly string[]): string {
   return kept.join(" / ");
 }
 
-function placeKindText(location: {
+/** How many characters the third line of a 35 x 15 mm place label holds (design/label-spec.json). */
+const PLACE_META_CHARS =
+  PLACE_TEMPLATE.fields.find((field) => field.id === "meta")?.sizes[0]
+    ?.maxChars ?? 13;
+
+type PlaceKindInput = {
   kind: LocationKind;
   gridRows: number | null;
   gridCols: number | null;
-}): string {
+  rowSpan: number;
+  colSpan: number;
+  heightUnits: number | null;
+};
+
+/** What a place is, for the kind line of its label, built once for both label sizes. */
+function placeKindText(
+  location: PlaceKindInput,
+  parent: Pick<PlaceKindInput, "kind" | "gridRows" | "gridCols"> | null,
+  options: { compact: boolean },
+): string {
+  if (gridKind(location) === "bins") {
+    // A drawer, shelf or other place with a Gridfinity grid: its size in units.
+    return gridLabelText(
+      location.gridRows as number,
+      location.gridCols as number,
+    );
+  }
   if (location.gridRows !== null && location.gridCols !== null) {
     // Columns × rows, the way the map is read (A–F across, 1–4 down): 6×4.
     return `ORGANISER ${location.gridCols}×${location.gridRows}`;
+  }
+  if (location.kind === "box" && parent !== null && isBinGrid(parent)) {
+    // A bin: its size and height. The 35 x 15 mm label's third line holds 13
+    // characters, so "BIN " and then the height are left out when it is longer;
+    // the 50 x 40 mm label has the room, and fits what it is given.
+    return options.compact
+      ? binLabelText(location, location.heightUnits, PLACE_META_CHARS)
+      : binLabelFull(location, location.heightUnits);
   }
   return PLACE_KIND_TEXT[location.kind];
 }
@@ -170,7 +213,8 @@ function placeKindText(location: {
  * - A tool: the tool template, the name wrapped over two lines, then its spec
  *   (else its brand, else its category).
  * - A place: its name, the tail of its path and what it is (a box with a grid
- *   reads "ORGANISER 6×4": columns × rows).
+ *   reads "ORGANISER 6×4": columns × rows; a drawer with a Gridfinity grid
+ *   "GRID 9×6"; a bin "BIN 1×5 6U": its size and, when it has one, its height).
  *
  * Throws NotFoundError for an unknown id, and a ValidationError telling the
  * owner to set the address in Settings when there is no public base URL.
@@ -222,6 +266,7 @@ export async function labelDataFor(
       template:
         size === "50x40" ? LARGE_TEMPLATES[text.kind] : getTemplate(text.kind),
       text,
+      advice: null,
       large:
         size === "50x40"
           ? item.kind === "tool"
@@ -257,23 +302,44 @@ export async function labelDataFor(
   const baseUrl = await requireBaseUrl(db);
   const code =
     location.code ?? (await allocateCode(db, { locationId: location.id }));
+  const [parent] = location.parentId
+    ? await db
+        .select({
+          kind: locations.kind,
+          gridRows: locations.gridRows,
+          gridCols: locations.gridCols,
+          rowSpan: locations.rowSpan,
+          colSpan: locations.colSpan,
+          heightUnits: locations.heightUnits,
+        })
+        .from(locations)
+        .where(eq(locations.id, location.parentId))
+    : [];
+  const isBin =
+    location.kind === "box" &&
+    location.gridRows === null &&
+    parent !== undefined &&
+    isBinGrid(parent);
   const text = placeLabel({
     name: location.name,
     pathTail: pathTail(location.ancestors.map((node) => node.name)),
-    kindText: placeKindText(location),
+    kindText: placeKindText(location, parent ?? null, { compact: true }),
   });
   return {
     kind: "place",
     size,
     template: size === "50x40" ? LARGE_TEMPLATES.place : getTemplate("place"),
     text,
+    advice: isBin && size === "35x15" ? binLabelAdvice(location) : null,
     large:
       size === "50x40"
         ? largePlace({
             name: location.name,
             notes: location.notes,
             ancestors: location.ancestors.map((node) => node.name),
-            kindText: placeKindText(location),
+            kindText: placeKindText(location, parent ?? null, {
+              compact: false,
+            }),
             code,
           })
         : null,
@@ -321,6 +387,8 @@ export interface LabelPreview {
   tier: string;
   /** The fitted lines, as they will be printed. */
   lines: readonly string[];
+  /** Where to stick a bin's 35 x 15 mm label; null for every other label. */
+  advice: string | null;
   /** Things the owner should know: a shortened line, a smaller QR, a QR that cannot be made. */
   warnings: string[];
   widthMm: number;
@@ -382,6 +450,7 @@ export async function previewFor(
     size: source.size,
     tier: fitted.tier,
     lines: fitted.lines,
+    advice: source.advice,
     warnings,
     widthMm: layout.width / dpmm,
     heightMm: layout.height / dpmm,

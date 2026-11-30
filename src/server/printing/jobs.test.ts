@@ -2758,3 +2758,218 @@ describe("previews and browser prints of the 50 × 40 mm label", () => {
     expect(large.status).toBe("browser");
   });
 });
+
+describe("the labels of a drawer's grid and its bins", () => {
+  async function gridDrawer(rows = 12, cols = 18, name = "Drawer 2") {
+    return makeLocation(t.db, {
+      kind: "drawer",
+      name,
+      gridRows: rows,
+      gridCols: cols,
+    });
+  }
+  const binIn = (
+    parentId: string,
+    overrides: Partial<
+      typeof import("@/server/db/schema").locations.$inferInsert
+    > = {},
+  ) =>
+    makeLocation(t.db, {
+      kind: "box",
+      name: "Bin 1",
+      parentId,
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 10,
+      colSpan: 2,
+      ...overrides,
+    });
+  const kindLine = async (locationId: string, size?: "35x15" | "50x40") =>
+    (await labelDataFor(t.db, { locationId }, { size })).text.lines[2];
+
+  it("a drawer with a grid reads GRID with its size in units, a half unit as .5", async () => {
+    const whole = await gridDrawer(12, 18);
+    expect(await kindLine(whole.id)).toBe("GRID 9×6");
+    const half = await gridDrawer(12, 19, "Drawer 3");
+    expect(await kindLine(half.id)).toBe("GRID 9.5×6");
+    const deep = await gridDrawer(13, 18, "Drawer 4");
+    expect(await kindLine(deep.id)).toBe("GRID 9×6.5");
+  });
+
+  it("a bin reads BIN, its size and its height, the three lines of the label", async () => {
+    const drawer = await gridDrawer();
+    const bin = await binIn(drawer.id, { heightUnits: 6 });
+    const data = await labelDataFor(t.db, { locationId: bin.id });
+    expect(data.text.lines).toEqual(["BIN 1", "DRAWER 2", "BIN 1×5 6U"]);
+    expect(data.advice).toBe(
+      "Stick it on the bin's label tab, where you see it from above, or on the front wall of a bin 3U or taller.",
+    );
+  });
+
+  it("a bin with no height reads BIN 1×5 and a half bin BIN 0.5×1 3U", async () => {
+    const drawer = await gridDrawer();
+    const plain = await binIn(drawer.id);
+    expect(await kindLine(plain.id)).toBe("BIN 1×5");
+    const half = await binIn(drawer.id, {
+      name: "Bin 14",
+      rowIdx: 4,
+      colIdx: 11,
+      rowSpan: 2,
+      colSpan: 1,
+      heightUnits: 3,
+    });
+    expect(await kindLine(half.id)).toBe("BIN 0.5×1 3U");
+  });
+
+  it("leaves BIN out when the line is longer than 13 characters", async () => {
+    const drawer = await gridDrawer();
+    const bin = await binIn(drawer.id, {
+      name: "Bin 3",
+      rowIdx: 4,
+      colIdx: 4,
+      rowSpan: 3,
+      colSpan: 3,
+      heightUnits: 6,
+    });
+    // "BIN 1.5×1.5 6U" is 14 characters.
+    expect(await kindLine(bin.id)).toBe("1.5×1.5 6U");
+    const unmeasured = await binIn(drawer.id, {
+      name: "Bin 4",
+      rowIdx: 8,
+      colIdx: 8,
+      rowSpan: 3,
+      colSpan: 3,
+    });
+    expect(await kindLine(unmeasured.id)).toBe("BIN 1.5×1.5");
+  });
+
+  it("a bin off the grid is still a bin, and a bin moved to a shelf prints what a box prints", async () => {
+    const drawer = await gridDrawer();
+    const off = await binIn(drawer.id, {
+      rowIdx: null,
+      colIdx: null,
+      heightUnits: 6,
+    });
+    expect(await kindLine(off.id)).toBe("BIN 1×5 6U");
+    const shelf = await makeLocation(t.db, { kind: "shelf", name: "Shelf A" });
+    const moved = await makeLocation(t.db, {
+      kind: "box",
+      name: "Bin 9",
+      parentId: shelf.id,
+      rowSpan: 10,
+      colSpan: 2,
+      heightUnits: 6,
+    });
+    const data = await labelDataFor(t.db, { locationId: moved.id });
+    expect(data.text.lines[2]).toBe("BOX");
+    expect(data.advice).toBeNull();
+  });
+
+  it("an organiser box still reads ORGANISER 6×4, also on a grid, where its height is not printed", async () => {
+    const room = await makeLocation(t.db, { kind: "room", name: "Workshop" });
+    const alone = await makeLocation(t.db, {
+      kind: "box",
+      name: "Organiser 03",
+      parentId: room.id,
+      gridRows: 4,
+      gridCols: 6,
+    });
+    expect(await kindLine(alone.id)).toBe("ORGANISER 6×4");
+    const drawer = await gridDrawer();
+    const placed = await makeLocation(t.db, {
+      kind: "box",
+      name: "Dividers",
+      parentId: drawer.id,
+      gridRows: 1,
+      gridCols: 3,
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 2,
+      colSpan: 6,
+      heightUnits: 3,
+    });
+    const data = await labelDataFor(t.db, { locationId: placed.id });
+    expect(data.text.lines[2]).toBe("ORGANISER 3×1");
+    expect(data.advice).toBeNull();
+  });
+
+  it("a drawer, a shelf and a plain box without a grid read what they read before", async () => {
+    const drawer = await makeLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 1",
+    });
+    const box = await makeLocation(t.db, {
+      kind: "box",
+      name: "Box 1",
+      parentId: drawer.id,
+    });
+    expect(await kindLine(drawer.id)).toBe("DRAWER");
+    expect(await kindLine(box.id)).toBe("BOX");
+  });
+
+  it("the 50 × 40 mm label gets the full text, not shortened by the 13-character rule", async () => {
+    const drawer = await gridDrawer();
+    const bin = await binIn(drawer.id, {
+      name: "Bin 3",
+      rowIdx: 4,
+      colIdx: 4,
+      rowSpan: 3,
+      colSpan: 3,
+      heightUnits: 6,
+    });
+    const large = await labelDataFor(
+      t.db,
+      { locationId: bin.id },
+      { size: "50x40" },
+    );
+    expect(large.large?.pieces.map((piece) => piece.text)).toContain(
+      "BIN 1.5×1.5 6U",
+    );
+    expect(large.advice).toBeNull();
+    // The drawer's own label, too.
+    const drawerLarge = await labelDataFor(
+      t.db,
+      { locationId: drawer.id },
+      { size: "50x40" },
+    );
+    expect(drawerLarge.large?.pieces.map((piece) => piece.text)).toContain(
+      "GRID 9×6",
+    );
+  });
+
+  it("previewFor carries the advice for a bin's 35 × 15 mm label, a different one under one unit across, and none for the large label", async () => {
+    const drawer = await gridDrawer();
+    const bin = await binIn(drawer.id, { heightUnits: 6 });
+    const narrow = await binIn(drawer.id, {
+      name: "Bin 14",
+      rowIdx: 4,
+      colIdx: 11,
+      rowSpan: 2,
+      colSpan: 1,
+    });
+    const plain = await previewFor(t.db, { locationId: bin.id });
+    expect(plain.advice).toBe(
+      "Stick it on the bin's label tab, where you see it from above, or on the front wall of a bin 3U or taller.",
+    );
+    // The printer prints plain letters: the multiplication sign is folded to x.
+    expect(plain.lines[2]).toBe("BIN 1x5 6U");
+    expect((await previewFor(t.db, { locationId: narrow.id })).advice).toBe(
+      "Stick it on the side wall or on top of a lid: it is wider than this bin's front.",
+    );
+    expect(
+      (await previewFor(t.db, { locationId: bin.id }, { size: "50x40" }))
+        .advice,
+    ).toBeNull();
+    expect(
+      (await previewFor(t.db, { locationId: drawer.id })).advice,
+    ).toBeNull();
+    const item = await insert();
+    expect((await previewFor(t.db, { itemId: item.id })).advice).toBeNull();
+  });
+
+  it("no existing label's text changes: the place line is 13 characters, as the spec says", async () => {
+    const { PLACE_TEMPLATE } = await import("@/lib/labels");
+    const meta = PLACE_TEMPLATE.fields.find((field) => field.id === "meta");
+    expect(meta?.sizes[0]?.maxChars).toBe(13);
+  });
+});

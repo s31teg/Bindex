@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { binMapAxes, mapTracks, trackExtent } from "@/lib/bin-grid";
+import type { Span } from "@/lib/grid";
 import {
   coverMap,
   formatColumnRanges,
@@ -162,5 +164,55 @@ describe("formatColumnRanges", () => {
 
   it("goes past Z", () => {
     expect(formatColumnRanges([24, 25, 26])).toBe("Y–AA");
+  });
+});
+
+describe("nextCompartment: over the tracks a bin grid draws", () => {
+  // A 2 x 3 unit grid (4 x 6 cells): Bin 1 is 1 x 2 units, two 0.5 x 1 bins fill unit B's column.
+  const bins: (Span & { id: string })[] = [
+    { id: "bin1", rowIdx: 0, colIdx: 0, rowSpan: 4, colSpan: 2 },
+    { id: "half-left", rowIdx: 0, colIdx: 2, rowSpan: 2, colSpan: 1 },
+    { id: "half-right", rowIdx: 0, colIdx: 3, rowSpan: 2, colSpan: 1 },
+  ];
+  const axes = binMapAxes(4, 6, bins);
+  const rowTracks = mapTracks(axes.rows, 4);
+  const colTracks = mapTracks(axes.cols, 6);
+  const inTracks = (id: string, span: Span): NavCell => {
+    const r = trackExtent(rowTracks, span.rowIdx, span.rowSpan);
+    const c = trackExtent(colTracks, span.colIdx, span.colSpan);
+    return {
+      id,
+      rowIdx: r.start,
+      colIdx: c.start,
+      rowSpan: r.count,
+      colSpan: c.count,
+    };
+  };
+  const stops = [
+    ...bins.map((b) => inTracks(b.id, b)),
+    inTracks("free-0-4", { rowIdx: 0, colIdx: 4, rowSpan: 2, colSpan: 2 }),
+    inTracks("free-2-2", { rowIdx: 2, colIdx: 2, rowSpan: 2, colSpan: 1 }),
+    inTracks("free-2-3", { rowIdx: 2, colIdx: 3, rowSpan: 2, colSpan: 1 }),
+    inTracks("free-2-4", { rowIdx: 2, colIdx: 4, rowSpan: 2, colSpan: 2 }),
+  ];
+  const go = (from: string, key: string) =>
+    nextCompartment(stops, rowTracks.length, colTracks.length, from, key)?.id;
+
+  it("stops once on a whole unit and twice on a split one", () => {
+    // Across the top: Bin 1 (one stop), the left half, the right half, the free unit.
+    expect(go("bin1", "ArrowRight")).toBe("half-left");
+    expect(go("half-left", "ArrowRight")).toBe("half-right");
+    expect(go("half-right", "ArrowRight")).toBe("free-0-4");
+    expect(go("free-0-4", "ArrowLeft")).toBe("half-right");
+    // Down: a half bin to the free half under it, and back.
+    expect(go("half-left", "ArrowDown")).toBe("free-2-2");
+    expect(go("free-2-3", "ArrowUp")).toBe("half-right");
+    // A tall bin is left in one press.
+    expect(go("bin1", "ArrowDown")).toBeUndefined();
+  });
+
+  it("goes to the ends of a row of tracks with Home and End", () => {
+    expect(go("half-right", "Home")).toBe("bin1");
+    expect(go("half-left", "End")).toBe("free-0-4");
   });
 });

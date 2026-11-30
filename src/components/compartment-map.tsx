@@ -5,7 +5,21 @@ import { PartPicture, partPictureFor } from "@/components/part-picture";
 import { StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
-import { columnLetters, layoutGrid, spanName } from "@/lib/grid";
+import {
+  drawnFreeAreas,
+  freeCellName,
+  type MapAxes,
+  mapTracks,
+  splitToolName,
+  trackExtent,
+} from "@/lib/bin-grid";
+import {
+  columnLetters,
+  layoutGrid,
+  type Span,
+  spanName,
+  spansOverlap,
+} from "@/lib/grid";
 import {
   cutVariants,
   type SizeRole,
@@ -56,6 +70,16 @@ export type MapCompartment = {
    * on any cell renders exactly as before.
    */
   run?: { order: number; size: string; name: string };
+  /**
+   * A bin of a bin grid (only with `axes` on the map; rowIdx, colIdx and the
+   * spans then count cells of 21 mm): its name, shown muted while it is empty
+   * and used to split a tool's name; leave out for a compartment.
+   */
+  name?: string;
+  /** What a screen reader says in place of the cell's range: "Bin 1, A1-A5". */
+  spoken?: string;
+  /** A bin's height ("6U"), shown as the last line of its cell when the map is told to (Arrange bins). */
+  height?: string;
 };
 
 export type CompartmentMapProps = {
@@ -75,6 +99,27 @@ export type CompartmentMapProps = {
    * bar that stick to the bottom of the screen.
    */
   cellClassName?: string;
+  /**
+   * A bin grid: which units the map draws split (`binMapAxes`). With it `rows`
+   * and `cols` and every compartment's position count cells of 21 mm, a whole
+   * unit is one track and a split unit one track a cell, each at least 44 px,
+   * a unit no bin covers is drawn as a dashed free area, and "Front" sits under
+   * the map. Without it the map is exactly what it always was.
+   */
+  axes?: MapAxes;
+  /** A bin grid: a free area is a button, called with the cells it covers. Without it free areas are inert. */
+  onFree?: (span: Span) => void;
+  /** A bin grid: the cells chosen on the Arrange bins page; every bin or free area they touch is ink. */
+  chosen?: readonly Span[];
+  /** A bin grid: an outline drawn over the cells a bin would move to, with its range in it. */
+  outline?: { span: Span; text: string } | null;
+  /** A bin grid: the height of a row of a whole unit, 44 (the drawer page) or 60 px (Arrange bins). */
+  rowPx?: 44 | 60;
+  /**
+   * A bin grid: with split rows the map shows at most eight rows of 44 px and
+   * scrolls inside itself, letters and numbers in view (Arrange bins).
+   */
+  windowed?: boolean;
 };
 
 /** A compartment's name: its cell ("B2") or, merged, its full range ("A3-C4"). */
@@ -93,7 +138,7 @@ export function compartmentName(c: MapCompartment): string {
  * "D2, out", "C2, Hex nut, 6 left, low, selected".
  */
 export function compartmentLabel(c: MapCompartment, selected: boolean): string {
-  const parts: string[] = [compartmentName(c)];
+  const parts: string[] = [c.spoken ?? compartmentName(c)];
   // A cell a run puts a line in is not empty any more, so the word is left out.
   if (c.state === "empty") {
     if (!c.run) parts.push("empty");
@@ -430,9 +475,17 @@ function QuantityLine({
 function CellContent({
   c,
   selected,
+  short = false,
 }: {
   c: MapCompartment;
   selected: boolean;
+  /**
+   * A bin one unit tall on a map whose whole units are 44 px: 36 px inside, room
+   * for the size and the quantity only. The picture strip and the name line,
+   * which would need a third line, are left out (a held part is named by its
+   * size, as in a narrow cell).
+   */
+  short?: boolean;
 }) {
   const merged = (c.rowSpan ?? 1) > 1 || (c.colSpan ?? 1) > 1;
   const tall = (c.rowSpan ?? 1) > 1;
@@ -472,20 +525,26 @@ function CellContent({
     );
   }
   if (c.state === "empty" || !c.words) {
-    // Empty: blank, or its name when merged or selected.
+    // Empty: blank, or its name when merged or selected. A bin of a bin grid
+    // always shows its own name (its cells are not compartments), and its
+    // height when the map is told to show heights.
+    const isBin = c.name !== undefined;
     return (
       <>
-        {(merged || selected) && (
+        {(merged || selected || isBin) && (
           <span
             className={cx(
-              "type-code block truncate font-bold",
+              isBin
+                ? "type-caption-condensed block truncate font-semibold"
+                : "type-code block truncate font-bold",
               !onFill && "text-muted",
             )}
           >
-            {compartmentName(c)}
+            {isBin ? c.name : compartmentName(c)}
           </span>
         )}
         {c.state !== "empty" && <QuantityLine c={c} selected={selected} />}
+        {c.height && <HeightLine c={c} onFill={onFill} />}
       </>
     );
   }
@@ -497,7 +556,29 @@ function CellContent({
   );
   if (!size) {
     // No size: the name is the words, its first word on one line and the
-    // rest on the next, each cut with an ellipsis when it does not fit.
+    // rest on the next, each cut with an ellipsis when it does not fit. In a
+    // bin of a bin grid a leading number and unit stay together ("2.5 mm"),
+    // and the rest wraps onto up to three lines before it is cut.
+    if (c.name !== undefined) {
+      const split = splitToolName(name);
+      return (
+        <>
+          <span className="flex min-w-0 justify-center">
+            <span className="type-caption-condensed min-w-0 truncate font-semibold">
+              {split.head}
+            </span>
+            {plusMark}
+          </span>
+          {split.rest && !short && (
+            <span className="type-caption-condensed line-clamp-3 block min-w-0 [overflow-wrap:anywhere] font-semibold">
+              {split.rest}
+            </span>
+          )}
+          <QuantityLine c={c} selected={selected} />
+          {c.height && <HeightLine c={c} onFill={onFill} />}
+        </>
+      );
+    }
     const [head = "", ...rest] = name.trim().split(/\s+/u);
     return (
       <>
@@ -524,7 +605,7 @@ function CellContent({
   // place of the name line, by the same rule: where the size takes one line
   // with 40 px or more beside it, else the size alone, as before.
   const picture =
-    more === 0
+    more === 0 && !short
       ? partPictureFor(
           { name, spec: size, material: c.words.material, kind: c.words.kind },
           STRIP_SLOT,
@@ -562,6 +643,7 @@ function CellContent({
           />
         </span>
         <QuantityLine c={c} selected={selected} />
+        {c.height && <HeightLine c={c} onFill={onFill} />}
       </>
     );
   }
@@ -570,17 +652,41 @@ function CellContent({
       <span className="flex min-w-0 items-start justify-center">
         <SizeLines size={size} beside={plus} />
       </span>
-      <span
-        className={cx(
-          "type-caption-condensed hidden truncate",
-          tall ? fitClasses(0)?.name : fit?.name,
-          !onFill && "text-muted",
-        )}
-      >
-        {more > 0 ? `${c.itemCount} items` : name}
-      </span>
+      {!short && (
+        <span
+          className={cx(
+            "type-caption-condensed hidden truncate",
+            tall ? fitClasses(0)?.name : fit?.name,
+            !onFill && "text-muted",
+          )}
+        >
+          {more > 0 ? `${c.itemCount} items` : name}
+        </span>
+      )}
       <QuantityLine c={c} selected={selected} />
+      {c.height && <HeightLine c={c} onFill={onFill} />}
     </>
+  );
+}
+
+/**
+ * A bin's height as the last line of its cell ("6U", mono): shown only when the
+ * cell has room after its words, which a bin one unit tall holding a part does
+ * not (the page's own card says it there).
+ */
+function HeightLine({ c, onFill }: { c: MapCompartment; onFill: boolean }) {
+  const roomy = c.state === "empty" || (c.rowSpan ?? 1) >= 4;
+  return (
+    <span
+      data-cell-height=""
+      className={cx(
+        "type-code-small block truncate",
+        !onFill && "text-muted",
+        !roomy && "hidden",
+      )}
+    >
+      {c.height}
+    </span>
   );
 }
 
@@ -597,7 +703,17 @@ function CellContent({
  * cells (one tab stop, roving). Merged compartments span cells and show their
  * range.
  */
-export function CompartmentMap({
+export function CompartmentMap(props: CompartmentMapProps) {
+  // A bin grid (it brings its axes) is drawn by its own component; an organiser
+  // box's map is the one below and nothing about it changes.
+  return props.axes ? (
+    <BinAxesMap {...props} axes={props.axes} />
+  ) : (
+    <PlainCompartmentMap {...props} />
+  );
+}
+
+function PlainCompartmentMap({
   rows,
   cols,
   compartments,
@@ -829,6 +945,421 @@ export function CompartmentMap({
           </div>
         </div>
       </div>
+      {hiddenHint && (
+        <p className="type-caption m-0 text-muted">{hiddenHint}</p>
+      )}
+    </div>
+  );
+}
+
+// --- A bin grid ---------------------------------------------------------------------------
+
+/** The id of a free area: it is named by its first cell. */
+function freeId(span: Span): string {
+  return `free-${span.rowIdx}-${span.colIdx}`;
+}
+
+/** The window of Arrange bins when rows are split: eight rows of 44 px, letters in view. */
+const WINDOW_MAX = "max-h-[400px]";
+
+/** The tone of a free area: the page's own colour with a dashed square inside it, or ink when chosen. */
+function FreeFace({ chosen }: { chosen: boolean }) {
+  return chosen ? null : (
+    <span
+      aria-hidden="true"
+      className="block size-full border border-muted border-dashed"
+    />
+  );
+}
+
+/** How tall a space is on a bin map: its tracks (44 px a split one, `rowPx` a whole unit). */
+function cellHeightPx(
+  tracks: ReturnType<typeof mapTracks>,
+  rowPx: number,
+  span: Span,
+): number {
+  const { start, count } = trackExtent(tracks, span.rowIdx, span.rowSpan);
+  return tracks
+    .slice(start, start + count)
+    .reduce((h, t) => h + (t.split ? 44 : rowPx), 0);
+}
+
+/**
+ * A Gridfinity bin grid as a map: cells of 21 mm, drawn in tracks. A whole unit
+ * is one track, a unit a half edge cuts (or every unit, with "Half units") is
+ * one track a cell, each at least 44 px, so every bin, half and quarter is a
+ * 44 px target. Bins are drawn as compartments are, with a bin's name while it
+ * is empty; a unit no bin covers is a dashed free area; letters and numbers
+ * stay per unit, centred over a split one; "Front" sits under the map, row 1 at
+ * the back. Arrow keys move over the cells the map draws (a split unit is two
+ * stops, a whole one is one).
+ */
+function BinAxesMap({
+  rows,
+  cols,
+  compartments,
+  selectedId = null,
+  onSelect,
+  onFree,
+  chosen = [],
+  outline = null,
+  axes,
+  rowPx = 44,
+  windowed = false,
+  label = "Bins",
+  className,
+  cellClassName,
+}: CompartmentMapProps & { axes: MapAxes }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowTracks = useMemo(
+    () => mapTracks(axes.rows, rows),
+    [axes.rows, rows],
+  );
+  const colTracks = useMemo(
+    () => mapTracks(axes.cols, cols),
+    [axes.cols, cols],
+  );
+  const spans = useMemo(
+    () =>
+      compartments.map<Span>((c) => ({
+        rowIdx: c.rowIdx,
+        colIdx: c.colIdx,
+        rowSpan: c.rowSpan ?? 1,
+        colSpan: c.colSpan ?? 1,
+      })),
+    [compartments],
+  );
+  const free = useMemo(
+    () => drawnFreeAreas(rows, cols, axes, spans),
+    [rows, cols, axes, spans],
+  );
+  const at = (span: Span) => ({
+    r: trackExtent(rowTracks, span.rowIdx, span.rowSpan),
+    c: trackExtent(colTracks, span.colIdx, span.colSpan),
+  });
+  const place = (span: Span) => {
+    const { r, c } = at(span);
+    return {
+      gridRow: `${r.start + 1} / span ${r.count}`,
+      gridColumn: `${c.start + 1} / span ${c.count}`,
+    };
+  };
+  const isChosen = (span: Span) => chosen.some((x) => spansOverlap(x, span));
+
+  // What the arrow keys visit, in the tracks the map draws.
+  const nav = useMemo(() => {
+    const inTracks = (id: string, span: Span) => {
+      const r = trackExtent(rowTracks, span.rowIdx, span.rowSpan);
+      const c = trackExtent(colTracks, span.colIdx, span.colSpan);
+      return {
+        id,
+        rowIdx: r.start,
+        colIdx: c.start,
+        rowSpan: r.count,
+        colSpan: c.count,
+      };
+    };
+    const bins = compartments.flatMap((c, index) =>
+      c.href !== undefined || onSelect !== undefined
+        ? [inTracks(c.id, spans[index] as Span)]
+        : [],
+    );
+    const freeStops = onFree ? free.map((a) => inTracks(freeId(a), a)) : [];
+    return [...bins, ...freeStops];
+  }, [compartments, spans, free, onFree, onSelect, rowTracks, colTracks]);
+
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [hiddenHint, setHiddenHint] = useState("");
+  const stopId =
+    (focusId && nav.some((c) => c.id === focusId) ? focusId : null) ??
+    (selectedId && nav.some((c) => c.id === selectedId) ? selectedId : null) ??
+    nav[0]?.id ??
+    null;
+  const isWindowed = windowed && axes.rows.some(Boolean);
+
+  // Open on the chosen cell, or the first free one, inside the map only.
+  // Runs on open, when the selected bin changes and when the window starts or stops; never while a choice is made under the thumb.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const target =
+      box.querySelector<HTMLElement>("[data-chosen]") ??
+      box.querySelector<HTMLElement>(`[data-cell-id="${selectedId}"]`) ??
+      (isWindowed ? box.querySelector<HTMLElement>("[data-free]") : null);
+    if (!target) return;
+    const boxRect = box.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
+    if (box.scrollWidth > box.clientWidth) {
+      const left = rect.left - boxRect.left + box.scrollLeft;
+      box.scrollLeft = Math.max(0, left - (box.clientWidth - rect.width) / 2);
+    }
+    if (isWindowed && box.scrollHeight > box.clientHeight) {
+      const top = rect.top - boxRect.top + box.scrollTop;
+      box.scrollTop = Math.max(0, top - (box.clientHeight - rect.height) / 2);
+    }
+  }, [selectedId, isWindowed]);
+
+  // Name the columns the map hides, now and after every scroll or resize.
+  useEffect(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const measure = () => {
+      if (box.scrollWidth <= box.clientWidth + 1) {
+        setHiddenHint("");
+        return;
+      }
+      const sticky = box.querySelector<HTMLElement>("[data-row-numbers]");
+      const boxRect = box.getBoundingClientRect();
+      const view = {
+        left: boxRect.left + (sticky?.getBoundingClientRect().width ?? 0),
+        right: boxRect.right,
+      };
+      const heads = Array.from(
+        box.querySelectorAll<HTMLElement>("[data-col-head]"),
+      ).map((head) => head.getBoundingClientRect());
+      setHiddenHint(hiddenColumnsHint(heads, view));
+    };
+    measure();
+    box.addEventListener("scroll", measure, { passive: true });
+    if (typeof ResizeObserver === "undefined") {
+      return () => box.removeEventListener("scroll", measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => {
+      box.removeEventListener("scroll", measure);
+      observer.disconnect();
+    };
+  }, []);
+
+  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!isNavKey(event.key)) return;
+    const el = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-cell-id]",
+    );
+    if (!el?.dataset.cellId) return;
+    const next = nextCompartment(
+      nav,
+      rowTracks.length,
+      colTracks.length,
+      el.dataset.cellId,
+      event.key,
+    );
+    if (!next) return;
+    event.preventDefault();
+    setFocusId(next.id);
+    Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>("[data-cell-id]"),
+    )
+      .find((node) => node.dataset.cellId === next.id)
+      ?.focus();
+  }
+
+  const rowTemplate = rowTracks
+    .map((t) => (t.split ? "44px" : `${rowPx}px`))
+    .join(" ");
+  const colTemplate = `repeat(${colTracks.length}, minmax(44px, 1fr))`;
+  const unitCount = (tracks: typeof rowTracks, unit: number) =>
+    tracks.filter((t) => t.unit === unit).length;
+  const firstTrack = (tracks: typeof rowTracks, unit: number) =>
+    tracks.findIndex((t) => t.unit === unit);
+
+  return (
+    <div className={cx("flex w-full min-w-0 flex-col gap-2", className)}>
+      {/* biome-ignore lint/a11y/useSemanticElements: a group of cells; the arrow-key handler lives on it */}
+      <div
+        role="group"
+        aria-label={label}
+        onKeyDown={onKeyDown}
+        onFocus={(event) => {
+          const id = (event.target as HTMLElement).dataset?.cellId;
+          if (id) setFocusId(id);
+        }}
+        className="max-w-full min-w-0"
+      >
+        <div
+          ref={scrollRef}
+          data-bin-map=""
+          data-windowed={isWindowed ? "" : undefined}
+          className={cx(
+            "relative flex w-full scroll-pr-2 scroll-pl-8 overflow-x-auto overscroll-x-contain rounded-md border border-wall bg-bg",
+            isWindowed &&
+              cx(WINDOW_MAX, "overflow-y-auto overscroll-y-contain"),
+          )}
+        >
+          <div
+            data-row-numbers=""
+            className="sticky left-0 z-[3] flex w-6 flex-none flex-col border-wall border-r bg-bg"
+          >
+            {/* flex-none: in a windowed map the column is as tall as the window, and a header that may shrink goes to nothing and lifts every row number 24 px off its row. */}
+            <div
+              className="sticky top-0 z-[2] h-6 flex-none bg-bg"
+              aria-hidden="true"
+            />
+            <div
+              className="grid gap-[2px] p-[2px]"
+              style={{ gridTemplateRows: rowTemplate }}
+              aria-hidden="true"
+            >
+              {axes.rows.map((_, unit) => (
+                <span
+                  // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional
+                  key={unit}
+                  className="type-code flex items-center justify-center text-muted"
+                  style={{
+                    gridRow: `${firstTrack(rowTracks, unit) + 1} / span ${unitCount(rowTracks, unit)}`,
+                  }}
+                >
+                  {unit + 1}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div
+            className="flex flex-1 flex-col pr-2 pb-2 pl-2"
+            style={{ minWidth: `${colTracks.length * 46 + 2 + 16}px` }}
+          >
+            <div
+              aria-hidden="true"
+              className="sticky top-0 z-[2] grid h-6 flex-none gap-[2px] bg-bg px-[2px]"
+              style={{ gridTemplateColumns: colTemplate }}
+            >
+              {axes.cols.map((_, unit) => (
+                <span
+                  // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
+                  key={unit}
+                  data-col-head=""
+                  className="type-code flex items-center justify-center text-muted"
+                  style={{
+                    gridColumn: `${firstTrack(colTracks, unit) + 1} / span ${unitCount(colTracks, unit)}`,
+                  }}
+                >
+                  {columnLetters(unit)}
+                </span>
+              ))}
+            </div>
+            <div
+              className="grid flex-1 gap-[2px] bg-wall p-[2px]"
+              style={{
+                gridTemplateColumns: colTemplate,
+                gridTemplateRows: rowTemplate,
+              }}
+            >
+              {compartments.map((c, index) => {
+                const span = spans[index] as Span;
+                const selected = c.id === selectedId;
+                const isInk = !selected && isChosen(span);
+                const text = `${compartmentLabel(c, selected)}${isInk ? ", chosen" : ""}`;
+                const common = {
+                  "data-map-cell": "",
+                  "data-cell-id": c.id,
+                  "data-state": c.state,
+                  "data-chosen": isInk ? "" : undefined,
+                  "aria-label": text,
+                  className: cx(
+                    CELL,
+                    isInk
+                      ? "border-2 border-on-inverse bg-inverse p-0.5 text-on-inverse"
+                      : cellTone(c, selected),
+                    cellClassName,
+                  ),
+                  style: place(span),
+                };
+                const content = (
+                  <CellContent
+                    c={c}
+                    selected={selected || isInk}
+                    short={cellHeightPx(rowTracks, rowPx, span) < 60}
+                  />
+                );
+                if (c.href) {
+                  return (
+                    <Pressable
+                      key={c.id}
+                      href={c.href}
+                      {...common}
+                      tabIndex={c.id === stopId ? 0 : -1}
+                      aria-current={selected ? "true" : undefined}
+                    >
+                      {content}
+                    </Pressable>
+                  );
+                }
+                if (onSelect) {
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      {...common}
+                      tabIndex={c.id === stopId ? 0 : -1}
+                      aria-pressed={selected || isInk}
+                      onClick={() => onSelect(c.id)}
+                    >
+                      {content}
+                    </button>
+                  );
+                }
+                return (
+                  <div key={c.id} role="img" {...common}>
+                    {content}
+                  </div>
+                );
+              })}
+              {free.map((area) => {
+                const id = freeId(area);
+                const isInk = isChosen(area);
+                const common = {
+                  "data-map-cell": "",
+                  "data-free": "",
+                  "data-cell-id": id,
+                  "data-chosen": isInk ? "" : undefined,
+                  "aria-label": `${freeCellName(area)}${isInk ? ", chosen" : ""}`,
+                  className: cx(
+                    CELL,
+                    isInk
+                      ? "border-2 border-on-inverse bg-inverse p-0.5"
+                      : "border-0 bg-bg p-1",
+                    cellClassName,
+                  ),
+                  style: place(area),
+                };
+                if (onFree) {
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      {...common}
+                      tabIndex={id === stopId ? 0 : -1}
+                      aria-pressed={isInk}
+                      onClick={() => onFree(area)}
+                    >
+                      <FreeFace chosen={isInk} />
+                    </button>
+                  );
+                }
+                return (
+                  <div key={id} role="img" {...common}>
+                    <FreeFace chosen={isInk} />
+                  </div>
+                );
+              })}
+              {outline && (
+                <span
+                  aria-hidden="true"
+                  data-outline=""
+                  className="pointer-events-none z-[1] flex items-center justify-center border-[3px] border-ink border-dashed"
+                  style={place(outline.span)}
+                >
+                  <span className="type-code bg-bg px-1 font-bold text-ink">
+                    {outline.text}
+                  </span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <p className="type-caps-label m-0 text-center text-muted">Front</p>
       {hiddenHint && (
         <p className="type-caption m-0 text-muted">{hiddenHint}</p>
       )}

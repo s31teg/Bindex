@@ -41,8 +41,11 @@ export const calibrateForRollSchema = z.object({
   roll: size,
 });
 
-/** The label block of one item, for the part-label sheet. */
-export const loadLabelBlockSchema = z.strictObject({ itemId: z.uuid() });
+/** The label block of one item (the part-label sheet) or of one place (a bin's label sheet on a drawer page). */
+export const loadLabelBlockSchema = z.union([
+  z.strictObject({ itemId: z.uuid() }),
+  z.strictObject({ locationId: z.uuid() }),
+]);
 
 export const saveLabelQtySchema = z.object({
   itemId: z.uuid(),

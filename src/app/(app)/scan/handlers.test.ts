@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { runAction } from "@/server/actions";
+import { addGrid, arrangeBins } from "@/server/services/bins";
 import { getCodeFor } from "@/server/services/codes";
 import { createItem } from "@/server/services/items";
-import { createBox, mergeCompartments } from "@/server/services/locations";
+import {
+  createBox,
+  createLocation,
+  mergeCompartments,
+} from "@/server/services/locations";
 import { adjustStock, listMovements } from "@/server/services/stock";
 import { startCheck } from "@/server/services/stock-checks";
 import { addSupplierLink } from "@/server/services/suppliers";
@@ -227,6 +232,39 @@ describe("lookupHandler", () => {
       kind: "place",
       place: { name: "Box 01", href: `/places/${code}` },
     });
+  });
+
+  it("opens a bin's label as the bin, named with its drawer", async () => {
+    const room = await createLocation(t.db, { kind: "room", name: "Garage" });
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+      parentId: room.id,
+    });
+    await addGrid(t.db, drawer.id, 12, 18);
+    const made = await arrangeBins(t.db, drawer.id, [
+      { op: "add", rect: { rowIdx: 0, colIdx: 0, rowSpan: 10, colSpan: 2 } },
+    ]);
+    const bin = made.bins[0];
+    if (!bin) throw new Error("no bin");
+    const code = (await getCodeFor(t.db, { locationId: bin.id })) as string;
+    const found = await look(`https://bindex.example.com/I/${code}`);
+    // the bin's own page, not its drawer's: a bin is carried to the bench
+    expect(found).toMatchObject({
+      kind: "place",
+      place: {
+        name: "Bin 1",
+        path: "Garage / Drawer 2 / Bin 1",
+        href: `/places/${code}`,
+      },
+    });
+    const names = await namesHandler(
+      namesSchema.parse({
+        texts: [`https://bindex.example.com/I/${code}`],
+      }),
+      ctx(),
+    );
+    expect(names.names[0]).toMatchObject({ name: "Bin 1", kind: "place" });
   });
 
   it("opens the label of a cell a merge hid as the compartment that covers it, with the line that says why", async () => {

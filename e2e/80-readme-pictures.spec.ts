@@ -53,6 +53,21 @@ import { type Api, expect, test } from "./support/test";
  * README_PICTURES_ONLY=name,name makes only those files (the data is still
  * made); README_PICTURES_DIR writes somewhere other than docs/screenshots.
  *
+ * Gridfinity drawers (design-spec amendment 36): the data below is the data
+ * of design/screens.md without the grid screens' sample data, so Drawer 2 has
+ * no grid here and none of these pictures shows a drawer page with one. The
+ * pictures that were made before drawers had grids and would look different
+ * when renewed are the ones of Box 01's page (box-phone.png, place-desktop.png
+ * and the box half of hero.png: the button "Merge or split compartments" sits
+ * under the map's key since amendment 36). A picture of a drawer or shelf with
+ * no grid would gain the action "Add a grid"; no picture here shows one.
+ * Worth adding when the README is next given pictures: the drawer page with
+ * its bins' map (screens M20, frame B3), Arrange bins with a bin chosen (B5),
+ * the Add a grid sheet with the spare stated (U1) and a bin's page (M21, C3).
+ * They need Drawer 2's grid and bins made first, through
+ * POST /api/v1/locations/{id}/grid and /bins, and a name in
+ * test/helpers/readme-pictures.ts and a use in README.md each.
+ *
  * Sizes: a phone picture is 780 px wide (a 390 px screen at 2x), a desktop one
  * 2880 px wide (1440 px at 2x), hero.png is 1600 x 800 and labels.png 1600 x
  * 260. The height of a phone or desktop picture is the viewport's height,

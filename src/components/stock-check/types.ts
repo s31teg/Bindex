@@ -30,7 +30,7 @@ export type CheckLineView = {
 };
 
 export type CheckCellView = {
-  /** The compartment's location id. */
+  /** The compartment's (or bin's) location id. */
   id: string;
   rowIdx: number;
   colIdx: number;
@@ -42,6 +42,8 @@ export type CheckCellView = {
 export type CheckBoxView = {
   id: string;
   name: string;
+  /** "bins" for a drawer, shelf or other place with a Gridfinity grid: its rows, columns and every cell's position count cells of 21 mm. Left out for an organiser box. */
+  gridKind?: "organiser" | "bins";
   rows: number;
   cols: number;
   cells: CheckCellView[];
@@ -74,9 +76,9 @@ export type CheckView = {
   startedAt: string;
   committedAt: string | null;
   lines: CheckLineView[];
-  /** Organiser boxes that hold counted compartments, for the map. */
+  /** Organiser boxes that hold counted compartments, and drawers that hold counted bins, for the map. */
   boxes: CheckBoxView[];
-  /** Compartment location id to its box id. */
+  /** Compartment (or bin) location id to the id of the box (or drawer) whose map it is on. */
   boxOfCell: Record<string, string>;
   /** What the commit wrote; zeros until then. */
   result: { adjusted: number; totalAdded: number; totalRemoved: number };

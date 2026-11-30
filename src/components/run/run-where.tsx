@@ -9,6 +9,7 @@ import {
   type MapCompartment,
 } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
+import { binGridWord, binMapProps } from "@/components/places/place-picker";
 import { BottomSheet, Button, Select, Skeleton } from "@/components/ui";
 import {
   emptyCount,
@@ -21,7 +22,20 @@ import {
 import type { PlaceOption } from "@/lib/place-options";
 import type { RunAction } from "./run-model";
 
-type BoxMap = { rows: number; cols: number; compartments: MapCompartment[] };
+type BoxMap = {
+  rows: number;
+  cols: number;
+  compartments: MapCompartment[];
+  gridKind?: "organiser" | "bins";
+};
+
+/** What a space on the map is called: a bin by its name ("Bin 1"), a compartment by its cell ("B2"). */
+function spaceName(c: MapCompartment): string {
+  return c.name ?? compartmentName(c);
+}
+
+/** What a space on the map is: a bin on a Gridfinity grid, a compartment in an organiser box. */
+export type RunNoun = "compartment" | "bin";
 
 /** A place's label in the Select: its name, then where it is ("Box 06 · Office / Shelf A"). */
 export function placeOptionLabel(place: PlaceOption): string {
@@ -38,7 +52,7 @@ export function toRunCompartments(
 ): RunCompartment[] {
   return compartments.map((c) => ({
     id: c.id,
-    name: compartmentName(c),
+    name: spaceName(c),
     rowIdx: c.rowIdx,
     colIdx: c.colIdx,
     used: c.state !== "empty",
@@ -73,12 +87,16 @@ export function markRun(
 }
 
 /** The strip's words while lines wait and when none does. */
-export function stripText(lines: readonly RunLine[], placing: Placing): string {
+export function stripText(
+  lines: readonly RunLine[],
+  placing: Placing,
+  noun: RunNoun = "compartment",
+): string {
   const key = nextLine(placing);
   const line = lines.find((l) => l.key === key);
   if (line) {
     const at = placing.queue.indexOf(line.key) + 1;
-    return `Tap a compartment for ${line.name} ${line.spec ?? line.short} (${at} of ${lines.length}).`;
+    return `Tap a ${noun} for ${line.name} ${line.spec ?? line.short} (${at} of ${lines.length}).`;
   }
   const without = placing.queue.filter((k) => !placing.placed[k]).length;
   return without === 0
@@ -98,11 +116,12 @@ export function countLine(
   empty: number,
   placed: number,
   waiting: number,
+  noun: RunNoun = "compartment",
 ): string {
   if (empty === 0 && waiting > 0) {
-    return "No empty compartment left. Tap one that holds something to share it, or Skip.";
+    return `No empty ${noun} left. Tap one that holds something to share it, or Skip.`;
   }
-  const base = `${empty} empty ${empty === 1 ? "compartment" : "compartments"}`;
+  const base = `${empty} empty ${empty === 1 ? noun : `${noun}s`}`;
   return placed > 0 ? `${base} · ${placed} placed` : base;
 }
 
@@ -131,8 +150,10 @@ export function RunWhere({
   onCheck: () => void;
 }) {
   const queue = useMemo(() => lines.map((line) => line.key), [lines]);
-  const box = place?.kind === "box" ? place : null;
+  const box = place && place.gridKind !== null ? place : null;
   const isBox = box !== null;
+  const noun: RunNoun = box?.gridKind === "bins" ? "bin" : "compartment";
+  const holder = box?.gridKind === "bins" ? binGridWord(box.kind) : "box";
   const boxId = box ? box.id : null;
   const [attempt, setAttempt] = useState(0);
   const [map, setMap] = useState<
@@ -161,7 +182,7 @@ export function RunWhere({
             names: Object.fromEntries(
               result.data.compartments.map((c: MapCompartment) => [
                 c.id,
-                compartmentName(c),
+                spaceName(c),
               ]),
             ),
           });
@@ -236,7 +257,7 @@ export function RunWhere({
         {box && failed && (
           <div role="alert" className="flex flex-col items-start gap-2">
             <p className="type-small m-0 font-semibold text-danger-text">
-              The compartments of {box.name} could not be loaded. Try again, or
+              The {noun}s of {box.name} could not be loaded. Try again, or
               choose No place yet.
             </p>
             <Button
@@ -250,13 +271,20 @@ export function RunWhere({
         {box && ready && (
           <>
             <p className="type-small m-0 text-muted">
-              Tap the compartments in order.
+              Tap the {noun}s in order.
             </p>
             <CompartmentMap
               rows={ready.rows}
               cols={ready.cols}
               compartments={marked}
-              label={`${box.name} compartments`}
+              label={
+                noun === "bin"
+                  ? `${box.name} bins, back at the top`
+                  : `${box.name} compartments`
+              }
+              {...(ready.gridKind === "bins"
+                ? { ...binMapProps(ready), windowed: true }
+                : {})}
               cellClassName="scroll-mb-[calc(var(--action-bar-offset,0px)+8rem)]"
               onSelect={(id) => {
                 const compartment = compartments.find((c) => c.id === id);
@@ -269,9 +297,9 @@ export function RunWhere({
                 }
               }}
             />
-            <CompartmentMapKey run />
+            <CompartmentMapKey run free={noun === "bin"} />
             <p className="type-small m-0" aria-live="polite">
-              {countLine(empty, placed, waiting)}
+              {countLine(empty, placed, waiting, noun)}
             </p>
           </>
         )}
@@ -281,7 +309,7 @@ export function RunWhere({
               aria-live="polite"
               className="type-small box-border block rounded-md bg-inverse px-3 py-2 text-on-inverse"
             >
-              {stripText(lines, placing)}
+              {stripText(lines, placing, noun)}
             </output>
             <button
               type="button"
@@ -295,7 +323,9 @@ export function RunWhere({
               }
               className="type-button flex min-h-11 items-center justify-center border-0 bg-bg text-accent underline underline-offset-4 disabled:cursor-not-allowed disabled:text-muted disabled:no-underline"
             >
-              Fill the empty ones in order
+              {noun === "bin"
+                ? "Fill the empty bins in order"
+                : "Fill the empty ones in order"}
             </button>
           </div>
         )}
@@ -389,8 +419,8 @@ export function RunWhere({
       <BottomSheet
         open={changing !== null}
         onClose={() => setChanging(null)}
-        title="Choose another box?"
-        description={`The ${placed} ${placed === 1 ? "compartment" : "compartments"} you tapped ${placed === 1 ? "is" : "are"} cleared.`}
+        title={`Choose another ${holder}?`}
+        description={`The ${placed} ${placed === 1 ? noun : `${noun}s`} you tapped ${placed === 1 ? "is" : "are"} cleared.`}
         footer={
           <>
             <Button
@@ -412,7 +442,7 @@ export function RunWhere({
               size="lg"
               onClick={() => setChanging(null)}
             >
-              Keep this box
+              Keep this {holder}
             </Button>
           </>
         }

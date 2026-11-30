@@ -1,6 +1,6 @@
 "use client";
 
-import { LayoutGrid, MapPin, Plus } from "lucide-react";
+import { Info, LayoutGrid, MapPin, Plus } from "lucide-react";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
@@ -8,6 +8,7 @@ import { createBox, createPlace } from "@/app/(app)/places/actions";
 import {
   BottomSheet,
   Button,
+  Icon,
   Select,
   TextField,
   useToast,
@@ -317,6 +318,15 @@ export function AddBoxButton({
               />
             </div>
             <GridPreview rows={rowsN} cols={colsN} />
+            <p
+              data-baseplate-line=""
+              className="type-small m-0 flex items-start gap-2 text-ink"
+            >
+              <Icon icon={Info} size={20} className="flex-none" />
+              <span className="min-w-0">
+                A Gridfinity baseplate? Open its drawer and choose Add a grid.
+              </span>
+            </p>
             <FormError
               failure={
                 failure &&

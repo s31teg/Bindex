@@ -309,6 +309,19 @@ describe("hideTabBarForPath", () => {
     }
   });
 
+  it("Arrange bins of a drawer hides the tab bar too, and a drawer page does not", () => {
+    for (const path of ["/places/BQQW6D/bins", "/places/BQQW6D/bins/"]) {
+      expect(hideTabBarForPath(path)).toBe(true);
+    }
+    for (const path of [
+      "/places/BQQW6D",
+      "/places/bins",
+      "/places/BQQW6D/bins/more",
+    ]) {
+      expect(hideTabBarForPath(path)).toBe(false);
+    }
+  });
+
   it("keeps it everywhere else", () => {
     for (const path of [
       "/check",

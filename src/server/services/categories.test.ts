@@ -235,6 +235,64 @@ describe("tableMembers", () => {
     );
   });
 
+  it("counts a bin as its drawer, as a compartment counts as its box", async () => {
+    const drawer = await makeLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+      gridRows: 12,
+      gridCols: 18,
+    });
+    const bin = await makeLocation(t.db, {
+      kind: "box",
+      name: "Bin 1",
+      parentId: drawer.id,
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 10,
+      colSpan: 2,
+    });
+    const off = await makeLocation(t.db, {
+      kind: "box",
+      name: "Bin 2",
+      parentId: drawer.id,
+    });
+    // a box with no grid on a shelf is a box
+    const shelf = await makeLocation(t.db, { kind: "shelf", name: "Shelf 2" });
+    const plain = await makeLocation(t.db, {
+      kind: "box",
+      name: "Box 02",
+      parentId: shelf.id,
+    });
+    const inBin = await seed({ name: "Hex driver", spec: "2.5 mm" });
+    const inOff = await seed({ name: "Hex driver", spec: "3 mm" });
+    const inPlain = await seed({ name: "Hex driver", spec: "4 mm" });
+    await makeMovement(t.db, inBin.id, bin.id, 1);
+    await makeMovement(t.db, inOff.id, off.id, 1);
+    await makeMovement(t.db, inPlain.id, plain.id, 1);
+    const found = await tableMembers(t.db, [inBin.id, inOff.id, inPlain.id]);
+    const by = (spec: string) => found.find((m) => m.spec === spec)?.place;
+    expect(by("2.5 mm")).toEqual({
+      step: "Bin 1",
+      box: "Drawer 2",
+      spoken: "Drawer 2 / Bin 1",
+    });
+    expect(by("3 mm")).toEqual({
+      step: "Bin 2",
+      box: "Drawer 2",
+      spoken: "Drawer 2 / Bin 2",
+    });
+    expect(by("4 mm")).toEqual({
+      step: "Box 02",
+      box: "Box 02",
+      spoken: "Box 02",
+    });
+    const boxes = await mainBoxes(t.db, [inBin.id]);
+    expect(boxes.get(inBin.id)).toMatchObject({
+      boxId: drawer.id,
+      boxName: "Drawer 2",
+    });
+  });
+
   it("mainBoxes gives nothing for ids that are not uuids, and for none", async () => {
     expect((await mainBoxes(t.db, ["x", "y"])).size).toBe(0);
     expect((await mainBoxes(t.db, [])).size).toBe(0);

@@ -33,6 +33,9 @@ import {
 } from "./item-label-logic";
 import type { CompartmentItem } from "./model";
 
+/** What a label sheet loads the block of: an item, or a place (a bin). */
+type LabelSheetTarget = { itemId: string } | { locationId: string };
+
 type Loaded =
   | { phase: "loading" }
   | { phase: "failed"; failure: LoadFailure }
@@ -51,7 +54,7 @@ function currentPage(): string {
  * is numbered, and only the newest one may change what is shown: an older
  * answer that arrives late is dropped, not shown over a newer one.
  */
-function useLabelBlock(itemId: string) {
+function useLabelBlock(target: LabelSheetTarget) {
   const [state, setState] = useState<Loaded>({ phase: "loading" });
   const [attempt, setAttempt] = useState(0);
   const newest = useRef(0);
@@ -66,14 +69,14 @@ function useLabelBlock(itemId: string) {
 
   const fetchBlock = useCallback(async (): Promise<Fetched> => {
     try {
-      const result = await loadLabelBlockAction({ itemId });
+      const result = await loadLabelBlockAction(target);
       return result.ok
         ? { block: result.data }
         : { failure: loadFailure(result, currentPage()) };
     } catch {
       return { failure: { message: UNREACHABLE_LOAD, signInHref: null } };
     }
-  }, [itemId]);
+  }, [target]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is how Try again starts another load
   useEffect(() => {
@@ -144,8 +147,8 @@ export function LabelSheetFailure({
 }
 
 /** The sheet's content. Mounted only while the sheet is open, so each opening loads current data. */
-function LabelSheetBody({ itemId }: { itemId: string }) {
-  const { state, reload, tryAgain } = useLabelBlock(itemId);
+function LabelSheetBody({ target }: { target: LabelSheetTarget }) {
+  const { state, reload, tryAgain } = useLabelBlock(target);
   const [stale, setStale] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   // A save in the sheet loads the block again, so the preview is what will print.
@@ -240,6 +243,7 @@ function LabelSheetContent({
 export function ItemLabelSheet({ item }: { item: CompartmentItem }) {
   const [open, setOpen] = useState(false);
   const toast = useToast();
+  const itemTarget = useMemo(() => ({ itemId: item.itemId }), [item.itemId]);
   // After a label is sent the block asks the sheet to close; the sentence it
   // was told stays as a toast that is not announced again.
   const sheet = useMemo(
@@ -269,7 +273,53 @@ export function ItemLabelSheet({ item }: { item: CompartmentItem }) {
       >
         {open && (
           <LabelSheetContext.Provider value={sheet}>
-            <LabelSheetBody itemId={item.itemId} />
+            <LabelSheetBody target={itemTarget} />
+          </LabelSheetContext.Provider>
+        )}
+      </BottomSheet>
+    </>
+  );
+}
+
+/**
+ * "Print bin label" on the selected bin of a drawer: opens that bin's label
+ * block (the one its own page shows) in a sheet titled "Bin label". The block
+ * is loaded when the sheet opens.
+ */
+export function BinLabelSheet({
+  binId,
+  binName,
+}: {
+  binId: string;
+  binName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const toast = useToast();
+  const target = useMemo(() => ({ locationId: binId }), [binId]);
+  const sheet = useMemo(
+    () => ({
+      close: (toastText: string) => {
+        setOpen(false);
+        toast.show({ message: toastText, kind: "success", announce: false });
+      },
+    }),
+    [toast],
+  );
+  return (
+    <>
+      <Button
+        icon={Printer}
+        block
+        aria-label={`Print bin label for ${binName}`}
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        Print bin label
+      </Button>
+      <BottomSheet open={open} onClose={() => setOpen(false)} title="Bin label">
+        {open && (
+          <LabelSheetContext.Provider value={sheet}>
+            <LabelSheetBody target={target} />
           </LabelSheetContext.Provider>
         )}
       </BottomSheet>

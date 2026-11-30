@@ -19,7 +19,7 @@ import {
   TextField,
   useToast,
 } from "@/components/ui";
-import type { PlaceOption } from "@/lib/place-options";
+import { type PlaceOption, withoutBins } from "@/lib/place-options";
 import type { RemovalState } from "@/server/services/locations";
 import { PlaceActions, PlaceEditButton } from "./place-actions";
 import { PlacePicker } from "./place-picker";
@@ -69,6 +69,11 @@ export type PlaceEditPanelProps = {
   moveOptions: readonly PlaceOption[];
   /** Extra sections between rename and move (a box's grid tools). */
   children?: ReactNode;
+  /**
+   * The place is a bin: Move takes it to another place, off the grid. No bin is
+   * offered as a place to move to, and no map of a drawer's bins opens to tap.
+   */
+  moveAsBin?: boolean;
 };
 
 /**
@@ -83,6 +88,7 @@ export function PlaceEditPanel({
   place,
   moveOptions,
   children,
+  moveAsBin,
 }: PlaceEditPanelProps) {
   const router = useRouter();
   const toast = useToast();
@@ -181,7 +187,8 @@ export function PlaceEditPanel({
           <PlacePicker
             name="parentId"
             label="Inside"
-            places={moveOptions}
+            places={moveAsBin ? withoutBins(moveOptions) : moveOptions}
+            wholePlaces={moveAsBin}
             defaultValue={place.parentId ?? undefined}
             help="Leave it empty to move it to the top level."
           />

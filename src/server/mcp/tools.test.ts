@@ -4,7 +4,9 @@ import { z } from "zod";
 import { createApiToken } from "@/server/auth/api-tokens";
 import { labelPrintJobs, stockMovements } from "@/server/db/schema";
 import { setLargeLabels, setRoll } from "@/server/printing/rolls";
+import { addGrid, arrangeBins } from "@/server/services/bins";
 import { allocateCode } from "@/server/services/codes";
+import { createBox } from "@/server/services/locations";
 import { setSetting } from "@/server/services/settings";
 import { addSupplierLink } from "@/server/services/suppliers";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
@@ -505,6 +507,114 @@ describe("list_locations", () => {
     expect(second.structuredContent?.nextCursor).toBeNull();
     const bad = await call("list_locations", { cursor: "garbage" });
     expect(bad.isError).toBe(true);
+  });
+});
+
+describe("a Gridfinity drawer in the place tools", () => {
+  /** Drawer 3 (9.5 x 6 units) with Bin 1 (1x5, 6U) holding a driver, Bin 2 (0.5x1, 3U, F3 right half) and Bin 3 (off the grid, no height). */
+  async function gridded() {
+    const drawer = await makeLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 3",
+      parentId: fx.garage.id,
+    });
+    await addGrid(t.db, drawer.id, 12, 19);
+    const made = await arrangeBins(t.db, drawer.id, [
+      {
+        op: "add",
+        rect: { rowIdx: 0, colIdx: 0, rowSpan: 10, colSpan: 2 },
+        heightUnits: 6,
+      },
+      {
+        op: "add",
+        rect: { rowIdx: 4, colIdx: 11, rowSpan: 2, colSpan: 1 },
+        heightUnits: 3,
+      },
+      {
+        op: "add",
+        rect: { rowIdx: 0, colIdx: 4, rowSpan: 2, colSpan: 2 },
+      },
+    ]);
+    const [one, half, off] = made.bins;
+    if (!one || !half || !off) throw new Error("no bins");
+    await arrangeBins(t.db, drawer.id, [{ op: "liftOut", binId: off.id }]);
+    const driver = await makeItem(t.db, {
+      kind: "tool",
+      name: "T10 Torx driver",
+    });
+    await makeMovement(t.db, driver.id, one.id, 1);
+    const organiser = await createBox(t.db, {
+      name: "Box 07",
+      rows: 2,
+      cols: 3,
+      parentId: fx.garage.id,
+    });
+    return { drawer, one, half, off, driver, organiser };
+  }
+
+  it("lists a bin with where it sits, its size and its height, and a drawer in units", async () => {
+    const { drawer, organiser } = await gridded();
+    const result = await call("list_locations", {
+      parentId: drawer.id,
+      depth: 1,
+    });
+    expect(textOf(result)).toContain("(bin at A1-A5, 1×5, 6U high)");
+    expect(textOf(result)).toContain("(bin at F3, right half, 0.5×1, 3U high)");
+    expect(textOf(result)).toContain("(bin off the grid, 1×1)");
+    const bins = result.structuredContent?.locations as {
+      name: string;
+      heightUnits: number | null;
+      grid: string | null;
+    }[];
+    expect(bins.map((b) => [b.name, b.heightUnits, b.grid])).toEqual([
+      ["Bin 1", 6, null],
+      ["Bin 2", 3, null],
+      ["Bin 3", null, null],
+    ]);
+
+    const garage = await call("list_locations", { parentId: fx.garage.id });
+    expect(textOf(garage)).toContain(
+      '"Drawer 3" (drawer, 9.5 × 6 Gridfinity units)',
+    );
+    const places = garage.structuredContent?.locations as {
+      name: string;
+      grid: string | null;
+      heightUnits: number | null;
+    }[];
+    // a bin grid's size is in units, deep x across, never the raw cells (12x19)
+    expect(places.find((p) => p.name === "Drawer 3")?.grid).toBe("6x9.5");
+    // an organiser box keeps rows x columns and its words
+    expect(places.find((p) => p.name === organiser.box.name)?.grid).toBe("2x3");
+    expect(textOf(garage)).toContain('"Box 07" (box)');
+    expect(textOf(garage)).toContain('"Shelf" (shelf)');
+    expect(places.every((p) => p.heightUnits === null)).toBe(true);
+  });
+
+  it("names the bin and its place for what it holds", async () => {
+    const { drawer, one } = await gridded();
+    const flat = await call("get_location_contents", { idOrCode: one.id });
+    expect(flat.structuredContent?.items[0].path).toBe(
+      "Garage / Drawer 3 / Bin 1 (A1-A5)",
+    );
+    const deep = await call("get_location_contents", {
+      idOrCode: drawer.id,
+      recursive: true,
+    });
+    expect(deep.structuredContent?.items[0]).toMatchObject({
+      name: "T10 Torx driver",
+      path: "Garage / Drawer 3 / Bin 1 (A1-A5)",
+    });
+    expect(textOf(deep)).toContain('in "Garage / Drawer 3 / Bin 1 (A1-A5)"');
+  });
+
+  it("leaves other places as they were", async () => {
+    await gridded();
+    const drawer1 = await call("get_location_contents", {
+      idOrCode: fx.drawer1Code,
+    });
+    expect(drawer1.structuredContent?.items[0].path).toBe(
+      "Garage / Cabinet / Drawer 1",
+    );
   });
 });
 

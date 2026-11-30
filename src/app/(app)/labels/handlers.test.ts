@@ -438,7 +438,18 @@ describe("load label block", () => {
     ).toEqual({ status: "not-found" });
   });
 
-  it("takes an item id and nothing else", () => {
+  it("takes an item id or a place id, and nothing else", () => {
+    expect(
+      loadLabelBlockSchema.safeParse({
+        locationId: "f08df3a1-99de-41a2-a818-c66d0f259c4e",
+      }).success,
+    ).toBe(true);
+    expect(
+      loadLabelBlockSchema.safeParse({
+        locationId: "f08df3a1-99de-41a2-a818-c66d0f259c4e",
+        itemId: "f08df3a1-99de-41a2-a818-c66d0f259c4e",
+      }).success,
+    ).toBe(false);
     expect(loadLabelBlockSchema.safeParse({ itemId: "x" }).success).toBe(false);
     expect(loadLabelBlockSchema.safeParse({}).success).toBe(false);
     expect(

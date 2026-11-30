@@ -29,6 +29,25 @@ export type Scene = {
   part: ItemMade;
   /** A part with no stock movements, so it can be deleted. */
   fresh: ItemMade;
+  /** A drawer with no grid, for "Add a grid". */
+  plain: Place;
+  /** A drawer with a 9 x 6 grid, six bins and a tool kept in the drawer itself. */
+  drawer: DrawerMade;
+  /** A second drawer with a grid and no bins, where a bin can be moved to. */
+  spare: Place;
+  /** A box whose compartment B1-B2 is merged and holds two parts, for the split sheet. */
+  merged: BoxMade;
+};
+
+type Place = { id: string; code: string | null; name: string };
+
+type DrawerMade = {
+  drawer: Place;
+  /** The bins in the order they were added: Bin 1 to Bin 6. */
+  bins: Place[];
+  /** The tool in Bin 1, and the one kept in the drawer itself. */
+  tool: ItemMade;
+  loose: ItemMade;
 };
 
 async function arrange(app: App): Promise<Scene> {
@@ -60,7 +79,103 @@ async function arrange(app: App): Promise<Scene> {
     tags: [id],
     placement: { locationId: cell(box, "A1").id, quantity: 5 },
   });
-  return { room, box, part, fresh };
+  const plain = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Drawer ${id}`,
+    parentId: room.id,
+  });
+  const drawer = await arrangeDrawer(app, room.id, id);
+  const spare = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Spare ${id}`,
+    parentId: room.id,
+  });
+  await app.api.post(`/api/v1/locations/${spare.id}/grid`, {
+    across: 4,
+    deep: 3,
+  });
+  const merged = await createBox(app.api, {
+    name: `Joined ${id}`,
+    rows: 3,
+    cols: 4,
+    parentId: room.id,
+  });
+  for (const [name, spec, at] of [
+    ["Heat-set insert", "M2", "B1"],
+    ["Heat-set insert", "M3", "B2"],
+  ] as const) {
+    await createItem(app.api, {
+      name: `${name} ${id}`,
+      spec,
+      tags: [id],
+      placement: { locationId: cell(merged, at).id, quantity: 20 },
+    });
+  }
+  await app.api.post(`/api/v1/locations/${merged.box.code}/merge`, {
+    rowIdx: 0,
+    colIdx: 1,
+    rowSpan: 2,
+    colSpan: 1,
+  });
+  // A new bin starts at the height of the newest bin of any bin grid, so the
+  // drawer above would leave 6U behind for every spec that runs after this one
+  // in the shared database (the words of a toast, "Added Bin 1 at A1, 6U.").
+  // A last bin with no height, in a drawer nothing here looks at, ends that.
+  const quiet = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Quiet ${id}`,
+    parentId: room.id,
+  });
+  await app.api.post(`/api/v1/locations/${quiet.id}/grid`, {
+    across: 2,
+    deep: 2,
+  });
+  await app.api.post(`/api/v1/locations/${quiet.id}/bins`, {
+    changes: [{ op: "add", rect: { col: 0, row: 0, across: 1, deep: 1 } }],
+  });
+  return { room, box, part, fresh, plain, drawer, spare, merged };
+}
+
+/** A drawer with a 9 x 6 grid and bins like the sample's: four tall ones, two 1 x 1. */
+async function arrangeDrawer(
+  app: App,
+  parentId: string,
+  id: string,
+): Promise<DrawerMade> {
+  const drawer = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Hex ${id}`,
+    parentId,
+  });
+  await app.api.post(`/api/v1/locations/${drawer.id}/grid`, {
+    across: 9,
+    deep: 6,
+  });
+  const bins = [
+    { rect: { col: 0, row: 0, across: 1, deep: 5 }, heightUnits: 6 },
+    { rect: { col: 1, row: 0, across: 1, deep: 5 }, heightUnits: 6 },
+    { rect: { col: 2, row: 0, across: 1, deep: 5 }, heightUnits: 6 },
+    { rect: { col: 3, row: 0, across: 2, deep: 2 }, heightUnits: 6 },
+    { rect: { col: 5, row: 0, across: 1, deep: 1 }, heightUnits: 3 },
+    { rect: { col: 6, row: 0, across: 1, deep: 1 }, heightUnits: 3 },
+  ];
+  const made = await app.api.post<{ bins: Place[] }>(
+    `/api/v1/locations/${drawer.id}/bins`,
+    { changes: bins.map((bin) => ({ op: "add", ...bin })) },
+  );
+  const first = made.bins[0];
+  if (!first) throw new Error("no bins were made");
+  const tool = await createItem(app.api, {
+    kind: "tool",
+    name: `2.5 mm hex driver ${id}`,
+    placement: { locationId: first.id, quantity: 1 },
+  });
+  const loose = await createItem(app.api, {
+    kind: "tool",
+    name: `Spirit level ${id}`,
+    placement: { locationId: drawer.id, quantity: 1 },
+  });
+  return { drawer, bins: made.bins, tool, loose };
 }
 
 let made: Scene | undefined;
@@ -334,6 +449,355 @@ export async function wayForwardScreens(
   } finally {
     await context.close();
   }
+}
+
+/** The drawer page's map, and a bin or a free unit of it by its spoken name. */
+const drawerMap = (page: Page) =>
+  page.getByRole("group", { name: /bins, back at the top$/ });
+/** The Arrange bins map (the group's name says it is choosing). */
+const arrangeMap = (page: Page) =>
+  page.getByRole("group", { name: /bins, choosing, back at the top$/ });
+const unit = (page: Page, name: string) =>
+  arrangeMap(page).getByRole("button", { name: new RegExp(`^${name}, `) });
+
+/** 10. A drawer with a grid and bins: at rest, a bin chosen, "Put in a bin". */
+export async function drawerPage(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const { drawer, loose } = scene.drawer;
+  await app.visit(`/places/${drawer.code}`);
+  await expect(drawerMap(page)).toBeVisible();
+  await app.hydrated();
+  await rows.look(page, "a drawer with a grid at rest");
+  await drawerMap(page)
+    .getByRole("button", { name: /^Bin 1, / })
+    .click();
+  await expect(
+    page.getByRole("button", { name: /^Print bin label/ }),
+  ).toBeVisible();
+  await rows.look(page, "a drawer, a bin chosen");
+  await page
+    .getByRole("button", { name: `Put ${loose.name} in a bin` })
+    .click();
+  await expect(page.getByText(`Tap the bin for ${loose.name}.`)).toBeVisible();
+  await rows.look(page, "a drawer, Put in a bin");
+  await openAndLook(
+    run,
+    async () => {
+      await page.getByRole("button", { name: "Print place label" }).click();
+    },
+    "a drawer's place label",
+  );
+  await page.getByRole("button", { name: "Edit place" }).click();
+  await expect(
+    page.getByRole("button", { name: "Done editing" }),
+  ).toBeVisible();
+  await rows.look(page, "a drawer, Edit");
+  await page.getByRole("button", { name: "Add place inside" }).click();
+  await expect(page.locator("dialog[open]")).toBeVisible();
+  await rows.look(page, "a drawer, Add place inside");
+  await dismiss(page);
+}
+
+/** 11. "Add a grid" on a drawer that has none: by units and by inside size. */
+export async function addGrid(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  await app.visit(`/places/${scene.plain.code}`);
+  await app.hydrated();
+  await rows.look(page, "a drawer with no grid at rest");
+  await page.getByRole("button", { name: "Add a grid" }).click();
+  const sheet = page.getByRole("dialog", { name: /^Add a grid to / });
+  await expect(sheet).toBeVisible();
+  await rows.look(page, "Add a grid, by units");
+  await sheet.getByLabel("Units across").fill("9");
+  await sheet.getByLabel("Units front to back").fill("6");
+  await rows.look(page, "Add a grid, by units, filled");
+  await sheet.getByRole("button", { name: "Inside size" }).click();
+  await sheet.getByLabel("Width inside (mm)").fill("410");
+  await sheet.getByLabel("Depth inside (mm)").fill("260");
+  await expect(sheet.getByRole("checkbox")).toBeVisible();
+  await rows.look(
+    page,
+    "Add a grid, by inside size, with the half unit offered",
+  );
+  await dismiss(page);
+}
+
+/** 12. Arrange bins: at rest, a spot chosen with the height field, a bin chosen, every sheet, Half units. */
+export async function arrangeBins(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const { drawer } = scene.drawer;
+  await app.visit(`/places/${drawer.code}/bins`);
+  await expect(arrangeMap(page)).toBeVisible();
+  await app.hydrated();
+  await rows.look(page, "Arrange bins at rest");
+
+  // A free unit chosen, then a second corner: the height field under the strip.
+  await unit(page, "H6").click();
+  await expect(
+    page.getByRole("combobox", { name: "Height of the new bin", exact: true }),
+  ).toBeVisible();
+  await rows.look(page, "Arrange bins, a spot chosen with the height field");
+  await unit(page, "I6").click();
+  await rows.look(page, "Arrange bins, two corners chosen");
+  await page.getByRole("button", { name: "Clear" }).click();
+
+  // The sheet of "Fill the free units".
+  await openAndLook(
+    run,
+    () =>
+      page
+        .getByRole("button", { name: "Fill the free units with 1×1 bins" })
+        .click(),
+    "Arrange bins, Fill the free units",
+  );
+
+  // Half units on.
+  const half = page.getByRole("button", { name: "Half units" });
+  await half.click();
+  await expect(half).toHaveAttribute("aria-pressed", "true");
+  await rows.look(page, "Arrange bins, Half units on");
+  await half.click();
+
+  // A bin chosen: Lift out, Change size, Move.
+  await unit(page, "Bin 5").click();
+  await expect(page.getByRole("button", { name: "Lift out" })).toBeVisible();
+  await rows.look(page, "Arrange bins, a bin chosen");
+
+  // Change size over an empty bin: the two corners, then the sheet that asks.
+  await page.getByRole("button", { name: "Change size" }).click();
+  await unit(page, "Bin 5").click();
+  await unit(page, "Bin 6").click();
+  await rows.look(page, "Arrange bins, Change size, two corners");
+  await openAndLook(
+    run,
+    () =>
+      page
+        .getByRole("button", { name: "Change size", exact: true })
+        .last()
+        .click(),
+    "Arrange bins, the sheet that asks before Change size",
+  );
+  // Cancel leaves the mode and keeps Bin 5 chosen.
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // Move, then "Move to another place…" and its sheet.
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await rows.look(page, "Arrange bins, Move");
+  await page.getByRole("button", { name: "Move to another place…" }).click();
+  await expect(page.locator("dialog[open]")).toBeVisible();
+  await rows.look(page, "Arrange bins, Move to another place");
+  await dismiss(page);
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  // A lifted-out bin: the "Off the grid" row (Put back, Remove), which this state makes and undoes.
+  await unit(page, "Bin 6").click();
+  await page.getByRole("button", { name: "Lift out" }).click();
+  await expect(page.getByRole("button", { name: "Put back" })).toBeVisible();
+  await rows.look(page, "Arrange bins, a bin lifted out");
+  await page.getByRole("button", { name: "Put back" }).click();
+  await unit(page, "G1").click();
+  await page.getByRole("button", { name: "Put here" }).click();
+  await expect(page.getByRole("button", { name: "Put back" })).toHaveCount(0);
+
+  // An add: the toast with Undo, and the undo line under the map; both are undone again.
+  await unit(page, "H6").click();
+  await page.getByRole("button", { name: /^Add bin H6/ }).click();
+  const undo = page.getByRole("button", { name: /^Undo: added Bin/ });
+  await expect(undo).toBeVisible();
+  await rows.look(
+    page,
+    "Arrange bins, after an add (the toast and the undo line)",
+  );
+  await undo.click();
+  await expect(undo).toHaveCount(0);
+
+  // A grid with no bin on it: "Remove the grid" is enabled (it acts at once and offers Undo, so it is looked at, not pressed).
+  await app.visit(`/places/${scene.spare.code}/bins`);
+  await app.hydrated();
+  await expect(
+    page.getByRole("button", { name: "Remove the grid" }),
+  ).toBeEnabled();
+  await rows.look(page, "Arrange bins, a grid with no bin");
+}
+
+/** 13. A bin's own page and its label sheet, and its Edit panel. */
+export async function binPage(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const bin = scene.drawer.bins[0];
+  await app.visit(`/places/${bin?.code}`);
+  await expect(page.getByText("Where it sits")).toBeVisible();
+  await app.hydrated();
+  await rows.look(page, "a bin's page at rest");
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Print bin label" }).click(),
+    "a bin's label sheet",
+  );
+  await page.getByRole("button", { name: "Edit place" }).click();
+  await expect(
+    page.getByRole("button", { name: "Done editing" }),
+  ).toBeVisible();
+  await rows.look(page, "a bin's Edit panel");
+}
+
+/** 13b. The page of a bin that holds nothing: Edit, and the dialog that asks before Delete. */
+export async function binDelete(run: Run): Promise<void> {
+  const { app, scene } = run;
+  const { page } = app;
+  const bin = scene.drawer.bins[5];
+  await app.visit(`/places/${bin?.code}`);
+  await expect(page.getByText("Where it sits")).toBeVisible();
+  await app.hydrated();
+  await page.getByRole("button", { name: "Edit place" }).click();
+  await expect(
+    page.getByRole("button", { name: "Done editing" }),
+  ).toBeVisible();
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Delete", exact: true }).click(),
+    "a bin's Delete dialog",
+  );
+}
+
+/** 13c. The place picker on a drawer's map, in the sheet that moves an item. */
+export async function pickerDrawer(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  await app.visit(`/i/${scene.drawer.tool.code}`);
+  await page.getByRole("button", { name: "Move", exact: true }).first().click();
+  const sheet = page.getByRole("dialog", { name: "Move" });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: /^Move to:/ }).click();
+  await sheet
+    .getByRole("searchbox", { name: "Search places" })
+    .fill(scene.drawer.drawer.name);
+  await sheet
+    .getByRole("list", { name: "Matching places" })
+    .getByRole("button", {
+      name: new RegExp(`^Drawer ${scene.drawer.drawer.name}`),
+    })
+    .click();
+  const map = sheet.getByRole("group", {
+    name: `${scene.drawer.drawer.name} bins, back at the top`,
+  });
+  await expect(map).toBeVisible();
+  await rows.look(page, "Move, the picker on a drawer's map");
+  await map.getByRole("button", { name: /^Bin 2, / }).click();
+  await expect(
+    sheet.getByRole("button", { name: "Move to Bin 2" }),
+  ).toBeVisible();
+  await rows.look(page, "Move, a bin chosen in the picker");
+  await dismiss(page);
+}
+
+/** 13d. Add a run into a drawer's bins: step 3 with the drawer's map, a bin that holds something, another drawer. */
+export async function runDrawer(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  await app.visit("/inventory/run");
+  await page.getByRole("button", { name: /^Machine screws/ }).click();
+  await page
+    .getByRole("group", { name: "Thread" })
+    .getByRole("button", { name: "M5", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: /^SHCS M5×\d+, not ticked/ })
+    .first()
+    .click();
+  await page.getByRole("button", { name: /^Next: 1 ticked/ }).click();
+  const name = scene.drawer.drawer.name;
+  await page.getByLabel("Where they go").selectOption({ index: 0 });
+  const options = await page
+    .getByLabel("Where they go")
+    .locator("option")
+    .all();
+  let value = "";
+  for (const option of options) {
+    if ((await option.innerText()).startsWith(`${name} · `)) {
+      value = (await option.getAttribute("value")) ?? "";
+    }
+  }
+  await page.getByLabel("Where they go").selectOption(value);
+  const map = page.getByRole("group", {
+    name: `${name} bins, back at the top`,
+  });
+  await expect(map).toBeVisible();
+  await rows.look(page, "run step 3 on a drawer's bins");
+  await map.getByRole("button", { name: /^Bin 1, / }).click();
+  await expect(page.locator("dialog[open]")).toBeVisible();
+  await rows.look(page, "run step 3, a bin that holds something");
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Choose another" })
+    .click();
+  await map.getByRole("button", { name: /^Bin 5, / }).click();
+  await expect(page.getByText(/1 placed/)).toBeVisible();
+  await page.getByLabel("Where they go").selectOption("");
+  await expect(page.locator("dialog[open]")).toBeVisible();
+  await rows.look(page, "run step 3, Choose another drawer?");
+  await page
+    .locator("dialog[open]")
+    .getByRole("button", { name: "Keep this drawer" })
+    .click();
+  await expect(page.locator("dialog[open]")).toBeHidden();
+}
+
+/** 13e. A stock check of a drawer: the session with the drawer's map. */
+export async function checkDrawer(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  await app.visit(`/places/${scene.drawer.drawer.code}`);
+  await page.getByRole("link", { name: "Start stock check" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Stock check", level: 1 }),
+  ).toBeVisible();
+  await app.hydrated();
+  await rows.look(page, "a stock check of a drawer");
+}
+
+/** 14. An organiser box's grid page: the merge sheet for two parts, the split sheet, the shrink sheet. */
+export async function gridPage(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const gridCell = (name: string) =>
+    page
+      .getByRole("group", { name: /compartments, choosing$/ })
+      .getByRole("button", { name: new RegExp(`^${name}, `) });
+
+  await app.visit(`/places/${scene.box.box.code}/grid`);
+  await app.hydrated();
+  await rows.look(page, "the grid page at rest");
+  await gridCell("A1").click();
+  await gridCell("B2").click();
+  await expect(page.getByRole("button", { name: "Merge A1-B2" })).toBeEnabled();
+  await rows.look(page, "the grid page, two cells chosen");
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Merge A1-B2" }).click(),
+    "the sheet that asks before a merge of two parts",
+  );
+
+  // The shrink sheet.
+  await page.getByRole("spinbutton", { name: "Columns" }).fill("3");
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Resize grid" }).click(),
+    "the sheet that asks before a shrink",
+  );
+
+  await app.visit(`/places/${scene.merged.box.code}/grid`);
+  await app.hydrated();
+  await gridCell("B1-B2").click();
+  await rows.look(page, "the grid page, a merged compartment chosen");
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Split B1-B2" }).click(),
+    "the split sheet",
+  );
 }
 
 export { ButtonRows };

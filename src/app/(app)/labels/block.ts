@@ -128,6 +128,8 @@ export async function loadLabelBlock(
         dpmm: preview.dpmm === 12 ? 12 : 8,
         glyphWidthRatio: previewGlyphRatio(printer),
         warnings: [...preview.warnings],
+        // Only a bin's label has advice: every other block is what it always was.
+        ...(preview.advice ? { advice: preview.advice } : {}),
         printerName: printer?.name ?? null,
         bag:
           item && item.kind === "part"

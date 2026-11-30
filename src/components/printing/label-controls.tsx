@@ -76,6 +76,12 @@ export type LabelControlsProps = Partial<LabelSizesProps> & {
   glyphWidthRatio: number;
   /** Things to know about the label, in words: a shortened line, a smaller QR. */
   warnings: readonly string[];
+  /**
+   * Where to stick the label, under the 35 × 15 mm preview: a bin's label goes
+   * on the bin's label tab or front wall (on the side wall or a lid for a bin
+   * under one unit across). Null for every other label.
+   */
+  advice?: string | null;
   /** The default printer's name; null when none is set up. */
   printerName: string | null;
   /**
@@ -125,6 +131,7 @@ export function LabelControls({
   dpmm,
   glyphWidthRatio,
   warnings,
+  advice = null,
   printerName,
   bag,
   primary = false,
@@ -359,18 +366,33 @@ export function LabelControls({
           className="max-w-full"
         />
       )}
-      {(large ? mergeWarnings(warnings, large.warnings) : warnings).length >
-        0 && (
-        <ul className="m-0 flex list-none flex-col gap-1 p-0">
-          {(large ? mergeWarnings(warnings, large.warnings) : warnings).map(
-            (warning) => (
-              <li key={warning} className="type-small flex items-start gap-2">
-                <Icon icon={TriangleAlert} size={16} className="mt-0.5" />
-                <span className="min-w-0 break-words">{warning}</span>
-              </li>
-            ),
+      {/* One slot for the advice and the warnings: the ids of what follows (React's useId counts the siblings) stay as they were. */}
+      {(advice ||
+        (large ? mergeWarnings(warnings, large.warnings) : warnings).length >
+          0) && (
+        <>
+          {advice && (
+            <p data-label-advice="" className="type-body m-0">
+              {advice}
+            </p>
           )}
-        </ul>
+          {(large ? mergeWarnings(warnings, large.warnings) : warnings).length >
+            0 && (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {(large ? mergeWarnings(warnings, large.warnings) : warnings).map(
+                (warning) => (
+                  <li
+                    key={warning}
+                    className="type-small flex items-start gap-2"
+                  >
+                    <Icon icon={TriangleAlert} size={16} className="mt-0.5" />
+                    <span className="min-w-0 break-words">{warning}</span>
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+        </>
       )}
 
       {bag && itemId && (

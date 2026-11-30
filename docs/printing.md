@@ -35,7 +35,7 @@ The three text lines, all upper case:
 | Label | Line 1 (large) | Line 2 | Line 3 |
 |---|---|---|---|
 | Part | Spec, for example `M3×5×4`. A part with no spec shows its name here. | Name | Material, then the quantity for a bagged part: `BRASS  20 PCS` |
-| Place | Name, for example `BOX 03` | The tail of its path, for example `OFFICE / SHELF A` | What it is: `ORGANISER 6×4` for a box (columns × rows), or `CABINET`, `DRAWER`, `SHELF` and so on |
+| Place | Name, for example `BOX 03` | The tail of its path, for example `OFFICE / SHELF A` | What it is: `ORGANISER 6×4` for a box (columns × rows), `GRID 9×6` for a drawer, shelf or other place with a Gridfinity grid (units across × front to back, `GRID 9.5×6` with a half unit), `BIN 1×5 6U` for a bin (its size, then its height when one is recorded), or `CABINET`, `DRAWER`, `SHELF` and so on. A bin's third line holds 13 characters: when `BIN <size> <height>` is longer, `BIN ` is left out, and then the height. The 50 × 40 mm label prints the whole text. A `×` prints as `x` unless the printer is set to print `×`, as every size on a label does |
 | Tool | Name, wrapped over two lines at a word boundary | (second half of the name) | The spec, else the brand, else the category (the spec tells two calipers or wrenches apart) |
 
 **A quantity appears only on a bagged part.** A part kept in a bag is bought and stored as a pack, so the label can honestly say "20 pcs". A part kept loose in a compartment changes quantity every time you take one out, so a number printed on its label would soon be wrong. The label states a quantity only when the item has a bag quantity set (the toggle "In a bag: print quantity on label" on the item and in the add flow). The bag quantity is its own value, not the stock level.

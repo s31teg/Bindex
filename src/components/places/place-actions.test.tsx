@@ -31,6 +31,7 @@ describe("place actions", () => {
       expect(action.label).not.toBe("");
     }
     expect(PLACE_ACTIONS["print-box"].label).toBe("Print box label");
+    expect(PLACE_ACTIONS["add-grid"].label).toBe("Add a grid");
     expect(PLACE_ACTIONS.print.label).toBe("Print place label");
   });
 
@@ -50,6 +51,9 @@ describe("place actions", () => {
       expect(placeActionClass(key)).toContain("sm:w-auto");
     }
     expect(placeActionClass("add-box")).toContain("col-span-2");
+    // "Add a grid" is one column like "Add part here": it spans both only under 360 px.
+    expect(placeActionClass("add-grid")).not.toMatch(/(^| )col-span-2/);
+    expect(placeActionClass("add-grid")).toContain("max-[359px]:col-span-2");
     expect(placeActionClass("check")).toContain("col-span-2");
     expect(placeActionClass("edit")).not.toContain("col-span-2");
     // Measured at 320 px (a 140 px column) and 360 px (160 px): neither label

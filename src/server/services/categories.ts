@@ -50,6 +50,13 @@ export async function loadCategories(
   return { facts, index, chosenLabel };
 }
 
+/**
+ * A bin, in SQL, for `l` (the place) and `p` (its parent): a box with no grid
+ * in a drawer, shelf or other place that has one. A bin counts as its drawer
+ * in a table of parts, as a compartment counts as its box.
+ */
+const BIN_SQL = sql`(l.kind = 'box' and l.grid_rows is null and p.grid_rows is not null and p.kind in ('drawer', 'shelf', 'other'))`;
+
 type MainBox = {
   placeName: string;
   placeKind: string;
@@ -90,9 +97,10 @@ export async function mainBoxes(
         select item_id, count(*)::int as places from stock
         where item_id = any(${list}::uuid[]) group by item_id
       )
-      select m.item_id, l.name as place_name, l.kind as place_kind,
-             case when l.kind = 'compartment' then p.id when l.kind = 'box' then l.id end as box_id,
-             case when l.kind = 'compartment' then p.name when l.kind = 'box' then l.name end as box_name,
+      select m.item_id, l.name as place_name,
+             case when ${BIN_SQL} then 'bin' else l.kind end as place_kind,
+             case when l.kind = 'compartment' or (${BIN_SQL}) then p.id when l.kind = 'box' then l.id end as box_id,
+             case when l.kind = 'compartment' or (${BIN_SQL}) then p.name when l.kind = 'box' then l.name end as box_name,
              c.places
       from main m join locations l on l.id = m.location_id
       left join locations p on p.id = l.parent_id
@@ -133,7 +141,10 @@ export async function tableMembers(
     const main = boxes.get(item.id);
     let place: TableMember["place"] = null;
     if (main) {
-      if (main.placeKind === "compartment" && main.boxName) {
+      if (
+        (main.placeKind === "compartment" || main.placeKind === "bin") &&
+        main.boxName
+      ) {
         place = {
           step: main.placeName,
           box: main.boxName,

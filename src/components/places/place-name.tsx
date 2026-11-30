@@ -1,6 +1,6 @@
 import { cx } from "@/components/ui/cx";
 import type { LocationKind } from "@/lib/domain";
-import { kindLabel } from "./model";
+import { optionKindLabel } from "./model";
 
 /**
  * A place's name with its description after it: "Box 01 – Screws & Nuts".
@@ -19,8 +19,11 @@ export function PlaceName({
   name,
   description,
   className,
+  bin,
 }: {
   kind: LocationKind;
+  /** A bin is said to be one, not an organiser box. */
+  bin?: boolean;
   name: string;
   description?: string | null;
   className?: string;
@@ -31,7 +34,7 @@ export function PlaceName({
     >
       <span className="type-body-strong flex max-w-full min-w-0 flex-none items-baseline">
         <span className="max-w-full min-w-0 flex-none truncate">
-          <span className="sr-only">{kindLabel(kind)} </span>
+          <span className="sr-only">{optionKindLabel({ kind, bin })} </span>
           {name}
         </span>
         {description && (

@@ -29,11 +29,13 @@ export function lineWhere(
   compartmentNames: Readonly<Record<string, string>>,
 ): { text: string; placed: boolean } {
   if (place === null) return { text: NO_PLACE_LINE, placed: false };
-  if (place.kind !== "box") return { text: place.name, placed: true };
+  if (place.gridKind === null) return { text: place.name, placed: true };
   const at = placing.placed[line.key];
   if (!at) return { text: NO_PLACE_LINE, placed: false };
   return {
-    text: compartmentNames[at.locationId] ?? "a compartment",
+    text:
+      compartmentNames[at.locationId] ??
+      (place.gridKind === "bins" ? "a bin" : "a compartment"),
     placed: true,
   };
 }

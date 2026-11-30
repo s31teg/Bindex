@@ -391,6 +391,8 @@ describe("getCheck", () => {
       rowSpan: 10,
       colSpan: 2,
     });
+    // a bin is named by its own name: its spans count cells of 21 mm, not compartments
+    expect(grid("Bin 1")?.name).toBe("Bin 1");
     expect(grid("Loose")).toBeNull();
     await abandonCheck(t.db, root.id);
     const other = await startCheck(t.db, { scopeLocationId: shelf.id }, actor);

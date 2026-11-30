@@ -7,17 +7,19 @@ import type {
   CheckLineView,
   CheckView,
 } from "@/components/stock-check/types";
+import { gridKind } from "@/lib/grid";
 import type { Database } from "@/server/db/types";
+import { getBinGrid } from "@/server/services/bins";
 import { getItemSummaries } from "@/server/services/items";
-import { getBoxGrid, getPaths } from "@/server/services/locations";
+import { getBoxGrid, getLocation, getPaths } from "@/server/services/locations";
 import { getCheck, getCheckChanges } from "@/server/services/stock-checks";
 
 const lastStep = (path: string) => path.split(" / ").pop() ?? path;
 
 /**
  * A check as the screens need it: lines in check order with their place and
- * photo, and the organiser boxes (with every compartment, counted or not) for
- * the map.
+ * photo, and the places with a map (an organiser box with every compartment, a
+ * drawer with every bin, counted or not) for the map.
  */
 export async function loadCheckView(
   db: Database,
@@ -59,7 +61,8 @@ export async function loadCheckView(
     })),
   );
 
-  // Compartments belong to a box: find it from each compartment's path.
+  // A compartment belongs to a box, and a bin with a spot to a drawer: find it
+  // from each one's path, and keep the places that have a map.
   const cellIds = check.groups.filter((g) => g.grid).map((g) => g.locationId);
   const paths = await getPaths(db, cellIds);
   const boxOfCell: Record<string, string> = {};
@@ -67,13 +70,33 @@ export async function loadCheckView(
   for (const cellId of cellIds) {
     const path = paths.get(cellId) ?? [];
     const parent = path[path.length - 2];
-    if (parent?.kind === "box") {
+    if (parent) {
       boxOfCell[cellId] = parent.id;
       boxIds.add(parent.id);
     }
   }
   const boxes: CheckBoxView[] = [];
   for (const boxId of boxIds) {
+    const place = await getLocation(db, boxId);
+    if (place && gridKind(place) === "bins") {
+      const grid = await getBinGrid(db, boxId);
+      boxes.push({
+        id: grid.id,
+        name: grid.name,
+        gridKind: "bins",
+        rows: grid.rows,
+        cols: grid.cols,
+        cells: grid.bins.map((b) => ({
+          id: b.id,
+          rowIdx: b.rowIdx as number,
+          colIdx: b.colIdx as number,
+          rowSpan: b.rowSpan,
+          colSpan: b.colSpan,
+          name: b.name,
+        })),
+      });
+      continue;
+    }
     const grid = await getBoxGrid(db, boxId);
     boxes.push({
       id: grid.id,

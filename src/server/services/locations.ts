@@ -23,6 +23,7 @@ import {
 import { type StockState, stockState } from "@/lib/stock-state";
 import {
   items,
+  labelPrintJobs,
   locations,
   publicCodes,
   stock,
@@ -205,7 +206,7 @@ function idList(ids: readonly string[]) {
   );
 }
 
-function cleanName(value: unknown): string {
+export function cleanName(value: unknown): string {
   if (typeof value !== "string") {
     throw new ValidationError("A name is required");
   }
@@ -285,7 +286,7 @@ function checkRect(rect: Span): void {
  * Turns database failures into domain errors, with a message that says what to
  * do about a name clash. `name` is the name being written, when there is one.
  */
-function translateLocationError(error: unknown, name?: string): unknown {
+export function translateLocationError(error: unknown, name?: string): unknown {
   if (isAppError(error)) return error;
   const info = pgErrorInfo(error);
   if (info?.code === PG_UNIQUE_VIOLATION) {
@@ -338,7 +339,10 @@ async function fetchLocation(
   return row ? { ...row.location, code: row.code } : null;
 }
 
-async function requireLocation(db: Database, id: string): Promise<Location> {
+export async function requireLocation(
+  db: Database,
+  id: string,
+): Promise<Location> {
   if (!UUID_PATTERN.test(id)) {
     throw new NotFoundError("Place not found", { details: { id } });
   }
@@ -354,7 +358,7 @@ async function requireLocation(db: Database, id: string): Promise<Location> {
  * `lockLocationTreeShared` in stock.ts), so none of them can slip in between a
  * grid change's look at the stock and its moves.
  */
-async function lockTreeExclusive(db: Database): Promise<void> {
+export async function lockTreeExclusive(db: Database): Promise<void> {
   await db.execute(
     sql`select pg_advisory_xact_lock(hashtext('bindex.locations.tree'))`,
   );
@@ -447,7 +451,7 @@ async function assertNoOpenCheck(
   );
 }
 
-async function insertLocation(
+export async function insertLocation(
   tx: Database,
   values: typeof locations.$inferInsert,
 ): Promise<Location> {
@@ -602,6 +606,8 @@ type Occupancy = {
   history: boolean;
   /** A stock check is scoped to it or has a line for it. */
   check: boolean;
+  /** A bin in a bin grid whose label was printed: its code must keep opening it. Left out when false. */
+  label?: boolean;
 };
 
 /**
@@ -662,6 +668,36 @@ async function occupancyOf(
 }
 
 /**
+ * Which of these places are bins (a box inside a place with a bin grid) with a
+ * label that was printed (a job that was not cancelled). Deleting one would
+ * leave the printed code opening nothing, so a bin like that is archived, never
+ * deleted. Organiser boxes and every other place are not asked.
+ */
+async function labelledBinsOf(
+  tx: Database,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await tx
+    .selectDistinct({ id: labelPrintJobs.locationId })
+    .from(labelPrintJobs)
+    .innerJoin(locations, eq(locations.id, labelPrintJobs.locationId))
+    .where(
+      and(
+        inArray(labelPrintJobs.locationId, [...ids]),
+        sql`${labelPrintJobs.status} <> 'cancelled'`,
+        sql`${locations.kind} = 'box'`,
+        sql`exists (select 1 from locations p
+                     where p.id = ${locations.parentId}
+                       and p.kind in ('drawer', 'shelf', 'other')
+                       and p.grid_rows is not null
+                       and p.grid_cols is not null)`,
+      ),
+    );
+  return new Set(rows.flatMap((r) => (r.id ? [r.id] : [])));
+}
+
+/**
  * "holds stock", "has an item assigned to it", "has stock history", "has a
  * stock check" for one place. A stock row with quantity 0 only means an item
  * is assigned there; "holds stock" is for stock that is on hand.
@@ -672,6 +708,7 @@ function describeOccupancy(o: Occupancy): string {
   else if (o.stock) parts.push("has an item assigned to it");
   if (o.history) parts.push("has stock history");
   if (o.check) parts.push("has a stock check");
+  if (o.label) parts.push("has a printed label");
   return parts.join(" and ");
 }
 
@@ -687,6 +724,7 @@ function describeOccupancyKinds(all: readonly Occupancy[]): string {
     else if (o.stock) parts.push("have an item assigned to them");
     if (o.history) parts.push("have stock history");
     if (o.check) parts.push("have a stock check");
+    if (o.label) parts.push("have a printed label");
     return parts;
   };
   const each = all.map(reasons);
@@ -728,7 +766,7 @@ async function subtreeOf(
 }
 
 /** The location and its ancestors, nearest first, with whether each is archived. */
-async function ancestorsOf(
+export async function ancestorsOf(
   tx: Database,
   id: string,
 ): Promise<{ id: string; name: string; archived: boolean }[]> {
@@ -2384,6 +2422,8 @@ export type RemovalReasons = {
   history: boolean;
   /** A stock check is scoped to it or has a line for it. */
   check: boolean;
+  /** A bin whose label was printed (its code is out in the world); present only when true. */
+  label?: boolean;
 };
 
 /** A place that blocks a delete, with its path. */
@@ -2452,6 +2492,7 @@ const reasonsOf = (o: Occupancy): RemovalReasons => ({
   onHand: o.onHand,
   history: o.history,
   check: o.check,
+  ...(o.label ? { label: true } : {}),
 });
 
 const asOccupancy = (r: RemovalReasons): Occupancy => ({
@@ -2459,10 +2500,11 @@ const asOccupancy = (r: RemovalReasons): Occupancy => ({
   onHand: r.onHand,
   history: r.history,
   check: r.check,
+  ...(r.label ? { label: true } : {}),
 });
 
 const onlyAssigned = (r: RemovalReasons) =>
-  r.assigned && !r.onHand && !r.history && !r.check;
+  r.assigned && !r.onHand && !r.history && !r.check && !r.label;
 
 async function removalStateOf(
   tx: Database,
@@ -2471,6 +2513,16 @@ async function removalStateOf(
   const sub = await subtreeOf(tx, loc.id);
   const ids = sub.map((s) => s.id);
   const occupancy = await occupancyOf(tx, ids);
+  for (const labelled of await labelledBinsOf(tx, ids)) {
+    const entry = occupancy.get(labelled) ?? {
+      stock: false,
+      onHand: false,
+      history: false,
+      check: false,
+    };
+    entry.label = true;
+    occupancy.set(labelled, entry);
+  }
   const [assignedRow] = await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(stock)
@@ -2932,7 +2984,7 @@ export async function getTree(
  * Inventory counts it). A screen about one place shows the quantity held there
  * but judges the item on this total.
  */
-async function totalsOf(
+export async function totalsOf(
   db: Database,
   itemIds: readonly string[],
 ): Promise<Map<string, number>> {
@@ -2958,7 +3010,7 @@ function itemState(totalQty: number, minQty: number | null): StockState {
   return stockState(totalQty, minQty);
 }
 
-function toGridItem(
+export function toGridItem(
   row: {
     itemId: string;
     name: string;

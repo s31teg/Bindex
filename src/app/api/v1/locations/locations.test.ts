@@ -7,8 +7,10 @@ import { resetData, setupTestDb } from "../../../../../test/helpers/db";
 import { makeUser } from "../../../../../test/helpers/factories";
 import * as code from "../codes/[code]/route";
 import * as archive from "./[idOrCode]/archive/route";
+import * as binsRoute from "./[idOrCode]/bins/route";
 import * as compartments from "./[idOrCode]/compartments/route";
 import * as contents from "./[idOrCode]/contents/route";
+import * as gridRoute from "./[idOrCode]/grid/route";
 import * as merge from "./[idOrCode]/merge/route";
 import * as move from "./[idOrCode]/move/route";
 import * as resize from "./[idOrCode]/resize/route";
@@ -567,5 +569,190 @@ describe("GET /codes/{code}", () => {
     });
     expect(answer.status).toBe(404);
     expect(answer.body.error.code).toBe("not_found");
+  });
+});
+
+describe("a drawer with a Gridfinity grid", () => {
+  async function makeGridDrawer(across = 9, deep = 6) {
+    const drawer = await api.call(collection.POST, {
+      method: "POST",
+      path: "/locations",
+      body: { kind: "drawer", name: "Drawer 2" },
+    });
+    const grid = await api.call(gridRoute.POST, {
+      method: "POST",
+      path: "/x",
+      params: { idOrCode: drawer.body.id },
+      body: { across, deep },
+    });
+    expect(grid.status, JSON.stringify(grid.body)).toBe(201);
+    return drawer.body as { id: string; code: string };
+  }
+  const arrange = (idOrCode: string, changes: unknown[]) =>
+    api.call(binsRoute.POST, {
+      method: "POST",
+      path: "/x",
+      params: { idOrCode },
+      body: { changes },
+    });
+  const patch = (idOrCode: string, body: unknown) =>
+    api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      params: { idOrCode },
+      body,
+    });
+
+  it("GET gives the grid in units and in cells, its bins and no compartments", async () => {
+    const drawer = await makeGridDrawer();
+    const added = await arrange(drawer.id, [
+      {
+        op: "add",
+        rect: { col: 0, row: 0, across: 1, deep: 5 },
+        heightUnits: 6,
+      },
+      { op: "add", rect: { col: 5, row: 2, across: 0.5, deep: 1 } },
+    ]);
+    expect(added.status, JSON.stringify(added.body)).toBe(200);
+    const answer = await api.call(one.GET, {
+      path: "/x",
+      params: { idOrCode: drawer.code },
+      as: "read",
+    });
+    expect(answer.status).toBe(200);
+    expect(answer.body.grid).toMatchObject({
+      gridKind: "bins",
+      cellsPerUnit: 2,
+      rows: 12,
+      cols: 18,
+      across: 9,
+      deep: 6,
+      compartments: [],
+      uncovered: [],
+      newBinHeight: null,
+    });
+    expect(answer.body.grid.bins).toHaveLength(2);
+    expect(answer.body.grid.bins[0]).toMatchObject({
+      name: "Bin 1",
+      rowIdx: 0,
+      colIdx: 0,
+      rowSpan: 10,
+      colSpan: 2,
+      col: 0,
+      row: 0,
+      across: 1,
+      deep: 5,
+      place: "A1-A5",
+      size: "1×5",
+      heightUnits: 6,
+    });
+    expect(answer.body.grid.bins[1]).toMatchObject({
+      place: "F3, left half",
+      size: "0.5×1",
+      heightUnits: null,
+      colSpan: 1,
+    });
+    expect(answer.body).toMatchObject({ heightUnits: null, kind: "drawer" });
+    // Every place carries heightUnits, a bin its own.
+    const bin = answer.body.children.find(
+      (c: { name: string }) => c.name === "Bin 1",
+    );
+    expect(bin).toMatchObject({ heightUnits: 6, rowIdx: 0 });
+  });
+
+  it("GET of the tree gives heightUnits and cellsPerUnit on every node", async () => {
+    const drawer = await makeGridDrawer();
+    await arrange(drawer.id, [
+      {
+        op: "add",
+        rect: { col: 0, row: 0, across: 1, deep: 1 },
+        heightUnits: 3,
+      },
+    ]);
+    const tree = await api.call(collection.GET, {
+      path: "/locations",
+      as: "read",
+    });
+    const node = tree.body.items.find(
+      (n: { id: string }) => n.id === drawer.id,
+    );
+    expect(node).toMatchObject({
+      cellsPerUnit: 2,
+      gridRows: 12,
+      gridCols: 18,
+      heightUnits: null,
+    });
+    expect(node.children[0]).toMatchObject({
+      heightUnits: 3,
+      cellsPerUnit: null,
+      rowSpan: 2,
+      colSpan: 2,
+    });
+  });
+
+  it("PATCH heightUnits sets a box's height, clears it, and refuses a drawer and a bad number", async () => {
+    const drawer = await makeGridDrawer();
+    const added = await arrange(drawer.id, [
+      { op: "add", rect: { col: 0, row: 0, across: 1, deep: 1 } },
+    ]);
+    const bin = added.body.bins[0] as { id: string; code: string };
+    const set = await patch(bin.code, { heightUnits: 6 });
+    expect(set.status).toBe(200);
+    expect(set.body.heightUnits).toBe(6);
+    const withName = await patch(bin.id, {
+      heightUnits: 9,
+      name: "Hex drivers",
+    });
+    expect(withName.body).toMatchObject({
+      heightUnits: 9,
+      name: "Hex drivers",
+    });
+    const cleared = await patch(bin.id, { heightUnits: null });
+    expect(cleared.body.heightUnits).toBeNull();
+
+    const onDrawer = await patch(drawer.id, { heightUnits: 6 });
+    expect(onDrawer.status).toBe(400);
+    expect(onDrawer.body.error.message).toBe("Only a bin has a height.");
+    for (const bad of [0, 31, 6.5, "6"]) {
+      const refused = await patch(bin.id, { heightUnits: bad });
+      expect(refused.status, String(bad)).toBe(400);
+    }
+    const sentence = await patch(bin.id, { heightUnits: 6.5 });
+    expect(JSON.stringify(sentence.body)).toContain(
+      "A height is a whole number of units of 7 mm, 1 to 30.",
+    );
+    // A refused name leaves the height alone: both are written together or not at all.
+    await patch(bin.id, { heightUnits: 4 });
+    const clash = await patch(bin.id, { heightUnits: 7, name: "" });
+    expect(clash.status).toBe(400);
+    expect((await patch(bin.id, {})).body.heightUnits).toBe(4);
+  });
+
+  it("POST /resize on a bin grid answers 400 and points to the grid route", async () => {
+    const drawer = await makeGridDrawer();
+    const answer = await post(resize.POST, drawer.id, { rows: 4, cols: 4 });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error.message).toBe(
+      "Drawer 2 is a bin grid; resize it with POST /locations/{place}/grid/resize.",
+    );
+    const grid = await api.call(one.GET, {
+      path: "/x",
+      params: { idOrCode: drawer.id },
+      as: "read",
+    });
+    expect(grid.body.grid).toMatchObject({ rows: 12, cols: 18 });
+  });
+
+  it("an organiser box's GET answer is the one it always was", async () => {
+    const { box } = await makeBox(null);
+    const answer = await api.call(one.GET, {
+      path: "/x",
+      params: { idOrCode: box.id },
+      as: "read",
+    });
+    expect(answer.body.grid).toMatchObject({ rows: 2, cols: 3 });
+    expect(answer.body.grid).not.toHaveProperty("gridKind");
+    expect(answer.body.grid).not.toHaveProperty("cellsPerUnit");
+    expect(answer.body.grid.compartments).toHaveLength(6);
   });
 });

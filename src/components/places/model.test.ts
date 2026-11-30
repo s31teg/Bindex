@@ -73,6 +73,29 @@ const cell = (
   items,
 });
 
+describe("holdingText with bins", () => {
+  it("leads with the bins, then the items", () => {
+    expect(
+      holdingText({ itemCount: 9, lowCount: 1, outCount: 0, binCount: 12 }),
+    ).toBe("12 bins · 9 items · 1 low");
+    expect(
+      holdingText({ itemCount: 1, lowCount: 0, outCount: 0, binCount: 1 }),
+    ).toBe("1 bin · 1 item");
+    expect(
+      holdingText({ itemCount: 0, lowCount: 0, outCount: 0, binCount: 12 }),
+    ).toBe("12 bins · no items");
+  });
+
+  it("says what it said before for a place with none", () => {
+    expect(holdingText({ itemCount: 0, lowCount: 0, outCount: 0 })).toBe(
+      "Empty",
+    );
+    expect(holdingText({ itemCount: 2, lowCount: 0, outCount: 1 })).toBe(
+      "2 items · 1 out",
+    );
+  });
+});
+
 describe("holdingText", () => {
   it("says empty, then counts, then low and out in words", () => {
     expect(holdingText({ itemCount: 0, lowCount: 0, outCount: 0 })).toBe(

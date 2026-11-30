@@ -3,7 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PlaceEditPanel } from "@/components/places/place-edit";
 import { ToastProvider } from "@/components/ui";
-import { locations, stock, stockChecks } from "@/server/db/schema";
+import {
+  labelPrintJobs,
+  locations,
+  stock,
+  stockChecks,
+} from "@/server/db/schema";
+import { addGrid, arrangeBins } from "@/server/services/bins";
 import {
   archiveLocation,
   createBox,
@@ -114,6 +120,30 @@ describe("the Archive or delete card", () => {
     expect(deleteButton).toBe(false);
     expect(text).toContain("Move that stock out first");
     expect(text).toContain("Box 01 cannot be deleted because");
+  });
+
+  it("a bin whose label was printed: Archive, no Delete, and it says why", async () => {
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+    });
+    await addGrid(t.db, drawer.id, 12, 18);
+    const { bins } = await arrangeBins(t.db, drawer.id, [
+      { op: "add", rect: { rowIdx: 0, colIdx: 0, rowSpan: 2, colSpan: 2 } },
+    ]);
+    const bin = bins[0];
+    if (!bin) throw new Error("no bin");
+    await t.db
+      .insert(labelPrintJobs)
+      .values({ template: "place", locationId: bin.id, status: "browser" });
+    const { text, archiveButton, deleteButton } = await card(bin.id);
+    expect(archiveButton).toBe(true);
+    expect(deleteButton).toBe(false);
+    expect(text).toContain(
+      "Bin 1 cannot be deleted because it has a printed label. Archive it instead.",
+    );
+    expect(text).not.toContain("This cannot be undone");
+    await expect(deleteLocation(t.db, bin.id)).rejects.toThrow();
   });
 
   it("a box with history only: Archive, no Delete, and Archive works", async () => {
