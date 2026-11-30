@@ -612,6 +612,8 @@ describe("the changes that need the password while sign-in is off", () => {
     await writeSignInRow(t.db, networkRow(user.id));
     return user;
   }
+  /** A port other than the fake printer's own that is still a valid one (the fake can be given 65535). */
+  const otherPort = (port: number) => (port === 65535 ? port - 1 : port + 1);
   const connection = (
     printer: { id: string },
     extra: Record<string, unknown> = {},
@@ -648,7 +650,7 @@ describe("the changes that need the password while sign-in is off", () => {
     await turnOff();
     for (const change of [
       { host: "192.0.2.11", port: zebra.port },
-      { host: "127.0.0.1", port: zebra.port + 1 },
+      { host: "127.0.0.1", port: otherPort(zebra.port) },
     ]) {
       const error = await saveConnectionHandler(
         connection(printer, change),
