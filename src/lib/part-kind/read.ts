@@ -1061,7 +1061,7 @@ function readTapping(input: PartFacts, cleaned: string): PartReading | null {
   const has = (word: string) => words.includes(word);
   const at = (a: string, b: string) =>
     words.some((word, i) => word === a && words[i + 1] === b);
-  const button = has("bhcs") || has("button");
+  const button = has("bhcs") || has("button") || has("dome") || has("domed");
   const socket = has("shcs") || at("socket", "cap") || at("socket", "head");
   if (button && socket) return null;
   // "Hex Head ...": a hex head, not a socket, unless the socket is named.

@@ -21,6 +21,17 @@ export type ItemLineProps = {
 };
 
 /**
+ * The unit shown beside an item's count: none for a tool (its count is just a
+ * number, as everywhere else), the item's own unit for a part, "pcs" when it has none.
+ */
+export function unitOf(item: {
+  kind: string;
+  unit: string | null;
+}): string | undefined {
+  return item.kind === "tool" ? undefined : item.unit || "pcs";
+}
+
+/**
  * One item in a place: name, spec, quantity with its state in words, "Open"
  * and a quick "Take out 1" that can be undone from the toast, and "Print label"
  * for the item's own label (a part or tool label, not the box's).
@@ -33,7 +44,6 @@ export function ItemLine({
 }: ItemLineProps) {
   const toast = useToast();
   const { run, pending, failure } = useRunner();
-  const unit = item.unit && item.unit !== "pcs" ? item.unit : "pcs";
 
   function takeOneOut() {
     run(
@@ -77,7 +87,7 @@ export function ItemLine({
         <div className="flex flex-none flex-col items-end gap-1">
           <span className="flex items-center gap-2">
             <StockGlyph state={item.state} size={20} />
-            <Qty value={item.qty} unit={unit} />
+            <Qty value={item.qty} unit={unitOf(item)} />
           </span>
           {item.state === "low" && (
             <Chip kind="low" min={item.minQty ?? undefined} />

@@ -1,4 +1,4 @@
-import { createPlace, tag } from "./support/data";
+import { createItem, createPlace, tag } from "./support/data";
 import { expect, test } from "./support/test";
 import { toast } from "./support/ui";
 
@@ -63,4 +63,70 @@ test("desktop: Add a grid is a dialog, the drawer page has its map, and Arrange 
   await expect(buttons.last()).toHaveText(/Add bin A1/);
   await buttons.last().click();
   await expect(toast(page, "Added Bin 1 at A1.")).toBeVisible();
+});
+
+test("desktop: the map of a 9 x 6 drawer fits beside the bin's card at 1440 px with no sideways scroll, and a tool in the bin shows its count with no unit", async ({
+  app,
+  page,
+}) => {
+  await app.signIn("/places");
+  const id = tag();
+  const room = await createPlace(app.api, { kind: "room", name: `Shop ${id}` });
+  const drawer = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Drawer ${id}`,
+    parentId: room.id,
+  });
+  await app.api.post(`/api/v1/locations/${drawer.id}/grid`, {
+    across: 9,
+    deep: 6,
+  });
+  const made = await app.api.post<{ bins: { id: string; name: string }[] }>(
+    `/api/v1/locations/${drawer.id}/bins`,
+    {
+      changes: [
+        {
+          op: "add",
+          rect: { col: 0, row: 0, across: 2, deep: 2 },
+          heightUnits: 3,
+        },
+      ],
+    },
+  );
+  const bin = made.bins[0];
+  if (!bin) throw new Error("no bin");
+  await createItem(app.api, {
+    kind: "tool",
+    name: `Calipers ${id}`,
+    placement: { locationId: bin.id, quantity: 1 },
+  });
+  await app.visit(`/places/${drawer.code}`);
+  const map = page.getByRole("group", {
+    name: `${drawer.name} bins, back at the top`,
+  });
+  await map.getByRole("button", { name: new RegExp(`^${bin.name}, `) }).click();
+  const card = page.getByRole("link", { name: `Open ${bin.name}` });
+  await expect(card).toBeVisible();
+
+  // The map's own box does not scroll: it is as wide as its content needs.
+  const scroller = map.locator("[data-bin-map]");
+  const [scrolls, mapBox, cardBox] = await Promise.all([
+    scroller.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    })),
+    scroller.boundingBox(),
+    card.boundingBox(),
+  ]);
+  if (!mapBox || !cardBox) throw new Error("no boxes");
+  expect(scrolls.scrollWidth).toBeLessThanOrEqual(scrolls.clientWidth);
+  // The card sits beside the map, to its right, not under it.
+  expect(cardBox.x).toBeGreaterThanOrEqual(mapBox.x + mapBox.width - 1);
+
+  // A tool's count has no unit: "1", not "1 pcs".
+  const line = page
+    .getByRole("paragraph")
+    .filter({ hasText: `Calipers ${id}` });
+  await expect(line).toBeVisible();
+  await expect(page.getByText("pcs", { exact: true })).toHaveCount(0);
 });

@@ -364,6 +364,7 @@ function PlaceControls({
     <div className="flex flex-col gap-3">
       <QuickAmounts
         amounts={amounts}
+        current={place.quantity}
         label={`Quick amounts for ${place.label}`}
         onSelect={(amount) => {
           setDraft(null);

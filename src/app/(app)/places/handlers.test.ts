@@ -316,6 +316,7 @@ describe("editing a box", () => {
       added: 2,
       removed: 0,
       addedIds: [expect.any(String), expect.any(String)],
+      before: { rows: 2, cols: 2 },
     });
     const last = grid.compartments.find((c) => c.rowIdx === 1);
     if (!last) throw new Error("no cell");
@@ -350,7 +351,12 @@ describe("editing a box", () => {
         },
         ctx(),
       ),
-    ).toEqual({ added: 0, removed: 2, addedIds: [] });
+    ).toEqual({
+      added: 0,
+      removed: 2,
+      addedIds: [],
+      before: { rows: 2, cols: 3 },
+    });
   });
 
   it("answers the ids of the compartments a grow added, and none when it adds nothing", async () => {
@@ -372,7 +378,12 @@ describe("editing a box", () => {
     // A resize that changes nothing, and one that only removes, add nothing.
     expect(
       await resizeBoxHandler({ id: made.id, rows: 3, cols: 3 }, ctx()),
-    ).toEqual({ added: 0, removed: 0, addedIds: [] });
+    ).toEqual({
+      added: 0,
+      removed: 0,
+      addedIds: [],
+      before: { rows: 3, cols: 3 },
+    });
     expect(
       (
         await resizeBoxHandler(
@@ -408,7 +419,12 @@ describe("editing a box", () => {
     // Without expectRemoved the same resize goes through, as before.
     expect(
       await resizeBoxHandler({ id: made.id, rows: 2, cols: 2 }, ctx()),
-    ).toEqual({ added: 0, removed: 2, addedIds: [] });
+    ).toEqual({
+      added: 0,
+      removed: 2,
+      addedIds: [],
+      before: { rows: 2, cols: 3 },
+    });
   });
 
   it("plans a refusal in the resize's own words", async () => {

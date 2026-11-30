@@ -57,7 +57,7 @@ function QuantityField({
       aria-label={`Quantity of ${line.label}`}
       onChange={(event) => onChange(event.target.value)}
       onFocus={(event) => event.target.select()}
-      className="type-code box-border h-11 w-20 flex-none rounded-md border border-wall bg-surface px-2 text-right text-[16px] text-ink"
+      className="type-mono-field box-border h-11 w-20 flex-none rounded-md border border-wall bg-surface px-2 text-right text-ink"
     />
   );
 }
@@ -126,7 +126,7 @@ export function RunCheck({
                 inputMode="numeric"
                 autoComplete="off"
                 onChange={(event) => setAll(quantityText(event.target.value))}
-                className="type-code box-border h-11 w-full rounded-md border border-wall bg-surface px-3 text-[16px] text-ink"
+                className="type-mono-field box-border h-11 w-full rounded-md border border-wall bg-surface px-3 text-ink"
               />
             </div>
             <Button

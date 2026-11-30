@@ -47,6 +47,19 @@ function usedWords(cells: readonly UsedCell[]): string {
   return held ? `have ${both} held stock` : `have ${both} been used`;
 }
 
+/**
+ * Whether a refusal's sentence names compartments as they are now, so the map
+ * on a page that is out of date should be read again to show them: an Undo of
+ * a merge refused because a part changed ("placements"), and a resize or its
+ * question refused with the used compartments listed. A "resize-changed"
+ * refusal has its own effects, so it is false here.
+ */
+export function rereadsBox(refusal: Refusal): boolean {
+  if (refusal.details?.reason === "placements") return true;
+  const cells = refusal.details?.compartments;
+  return Array.isArray(cells) && cells.length > 0;
+}
+
 /** A refusal as the grid page shows it: a sentence and, sometimes, the one way out as a link. */
 export type RefusalLine = {
   text: string;

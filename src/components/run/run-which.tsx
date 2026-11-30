@@ -18,10 +18,6 @@ import type { NameSource } from "@/lib/item-run";
 import {
   addRow,
   cellLabels,
-  defaultMaterial,
-  defaultName,
-  lineSpec,
-  nameGroupOf,
   type RunKindId,
   type RunLine,
   type TickGrid,
@@ -29,6 +25,7 @@ import {
 import {
   changeQuestion,
   changeSplit,
+  columnSample,
   groupLabel,
   type LineProblems,
   nameProblem,
@@ -157,16 +154,8 @@ function TickBox({
 /** One column head: the picture of a sample part (where Bindex draws one), the label, and the spoken name. */
 function ColumnHead({ grid, col }: { grid: TickGrid; col: number }) {
   const axis = grid.cols[col];
-  const row = grid.rows[0];
   if (!axis) return null;
-  const group = nameGroupOf(grid.kind, row?.key ?? "", axis.key);
-  const sample = {
-    name: defaultName(grid.kind, grid.split, group),
-    spec: row
-      ? lineSpec(grid.kind, grid.split, row.key, axis.key, row.label)
-      : null,
-    material: defaultMaterial(grid.kind, grid.split),
-  };
+  const sample = columnSample(grid, col);
   return (
     <th
       scope="col"

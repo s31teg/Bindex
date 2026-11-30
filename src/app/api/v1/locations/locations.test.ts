@@ -436,6 +436,12 @@ describe("box layout: merge, split, resize, compartments", () => {
     const bigger = await post(resize.POST, box.id, { rows: 3, cols: 3 });
     expect(bigger.body.added).toHaveLength(3);
     expect(bigger.body.box).toMatchObject({ gridRows: 3 });
+    // The REST answer is the box, what was added and what was removed: no more.
+    expect(Object.keys(bigger.body).sort()).toEqual([
+      "added",
+      "box",
+      "removed",
+    ]);
     const smaller = await post(resize.POST, box.id, { rows: 2, cols: 3 });
     expect(smaller.body.removed).toHaveLength(3);
 

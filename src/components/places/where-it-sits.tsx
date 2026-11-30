@@ -80,7 +80,7 @@ export function WhereItSits({
                 <span
                   // biome-ignore lint/suspicious/noArrayIndexKey: columns are positional
                   key={unit}
-                  className="type-code text-center text-[10px] text-muted"
+                  className="type-code-small text-center text-muted"
                   style={{
                     gridColumn: `${colTracks.findIndex((t) => t.unit === unit) + 1} / span ${colTracks.filter((t) => t.unit === unit).length}`,
                   }}
@@ -101,7 +101,7 @@ export function WhereItSits({
                   <span
                     // biome-ignore lint/suspicious/noArrayIndexKey: rows are positional
                     key={unit}
-                    className="type-code flex items-center justify-center text-[10px] text-muted"
+                    className="type-code-small flex items-center justify-center text-muted"
                     style={{
                       gridRow: `${rowTracks.findIndex((t) => t.unit === unit) + 1} / span ${rowTracks.filter((t) => t.unit === unit).length}`,
                     }}

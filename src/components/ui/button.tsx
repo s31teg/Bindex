@@ -14,8 +14,8 @@ export type ButtonVariant =
 type ButtonOwnProps = {
   /** One primary per screen. Danger only confirms a destructive action. */
   variant?: ButtonVariant;
-  /** "md" is 44 px; "lg" is 52 px for action bars and sheets. */
-  size?: "md" | "lg";
+  /** "md" is 44 px; "lg" is 52 px for action bars and sheets; "xl" is 80 px, only for "Take photo" (size.takePhoto). */
+  size?: "md" | "lg" | "xl";
   /** A 20 px leading icon. */
   icon?: LucideIcon;
   /**
@@ -61,7 +61,7 @@ const DISABLED =
   "disabled:cursor-not-allowed disabled:border-surface-2 disabled:bg-surface-2 disabled:text-muted aria-disabled:cursor-not-allowed aria-disabled:border-surface-2 aria-disabled:bg-surface-2 aria-disabled:text-muted";
 
 /**
- * Button in five variants and two heights. Renders a real <button>, or an
+ * Button in five variants and three heights. Renders a real <button>, or an
  * <a> when given an href. `disabled` sets the native disabled state. `busy`
  * on a button sets aria-disabled and ignores the press (so focus stays on
  * it); on a link it disables it.
@@ -87,7 +87,7 @@ export function Button(props: ButtonProps) {
   const disabled = Boolean(rest.disabled) || (waits && isLink);
   const classes = cx(
     "type-button inline-flex min-w-11 flex-none items-center justify-center gap-2 whitespace-nowrap rounded-md border",
-    size === "lg" ? "h-13 px-5" : "h-11 px-4",
+    size === "xl" ? "h-20 px-5" : size === "lg" ? "h-13 px-5" : "h-11 px-4",
     VARIANT[variant],
     DISABLED,
     block && "w-full",

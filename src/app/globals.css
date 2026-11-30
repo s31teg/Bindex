@@ -345,6 +345,24 @@
   font-stretch: 75%;
   letter-spacing: 0;
 }
+@utility type-spec-large {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  font-stretch: 75%;
+  letter-spacing: 0;
+}
+@utility type-mono-field {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  font-stretch: 75%;
+  letter-spacing: 0;
+}
 @utility type-code {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -379,6 +397,15 @@
   line-height: 20px;
   font-weight: 700;
   font-stretch: 87.5%;
+  letter-spacing: 0;
+}
+@utility type-amount {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 700;
+  font-stretch: 75%;
   letter-spacing: 0;
 }
 @utility type-qty {

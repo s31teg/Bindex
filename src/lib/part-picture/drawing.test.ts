@@ -1194,6 +1194,15 @@ describe("the types added after the six", () => {
     ] as const) {
       expect(show2(name, spec, material), `${name} ${spec}`).toBe("null");
     }
+    // A Material that says all metal wins over a name that says nylon: no picture.
+    for (const name of [
+      "Nyloc Nut DIN 985",
+      "Nyloc Nut",
+      "Nylon Insert Lock Nut",
+    ]) {
+      expect(show2(name, "M3", "All metal"), `${name} All metal`).toBe("null");
+      expect(show2(name, "M3", "All-metal"), `${name} All-metal`).toBe("null");
+    }
     // Still drawn: DIN 985 alone, or with nylon in the name.
     expect(show2("Nut DIN 985", "M3", null)).toBe(
       "nylocnut M3 null null steel",
@@ -1204,6 +1213,20 @@ describe("the types added after the six", () => {
     expect(show2("Metal Nylon Lock Nut DIN 985", "M3", null)).toBe(
       "nylocnut M3 null null steel",
     );
+  });
+
+  it('"Domed" and "Dome Head" on a self-tapping screw draw the button head, as "Button Head" does', () => {
+    const show2 = (name: string) =>
+      show(partDrawing({ name, spec: "BT3×8", material: null, kind: "part" }));
+    const button = show2("Button Head Self Tapping Screw");
+    expect(button).not.toBe("null");
+    expect(show2("Domed Self Tapping Screw")).toBe(button);
+    expect(show2("Dome Head Self Tapping Screw")).toBe(button);
+    expect(show2("Domed Head Self-Tapping Screw")).toBe(button);
+    // Beside another head's word: two heads, no picture (as "Button Socket Head" gives).
+    expect(show2("Button Socket Head Self Tapping Screw")).toBe("null");
+    expect(show2("Domed Socket Head Self Tapping Screw")).toBe("null");
+    expect(show2("Domed Pan Head Self Tapping Screw")).toBe("null");
   });
 
   it("the thirty sample items: all 30 drawn", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { ScanResultSheet } from "@/components/scan-result-sheet";
 import {
@@ -38,6 +38,23 @@ const SIZES = [
     }),
   ),
 ];
+
+/** A busy button ignores the press, so it carries a handler: it has to be drawn from a client module. */
+export function BusyPrintButton() {
+  return (
+    <Button size="lg" variant="primary" busy busyLabel="Printing…">
+      Print label
+    </Button>
+  );
+}
+
+export function BusyTestButton() {
+  return (
+    <Button icon={RefreshCw} busy busyLabel="Testing…">
+      Test
+    </Button>
+  );
+}
 
 /** Button-mode segmented control and filter chips with local state. */
 export function ChoiceDemos() {

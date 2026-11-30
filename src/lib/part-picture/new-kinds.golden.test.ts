@@ -59,7 +59,7 @@ describe("partDrawing, against the golden file of the newer types", () => {
       .update(readFileSync(GOLDEN_FILE))
       .digest("hex");
     expect(hash).toBe(
-      "2ca48a63732bf21d69db4260e59b34b3932c0ef112173e94aa3da6fd382d87e8",
+      "e24b7021b7589c1208bb8638b6a0cbdea38941f496ef6bbad02c8f88f080ac7c",
     );
   });
 
@@ -84,7 +84,7 @@ describe("partDrawing, against the golden file of the newer types", () => {
       if (type !== "null") counts.set(type, (counts.get(type) ?? 0) + 1);
     }
     expect(Object.fromEntries([...counts].sort())).toEqual({
-      btbhcs: 90,
+      btbhcs: 96,
       btshcs: 18,
       dowel: 70,
       magnet: 22,

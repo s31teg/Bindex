@@ -1,6 +1,6 @@
 "use client";
 
-import { Keyboard, Zap } from "lucide-react";
+import { Flashlight, Keyboard } from "lucide-react";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -772,7 +772,7 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
                 )}
               >
                 <IconButton
-                  icon={Zap}
+                  icon={Flashlight}
                   label="Torch"
                   aria-pressed={torch.on}
                   onClick={toggleTorch}

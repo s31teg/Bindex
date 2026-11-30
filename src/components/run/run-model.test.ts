@@ -5,6 +5,7 @@ import {
   type TickGrid,
   tickGrid,
 } from "@/lib/item-run";
+import { partDrawing } from "@/lib/part-picture/drawing";
 import {
   blockingIssue,
   capTicks,
@@ -12,6 +13,7 @@ import {
   changeSplit,
   checkIntro,
   checkLines,
+  columnSample,
   doneWords,
   groupLabel,
   groupsOf,
@@ -757,5 +759,35 @@ describe("a place the server refused as archived", () => {
       refusedPlaces: ["box"],
       placeId: null,
     });
+  });
+});
+
+describe("the sample of a column head", () => {
+  const nuts = () => tickGrid("nut", { finish: "plain" }, [], []);
+  const col = (grid: TickGrid, key: string) =>
+    grid.cols.findIndex((c) => c.key === key);
+
+  it("is the first row that draws: the Nyloc head is the M3 nut, not the M2 that has no picture", () => {
+    const grid = nuts();
+    const nyloc = columnSample(grid, col(grid, "nyloc"));
+    expect(nyloc.spec).toBe("M3");
+    expect(nyloc.name).toBe("Nyloc Nut");
+    expect(partDrawing({ ...nyloc, kind: "part" })).not.toBeNull();
+  });
+
+  it("is the first row when it already draws: the Hex head stays the M2 nut", () => {
+    const grid = nuts();
+    const hex = columnSample(grid, col(grid, "hex"));
+    expect(hex.spec).toBe("M2");
+    expect(hex.name).toBe("Hex Nut");
+    expect(partDrawing({ ...hex, kind: "part" })).not.toBeNull();
+  });
+
+  it("is the first row's sample, with no picture, when no row of the column draws", () => {
+    const grid = nuts();
+    const wing = columnSample(grid, col(grid, "wing"));
+    expect(partDrawing({ ...wing, kind: "part" })).toBeNull();
+    expect(wing.spec).toBe("M2");
+    expect(wing.name).toBe("Wing Nut");
   });
 });

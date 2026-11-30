@@ -1106,7 +1106,7 @@ curl -X POST https://bindex.example.com/api/v1/stock-checks \
   -d '{"scopeLocationId": "19T337", "note": "Spring count"}'
 ```
 
-`201`. `scopePath` and each group's `path` are the full path from the top of the tree:
+`201`. The check has a line for every item kept in the place or beneath it, an empty home (0) included, but none for an archived place beneath the scope, nor for a place under one: such a place holds nothing, because a place is archived only when everything in it is at 0. `scopePath` and each group's `path` are the full path from the top of the tree:
 
 ```json
 {
@@ -1168,7 +1168,7 @@ Records counts on an open check. `lines` holds 1 to 500 entries. Each names an i
 | `{"itemId", "locationId", "countedQty": 6}` | You counted 6. |
 | `{"itemId", "locationId", "countedQty": null}` | Forget the count. |
 | `{"itemId", "locationId", "matches": true}` | The place holds what the system says it holds now. See below. |
-| `{"itemId", "locationId", "found": true, "countedQty": 3}` | Something turned up where it was not expected; it is added with expected 0. The place must be inside the check's scope. |
+| `{"itemId", "locationId", "found": true, "countedQty": 3}` | Something turned up where it was not expected; it is added with expected 0. The place must be inside the check's scope, and neither archived nor inside an archived place (`409` otherwise). |
 
 ```sh
 curl -X PUT https://bindex.example.com/api/v1/stock-checks/125b477c-9d78-4502-9154-da01b28d9641/lines \

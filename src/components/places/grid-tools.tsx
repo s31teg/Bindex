@@ -42,6 +42,7 @@ import {
   archivedLine,
   gridRefusal,
   type RefusalLine,
+  rereadsBox,
   resizeRefusal,
   splitSheetRefusal,
   undoRefusal,
@@ -223,6 +224,22 @@ export function GridTools({
     router.refresh();
   }, [undoFailed, router, toast]);
 
+  // A refusal whose sentence names compartments as they are now (an Undo of a
+  // merge refused because a part changed; a resize or its question refused with
+  // the used compartments listed): read the box again, once for each refusal,
+  // so the map shows what the sentence names. Columns and Rows keep what was
+  // typed (rereadRef stays false); the effect on [rows, cols] resets them only
+  // if the size really changed. The sheets' own refusals do not read again.
+  const undoRereads = undo.failure;
+  useEffect(() => {
+    if (!undoRereads || !rereadsBox(undoRereads)) return;
+    router.refresh();
+  }, [undoRereads, router]);
+  useEffect(() => {
+    if (!resizeFailure || !rereadsBox(resizeFailure)) return;
+    router.refresh();
+  }, [resizeFailure, router]);
+
   const choice = describeChoice(rect, cells);
   const chosenCompartments = choice.covered.filter(
     (c): c is BoxCompartment => !c.uncovered,
@@ -394,10 +411,17 @@ export function GridTools({
 
   /** After a resize: the grid page shows the new size; only a pure grow can be undone. */
   function finishResize(
-    result: { added: number; removed: number; addedIds: string[] },
+    result: {
+      added: number;
+      removed: number;
+      addedIds: string[];
+      before: { rows: number; cols: number };
+    },
     size: { rows: number; cols: number },
   ) {
-    const before = { rows, cols };
+    // The size the server found under its lock, not the one this page was drawn
+    // with: a box made smaller elsewhere is undone to the size it really had.
+    const before = result.before;
     setResizeSheet(null);
     setRect(null);
     const message = `Resized to ${size.cols} × ${size.rows}. Added ${result.added}, removed ${result.removed}.`;

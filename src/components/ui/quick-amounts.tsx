@@ -3,7 +3,7 @@
 import { cx } from "./cx";
 
 export type QuickAmountsProps = {
-  /** Signed amounts, for example [-5, -1, 1, 10, 50]. Parts: −5 −1 +1 +10 +50; tools: −1 +1. */
+  /** Signed amounts, for example [-1, -5, -10, 20]. Parts: −1 −5 −10 and the pack (+1 without one); tools: −1 +1. */
   amounts: readonly number[];
   /** Called with the chosen signed amount. */
   onSelect?: (amount: number) => void;
@@ -52,7 +52,7 @@ export function QuickAmounts({
           onClick={() => {
             if (!isBlocked(amount, current)) onSelect?.(amount);
           }}
-          className="box-border h-11 min-w-11 rounded-md border border-wall bg-surface p-0 font-mono text-[16px] leading-5 font-bold text-ink [font-stretch:75%] [font-variant-numeric:tabular-nums] active:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:border-surface-2 aria-disabled:bg-surface-2 aria-disabled:text-muted"
+          className="box-border h-11 min-w-11 rounded-md border border-wall bg-surface p-0 type-amount text-ink active:bg-surface-2 aria-disabled:cursor-not-allowed aria-disabled:border-surface-2 aria-disabled:bg-surface-2 aria-disabled:text-muted"
         >
           {formatAmount(amount)}
         </button>

@@ -21,6 +21,8 @@ export const POST = route({
         { details: { id: place.id, reason: "bin-grid" } },
       );
     }
-    return resizeBox(db, place.id, body);
+    // The answer stays the box, what was added and what was removed: `before` is for the page's Undo.
+    const { box, added, removed } = await resizeBox(db, place.id, body);
+    return { box, added, removed };
   },
 });

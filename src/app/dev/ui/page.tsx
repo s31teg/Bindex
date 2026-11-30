@@ -4,7 +4,6 @@ import {
   Pencil,
   Plus,
   Printer,
-  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
@@ -42,6 +41,8 @@ import {
 } from "@/components/ui";
 import { PhoneComposites, WideComposites } from "./composites";
 import {
+  BusyPrintButton,
+  BusyTestButton,
   ChoiceDemos,
   OverlayDemos,
   QuantityDemo,
@@ -228,9 +229,7 @@ function PhoneColumn() {
           </Button>
         </Row>
         <Row>
-          <Button size="lg" variant="primary" busy busyLabel="Printing…">
-            Print label
-          </Button>
+          <BusyPrintButton />
           <Button size="lg" variant="primary" disabled>
             Save
           </Button>
@@ -257,9 +256,7 @@ function PhoneColumn() {
           <Button variant="danger-ghost" disabled>
             Revoke
           </Button>
-          <Button icon={RefreshCw} busy busyLabel="Testing…">
-            Test
-          </Button>
+          <BusyTestButton />
         </Row>
         <Row>
           <Button href="/dev/ui" variant="primary">

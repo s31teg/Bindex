@@ -397,7 +397,7 @@ function tappingDrawing(
   const has = (word: string) => words.includes(word);
   const adjacent = (a: string, b: string) =>
     words.some((word, i) => word === a && words[i + 1] === b);
-  const button = has("bhcs") || has("button");
+  const button = has("bhcs") || has("button") || has("dome") || has("domed");
   const socket =
     has("shcs") || adjacent("socket", "cap") || adjacent("socket", "head");
   // Two heads named: no picture rather than a guess.

@@ -472,7 +472,8 @@ async function findOverlappingOpen(
 
 /**
  * Starts a check over a place and everything inside it, with one line per
- * stock row in the subtree (a row at quantity 0 included: "lives here, empty").
+ * stock row in the subtree (a row at quantity 0 included: "lives here, empty"),
+ * leaving out an archived place and everything beneath it.
  * When the scope, one of its ancestors or one of its descendants already has
  * an open check, throws a ConflictError whose `details.checkId` is that check,
  * so the caller can resume it.
@@ -519,11 +520,15 @@ export async function startCheck(
         .values({ scopeLocationId: scopeId, note })
         .returning();
       if (!created) throw new ConflictError("Could not start the check");
+      // The walk down the tree stops at an archived place, as the place tree's
+      // skipArchived does: a place is archived only when everything in it is at
+      // 0, so a line there would count nothing. The scope itself is used as given.
       await tx.execute(sql`
         with recursive sub as (
           select id from locations where id = ${scopeId}
           union all
           select l.id from locations l join sub s on l.parent_id = s.id
+          where l.archived_at is null
         )
         insert into stock_check_lines (check_id, item_id, location_id, expected_qty)
         select ${created.id}, s.item_id, s.location_id, s.qty
@@ -847,8 +852,8 @@ export async function clearCount(
 
 /**
  * Adds something found where it was not expected (expected 0) and counts it.
- * The place must be inside the check's scope and, when something is found
- * there, not archived. If the item is already a line at that place, the count
+ * The place must be inside the check's scope and neither archived nor under
+ * an archived place, whatever the count. If the item is already a line at that place, the count
  * is overwritten and the snapshot kept.
  */
 export async function addFoundItem(
@@ -893,7 +898,9 @@ export async function addFoundItem(
         { details: { checkId, locationId } },
       );
     }
-    if (countedQty > 0) await assertActiveLocation(tx, locationId);
+    // A found item is never added in an archived place or under one, whatever
+    // the count: such a place holds nothing.
+    await assertActiveLocation(tx, locationId);
     const [row] = await tx
       .insert(stockCheckLines)
       .values({

@@ -49,6 +49,35 @@ describe("public repository files", () => {
     expect(read("README.md")).toContain("design/icons/LICENSE-lucide.txt");
   });
 
+  const iconFiles = () =>
+    readdirSync(join(root, "design/icons"))
+      .filter((f) => f.endsWith(".svg"))
+      .map((f) => f.slice(0, -".svg".length))
+      .sort();
+
+  it("names the icons of design/icons in section 6's table, once each", () => {
+    const spec = read("design/design-spec.md");
+    const start = spec.indexOf("## 6. Icons");
+    expect(start).toBeGreaterThan(-1);
+    const table = spec.slice(start, spec.indexOf("\n---", start));
+    const rows = [
+      ...table.matchAll(/^\| ([a-z0-9-]+) \| `icons\/([a-z0-9-]+)\.svg` \|/gm),
+    ];
+    for (const [, name, file] of rows) expect(name).toBe(file);
+    expect(rows.map((m) => m[1]).sort()).toEqual(iconFiles());
+  });
+
+  it("draws exactly the icons of design/icons on the Foundations board", () => {
+    const drawn = [
+      ...read("design/boards/foundations.html").matchAll(
+        /data-icon="([^"]+)"/g,
+      ),
+    ]
+      .map((m) => m[1])
+      .sort();
+    expect(drawn).toEqual(iconFiles());
+  });
+
   it("keeps the owner's private agent notes out of the committed CLAUDE.md", () => {
     expect(read("CLAUDE.md")).not.toMatch(/sub-agent/i);
     expect(read(".gitignore")).toContain("/CLAUDE.local.md");

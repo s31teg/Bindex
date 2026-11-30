@@ -5,6 +5,7 @@ import type { Route } from "next";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  type CSSProperties,
   type ReactNode,
   useEffect,
   useId,
@@ -13,7 +14,7 @@ import {
   useState,
 } from "react";
 import { putInBin, undoPutInBin } from "@/app/(app)/places/bin-actions";
-import { CompartmentMap } from "@/components/compartment-map";
+import { binMapWidth, CompartmentMap } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
 import {
   anyPartPicture,
@@ -350,8 +351,16 @@ export function DrawerScreen({
   const selectedFacts = selected ? binFacts(selected) : null;
 
   return (
-    <div className="flex flex-col gap-4 min-[90rem]:grid min-[90rem]:grid-cols-[minmax(0,1fr)_24rem] min-[90rem]:items-start">
-      <div className="flex min-w-0 flex-col gap-3" ref={mapRef}>
+    <div
+      className="flex flex-col gap-4 min-[90rem]:flex-row min-[90rem]:flex-wrap min-[90rem]:items-start"
+      style={
+        { "--map-width": `${binMapWidth(grid.cols, axes)}px` } as CSSProperties
+      }
+    >
+      <div
+        className="flex min-w-0 flex-col gap-3 min-[90rem]:min-w-[min(100%,var(--map-width))] min-[90rem]:flex-[1_1_var(--map-width)]"
+        ref={mapRef}
+      >
         {putting && (
           <output
             data-put-strip=""
@@ -396,7 +405,7 @@ export function DrawerScreen({
         <InTheBins bins={grid.bins} selectedId={selectedId} onSelect={select} />
       </div>
 
-      <div className="flex min-w-0 flex-col gap-4">
+      <div className="flex min-w-0 flex-col gap-4 min-[90rem]:max-w-96 min-[90rem]:flex-[100_1_16rem]">
         {grid.bins.length > 0 && selected && (
           <Card eyebrow="Bin" headingLevel={2}>
             <p className="m-0 flex flex-wrap items-baseline gap-x-3 gap-y-1">

@@ -172,4 +172,19 @@ describe("selfLockingMark, allMetalMark and nylocMark", () => {
     expect(metalLockMark(w("Metal Nylon Lock Nut"), [])).toBe(false);
     expect(metalLockMark(w("Self Locking Nut"), [])).toBe(false);
   });
+
+  it("metalLockMark: a Material field that says all metal wins over a name that says nylon", () => {
+    for (const name of [
+      "Nyloc Nut DIN 985",
+      "Nyloc Nut",
+      "Nylon Insert Lock Nut",
+    ]) {
+      expect(metalLockMark(w(name), w("All metal"))).toBe(true);
+      expect(metalLockMark(w(name), w("All-metal"))).toBe(true);
+    }
+    // Plain "Metal" in the material is not "all metal": the name's nylon stands.
+    expect(metalLockMark(w("Nyloc Nut DIN 985"), w("Metal"))).toBe(false);
+    // The name alone saying nylon and metal is still not this.
+    expect(metalLockMark(w("Metal Nylon Lock Nut"), [])).toBe(false);
+  });
 });

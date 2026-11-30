@@ -1032,3 +1032,87 @@ test("a size typed into the Grid size card before the page is interactive is kep
     page.getByRole("dialog", { name: "Remove 5 compartments?" }),
   ).toBeVisible();
 });
+
+test("a refusal that names compartments shows them: the page reads the box again, and the map has the compartment the sentence names", async ({
+  app,
+  page,
+}) => {
+  // A box of 3 columns and 2 rows; the page is opened and shows exactly that.
+  const made = await makeBox(app, 2, 3);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await expect(map.getByRole("button")).toHaveCount(6);
+
+  // Elsewhere the box grows to 4 rows, and a part is put in C4 and taken out
+  // again: C4 has held stock. This page does not show C4.
+  const grown = await app.api.post<{
+    added: { id: string; name: string }[];
+  }>(`/api/v1/locations/${made.box.box.code}/resize`, { rows: 4, cols: 3 });
+  const c4 = grown.added.find((c) => c.name === "C4");
+  if (!c4) throw new Error("no C4");
+  const item = await createItem(app.api, {
+    name: "Hex nut",
+    spec: "M4",
+    tags: [made.id],
+    placement: { locationId: c4.id, quantity: 3 },
+  });
+  await app.api.post("/api/v1/stock/adjust", {
+    itemId: item.id,
+    locationId: c4.id,
+    delta: -3,
+    reason: "consume",
+  });
+  await expect(gridCell(page, "C4")).toHaveCount(0);
+
+  // Rows 1 looks like a shrink of one row to this page; the server's plan
+  // refuses and names C4, which the map did not show.
+  await page.getByRole("spinbutton", { name: "Rows" }).fill("1");
+  await page.getByRole("button", { name: "Resize grid" }).click();
+  await expect(
+    alert(
+      page,
+      "C4 has been used, so it cannot be removed. Keep the grid big enough to hold it.",
+    ),
+  ).toBeVisible();
+  // The page read the box again: the map shows C4 (3 columns, 4 rows now) and
+  // the sentence is still there.
+  await expect(gridCell(page, "C4")).toBeVisible();
+  await expect(map.getByRole("button")).toHaveCount(12);
+  await expect(
+    alert(page, "C4 has been used, so it cannot be removed."),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("the Undo of a grow made on an out-of-date page goes back to the size the box really had", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 4, 4);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await expect(map.getByRole("button")).toHaveCount(16);
+
+  // Elsewhere the box is made smaller, 3 by 3. This page still shows 4 by 4.
+  await app.api.post(`/api/v1/locations/${made.box.box.code}/resize`, {
+    rows: 3,
+    cols: 3,
+  });
+  await resizeTo(page, 5, 5);
+  await expect(
+    toast(page, "Resized to 5 × 5. Added 16, removed 0."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Undo: resized to 5 × 5" }).click();
+
+  // Undone to 3 by 3, the size the box had, not refused and not 4 by 4.
+  await expect(toast(page, "Undone.")).toBeVisible();
+  const now = await stored(app, made);
+  expect([now.rows, now.cols]).toEqual([3, 3]);
+  expect(now.names).toHaveLength(9);
+  await expect(map.getByRole("button")).toHaveCount(9);
+  await expect(page.getByRole("spinbutton", { name: "Columns" })).toHaveValue(
+    "3",
+  );
+});

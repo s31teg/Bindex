@@ -965,6 +965,30 @@ describe("the tables of dowel pins, magnets, plungers and self-tapping screws", 
     expect(table?.cols[0]?.spoken).toBe("Smooth body");
   });
 
+  it("plungers: the head of the Smooth column is the first drawn item, as a magnet's is", () => {
+    const [table] = tableOf(
+      ["4×5 mm", "2×3 mm", "3×4 mm"].map((spec) => ({
+        name: "Smooth Ball Spring Plunger",
+        spec,
+        material: "Steel",
+      })),
+    );
+    expect(table?.title).toBe("Spring plungers");
+    expect(table?.picture[0]?.spec).toBe("2×3 mm");
+  });
+
+  it("self-tapping screws that say domed sit in the BHCS column, with the button head picture", () => {
+    const [table] = tableOf([
+      { name: "Domed Self Tapping Screw", spec: "BT3×8" },
+      { name: "Dome Head Self Tapping Screw", spec: "BT3×10" },
+      { name: "BHCS Self Tapping Screw", spec: "BT3×12" },
+    ]);
+    expect(table?.title).toBe("BT3 self-tapping screws");
+    expect(labels(table?.cols ?? [])).toEqual(["BHCS"]);
+    expect(labels(table?.rows ?? [])).toEqual(["×8", "×10", "×12"]);
+    expect(table?.picture[0]).not.toBeNull();
+  });
+
   it("BT3 screws whose name speaks of a cap but not which head sit in the Unnamed column, with a hint line and no head picture", () => {
     const [table] = tableOf(
       [8, 10, 12].map((length) => ({

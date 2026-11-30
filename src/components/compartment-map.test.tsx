@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { binMapAxes } from "@/lib/bin-grid";
 import { SIZE_STEPS_PX, sizeLevels } from "@/lib/size-lines";
 import {
+  binMapWidth,
   CompartmentMap,
   compartmentLabel,
   compartmentName,
@@ -1374,5 +1375,23 @@ describe("a bin grid's map", () => {
 
   it("every track is a 44 px target at least", () => {
     expect(html).not.toMatch(/minmax\((?!44px)\d+px/);
+  });
+});
+
+describe("binMapWidth", () => {
+  it("is the natural width of a bin map's box: 46 px a track, 2 for the walls, 16 of room, the 24 px row numbers and the box's 2 px border", () => {
+    // 9 whole units across (18 cells): 9 x 46 + 2 + 16 + 24 + 2.
+    expect(binMapWidth(18, binMapAxes(12, 18, []))).toBe(458);
+    // A unit a half edge cuts is a track a cell: 10 tracks at 19 cells.
+    expect(binMapWidth(19, binMapAxes(12, 19, []))).toBe(10 * 46 + 44);
+    expect(binMapWidth(18, binMapAxes(12, 18, [], true))).toBe(18 * 46 + 44);
+  });
+
+  it("is what the map draws: its inner minimum width is this less the row numbers and the border", () => {
+    const axes = binMapAxes(12, 18, []);
+    const html = render(
+      <CompartmentMap rows={12} cols={18} compartments={[]} axes={axes} />,
+    );
+    expect(html).toContain(`min-width:${binMapWidth(18, axes) - 26}px`);
   });
 });

@@ -168,6 +168,9 @@ describe("the type roles of a map cell's size against design/tokens.json", () =>
   it.each([
     ["codeStack", "type-code-stack"],
     ["codeSmall", "type-code-small"],
+    ["specLarge", "type-spec-large"],
+    ["monoField", "type-mono-field"],
+    ["amount", "type-amount"],
   ])("%s is the utility %s, with the token's values", (token, name) => {
     const role = roles[token];
     expect(role).toBeDefined();
@@ -187,5 +190,28 @@ describe("the type roles of a map cell's size against design/tokens.json", () =>
       if (name === "codeSmall") expect(role.size).toBe(10);
       else expect(role.size, name).toBeGreaterThanOrEqual(12);
     }
+  });
+});
+
+describe("components set no font size outside the type roles (amendment 41)", () => {
+  // The development page and the label layouts draw their own sizes; everything else asks a role.
+  const files = sources(join(root, "src")).filter((file) => {
+    const rel = file.slice(root.length + 1).replaceAll("\\", "/");
+    return (
+      !rel.startsWith("src/app/dev/ui/") && !rel.startsWith("src/lib/labels/")
+    );
+  });
+  const size =
+    /text-\[[0-9.]+(?:px|rem|em)\]|\btext-(?:xs|sm|base|lg|xl|[2-9]xl)\b/;
+
+  it("finds the source files", () => {
+    expect(files.length).toBeGreaterThan(200);
+  });
+
+  it("writes no text-[16px] and no text-sm, text-lg or the like", () => {
+    const offenders = files.filter((file) =>
+      size.test(readFileSync(file, "utf8")),
+    );
+    expect(offenders.map((file) => file.slice(root.length + 1))).toEqual([]);
   });
 });

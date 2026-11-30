@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Images } from "lucide-react";
+import { Camera, Image as ImageIcon } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -90,20 +90,19 @@ export function StartCapture({ place }: { place?: PlaceRef | null } = {}) {
       />
       <Button
         variant="primary"
-        size="lg"
+        size="xl"
         block
         icon={Camera}
         busy={busy}
         busyLabel="Starting a draft…"
         onClick={() => choose(camera.current)}
-        className="h-20 text-lg"
       >
         Take photo
       </Button>
       <Button
         size="lg"
         block
-        icon={Images}
+        icon={ImageIcon}
         disabled={busy}
         onClick={() => choose(gallery.current)}
       >

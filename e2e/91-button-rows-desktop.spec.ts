@@ -9,6 +9,7 @@ import {
   boxScreen,
   checkDrawer,
   drawerPage,
+  emptySplit,
   gridPage,
   inventoryPanel,
   itemMenu,
@@ -16,7 +17,10 @@ import {
   pickerDrawer,
   placeSheets,
   printerPage,
+  printerRemoveAndDelete,
   runDrawer,
+  scanTyped,
+  severalPrinters,
   wayForwardScreens,
 } from "./support/button-rows-states";
 import { expect, test } from "./support/test";
@@ -61,6 +65,13 @@ const groups = [
   ["Add a run into a drawer's bins", runDrawer],
   ["a stock check of a drawer", checkDrawer],
   ["an organiser box's grid page: merge, split and shrink sheets", gridPage],
+  [
+    "the printer page: Remove formats and Delete printer, and after",
+    printerRemoveAndDelete,
+  ],
+  ["the printer page with two printers", severalPrinters],
+  ["the scan sheets of a typed code", scanTyped],
+  ["the grid page after an empty compartment splits at once", emptySplit],
 ] as const;
 
 for (const [name, states] of groups as readonly Group[]) {

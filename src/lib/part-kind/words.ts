@@ -311,7 +311,7 @@ export const MAGNET_MATERIAL_WORDS = wordSet(
 /** The words that say a magnet is neodymium, in the name or the Material field (an N-grade says it too). */
 export const NEODYMIUM_WORDS = wordSet("neodymium ndfeb neo");
 export const TAPPING_WORDS = wordSet(
-  "self tapping selftapping screw screws bt button head cap socket hex allen bhcs shcs for plastic plastics full thread threaded",
+  "self tapping selftapping screw screws bt button dome domed head cap socket hex allen bhcs shcs for plastic plastics full thread threaded",
 );
 export const PLUNGER_WORDS = wordSet(
   "smooth ball balls spring loaded plunger plungers press push fit unthreaded non without body nose light heavy",
@@ -379,8 +379,10 @@ export function allMetalMark(
 
 /**
  * The name calls the nut a lock nut and says it is all metal ("Metal Lock Nut
- * DIN 985"), or the Material field says all metal, and nothing in the name
- * says nylon ("Metal Nylon Lock Nut" is not this). DIN 985 is the standard of
+ * DIN 985"), or the Material field says all metal (then whatever the name
+ * says: "Nyloc Nut DIN 985" with the material "All metal" is this too). A name
+ * that says nylon and metal ("Metal Nylon Lock Nut") with no material is not
+ * this. DIN 985 is the standard of
  * the nylon-insert nut, so the words and the number contradict each other:
  * the reader and the drawing give no picture rather than pick one.
  */
@@ -389,9 +391,10 @@ export function metalLockMark(
   materialWords: string[],
 ): boolean {
   if (!allMetalMark(nameWords, materialWords)) return false;
+  // The Material field says all metal: no nylon, whatever the name says.
+  if (allMetalMark([], materialWords)) return true;
   if (nylocMark(nameWords, materialWords)) return false;
   return (
-    allMetalMark([], materialWords) ||
     selfLockingMark(nameWords) ||
     nameWords.some((word) => NUT_LOCK_WORDS.has(word))
   );

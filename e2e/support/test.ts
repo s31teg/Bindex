@@ -43,6 +43,7 @@ export type Api = {
   get<T = unknown>(path: string): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;
   patch<T = unknown>(path: string, body?: unknown): Promise<T>;
+  delete<T = unknown>(path: string): Promise<T>;
 };
 
 let cachedSession: Cookie[] | undefined;
@@ -189,6 +190,16 @@ function createApp(page: Page, baseURL: string): App {
         expect(
           response.ok(),
           `PATCH ${path}: ${response.status()} ${await response.text()}`,
+        ).toBe(true);
+        return response.json();
+      },
+      async delete(path) {
+        const response = await page.request.delete(path, {
+          headers: { origin: baseURL },
+        });
+        expect(
+          response.ok(),
+          `DELETE ${path}: ${response.status()} ${await response.text()}`,
         ).toBe(true);
         return response.json();
       },

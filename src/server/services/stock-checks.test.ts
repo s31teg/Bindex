@@ -131,6 +131,134 @@ describe("startCheck", () => {
     expect(lines.some((l) => l.itemId === s.elsewhere.id)).toBe(false);
   });
 
+  it("has no line for an empty home in an archived bin: a drawer with two bins, a tool in each", async () => {
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 2",
+      kind: "drawer",
+    });
+    const bin1 = await makeLocation(t.db, {
+      name: "Bin 1",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const bin2 = await makeLocation(t.db, {
+      name: "Bin 2",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const rule = await makeItem(t.db, { name: "Rule", kind: "tool" });
+    const saw = await makeItem(t.db, { name: "Saw", kind: "tool" });
+    await makeMovement(t.db, rule.id, bin1.id, 1, { reason: "initial" });
+    await makeMovement(t.db, saw.id, bin2.id, 1, { reason: "initial" });
+    // Bin 1's tool is taken out: the row stays at 0 ("lives here, empty").
+    await makeMovement(t.db, rule.id, bin1.id, -1);
+    expect(await qtyAt(rule.id, bin1.id)).toBe(0);
+    await archiveLocation(t.db, bin1.id);
+
+    const started = await startCheck(
+      t.db,
+      { scopeLocationId: drawer.id },
+      actor,
+    );
+    expect(started.lineCount).toBe(1);
+    const lines = (await getCheck(t.db, started.id)).groups.flatMap(
+      (g) => g.lines,
+    );
+    expect(lines.map((l) => [l.itemName, l.locationId])).toEqual([
+      ["Saw", bin2.id],
+    ]);
+  });
+
+  it("has no line for anything under an archived drawer, and has the other drawer's: a cabinet with two drawers", async () => {
+    const cabinet = await makeLocation(t.db, {
+      name: "Cabinet",
+      kind: "cabinet",
+    });
+    const kept = await makeLocation(t.db, {
+      name: "Drawer 1",
+      kind: "drawer",
+      parentId: cabinet.id,
+    });
+    const gone = await makeLocation(t.db, {
+      name: "Drawer 2",
+      kind: "drawer",
+      parentId: cabinet.id,
+    });
+    const keptBox = await makeLocation(t.db, {
+      name: "Box K",
+      kind: "box",
+      parentId: kept.id,
+    });
+    const goneBox = await makeLocation(t.db, {
+      name: "Box G",
+      kind: "box",
+      parentId: gone.id,
+    });
+    const a = await makeItem(t.db, { name: "Nut A" });
+    const b = await makeItem(t.db, { name: "Nut B" });
+    for (const [item, place] of [
+      [a, keptBox],
+      [b, goneBox],
+    ] as const) {
+      await makeMovement(t.db, item.id, place.id, 2, { reason: "initial" });
+      await makeMovement(t.db, item.id, place.id, -2);
+    }
+    // Everything in the drawer is at 0, so it can be archived, and the box in it with it.
+    await archiveLocation(t.db, gone.id);
+
+    const started = await startCheck(
+      t.db,
+      { scopeLocationId: cabinet.id },
+      actor,
+    );
+    const lines = (await getCheck(t.db, started.id)).groups.flatMap(
+      (g) => g.lines,
+    );
+    expect(started.lineCount).toBe(1);
+    expect(lines.map((l) => [l.itemName, l.locationId, l.expectedQty])).toEqual(
+      [["Nut A", keptBox.id, 0]],
+    );
+  });
+
+  it("leaves the lines of a check with nothing archived as they were: an empty home counts", async () => {
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 2",
+      kind: "drawer",
+    });
+    const bin1 = await makeLocation(t.db, {
+      name: "Bin 1",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const bin2 = await makeLocation(t.db, {
+      name: "Bin 2",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const rule = await makeItem(t.db, { name: "Rule", kind: "tool" });
+    const saw = await makeItem(t.db, { name: "Saw", kind: "tool" });
+    await makeMovement(t.db, rule.id, bin1.id, 1, { reason: "initial" });
+    await makeMovement(t.db, rule.id, bin1.id, -1);
+    await makeMovement(t.db, saw.id, bin2.id, 1, { reason: "initial" });
+    const started = await startCheck(
+      t.db,
+      { scopeLocationId: drawer.id },
+      actor,
+    );
+    expect(started.lineCount).toBe(2);
+    const lines = (await getCheck(t.db, started.id)).groups.flatMap(
+      (g) => g.lines,
+    );
+    expect(
+      lines.map((l) => [l.itemName, l.locationId, l.expectedQty]).sort(),
+    ).toEqual(
+      [
+        ["Rule", bin1.id, 0],
+        ["Saw", bin2.id, 1],
+      ].sort(),
+    );
+  });
+
   it("includes rows at quantity 0 and starts empty for an empty scope", async () => {
     const box = await makeLocation(t.db, { name: "Empty box" });
     const other = await makeLocation(t.db, { name: "Lonely" });
@@ -584,6 +712,48 @@ describe("addFoundItem", () => {
         countedQty: 1,
       }),
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("refuses an archived place, or one under an archived place, whatever the count", async () => {
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 3",
+      kind: "drawer",
+    });
+    const bin = await makeLocation(t.db, {
+      name: "Bin 9",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const cell = await makeLocation(t.db, {
+      name: "Under the bin",
+      parentId: bin.id,
+    });
+    const rule = await makeItem(t.db, { name: "Rule 3", kind: "tool" });
+    await archiveLocation(t.db, bin.id);
+    const { id } = await startCheck(
+      t.db,
+      { scopeLocationId: drawer.id },
+      actor,
+    );
+    for (const place of [bin, cell]) {
+      for (const countedQty of [0, 1]) {
+        await expect(
+          addFoundItem(t.db, id, {
+            itemId: rule.id,
+            locationId: place.id,
+            countedQty,
+          }),
+        ).rejects.toBeInstanceOf(ConflictError);
+      }
+    }
+    expect((await getCheck(t.db, id)).progress.total).toBe(0);
+    // The drawer itself still takes a found item counted 0.
+    const line = await addFoundItem(t.db, id, {
+      itemId: rule.id,
+      locationId: drawer.id,
+      countedQty: 0,
+    });
+    expect(line).toMatchObject({ expectedQty: 0, countedQty: 0 });
   });
 
   it("lets the scope itself hold a found item", async () => {

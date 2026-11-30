@@ -5,6 +5,7 @@ import {
   listNames,
   mergeRefusal,
   removalRefusal,
+  rereadsBox,
   resizeRefusal,
   sentence,
   splitSheetRefusal,
@@ -160,5 +161,55 @@ describe("refusal copy", () => {
       archiveWouldWork({ message: "x", details: { archive: false } }),
     ).toBe(false);
     expect(archiveWouldWork({ message: "x" })).toBe(false);
+  });
+});
+
+describe("rereadsBox", () => {
+  it("is true for a refusal that names compartments as they are now", () => {
+    expect(
+      rereadsBox({
+        message: "Cannot undo",
+        details: { reason: "placements", compartment: "B1-B2" },
+      }),
+    ).toBe(true);
+    expect(
+      rereadsBox({
+        message: "C4 and D4 have both held stock",
+        details: { compartments: [cell("C4"), cell("D4")] },
+      }),
+    ).toBe(true);
+  });
+
+  it("is false for every other refusal", () => {
+    expect(
+      rereadsBox({
+        message: "changed",
+        details: { reason: "resize-changed" },
+      }),
+    ).toBe(false);
+    expect(
+      rereadsBox({
+        message: "reaches outside",
+        details: { reason: "straddles", names: ["C3-D4"] },
+      }),
+    ).toBe(false);
+    expect(
+      rereadsBox({
+        message: "no compartment",
+        details: { reason: "uncovered", names: ["C3"] },
+      }),
+    ).toBe(false);
+    expect(
+      rereadsBox({
+        message: "open",
+        details: { reason: "open-check", checkId: "c0c0-1234" },
+      }),
+    ).toBe(false);
+    expect(
+      rereadsBox({ message: "Rows must be at least 1", code: "validation" }),
+    ).toBe(false);
+    expect(
+      rereadsBox({ message: "empty list", details: { compartments: [] } }),
+    ).toBe(false);
   });
 });

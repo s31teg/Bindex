@@ -16,10 +16,13 @@ describe("ItemHero", () => {
     photoId: null,
   };
 
-  it("shows the name, the spec in the mono face and the chips", () => {
+  it("shows the name, the spec in the specLarge role and the chips", () => {
     const html = render(<ItemHero {...base} />);
     expect(html).toContain("Heat-set insert");
-    expect(html).toMatch(/font-mono[^>]*>M3×5×4</);
+    // The role (Martian Mono 20/28, 600) is pinned against tokens.json in globals.test.ts.
+    const spec = /<p class="([^"]*)">M3×5×4</.exec(html)?.[1] ?? "";
+    expect(spec.split(" ")).toContain("type-spec-large");
+    expect(spec).not.toContain("text-[");
     expect(html).toContain(">Brass<");
     expect(html).toContain(">Inserts<");
     expect(html).toContain("Part · 7K2Q9X");

@@ -1,5 +1,7 @@
 import {
   defaultMaterial,
+  defaultName,
+  lineSpec,
   nameGroupOf,
   type PlaceAction,
   type Placing,
@@ -17,6 +19,7 @@ import {
 } from "@/lib/item-run";
 import { KIND_LABELS } from "@/lib/part-kind/kinds";
 import { FASTENER_THREADS } from "@/lib/part-kind/sizes";
+import { partDrawing } from "@/lib/part-picture/drawing";
 import type { RunSplit } from "@/lib/variant-table";
 
 /**
@@ -190,6 +193,42 @@ export function gridOrder(grid: TickGrid): string[] {
 
 /** The text of the line above the action bar when the run is full. */
 export const RUN_FULL = "A run holds at most 48 sizes.";
+
+// --- The head of a column ----------------------------------------------------------------
+
+/** The part a column head is drawn from: its name, size and material as the run would make it. */
+export type ColumnSample = {
+  name: string;
+  spec: string | null;
+  material: string | null;
+};
+
+/**
+ * The part that stands for a column in the tick grid: the first row, from the
+ * top, whose part has a picture (the Nyloc column starts at M3, because the
+ * nylon-insert nut is drawn from M3). When no row of the column draws, the
+ * first row's part, which has no picture.
+ */
+export function columnSample(grid: TickGrid, col: number): ColumnSample {
+  const axis = grid.cols[col];
+  const sampleOf = (row: TickGrid["rows"][number] | undefined) => ({
+    name: defaultName(
+      grid.kind,
+      grid.split,
+      nameGroupOf(grid.kind, row?.key ?? "", axis?.key ?? ""),
+    ),
+    spec:
+      row && axis
+        ? lineSpec(grid.kind, grid.split, row.key, axis.key, row.label)
+        : null,
+    material: defaultMaterial(grid.kind, grid.split),
+  });
+  for (const row of grid.rows) {
+    const sample = sampleOf(row);
+    if (partDrawing({ ...sample, kind: "part" }) !== null) return sample;
+  }
+  return sampleOf(grid.rows[0]);
+}
 
 // --- Names -------------------------------------------------------------------------------
 

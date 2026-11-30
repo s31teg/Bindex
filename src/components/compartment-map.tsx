@@ -972,6 +972,30 @@ function FreeFace({ chosen }: { chosen: boolean }) {
   );
 }
 
+/** The width of the column of row numbers at the left of a bin map (Tailwind's w-6). */
+const ROW_NUMBERS_PX = 24;
+/** The map's own border, one px a side: the scrolling box is this much wider than what it holds. */
+const MAP_BORDER_PX = 2;
+
+/**
+ * The natural width of a bin map's box, in px: what it needs so that every
+ * column track is drawn whole and it does not scroll sideways. A track is 46 px
+ * (44 and a 2 px gap), plus 2 for the walls and 16 of room for the focus ring
+ * inside, the 24 px column of row numbers, and the box's own 2 px border. The
+ * map's inner minimum width is this less the row numbers and the border, so the
+ * two never drift; a page that places a card beside the map asks how wide the
+ * map is.
+ */
+export function binMapWidth(cols: number, axes: MapAxes): number {
+  return (
+    mapTracks(axes.cols, cols).length * 46 +
+    2 +
+    16 +
+    ROW_NUMBERS_PX +
+    MAP_BORDER_PX
+  );
+}
+
 /** How tall a space is on a bin map: its tracks (44 px a split one, `rowPx` a whole unit). */
 function cellHeightPx(
   tracks: ReturnType<typeof mapTracks>,
@@ -1217,7 +1241,9 @@ function BinAxesMap({
           </div>
           <div
             className="flex flex-1 flex-col pr-2 pb-2 pl-2"
-            style={{ minWidth: `${colTracks.length * 46 + 2 + 16}px` }}
+            style={{
+              minWidth: `${binMapWidth(cols, axes) - ROW_NUMBERS_PX - MAP_BORDER_PX}px`,
+            }}
           >
             <div
               aria-hidden="true"

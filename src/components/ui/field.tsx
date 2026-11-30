@@ -68,9 +68,7 @@ export function FieldFrame({
 export function controlClasses(invalid: boolean, mono: boolean): string {
   return cx(
     "box-border w-full rounded-md bg-surface text-ink disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-muted",
-    mono
-      ? "text-[16px] leading-6 font-normal [font-stretch:75%] [font-variant-numeric:tabular-nums] font-mono"
-      : "type-body",
+    mono ? "type-mono-field" : "type-body",
     invalid
       ? "border-2 border-danger-text px-[11px]"
       : "border border-wall px-3",

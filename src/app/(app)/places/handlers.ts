@@ -159,7 +159,13 @@ export const resizeBoxSchema = z.object({
 export async function resizeBoxHandler(
   data: z.output<typeof resizeBoxSchema>,
   { db }: ActionContext,
-): Promise<{ added: number; removed: number; addedIds: string[] }> {
+): Promise<{
+  added: number;
+  removed: number;
+  addedIds: string[];
+  /** The size the box had just before: an Undo of a grow goes back to this, not to what the page showed. */
+  before: { rows: number; cols: number };
+}> {
   const result = await resizeBox(
     db,
     data.id,
@@ -171,6 +177,7 @@ export async function resizeBoxHandler(
     removed: result.removed.length,
     // The compartments a grow added: the page's Undo expects exactly these to go.
     addedIds: result.added.map((c) => c.id),
+    before: result.before,
   };
 }
 

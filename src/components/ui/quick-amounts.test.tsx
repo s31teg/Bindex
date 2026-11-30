@@ -25,6 +25,16 @@ describe("QuickAmounts", () => {
     }
   });
 
+  it("sets its figures in the amount role, not a one-off size", () => {
+    const html = render(<QuickAmounts amounts={[-1, -5, -10, 20]} />);
+    const buttons = html.match(/<button[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(4);
+    for (const button of buttons) {
+      expect(button).toContain("type-amount");
+      expect(button).not.toContain("text-[16px]");
+    }
+  });
+
   it("lays out as many columns as there are amounts", () => {
     expect(render(<QuickAmounts amounts={[-1, 1]} />)).toContain(
       "repeat(2, minmax(0, 1fr))",

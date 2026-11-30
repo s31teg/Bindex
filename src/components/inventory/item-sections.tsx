@@ -136,7 +136,7 @@ export function ItemHero({
           </Name>
         )}
         {spec && (
-          <p className="m-0 font-mono text-[20px] leading-7 font-semibold text-ink [overflow-wrap:anywhere] [font-stretch:75%] [font-variant-numeric:tabular-nums]">
+          <p className="type-spec-large m-0 text-ink [overflow-wrap:anywhere]">
             {spec}
           </p>
         )}

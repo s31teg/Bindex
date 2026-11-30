@@ -1078,6 +1078,48 @@ describe("readPart, the dowel pins, magnets, plungers and self-tapping screws", 
     );
   });
 
+  it("reads a nylon-insert name whose Material says all metal as nothing", () => {
+    for (const name of [
+      "Nyloc Nut DIN 985",
+      "Nyloc Nut",
+      "Nylon Insert Lock Nut",
+    ]) {
+      expect(read(name, "M3", "All metal"), `${name} All metal`).toBeNull();
+      expect(read(name, "M3", "All-metal"), `${name} All-metal`).toBeNull();
+    }
+    // "Metal" alone is not "all metal": the nylon-insert nut stands.
+    expect(read("Nyloc Nut DIN 985", "M3", "Metal")).toEqual(
+      nut("nyloc", "M3", true),
+    );
+  });
+
+  it('reads "dome" and "domed" in a self-tapping screw\'s name as the button head', () => {
+    for (const name of [
+      "Domed Self Tapping Screw",
+      "Dome Head Self Tapping Screw",
+      "Domed Head Self-Tapping Screw",
+    ]) {
+      expect(read(name, "BT3×8"), name).toEqual(tapping("bhcs", "BT3", 8));
+    }
+    // A named finish and a size are read as for "Button Head ...".
+    expect(read("Domed Self Tapping Screw", "BT3×8", "Black")).toEqual(
+      tapping("bhcs", "BT3", 8, "black"),
+    );
+    // Beside another head's word the name states two heads: not read.
+    expect(read("Domed Socket Head Self Tapping Screw", "BT3×8")).toBeNull();
+    expect(read("Domed Pan Head Self Tapping Screw", "BT3×8")).toBeNull();
+    expect(read("Domed BHCS Self Tapping Screw", "BT3×8")).toEqual(
+      tapping("bhcs", "BT3", 8),
+    );
+  });
+
+  it("leaves a machine screw's and a nut's \"dome\" as they were", () => {
+    // A machine screw that says dome is not a head the reader knows.
+    expect(read("Dome Head Screw", "M3×8")).toBeNull();
+    // On a nut it still names the closed nut.
+    expect(read("Dome Nut", "M3")).toEqual(nut("dome", "M3", true));
+  });
+
   it("reads Hex Head Cap Self Tapping Screw with the head other", () => {
     expect(read("Hex Head Cap Self Tapping Screw", "BT3×8")).toEqual(
       tapping("other", "BT3", 8),

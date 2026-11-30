@@ -893,6 +893,35 @@ describe("resizeBox", () => {
     ]);
   });
 
+  it("answers the size the box had just before, from under its lock", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 4, cols: 4 });
+    const grown = await resizeBox(t.db, box.id, { rows: 5, cols: 5 });
+    expect(grown.before).toEqual({ rows: 4, cols: 4 });
+    // The same size: before is the size.
+    const same = await resizeBox(t.db, box.id, { rows: 5, cols: 5 });
+    expect(same.before).toEqual({ rows: 5, cols: 5 });
+  });
+
+  it("undoes a grow made on an out-of-date page to the size the box really had", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 4, cols: 4 });
+    // Made smaller elsewhere; the page still shows 4 x 4.
+    await resizeBox(t.db, box.id, { rows: 3, cols: 3 });
+    const grown = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 5, cols: 5 },
+      {
+        expectRemoved: [],
+      },
+    );
+    expect(grown.before).toEqual({ rows: 3, cols: 3 });
+    const undone = await resizeBox(t.db, box.id, grown.before, {
+      expectRemoved: grown.added.map((c) => c.id),
+    });
+    expect(undone.box).toMatchObject({ gridRows: 3, gridCols: 3 });
+    expect(await compartmentNames(box.id)).toHaveLength(9);
+  });
+
   it("does nothing at the same size and enforces the limits", async () => {
     const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 2 });
     const same = await resizeBox(t.db, box.id, { rows: 2, cols: 2 });

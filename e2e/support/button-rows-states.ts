@@ -800,4 +800,115 @@ export async function gridPage(run: Run): Promise<void> {
   );
 }
 
+/** 15. The printer page's Remove formats and Delete printer dialogs, and the page after each. The printer is put back after. */
+export async function printerRemoveAndDelete(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const port = Number(e2eEnv("E2E_PRINTER_PORT"));
+  try {
+    await app.visit("/settings/printer");
+    await page.getByRole("button", { name: "Remove Bindex formats" }).click();
+    const dialog = page.locator("dialog[open]");
+    await expect(dialog).toBeVisible();
+    await rows.look(page, "the Remove formats dialog");
+    await dialog.getByRole("button", { name: "Remove formats" }).click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: /^Removed \d+ Bindex formats/ }),
+    ).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await rows.look(page, "after Remove formats");
+
+    // The Advanced card is a <details>: open it by its summary.
+    await page.getByText("Advanced", { exact: true }).click();
+    await page.getByRole("button", { name: "Delete printer" }).click();
+    await expect(dialog).toBeVisible();
+    await rows.look(page, "the Delete printer dialog");
+    await dialog.getByRole("button", { name: "Delete printer" }).click();
+    await expect(
+      page.getByText("Add a printer", { exact: true }),
+    ).toBeVisible();
+    await rows.look(page, "after Delete printer");
+  } finally {
+    await ensurePrinter(app.api, port);
+  }
+}
+
+/** 16. The printer page with two printers: the segmented control, and the second printer's page. */
+export async function severalPrinters(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const added = await app.api.post<{ id: string }>("/api/v1/printers", {
+    name: "Bench printer",
+    host: "127.0.0.1",
+    port: Number(e2eEnv("E2E_PRINTER_PORT")),
+  });
+  try {
+    await app.visit("/settings/printer");
+    await expect(
+      page.getByRole("heading", { name: "Test", level: 2 }),
+    ).toBeVisible();
+    await rows.look(page, "two printers, the first");
+    await app.visit(`/settings/printer?printer=${added.id}`);
+    await expect(
+      page.getByRole("heading", { name: "Test", level: 2 }),
+    ).toBeVisible();
+    await rows.look(page, "two printers, the second");
+  } finally {
+    await app.api.delete(`/api/v1/printers/${added.id}`);
+  }
+}
+
+/** 17. The scan page's sheets for a typed code: found, not a Bindex label, label not found. No camera in these projects. */
+export async function scanTyped(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  await app.visit("/scan");
+  const field = page.getByLabel(/^(Or t|T)ype the code$/);
+  const typed = async (text: string, title: string) => {
+    await field.fill(text);
+    await field.press("Enter");
+    await expect(page.getByRole("dialog", { name: title })).toBeVisible();
+    await rows.look(page, `the scan sheet "${title}"`);
+    await dismiss(page);
+  };
+  await typed(scene.part.code, "Found it");
+  await typed("Wing nut", "Not a Bindex label");
+  await typed("https://bindex.example.com/i/ZZ99ZZ", "Label not found");
+}
+
+/** 18. An organiser box's grid page after an empty merged compartment splits at once (no sheet). */
+export async function emptySplit(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const room = await createPlace(app.api, {
+    kind: "room",
+    name: `Split room ${tag()}`,
+  });
+  const box = await createBox(app.api, {
+    name: `Split box ${tag()}`,
+    rows: 3,
+    cols: 3,
+    parentId: room.id,
+  });
+  await app.api.post(`/api/v1/locations/${box.box.code}/merge`, {
+    rowIdx: 1,
+    colIdx: 0,
+    rowSpan: 2,
+    colSpan: 2,
+  });
+  await app.visit(`/places/${box.box.code}/grid`);
+  await app.hydrated();
+  await page
+    .getByRole("group", { name: /compartments, choosing$/ })
+    .getByRole("button", { name: /^A2-B3, / })
+    .click();
+  await page.getByRole("button", { name: "Split A2-B3" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Split A2-B3 into 4 cells." }),
+  ).toBeVisible();
+  await rows.look(page, "the grid page after an empty compartment split");
+}
+
 export { ButtonRows };

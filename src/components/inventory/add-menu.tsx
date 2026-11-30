@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, ListPlus, PencilLine, Plus } from "lucide-react";
+import { Camera, ListPlus, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import { BottomSheet, Button, IconButton } from "@/components/ui";
 
@@ -34,7 +34,7 @@ export function AddMenu() {
             href="/inventory/new"
             variant="secondary"
             size="lg"
-            icon={PencilLine}
+            icon={Pencil}
             block
           >
             By hand

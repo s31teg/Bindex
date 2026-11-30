@@ -57,9 +57,9 @@ describe("TextField", () => {
   it("is 48 px with a 16 px body-size input, mono on request", () => {
     const html = render(<TextField label="Pack size" mono />);
     expect(html).toContain("h-12");
-    expect(html).toContain("text-[16px]");
-    expect(html).toContain("font-mono");
-    expect(html).toContain("[font-stretch:75%]");
+    // The role is Martian Mono 16/24, 400, width 75: pinned against tokens.json in globals.test.ts.
+    expect(html).toContain("type-mono-field");
+    expect(html).not.toContain("text-[16px]");
     expect(render(<TextField label="Name" />)).toContain("type-body");
   });
 

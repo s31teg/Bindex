@@ -23,6 +23,14 @@ describe("Button", () => {
     expect(render(<Button size="lg">Skip</Button>)).toContain("h-13");
   });
 
+  it('is 80 px at size xl, the one height of "Take photo"', () => {
+    const html = render(<Button size="xl">Take photo</Button>);
+    expect(html).toContain("h-20");
+    expect(html).toContain('data-size="xl"');
+    expect(html).not.toContain("h-13");
+    expect(html).not.toContain("h-11");
+  });
+
   it("names its size in data-size, for the end-to-end height check", () => {
     expect(render(<Button>Skip</Button>)).toContain('data-size="md"');
     expect(render(<Button size="lg">Skip</Button>)).toContain('data-size="lg"');

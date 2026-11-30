@@ -2090,13 +2090,17 @@ export async function resizeBox(
   box: Location;
   added: Location[];
   removed: { id: string; name: string; code: string | null }[];
+  /** The size the box had just before, read under its lock: what an Undo of a grow goes back to. */
+  before: { rows: number; cols: number };
 }> {
   const { rows, cols } = checkGrid(size.rows, size.cols);
   return inTransaction(db, async (tx) => {
     const box = await lockBox(tx, boxId);
+    // A box that passed lockBox has a grid; the 0 is only for the types.
+    const before = { rows: box.gridRows ?? 0, cols: box.gridCols ?? 0 };
     if (rows === box.gridRows && cols === box.gridCols) {
       assertShown(box, [], options.expectRemoved);
-      return { box, added: [], removed: [] };
+      return { box, added: [], removed: [], before };
     }
 
     const { outside, hiddenOutside, added } = await assessResize(
@@ -2123,6 +2127,7 @@ export async function resizeBox(
       box: await requireLocation(tx, boxId),
       added: made,
       removed: outside.map((c) => ({ id: c.id, name: c.name, code: c.code })),
+      before,
     };
   });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ClipboardCopy } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { Button, useToast } from "@/components/ui";
 import { type ReorderEntry, shoppingList } from "./reorder-text";
@@ -41,7 +41,7 @@ export function CopyList({ entries }: { entries: ReorderEntry[] }) {
   return (
     <Button
       variant="primary"
-      icon={copied ? Check : ClipboardCopy}
+      icon={copied ? Check : Copy}
       disabled={entries.length === 0}
       onClick={async () => {
         const ok = await copyText(shoppingList(entries));

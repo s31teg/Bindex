@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, PencilLine, Plus } from "lucide-react";
+import { Camera, Pencil, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   giveItemThisHome,
@@ -216,7 +216,7 @@ export function PutHere({
                 href={newItemHref}
                 size="lg"
                 block
-                icon={PencilLine}
+                icon={Pencil}
                 disabled={draft.busy}
               >
                 Add by hand
