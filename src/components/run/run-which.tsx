@@ -657,6 +657,7 @@ export function RunWhich({
           <>
             <Button
               variant="secondary"
+              size="lg"
               onClick={() => {
                 if (asking) apply(asking.control, asking.value);
                 setAsking(null);
@@ -664,7 +665,7 @@ export function RunWhich({
             >
               Change
             </Button>
-            <Button variant="primary" onClick={() => setAsking(null)}>
+            <Button variant="primary" size="lg" onClick={() => setAsking(null)}>
               Keep {keepLabel}
             </Button>
           </>

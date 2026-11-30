@@ -32,6 +32,17 @@ describe("ActionBar", () => {
     expect(html).not.toContain("min-w-0");
   });
 
+  it("is marked data-bar in every placement, so the height check finds it", () => {
+    for (const placement of ["above-tabs", "flow", "inline"] as const) {
+      const html = render(
+        <ActionBar placement={placement}>
+          <button type="button">Save</button>
+        </ActionBar>,
+      );
+      expect(html).toContain('data-bar=""');
+    }
+  });
+
   it("is not marked as a fixed bar when inline", () => {
     const html = render(
       <ActionBar placement="inline">

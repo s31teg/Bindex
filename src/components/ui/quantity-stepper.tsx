@@ -86,6 +86,7 @@ export function QuantityStepper({
 
   return (
     <div
+      data-stepper=""
       className={cx(
         "box-border flex h-13 w-full flex-none items-stretch overflow-hidden rounded-md border border-wall bg-surface has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-focus",
         className,

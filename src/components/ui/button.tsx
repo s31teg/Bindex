@@ -110,6 +110,7 @@ export function Button(props: ButtonProps) {
           }
         : {})}
       aria-busy={busy || undefined}
+      data-size={size}
       className={classes}
     >
       {content}

@@ -139,7 +139,7 @@ function LinkForm({
       description="Where to buy it again."
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" size="lg" onClick={onClose}>
             Cancel
           </Button>
           <Button

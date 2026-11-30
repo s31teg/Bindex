@@ -85,7 +85,7 @@ function MoveForm({
       }
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" size="lg" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" form={formId} variant="primary" size="lg">

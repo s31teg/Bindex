@@ -267,3 +267,19 @@ describe("forms validate on the server", () => {
     ).toMatch(off);
   });
 });
+
+describe("the way forward of a screen with no action bar", () => {
+  // Amendment 40: 52 px. The end-to-end guard (flow 91) cannot reach /setup
+  // once an account exists, so the first-run button is held here.
+  const submit = (html: string) =>
+    /<button\b[^>]*\stype="submit"[^>]*>[\s\S]*?<\/button>/.exec(html)?.[0] ??
+    "";
+  it("is a 52 px button on first-run setup and on sign-in", () => {
+    const setup = submit(renderToStaticMarkup(<SetupForm passwordMin={10} />));
+    expect(setup).toContain("Create account");
+    expect(setup).toMatch(/^<button\b[^>]*\sdata-size="lg"/);
+    const signIn = submit(renderToStaticMarkup(<LoginForm next="/" />));
+    expect(signIn).toContain("Sign in");
+    expect(signIn).toMatch(/^<button\b[^>]*\sdata-size="lg"/);
+  });
+});

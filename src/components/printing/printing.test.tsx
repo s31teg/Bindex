@@ -404,6 +404,13 @@ describe("LabelControls", () => {
       expect(width).toBeGreaterThan(reference[i] ?? 0);
     });
   });
+  it("marks its root data-label-block, so the height check knows the block's 52 px buttons", () => {
+    const html = render(
+      <LabelControls {...base} printerName="Workshop Zebra" />,
+    );
+    expect(html).toMatch(/^<div data-label-block=""/);
+    expect(html.match(/data-label-block/g)).toHaveLength(1);
+  });
   it("with a printer and primary: Print label is primary, Print in browser secondary", () => {
     const html = render(
       <LabelControls {...base} primary printerName="Workshop Zebra" />,

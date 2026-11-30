@@ -358,6 +358,7 @@ export function RunWhere({
           <>
             <Button
               variant="secondary"
+              size="lg"
               onClick={() =>
                 dispatch({
                   type: "placing",
@@ -370,6 +371,7 @@ export function RunWhere({
             </Button>
             <Button
               variant="primary"
+              size="lg"
               onClick={() =>
                 dispatch({
                   type: "placing",
@@ -393,6 +395,7 @@ export function RunWhere({
           <>
             <Button
               variant="secondary"
+              size="lg"
               onClick={() => {
                 dispatch({
                   type: "place",
@@ -404,7 +407,11 @@ export function RunWhere({
             >
               Choose another
             </Button>
-            <Button variant="primary" onClick={() => setChanging(null)}>
+            <Button
+              variant="primary"
+              size="lg"
+              onClick={() => setChanging(null)}
+            >
               Keep this box
             </Button>
           </>

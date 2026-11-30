@@ -30,6 +30,11 @@ describe("Dialog", () => {
     );
   });
 
+  it("is marked data-modal=dialog, and its footer data-modal-footer", () => {
+    expect(html).toContain('data-modal="dialog"');
+    expect(html).toContain('data-modal-footer=""');
+  });
+
   it("is hidden until opened (the native dialog stays display:none)", () => {
     expect(html).not.toMatch(/<dialog[^>]*\sopen[\s=>]/);
     expect(html).toContain("open:flex");
@@ -57,6 +62,20 @@ describe("BottomSheet", () => {
     expect(html).toContain("rounded-t-lg");
     expect(html).toContain("h-1 w-9");
     expect(html).toContain("open:animate-sheet-in");
+  });
+
+  it("is marked data-modal=sheet, and a footer only when it has one", () => {
+    expect(html).toContain('data-modal="sheet"');
+    expect(html).not.toContain("data-modal-footer");
+    const withFooter = render(
+      <BottomSheet
+        open={false}
+        onClose={() => {}}
+        title="Found it"
+        footer={<button type="button">Cancel</button>}
+      />,
+    );
+    expect(withFooter).toContain('data-modal-footer=""');
   });
 
   it("has a Close button of 44 px and pads for the safe area", () => {

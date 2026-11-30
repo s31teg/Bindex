@@ -19,6 +19,11 @@ describe("QuantityStepper", () => {
     expect(plusTag(html)).toContain('type="button"');
   });
 
+  it("marks its 52 px frame data-stepper, so the height check counts it as one control", () => {
+    const html = render(<QuantityStepper defaultValue={1} />);
+    expect(html).toMatch(/<div data-stepper="" class="[^"]*\bh-13\b/);
+  });
+
   it("labels the input for screen readers", () => {
     const html = render(<QuantityStepper defaultValue={1} label="Pack size" />);
     expect(html).toMatch(/<label for="([^"]+)">Pack size<\/label>/);

@@ -87,6 +87,7 @@ export function ActionBar({
       ref={ref}
       role="group"
       aria-label={label}
+      data-bar=""
       data-action-bar={fixed ? "" : undefined}
       className={cx(
         // A label too long for a 320 px phone wraps to two lines inside its 52 px button instead of being cut off.

@@ -25,7 +25,45 @@ export type ItemMenuProps = {
   archived: boolean;
 };
 
-type Step = "menu" | "archive" | "delete";
+export type ItemMenuStep = "menu" | "archive" | "delete";
+type Step = ItemMenuStep;
+
+/**
+ * The footer of the asking steps: Cancel and the one button that does it, both
+ * 52 px (a sheet's buttons share one height, amendment 40). The menu step has
+ * no footer, so it does not use this.
+ */
+export function ItemMenuFooter({
+  step,
+  pending,
+  onCancel,
+  onArchive,
+  onDelete,
+}: {
+  step: "archive" | "delete";
+  pending: boolean;
+  onCancel: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+}) {
+  const archiving = step === "archive";
+  return (
+    <>
+      <Button variant="ghost" size="lg" onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button
+        variant={archiving ? "primary" : "danger"}
+        size="lg"
+        busy={pending}
+        busyLabel={archiving ? "Archiving…" : "Deleting…"}
+        onClick={archiving ? onArchive : onDelete}
+      >
+        {archiving ? "Archive" : "Delete"}
+      </Button>
+    </>
+  );
+}
 
 /**
  * The item page's overflow menu: Edit, Archive (or Restore) and, only when the
@@ -115,37 +153,15 @@ export function ItemMenu({
               : undefined
         }
         footer={
-          step === "archive" ? (
-            <>
-              <Button variant="ghost" onClick={close}>
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                size="lg"
-                busy={pending}
-                busyLabel="Archiving…"
-                onClick={archive}
-              >
-                Archive
-              </Button>
-            </>
-          ) : step === "delete" ? (
-            <>
-              <Button variant="ghost" onClick={close}>
-                Cancel
-              </Button>
-              <Button
-                variant="danger"
-                size="lg"
-                busy={pending}
-                busyLabel="Deleting…"
-                onClick={remove}
-              >
-                Delete
-              </Button>
-            </>
-          ) : undefined
+          step === "menu" ? undefined : (
+            <ItemMenuFooter
+              step={step}
+              pending={pending}
+              onCancel={close}
+              onArchive={archive}
+              onDelete={remove}
+            />
+          )
         }
       >
         {step === "menu" && (

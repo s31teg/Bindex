@@ -83,6 +83,7 @@ export function ModalShell({
     // biome-ignore lint/a11y/useKeyWithClickEvents: clicking the scrim is a pointer shortcut; Escape and the Close button are the keyboard paths
     <dialog
       ref={ref}
+      data-modal={variant}
       aria-labelledby={titleId}
       aria-describedby={description ? descId : undefined}
       onClose={handleClose}
@@ -139,7 +140,12 @@ export function ModalShell({
         )}
         {children}
         {footer && (
-          <div className="flex flex-wrap justify-end gap-2">{footer}</div>
+          <div
+            data-modal-footer=""
+            className="flex flex-wrap justify-end gap-2"
+          >
+            {footer}
+          </div>
         )}
       </div>
     </dialog>

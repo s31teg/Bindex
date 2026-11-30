@@ -122,7 +122,11 @@ export function PutHere({
         onClose={close}
         title={`Put something in ${placeName}`}
         description="Find an item to give it this home. Its stock stays where it is until you move it."
-        footer={<Button onClick={close}>Cancel</Button>}
+        footer={
+          <Button size="lg" onClick={close}>
+            Cancel
+          </Button>
+        }
       >
         {open && (
           <div className="flex flex-col gap-3">

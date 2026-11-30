@@ -30,10 +30,12 @@ export function TestSection({ printer }: { printer: PrinterView }) {
         });
       }
     });
-  const testButton = (
+  // Drawn twice, so it is two buttons, each at its place's height (amendment 40): 52 px in the phone's action bar, 44 px in the card.
+  const testButton = (size: "md" | "lg", className?: string) => (
     <Button
       variant="primary"
-      size="lg"
+      size={size}
+      className={className}
       disabled={other("test")}
       busy={busy === "test"}
       busyLabel="Sending…"
@@ -51,7 +53,7 @@ export function TestSection({ printer }: { printer: PrinterView }) {
           comes out.
         </p>
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-          <div className="hidden lg:block">{testButton}</div>
+          {testButton("md", "max-lg:hidden")}
           <Button
             variant="secondary"
             disabled={other("glyphs")}
@@ -96,7 +98,7 @@ export function TestSection({ printer }: { printer: PrinterView }) {
         />
       </Card>
       <div className="lg:hidden">
-        <ActionBar label="Test label">{testButton}</ActionBar>
+        <ActionBar label="Test label">{testButton("lg")}</ActionBar>
       </div>
     </>
   );

@@ -323,7 +323,7 @@ export function LabelControls({
   );
 
   return (
-    <div ref={root} className="flex flex-col gap-4">
+    <div ref={root} data-label-block="" className="flex flex-col gap-4">
       {large ? (
         // One scale: each preview grows in proportion to its label's width in mm.
         <div className="flex items-start gap-3">

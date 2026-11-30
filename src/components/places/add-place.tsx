@@ -89,11 +89,14 @@ export function AddPlaceButton({
         title={parent ? `Add place inside ${parent.name}` : "Add place"}
         footer={
           <>
-            <Button onClick={close}>Cancel</Button>
+            <Button size="lg" onClick={close}>
+              Cancel
+            </Button>
             <Button
               type="submit"
               form={formId}
               variant="primary"
+              size="lg"
               busy={pending}
               busyLabel="Adding…"
             >
@@ -228,11 +231,14 @@ export function AddBoxButton({
         }
         footer={
           <>
-            <Button onClick={close}>Cancel</Button>
+            <Button size="lg" onClick={close}>
+              Cancel
+            </Button>
             <Button
               type="submit"
               form={formId}
               variant="primary"
+              size="lg"
               busy={pending}
               busyLabel="Adding…"
             >

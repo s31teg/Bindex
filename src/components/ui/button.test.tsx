@@ -23,6 +23,14 @@ describe("Button", () => {
     expect(render(<Button size="lg">Skip</Button>)).toContain("h-13");
   });
 
+  it("names its size in data-size, for the end-to-end height check", () => {
+    expect(render(<Button>Skip</Button>)).toContain('data-size="md"');
+    expect(render(<Button size="lg">Skip</Button>)).toContain('data-size="lg"');
+    expect(render(<Button href="/inventory">Open</Button>)).toContain(
+      'data-size="md"',
+    );
+  });
+
   it.each([
     ["primary", "bg-accent", "text-on-accent"],
     ["secondary", "border-wall", "text-ink"],
