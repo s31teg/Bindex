@@ -12,6 +12,11 @@ export type ModalShellProps = {
   onClose: () => void;
   title: string;
   description?: ReactNode;
+  /**
+   * A second paragraph that matters as much as the description, in ink and
+   * read with it: a screen reader announces both when the dialog opens.
+   */
+  detail?: ReactNode;
   children?: ReactNode;
   /** Actions, right-aligned: secondary first, then the primary or danger button. */
   footer?: ReactNode;
@@ -33,6 +38,7 @@ export function ModalShell({
   onClose,
   title,
   description,
+  detail,
   children,
   footer,
   variant,
@@ -43,6 +49,11 @@ export function ModalShell({
   const titleRef = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const descId = useId();
+  const detailId = useId();
+  const describedBy =
+    [description ? descId : null, detail ? detailId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const sheet = variant === "sheet";
   const [controller] = useState(createModalController);
 
@@ -85,7 +96,7 @@ export function ModalShell({
       ref={ref}
       data-modal={variant}
       aria-labelledby={titleId}
-      aria-describedby={description ? descId : undefined}
+      aria-describedby={describedBy}
       onClose={handleClose}
       onClick={(event) => {
         if (
@@ -136,6 +147,11 @@ export function ModalShell({
         {description && (
           <p id={descId} className="type-body text-muted">
             {description}
+          </p>
+        )}
+        {detail && (
+          <p id={detailId} className="type-body m-0">
+            {detail}
           </p>
         )}
         {children}

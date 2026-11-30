@@ -13,6 +13,7 @@ vi.mock("@/app/(app)/places/actions", () => ({
   addCompartment: async () => ({ ok: false }),
   mergeCompartments: async () => ({ ok: false }),
   resizeBox: async () => ({ ok: false }),
+  resizePlan: async () => ({ ok: false }),
   splitCompartment: async () => ({ ok: false }),
   splitPlan: async () => ({ ok: false }),
 }));
@@ -127,6 +128,17 @@ describe("the grid page's primary in each state", () => {
   });
 });
 
+describe("the Grid size card", () => {
+  it("says that shrinking asks first", () => {
+    const html = render();
+    expect(html).toContain(
+      "Growing adds empty compartments. Shrinking removes the compartments past the new edge, only when they never held stock, and asks first.",
+    );
+    // The sheet is not open before Resize grid asks for it.
+    expect(html).not.toContain("Remove 1 compartment");
+  });
+});
+
 describe("an archived box", () => {
   it("says so on arrival with a link to the place that can be unarchived, and keeps the primary off", () => {
     const html = render({
@@ -205,9 +217,18 @@ describe("Undo", () => {
     ).toEqual({ action: "merge", input: { boxId: box, ...rect } });
     expect(
       undoCall(
-        { kind: "resize", text: "Undo: resized to 6 × 5", rows: 4, cols: 6 },
+        {
+          kind: "resize",
+          text: "Undo: resized to 6 × 5",
+          rows: 4,
+          cols: 6,
+          addedIds: ["c1", "c2"],
+        },
         box,
       ),
-    ).toEqual({ action: "resize", input: { id: box, rows: 4, cols: 6 } });
+    ).toEqual({
+      action: "resize",
+      input: { id: box, rows: 4, cols: 6, expectRemoved: ["c1", "c2"] },
+    });
   });
 });

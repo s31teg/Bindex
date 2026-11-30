@@ -594,6 +594,96 @@ export function hiddenCellNotice(hidden: string, covering: string): string {
   return `${hidden} is part of ${covering} now. Split ${covering} to bring ${hidden} back.`;
 }
 
+// --- Shrinking the grid asks first -------------------------------------------------------
+
+/** A grid's size. */
+export type GridSize = { rows: number; cols: number };
+
+/**
+ * Whether a resize removes cells: it has fewer columns or fewer rows. Text
+ * that is not a number never shrinks, so it goes to the server as it is and
+ * comes back refused beside its field, as it always did.
+ */
+export function resizeShrinks(from: GridSize, to: GridSize): boolean {
+  return to.cols < from.cols || to.rows < from.rows;
+}
+
+/** What a resize would do, as the server's `getResizePlan` answers. */
+export type ResizeSheetPlan = {
+  rows: number;
+  cols: number;
+  removes: readonly { id: string; name: string; hiddenCells: number }[];
+};
+
+/** The most names the sheet writes out before "and 4 more". */
+const NAMES_SHOWN = 8;
+
+/** "E1, E2 and E3"; past eight names, "E1, E2, E3, E4, E5, E6, E7, E8 and 4 more". */
+export function namesWithMore(names: readonly string[]): string {
+  if (names.length <= NAMES_SHOWN) return joinNames(names);
+  return `${names.slice(0, NAMES_SHOWN).join(", ")} and ${names.length - NAMES_SHOWN} more`;
+}
+
+/** "5 compartments", "1 compartment". */
+function compartmentsCount(count: number): string {
+  return `${count} ${count === 1 ? "compartment" : "compartments"}`;
+}
+
+/** "Remove 5 compartments?". */
+export function resizeSheetTitle(plan: Pick<ResizeSheetPlan, "removes">) {
+  return `Remove ${compartmentsCount(plan.removes.length)}?`;
+}
+
+/** The danger button: "Remove 5 compartments". */
+export function resizeConfirmLabel(plan: Pick<ResizeSheetPlan, "removes">) {
+  return `Remove ${compartmentsCount(plan.removes.length)}`;
+}
+
+/** "Shrinking Box 06 to 4×5 removes E1, E2, E3, E4 and E5." (columns × rows). */
+export function resizeSheetIntro(boxName: string, plan: ResizeSheetPlan) {
+  return `Shrinking ${boxName} to ${plan.cols}×${plan.rows} removes ${namesWithMore(plan.removes.map((c) => c.name))}.`;
+}
+
+/**
+ * "The cells merged into D4-E5 go with it." The sentence for the merged
+ * compartments that go, or null when none of them hides a cell.
+ */
+export function resizeSheetMerged(
+  plan: Pick<ResizeSheetPlan, "removes">,
+): string | null {
+  const merged = plan.removes.filter((c) => c.hiddenCells > 0);
+  if (merged.length === 0) return null;
+  return `The cells merged into ${namesWithMore(merged.map((c) => c.name))} go with ${merged.length === 1 ? "it" : "them"}.`;
+}
+
+/** What goes with the compartments, and that it cannot be undone. */
+export function resizeSheetWarning(plan: Pick<ResizeSheetPlan, "removes">) {
+  return plan.removes.length === 1
+    ? "It never held stock. Its short code goes with it, so a label printed for it stops working. This cannot be undone."
+    : "They never held stock. Their short codes go with them, so a label printed for one of them stops working. This cannot be undone.";
+}
+
+/** Whether a refusal says the box is not as the page (or the sheet) showed it. */
+export function resizeChanged(refusal: {
+  details?: Record<string, unknown>;
+}): boolean {
+  return refusal.details?.reason === "resize-changed";
+}
+
+/** The Grid size card's line when the box changed since the page was opened. */
+export function resizeStaleText(boxName: string): string {
+  return `${boxName} changed since this page was opened. It is shown as it is now: set the size again.`;
+}
+
+/** The Undo refusal when the box changed since the page was opened. */
+export function undoStaleText(boxName: string): string {
+  return `${boxName} changed since this page was opened, so the resize was not undone. It is shown as it is now.`;
+}
+
+/** The help line under Columns and Rows. */
+export const RESIZE_HELP =
+  "Growing adds empty compartments. Shrinking removes the compartments past the new edge, only when they never held stock, and asks first.";
+
 // --- Undoing the last change ------------------------------------------------------------
 
 /**
@@ -612,7 +702,14 @@ export type GridChange =
       names: string[];
     }
   | { kind: "split"; text: string; rect: Span; rangeText: string }
-  | { kind: "resize"; text: string; rows: number; cols: number };
+  | {
+      kind: "resize";
+      text: string;
+      rows: number;
+      cols: number;
+      /** The compartments the grow added: the Undo expects exactly these to go. */
+      addedIds: readonly string[];
+    };
 
 /** The server action an undo calls, with its input. */
 export type UndoCall =
@@ -624,13 +721,23 @@ export type UndoCall =
       };
     }
   | { action: "merge"; input: Span & { boxId: string } }
-  | { action: "resize"; input: { id: string; rows: number; cols: number } };
+  | {
+      action: "resize";
+      input: {
+        id: string;
+        rows: number;
+        cols: number;
+        expectRemoved: readonly string[];
+      };
+    };
 
 /**
  * What an undo does. An undo of a merge is the split of that compartment with
  * the placements the merge returned: every part goes back to the cell it came
  * from, in the quantity it came with. An undo of a split is the merge of the
- * same rectangle, and an undo of a resize is the resize back.
+ * same rectangle, and an undo of a resize is the resize back,
+ * expecting that only the compartments the grow added go: a box that grew
+ * again somewhere else since is left as it is.
  */
 export function undoCall(change: GridChange, boxId: string): UndoCall {
   if (change.kind === "merge") {
@@ -647,6 +754,11 @@ export function undoCall(change: GridChange, boxId: string): UndoCall {
   }
   return {
     action: "resize",
-    input: { id: boxId, rows: change.rows, cols: change.cols },
+    input: {
+      id: boxId,
+      rows: change.rows,
+      cols: change.cols,
+      expectRemoved: change.addedIds,
+    },
   };
 }

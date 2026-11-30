@@ -1,10 +1,20 @@
 "use client";
 
-import { Merge, Split } from "lucide-react";
+import { Merge, Split, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { BottomSheet, Button, Chip, Qty, Select } from "@/components/ui";
 import type { SplitPlan } from "@/server/services/locations";
-import { type BoxCompartment, type CompartmentItem, joinNames } from "./model";
+import {
+  type BoxCompartment,
+  type CompartmentItem,
+  joinNames,
+  type ResizeSheetPlan,
+  resizeConfirmLabel,
+  resizeSheetIntro,
+  resizeSheetMerged,
+  resizeSheetTitle,
+  resizeSheetWarning,
+} from "./model";
 
 /** The cell's name in a tile, in front of a part: "B1". */
 function Tile({ name }: { name: string }) {
@@ -294,6 +304,74 @@ export function SplitSheet({
         If a part belongs in both cells, choose one now and move some across
         afterwards.
       </p>
+      {error && (
+        <p
+          role="alert"
+          className="type-small m-0 font-semibold text-danger-text"
+        >
+          {error}
+        </p>
+      )}
+    </BottomSheet>
+  );
+}
+
+export type ResizeSheetProps = {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  busy: boolean;
+  boxName: string;
+  /** What the shrink would remove (read before the sheet opened). */
+  plan: ResizeSheetPlan | null;
+  /** The refusal, when the server said no. */
+  error?: string | null;
+};
+
+const NO_PLAN: ResizeSheetPlan = { rows: 0, cols: 0, removes: [] };
+
+/**
+ * "Remove 5 compartments?": shown when "Resize grid" would remove compartments.
+ * It names them, says that their short codes go with them and that this cannot
+ * be undone, and has the one danger button. Cancel changes nothing.
+ */
+export function ResizeSheet({
+  open,
+  onClose,
+  onConfirm,
+  busy,
+  boxName,
+  plan,
+  error,
+}: ResizeSheetProps) {
+  const shown = plan ?? NO_PLAN;
+  const merged = resizeSheetMerged(shown);
+  const first = resizeSheetIntro(boxName, shown);
+  return (
+    <BottomSheet
+      open={open}
+      onClose={onClose}
+      title={resizeSheetTitle(shown)}
+      description={merged ? `${first} ${merged}` : first}
+      detail={resizeSheetWarning(shown)}
+      footer={
+        <>
+          <Button size="lg" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="lg"
+            variant="danger"
+            icon={Trash2}
+            busy={busy}
+            busyLabel="Removing…"
+            onClick={onConfirm}
+          >
+            {resizeConfirmLabel(shown)}
+          </Button>
+        </>
+      }
+    >
       {error && (
         <p
           role="alert"

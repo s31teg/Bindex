@@ -17,16 +17,29 @@ import {
   keepTogether,
   mergedFromText,
   mergeToast,
+  namesWithMore,
   placeHref,
+  RESIZE_HELP,
+  type ResizeSheetPlan,
   rectName,
+  resizeChanged,
+  resizeConfirmLabel,
+  resizeSheetIntro,
+  resizeSheetMerged,
+  resizeSheetTitle,
+  resizeSheetWarning,
+  resizeShrinks,
+  resizeStaleText,
   splitToast,
   tapCell,
   tileCode,
   toMapCompartments,
   uncoveredCell,
+  undoCall,
   undoLineText,
   undoneMergeToast,
   undoneSplitToast,
+  undoStaleText,
   unionSpan,
 } from "./model";
 
@@ -743,6 +756,145 @@ describe("the words after a change", () => {
     expect(undoLineText("split", "D3-F4")).toBe("Undo: split D3-F4");
     expect(hiddenCellNotice("B3", "A3-B4")).toBe(
       "B3 is part of A3-B4 now. Split A3-B4 to bring B3 back.",
+    );
+  });
+});
+
+describe("does a resize shrink", () => {
+  const from = { rows: 5, cols: 5 };
+  it.each([
+    [{ rows: 5, cols: 5 }, false, "the same size"],
+    [{ rows: 5, cols: 4 }, true, "fewer columns"],
+    [{ rows: 4, cols: 5 }, true, "fewer rows"],
+    [{ rows: 4, cols: 4 }, true, "both fewer"],
+    [{ rows: 5, cols: 6 }, false, "more columns"],
+    [{ rows: 6, cols: 5 }, false, "more rows"],
+    [{ rows: 6, cols: 6 }, false, "both more"],
+    [{ rows: 4, cols: 6 }, true, "fewer rows, more columns"],
+    [{ rows: 6, cols: 4 }, true, "more rows, fewer columns"],
+    [{ rows: Number.NaN, cols: 5 }, false, "rows that are not a number"],
+    [{ rows: 5, cols: Number.NaN }, false, "columns that are not a number"],
+    [{ rows: 5, cols: 0 }, true, "no columns (the server refuses it)"],
+  ])("%j is %s", (to, shrinks) => {
+    expect(resizeShrinks(from, to)).toBe(shrinks);
+  });
+});
+
+describe("the sheet that asks before a grid shrinks", () => {
+  const removes = (...names: string[]) =>
+    names.map((name, n) => ({ id: `id${n}`, name, hiddenCells: 0 }));
+  const plan = (
+    list: ResizeSheetPlan["removes"],
+    size = { cols: 4, rows: 5 },
+  ): ResizeSheetPlan => ({ ...size, removes: list });
+  const named = (count: number) =>
+    removes(...Array.from({ length: count }, (_, n) => `E${n + 1}`));
+
+  it("says how many go, in the title and on the button", () => {
+    expect(resizeSheetTitle(plan(named(1)))).toBe("Remove 1 compartment?");
+    expect(resizeConfirmLabel(plan(named(1)))).toBe("Remove 1 compartment");
+    expect(resizeSheetTitle(plan(named(5)))).toBe("Remove 5 compartments?");
+    expect(resizeConfirmLabel(plan(named(5)))).toBe("Remove 5 compartments");
+    expect(resizeSheetTitle(plan(named(12)))).toBe("Remove 12 compartments?");
+  });
+
+  it("names what goes, columns by rows, for one, two, eight, nine and twelve", () => {
+    expect(resizeSheetIntro("Box 06", plan(named(1)))).toBe(
+      "Shrinking Box 06 to 4×5 removes E1.",
+    );
+    expect(resizeSheetIntro("Box 06", plan(named(2)))).toBe(
+      "Shrinking Box 06 to 4×5 removes E1 and E2.",
+    );
+    expect(resizeSheetIntro("Box 06", plan(named(5)))).toBe(
+      "Shrinking Box 06 to 4×5 removes E1, E2, E3, E4 and E5.",
+    );
+    expect(resizeSheetIntro("Box 06", plan(named(8)))).toBe(
+      "Shrinking Box 06 to 4×5 removes E1, E2, E3, E4, E5, E6, E7 and E8.",
+    );
+    expect(resizeSheetIntro("Box 06", plan(named(9)))).toBe(
+      "Shrinking Box 06 to 4×5 removes E1, E2, E3, E4, E5, E6, E7, E8 and 1 more.",
+    );
+    expect(resizeSheetIntro("Box 06", plan(named(12)))).toBe(
+      "Shrinking Box 06 to 4×5 removes E1, E2, E3, E4, E5, E6, E7, E8 and 4 more.",
+    );
+    expect(namesWithMore([])).toBe("");
+  });
+
+  it("writes the size as columns × rows", () => {
+    expect(
+      resizeSheetIntro("Box 01", plan(named(2), { cols: 3, rows: 12 })),
+    ).toContain("to 3×12 removes");
+  });
+
+  it("warns, in the singular and the plural, that short codes go and it cannot be undone", () => {
+    expect(resizeSheetWarning(plan(named(1)))).toBe(
+      "It never held stock. Its short code goes with it, so a label printed for it stops working. This cannot be undone.",
+    );
+    for (const count of [2, 5, 12]) {
+      expect(resizeSheetWarning(plan(named(count)))).toBe(
+        "They never held stock. Their short codes go with them, so a label printed for one of them stops working. This cannot be undone.",
+      );
+    }
+  });
+
+  it("adds a sentence only when a merged compartment goes", () => {
+    expect(resizeSheetMerged(plan(named(5)))).toBeNull();
+    expect(resizeSheetMerged(plan(named(1)))).toBeNull();
+    const one = [
+      ...removes("E1", "E2"),
+      { id: "m", name: "D4-E5", hiddenCells: 3 },
+    ];
+    expect(resizeSheetMerged(plan(one))).toBe(
+      "The cells merged into D4-E5 go with it.",
+    );
+    const two = [
+      { id: "m1", name: "D4-E5", hiddenCells: 3 },
+      { id: "m2", name: "A5-B5", hiddenCells: 1 },
+      ...removes("E1"),
+    ];
+    expect(resizeSheetMerged(plan(two))).toBe(
+      "The cells merged into D4-E5 and A5-B5 go with them.",
+    );
+  });
+
+  it("an undo of a grow expects exactly the compartments the grow added to go", () => {
+    const change = {
+      kind: "resize" as const,
+      text: "Undo: resized to 6 × 5",
+      rows: 5,
+      cols: 5,
+      addedIds: ["a", "b", "c", "d", "e"],
+    };
+    expect(undoCall(change, "box")).toEqual({
+      action: "resize",
+      input: {
+        id: "box",
+        rows: 5,
+        cols: 5,
+        expectRemoved: ["a", "b", "c", "d", "e"],
+      },
+    });
+  });
+
+  it("says a box changed since the page was opened, for the card and for Undo", () => {
+    expect(resizeStaleText("Box 06")).toBe(
+      "Box 06 changed since this page was opened. It is shown as it is now: set the size again.",
+    );
+    expect(undoStaleText("Box 06")).toBe(
+      "Box 06 changed since this page was opened, so the resize was not undone. It is shown as it is now.",
+    );
+    expect(resizeStaleText("Drawer 2")).toContain("Drawer 2 changed");
+  });
+
+  it("knows the refusal that says the box changed", () => {
+    expect(resizeChanged({ details: { reason: "resize-changed" } })).toBe(true);
+    expect(resizeChanged({ details: { reason: "placements" } })).toBe(false);
+    expect(resizeChanged({})).toBe(false);
+  });
+
+  it("the help line of the Grid size card says it asks first", () => {
+    expect(RESIZE_HELP).toBe(
+      "Growing adds empty compartments. Shrinking removes the compartments past the new edge, only when they never held stock, and asks first.",
     );
   });
 });

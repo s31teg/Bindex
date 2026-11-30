@@ -22,6 +22,8 @@ import {
   placeIdSchema,
   resizeBoxHandler,
   resizeBoxSchema,
+  resizePlanHandler,
+  resizePlanSchema,
   searchItemsHandler,
   searchItemsSchema,
   splitHandler,
@@ -99,6 +101,11 @@ export async function deletePlace(input: unknown) {
 
 export async function resizeBox(input: unknown) {
   return changed(await runAction(resizeBoxSchema, input, resizeBoxHandler));
+}
+
+/** What a resize would remove and add: a read, so nothing is refreshed. */
+export async function resizePlan(input: unknown) {
+  return runAction(resizePlanSchema, input, resizePlanHandler);
 }
 
 export async function addCompartment(input: unknown) {

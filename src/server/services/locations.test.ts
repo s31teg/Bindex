@@ -34,6 +34,7 @@ import {
   getLocation,
   getPath,
   getRemovalState,
+  getResizePlan,
   getSplitPlan,
   getTree,
   listChildren,
@@ -4089,6 +4090,333 @@ describe("the small rules of a bin grid that the place services keep", () => {
     expect(find(tree, shelf.id)).toMatchObject({
       cellsPerUnit: null,
       heightUnits: null,
+    });
+  });
+});
+
+describe("getResizePlan and resizeBox with expectRemoved", () => {
+  /** Every table a resize could touch, as counts, plus the grid. */
+  async function snapshot(boxId: string) {
+    const box = await getLocation(t.db, boxId);
+    return {
+      locations: await countRows(locations),
+      codes: await countRows(publicCodes),
+      stock: (await t.db.select().from(stock)).length,
+      movements: (await t.db.select().from(stockMovements)).length,
+      grid: [box?.gridRows, box?.gridCols],
+      names: await compartmentNames(boxId),
+      hidden: await hiddenNames(boxId),
+    };
+  }
+
+  it("names what goes, in map order, and writes nothing", async () => {
+    const { box } = await createBox(t.db, { name: "Box 06", rows: 3, cols: 3 });
+    await stockIn((await cell(box.id, "A1")).id, 2);
+    const before = await snapshot(box.id);
+    const plan = await getResizePlan(t.db, box.id, { rows: 2, cols: 2 });
+    expect(plan.rows).toBe(2);
+    expect(plan.cols).toBe(2);
+    expect(plan.adds).toBe(0);
+    expect(plan.removes.map((r) => r.name)).toEqual([
+      "C1",
+      "C2",
+      "A3",
+      "B3",
+      "C3",
+    ]);
+    expect(plan.removes.every((r) => r.code && r.hiddenCells === 0)).toBe(true);
+    expect(await snapshot(box.id)).toEqual(before);
+    // The plan is what the resize then does.
+    const done = await resizeBox(t.db, box.id, { rows: 2, cols: 2 });
+    expect(done.removed.map((r) => r.id)).toEqual(
+      plan.removes.map((r) => r.id),
+    );
+  });
+
+  it("counts the cells a merge hid inside a merged compartment", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 3, cols: 4 });
+    await mergeCompartments(t.db, box.id, rect(1, 2, 2, 2));
+    const plan = await getResizePlan(t.db, box.id, { rows: 3, cols: 2 });
+    expect(plan.removes.map((r) => [r.name, r.hiddenCells])).toEqual([
+      ["C1", 0],
+      ["D1", 0],
+      ["C2-D3", 3],
+    ]);
+    expect(await hiddenNames(box.id)).toEqual(["D2", "C3", "D3"]);
+  });
+
+  it("counts the cells a grow would add, and both at once", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 3 });
+    expect(await getResizePlan(t.db, box.id, { rows: 3, cols: 4 })).toEqual({
+      rows: 3,
+      cols: 4,
+      removes: [],
+      adds: 6,
+    });
+    const both = await getResizePlan(t.db, box.id, { rows: 3, cols: 2 });
+    expect(both.removes.map((r) => r.name)).toEqual(["C1", "C2"]);
+    expect(both.adds).toBe(2);
+    expect(await getResizePlan(t.db, box.id, { rows: 2, cols: 3 })).toEqual({
+      rows: 2,
+      cols: 3,
+      removes: [],
+      adds: 0,
+    });
+  });
+
+  it("throws what resizeBox throws, in the same words, for every refusal", async () => {
+    const same = async (
+      boxId: string,
+      size: { rows: number; cols: number },
+    ) => {
+      const planned = await getResizePlan(t.db, boxId, size).catch((e) => e);
+      const resized = await resizeBox(t.db, boxId, size).catch((e) => e);
+      expect(planned).toBeInstanceOf(ConflictError);
+      expect(resized).toBeInstanceOf(ConflictError);
+      expect(planned.message).toBe(resized.message);
+      expect(planned.details).toEqual(resized.details);
+      return planned as ConflictError;
+    };
+    // A stock row (even at 0).
+    const { box: held } = await createBox(t.db, {
+      name: "H",
+      rows: 2,
+      cols: 2,
+    });
+    await stockIn((await cell(held.id, "B2")).id, 0);
+    expect((await same(held.id, { rows: 2, cols: 1 })).message).toContain("B2");
+    // History only.
+    const { box: used } = await createBox(t.db, {
+      name: "U",
+      rows: 2,
+      cols: 2,
+    });
+    await usedAndEmptied((await cell(used.id, "B1")).id);
+    expect((await same(used.id, { rows: 2, cols: 1 })).message).toContain(
+      "B1 has stock history",
+    );
+    // A stock check line.
+    const { box: checked } = await createBox(t.db, {
+      name: "C",
+      rows: 1,
+      cols: 2,
+    });
+    const [check] = await t.db
+      .insert(stockChecks)
+      .values({
+        scopeLocationId: (await cell(checked.id, "A1")).id,
+        status: "committed",
+      })
+      .returning();
+    const item = await makeItem(t.db);
+    await t.db.insert(stockCheckLines).values({
+      checkId: check?.id ?? "",
+      itemId: item.id,
+      locationId: (await cell(checked.id, "B1")).id,
+      expectedQty: 0,
+    });
+    expect((await same(checked.id, { rows: 1, cols: 1 })).message).toContain(
+      "B1 has a stock check",
+    );
+    // A merged compartment across the new edge.
+    const { box: merged } = await createBox(t.db, {
+      name: "M",
+      rows: 2,
+      cols: 4,
+    });
+    await mergeCompartments(t.db, merged.id, rect(0, 1, 1, 2));
+    expect((await same(merged.id, { rows: 2, cols: 2 })).message).toMatch(
+      /B1-C1 is merged across the new edge/,
+    );
+    // A taken name.
+    const { box: named } = await createBox(t.db, {
+      name: "N",
+      rows: 1,
+      cols: 2,
+    });
+    await updateLocation(t.db, (await cell(named.id, "B1")).id, { name: "C1" });
+    expect((await same(named.id, { rows: 1, cols: 3 })).message).toContain(
+      '"C1"',
+    );
+    // A used hidden cell inside a removed merged compartment.
+    const { box: hidden } = await createBox(t.db, {
+      name: "X",
+      rows: 1,
+      cols: 3,
+    });
+    await usedAndEmptied((await cell(hidden.id, "C1")).id);
+    await mergeCompartments(t.db, hidden.id, rect(0, 1, 1, 2));
+    expect((await same(hidden.id, { rows: 1, cols: 1 })).message).toContain(
+      "C1 has stock history",
+    );
+  });
+
+  it("checks the size and the box like resizeBox does", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 2 });
+    await expect(
+      getResizePlan(t.db, box.id, { rows: 13, cols: 2 }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    const bin = await createLocation(t.db, { kind: "box", name: "Bin" });
+    await expect(
+      getResizePlan(t.db, bin.id, { rows: 2, cols: 2 }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await archiveLocation(t.db, box.id);
+    await expect(
+      getResizePlan(t.db, box.id, { rows: 1, cols: 1 }),
+    ).rejects.toThrow(/is archived/);
+    await expect(
+      getResizePlan(t.db, "00000000-0000-4000-8000-000000000000", {
+        rows: 1,
+        cols: 1,
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("resizes when expectRemoved is exactly what goes, in any order", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 3 });
+    await mergeCompartments(t.db, box.id, rect(0, 2, 2, 1));
+    const plan = await getResizePlan(t.db, box.id, { rows: 2, cols: 2 });
+    const done = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 2 },
+      { expectRemoved: plan.removes.map((r) => r.id).reverse() },
+    );
+    expect(done.removed.map((r) => r.name)).toEqual(["C1-C2"]);
+    expect(await compartmentNames(box.id)).toEqual(["A1", "B1", "A2", "B2"]);
+    expect(await hiddenNames(box.id)).toEqual([]);
+  });
+
+  it("with an empty expectRemoved, a grow goes through and a shrink is refused", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 2 });
+    const grown = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 3 },
+      { expectRemoved: [] },
+    );
+    expect(grown.added.map((a) => a.name)).toEqual(["C1", "C2"]);
+    const refused = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 2 },
+      { expectRemoved: [] },
+    ).catch((e) => e);
+    expect(refused).toBeInstanceOf(ConflictError);
+    expect(await compartmentNames(box.id)).toHaveLength(6);
+  });
+
+  it("refuses, changing nothing, when what goes is no longer what was shown", async () => {
+    const message = (name: string) =>
+      `${name} changed since this was shown. Close this and press Resize grid again.`;
+    const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 3 });
+    const plan = await getResizePlan(t.db, box.id, { rows: 2, cols: 2 });
+    const shown = plan.removes.map((r) => r.id);
+    const before = await snapshot(box.id);
+
+    // One of them was deleted (through the API) after the plan.
+    const gone = await cell(box.id, "C2");
+    await t.db.delete(locations).where(eq(locations.id, gone.id));
+    const afterDelete = await snapshot(box.id);
+    const first = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 2 },
+      { expectRemoved: shown },
+    ).catch((e) => e);
+    expect(first).toBeInstanceOf(ConflictError);
+    expect(first.message).toBe(message("B"));
+    expect(await snapshot(box.id)).toEqual(afterDelete);
+    expect(afterDelete.locations).toBe(before.locations - 1);
+
+    // One was added past the edge after the plan: a bigger grow-then-shrink.
+    const { box: other } = await createBox(t.db, {
+      name: "Other",
+      rows: 2,
+      cols: 3,
+    });
+    const otherPlan = await getResizePlan(t.db, other.id, { rows: 2, cols: 2 });
+    await resizeBox(t.db, other.id, { rows: 3, cols: 3 });
+    const extra = await getResizePlan(t.db, other.id, { rows: 2, cols: 2 });
+    expect(extra.removes.length).toBeGreaterThan(otherPlan.removes.length);
+    const mid = await snapshot(other.id);
+    const second = await resizeBox(
+      t.db,
+      other.id,
+      { rows: 2, cols: 2 },
+      { expectRemoved: otherPlan.removes.map((r) => r.id) },
+    ).catch((e) => e);
+    expect(second).toBeInstanceOf(ConflictError);
+    expect(second.message).toBe(message("Other"));
+    expect(await snapshot(other.id)).toEqual(mid);
+  });
+
+  it("refuses an expectRemoved that names something else, and a plan for no change", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 1, cols: 3 });
+    const a1 = await cell(box.id, "A1");
+    const wrong = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 1, cols: 2 },
+      { expectRemoved: [a1.id] },
+    ).catch((e) => e);
+    expect(wrong).toBeInstanceOf(ConflictError);
+    expect(await compartmentNames(box.id)).toEqual(["A1", "B1", "C1"]);
+    const unchanged = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 1, cols: 3 },
+      { expectRemoved: [a1.id] },
+    ).catch((e) => e);
+    expect(unchanged).toBeInstanceOf(ConflictError);
+  });
+
+  it("an Undo of a grow goes through when the box is as the grow left it, and is refused when it grew again", async () => {
+    const { box } = await createBox(t.db, { name: "Box 06", rows: 2, cols: 2 });
+    const grown = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 3 },
+      { expectRemoved: [] },
+    );
+    const addedIds = grown.added.map((a) => a.id);
+    expect(addedIds).toHaveLength(2);
+    // As the grow left it: the shrink back removes exactly what the grow added.
+    const back = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 2 },
+      { expectRemoved: addedIds },
+    );
+    expect(back.removed.map((r) => r.id).sort()).toEqual([...addedIds].sort());
+    expect(await compartmentNames(box.id)).toEqual(["A1", "B1", "A2", "B2"]);
+
+    // Grown, then grown again somewhere else: the Undo would remove more.
+    const again = await resizeBox(t.db, box.id, { rows: 2, cols: 3 });
+    const firstGrow = again.added.map((a) => a.id);
+    await resizeBox(t.db, box.id, { rows: 2, cols: 4 });
+    const before = await snapshot(box.id);
+    const refused = await resizeBox(
+      t.db,
+      box.id,
+      { rows: 2, cols: 2 },
+      { expectRemoved: firstGrow },
+    ).catch((e) => e);
+    expect(refused).toBeInstanceOf(ConflictError);
+    expect(refused.details).toEqual({ reason: "resize-changed" });
+    expect(await snapshot(box.id)).toEqual(before);
+    expect(before.grid).toEqual([2, 4]);
+  });
+
+  it("resizeBox without the argument behaves as before", async () => {
+    const { box } = await createBox(t.db, { name: "B", rows: 2, cols: 3 });
+    const done = await resizeBox(t.db, box.id, { rows: 2, cols: 2 });
+    expect(done.removed.map((r) => r.name)).toEqual(["C1", "C2"]);
+    expect(await getResizePlan(t.db, box.id, { rows: 2, cols: 2 })).toEqual({
+      rows: 2,
+      cols: 2,
+      removes: [],
+      adds: 0,
     });
   });
 });

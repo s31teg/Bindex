@@ -19,6 +19,9 @@ import {
   mergeSchema,
   movePlaceHandler,
   resizeBoxHandler,
+  resizeBoxSchema,
+  resizePlanHandler,
+  resizePlanSchema,
   searchItemsHandler,
   splitHandler,
   splitPlanHandler,
@@ -303,9 +306,15 @@ describe("editing a box", () => {
 
   it("grows the grid and refuses to shrink past stock", async () => {
     const { made, grid } = await box(2, 2);
-    expect(
-      await resizeBoxHandler({ id: made.id, rows: 3, cols: 2 }, ctx()),
-    ).toEqual({ added: 2, removed: 0 });
+    const grown = await resizeBoxHandler(
+      { id: made.id, rows: 3, cols: 2 },
+      ctx(),
+    );
+    expect(grown).toEqual({
+      added: 2,
+      removed: 0,
+      addedIds: [expect.any(String), expect.any(String)],
+    });
     const last = grid.compartments.find((c) => c.rowIdx === 1);
     if (!last) throw new Error("no cell");
     const item = await makeItem(t.db);
@@ -313,6 +322,150 @@ describe("editing a box", () => {
     await expect(
       resizeBoxHandler({ id: made.id, rows: 1, cols: 2 }, ctx()),
     ).rejects.toThrow(/Cannot shrink/);
+  });
+
+  it("plans a resize without changing anything, then resizes with the ids it was shown", async () => {
+    const { made } = await box(2, 3);
+    const plan = await resizePlanHandler(
+      { id: made.id, rows: 2, cols: 2 },
+      ctx(),
+    );
+    expect(plan).toMatchObject({ rows: 2, cols: 2, adds: 0 });
+    expect(plan.removes.map((r) => [r.name, r.hiddenCells])).toEqual([
+      ["C1", 0],
+      ["C2", 0],
+    ]);
+    expect(
+      (await boxMapHandler({ boxId: made.id }, ctx())).compartments,
+    ).toHaveLength(6);
+    expect(
+      await resizeBoxHandler(
+        {
+          id: made.id,
+          rows: 2,
+          cols: 2,
+          expectRemoved: plan.removes.map((r) => r.id),
+        },
+        ctx(),
+      ),
+    ).toEqual({ added: 0, removed: 2, addedIds: [] });
+  });
+
+  it("answers the ids of the compartments a grow added, and none when it adds nothing", async () => {
+    const { made } = await box(2, 2);
+    const before = new Set(
+      (await boxMapHandler({ boxId: made.id }, ctx())).compartments.map(
+        (c) => c.id,
+      ),
+    );
+    const grown = await resizeBoxHandler(
+      { id: made.id, rows: 3, cols: 3 },
+      ctx(),
+    );
+    const after = (await boxMapHandler({ boxId: made.id }, ctx())).compartments;
+    const fresh = after.filter((c) => !before.has(c.id)).map((c) => c.id);
+    expect(fresh).toHaveLength(5);
+    expect(grown.added).toBe(5);
+    expect([...grown.addedIds].sort()).toEqual([...fresh].sort());
+    // A resize that changes nothing, and one that only removes, add nothing.
+    expect(
+      await resizeBoxHandler({ id: made.id, rows: 3, cols: 3 }, ctx()),
+    ).toEqual({ added: 0, removed: 0, addedIds: [] });
+    expect(
+      (
+        await resizeBoxHandler(
+          { id: made.id, rows: 2, cols: 2, expectRemoved: [...grown.addedIds] },
+          ctx(),
+        )
+      ).addedIds,
+    ).toEqual([]);
+  });
+
+  it("refuses a resize whose shown compartments changed, and changes nothing", async () => {
+    const { made } = await box(2, 3);
+    const plan = await resizePlanHandler(
+      { id: made.id, rows: 2, cols: 2 },
+      ctx(),
+    );
+    await expect(
+      resizeBoxHandler(
+        {
+          id: made.id,
+          rows: 2,
+          cols: 2,
+          expectRemoved: plan.removes.slice(1).map((r) => r.id),
+        },
+        ctx(),
+      ),
+    ).rejects.toThrow(
+      "Box 01 changed since this was shown. Close this and press Resize grid again.",
+    );
+    expect(
+      (await boxMapHandler({ boxId: made.id }, ctx())).compartments,
+    ).toHaveLength(6);
+    // Without expectRemoved the same resize goes through, as before.
+    expect(
+      await resizeBoxHandler({ id: made.id, rows: 2, cols: 2 }, ctx()),
+    ).toEqual({ added: 0, removed: 2, addedIds: [] });
+  });
+
+  it("plans a refusal in the resize's own words", async () => {
+    const { made, grid } = await box(2, 2);
+    const last = grid.compartments.find((c) => c.rowIdx === 1);
+    if (!last) throw new Error("no cell");
+    const item = await makeItem(t.db);
+    await makeMovement(t.db, item.id, last.id, 2);
+    const planned = await resizePlanHandler(
+      { id: made.id, rows: 1, cols: 2 },
+      ctx(),
+    ).catch((e) => e);
+    const resized = await resizeBoxHandler(
+      { id: made.id, rows: 1, cols: 2 },
+      ctx(),
+    ).catch((e) => e);
+    expect(planned).toBeInstanceOf(ConflictError);
+    expect(planned.message).toBe(resized.message);
+  });
+
+  it("validates the plan and the resize input; expectRemoved is a strict list of ids", () => {
+    expect(
+      resizePlanSchema.safeParse({ id: "x", rows: 2, cols: 2 }).success,
+    ).toBe(true);
+    expect(
+      resizePlanSchema.safeParse({ id: "x", rows: "2", cols: 2 }).success,
+    ).toBe(false);
+    expect(
+      resizeBoxSchema.safeParse({ id: "x", rows: 2, cols: 2 }).success,
+    ).toBe(true);
+    expect(
+      resizeBoxSchema.safeParse({
+        id: "x",
+        rows: 2,
+        cols: 2,
+        expectRemoved: ["a", "b"],
+      }).success,
+    ).toBe(true);
+    for (const expectRemoved of ["a", [1], [""], [{}], null]) {
+      expect(
+        resizeBoxSchema.safeParse({ id: "x", rows: 2, cols: 2, expectRemoved })
+          .success,
+      ).toBe(false);
+    }
+  });
+
+  it("the plan action asks for a session like the others", async () => {
+    const result = await runAction(
+      resizePlanSchema,
+      { id: "x", rows: 2, cols: 2 },
+      resizePlanHandler,
+      {
+        requireUser: async () => {
+          throw new Error("no session");
+        },
+        getDb: () => t.db,
+      },
+    );
+    expect(result.ok).toBe(false);
   });
 
   it("describes the cells for the picker's map", async () => {

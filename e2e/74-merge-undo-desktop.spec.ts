@@ -65,3 +65,40 @@ test("desktop: the button under the map, and the grid page as one 720 px column 
     page.getByRole("button", { name: "Undo: merged A3-B4" }),
   ).toBeVisible();
 });
+
+test("desktop: shrinking the grid asks in a dialog, and Cancel leaves the grid as it was", async ({
+  app,
+  page,
+}) => {
+  await app.signIn("/places");
+  const id = tag();
+  const room = await createPlace(app.api, { kind: "room", name: `Shop ${id}` });
+  const made = await createBox(app.api, {
+    name: `Box ${id}`,
+    rows: 5,
+    cols: 5,
+    parentId: room.id,
+  });
+  await app.visit(`/places/${made.box.code}/grid`);
+  await app.hydrated();
+  await page.getByRole("spinbutton", { name: "Columns" }).fill("4");
+  await page.getByRole("button", { name: "Resize grid" }).click();
+  const dialog = page.getByRole("dialog", { name: "Remove 5 compartments?" });
+  await expect(dialog).toBeVisible();
+  const [box, viewport] = await Promise.all([
+    dialog.boundingBox(),
+    page.viewportSize(),
+  ]);
+  if (!box || !viewport) throw new Error("no boxes");
+  // A centred dialog, not a sheet on the bottom edge.
+  expect(box.width).toBeLessThanOrEqual(440);
+  expect(box.y + box.height).toBeLessThan(viewport.height - 8);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Resize grid" })).toBeFocused();
+  await expect(
+    page
+      .getByRole("group", { name: /compartments, choosing$/ })
+      .getByRole("button"),
+  ).toHaveCount(25);
+});

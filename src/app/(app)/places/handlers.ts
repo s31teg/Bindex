@@ -11,9 +11,11 @@ import {
   createLocation,
   deleteLocation,
   getBoxGrid,
+  getResizePlan,
   getSplitPlan,
   mergeCompartments,
   moveLocation,
+  type ResizePlan,
   resizeBox,
   type SplitPlacement,
   type SplitPlan,
@@ -146,17 +148,40 @@ export const resizeBoxSchema = z.object({
   id,
   rows: z.number().int(),
   cols: z.number().int(),
+  /** The compartments the owner was shown by a plan: the resize refuses when others would go. */
+  expectRemoved: z.array(id).max(500).optional(),
 });
 
 export async function resizeBoxHandler(
   data: z.output<typeof resizeBoxSchema>,
   { db }: ActionContext,
-): Promise<{ added: number; removed: number }> {
-  const result = await resizeBox(db, data.id, {
-    rows: data.rows,
-    cols: data.cols,
-  });
-  return { added: result.added.length, removed: result.removed.length };
+): Promise<{ added: number; removed: number; addedIds: string[] }> {
+  const result = await resizeBox(
+    db,
+    data.id,
+    { rows: data.rows, cols: data.cols },
+    data.expectRemoved ? { expectRemoved: data.expectRemoved } : {},
+  );
+  return {
+    added: result.added.length,
+    removed: result.removed.length,
+    // The compartments a grow added: the page's Undo expects exactly these to go.
+    addedIds: result.added.map((c) => c.id),
+  };
+}
+
+export const resizePlanSchema = z.object({
+  id,
+  rows: z.number().int(),
+  cols: z.number().int(),
+});
+
+/** What a resize would remove and add, for the sheet that asks first. Changes nothing. */
+export async function resizePlanHandler(
+  data: z.output<typeof resizePlanSchema>,
+  { db }: ActionContext,
+): Promise<ResizePlan> {
+  return getResizePlan(db, data.id, { rows: data.rows, cols: data.cols });
 }
 
 export const addCompartmentSchema = z.object({

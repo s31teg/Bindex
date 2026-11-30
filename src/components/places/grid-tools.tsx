@@ -1,11 +1,13 @@
 "use client";
 
 import { Merge, Plus, Split } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addCompartment,
   mergeCompartments,
   resizeBox,
+  resizePlan,
   splitCompartment,
   splitPlan,
 } from "@/app/(app)/places/actions";
@@ -13,9 +15,9 @@ import type { MergeAnswer, SplitAnswer } from "@/app/(app)/places/handlers";
 import { ActionBar } from "@/components/action-bar";
 import { Button, Card, TextField, useToast } from "@/components/ui";
 import { type Cell, GRID_LIMITS, type Span, spanName } from "@/lib/grid";
-import type { SplitPlan } from "@/server/services/locations";
+import type { ResizePlan, SplitPlan } from "@/server/services/locations";
 import { EditMap } from "./edit-map";
-import { MergeSheet, SplitSheet } from "./grid-sheets";
+import { MergeSheet, ResizeSheet, SplitSheet } from "./grid-sheets";
 import {
   type BoxCompartment,
   describeChoice,
@@ -23,6 +25,10 @@ import {
   type GridChange,
   growSelection,
   mergeToast,
+  RESIZE_HELP,
+  resizeChanged,
+  resizeShrinks,
+  resizeStaleText,
   splitToast,
   tapCell,
   uncoveredCell,
@@ -30,6 +36,7 @@ import {
   undoLineText,
   undoneMergeToast,
   undoneSplitToast,
+  undoStaleText,
 } from "./model";
 import {
   archivedLine,
@@ -107,6 +114,7 @@ export function GridTools({
   archivedBy = null,
 }: GridToolsProps) {
   const toast = useToast();
+  const router = useRouter();
   const cells = useMemo<GridCell[]>(
     () => [...compartments, ...uncovered.map(uncoveredCell)],
     [compartments, uncovered],
@@ -136,7 +144,9 @@ export function GridTools({
     compartment: BoxCompartment;
     plan: SplitPlan;
   } | null>(null);
+  const [resizeSheet, setResizeSheet] = useState<ResizePlan | null>(null);
   const stripRef = useRef<HTMLOutputElement>(null);
+  const resizeButtonRef = useRef<HTMLDivElement>(null);
   const [rowsText, setRowsText] = useState(String(rows));
   const [colsText, setColsText] = useState(String(cols));
   const merge = useRunner();
@@ -145,12 +155,52 @@ export function GridTools({
   const add = useRunner();
   const undo = useRunner();
   const resize = useRunner();
+  const resizeAsk = useRunner();
+  const resizeConfirm = useRunner();
+  // A refusal of the plan or of the resize shows in the card; the sheet shows its own.
+  const resizeFailure = resize.failure ?? resizeAsk.failure;
 
   // After an undo or a refresh the page has another size: show it.
   useEffect(() => {
     setRowsText(String(rows));
     setColsText(String(cols));
   }, [rows, cols]);
+  // A box read again after a refused resize shows as it is now even when its
+  // size is the one the fields had: they are set again, once.
+  const rereadRef = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the compartments are new with every read of the box.
+  useEffect(() => {
+    if (!rereadRef.current) return;
+    rereadRef.current = false;
+    setRowsText(String(rows));
+    setColsText(String(cols));
+  }, [compartments]);
+
+  // The box changed somewhere else since this page was read: the resize was
+  // refused and changed nothing. Read the box again, so the map, Columns and
+  // Rows show it as it is now (one read for each refusal: the failure is a new
+  // object each time).
+  const resizeFailed = resize.failure;
+  useEffect(() => {
+    if (!resizeFailed || !resizeChanged(resizeFailed)) return;
+    rereadRef.current = true;
+    setRect(null);
+    router.refresh();
+  }, [resizeFailed, router]);
+  // The same for an Undo, which also drops its line: that change cannot be
+  // taken back now. The toast of the change goes too (its Undo would be refused
+  // again), and the keyboard's place moves to the strip, as after an Undo that
+  // worked, because the line it was on is gone.
+  const undoFailed = undo.failure;
+  useEffect(() => {
+    if (!undoFailed || !resizeChanged(undoFailed)) return;
+    rereadRef.current = true;
+    setLast(null);
+    setRect(null);
+    toast.dismiss();
+    stripRef.current?.focus();
+    router.refresh();
+  }, [undoFailed, router, toast]);
 
   const choice = describeChoice(rect, cells);
   const chosenCompartments = choice.covered.filter(
@@ -158,11 +208,18 @@ export function GridTools({
   );
   const busy = merge.pending || split.pending || plan.pending || add.pending;
   const refusal: RefusalLine | null =
-    lineFor(undo.failure, undoRefusal) ??
+    lineFor(undo.failure, undoLine) ??
     lineFor(merge.failure) ??
     lineFor(split.failure) ??
     lineFor(plan.failure) ??
     lineFor(add.failure);
+
+  /** A refused Undo: the box changed since the page was read, or the merge's own words. */
+  function undoLine(failure: Failure): RefusalLine {
+    return resizeChanged(failure)
+      ? { text: undoStaleText(boxName) }
+      : undoRefusal(failure);
+  }
 
   function clearFailures() {
     merge.clear();
@@ -314,6 +371,46 @@ export function GridTools({
     );
   }
 
+  /** After a resize: the grid page shows the new size; only a pure grow can be undone. */
+  function finishResize(
+    result: { added: number; removed: number; addedIds: string[] },
+    size: { rows: number; cols: number },
+  ) {
+    const before = { rows, cols };
+    setResizeSheet(null);
+    setRect(null);
+    const message = `Resized to ${size.cols} × ${size.rows}. Added ${result.added}, removed ${result.removed}.`;
+    // Only a resize that removed nothing can be taken back: a removed cell's code is gone.
+    if (result.removed === 0 && result.added > 0) {
+      remember(
+        {
+          kind: "resize",
+          text: `Undo: resized to ${size.cols} × ${size.rows}`,
+          ...before,
+          addedIds: result.addedIds,
+        },
+        message,
+      );
+    } else {
+      setLast(null);
+      toast.show({ message });
+    }
+  }
+
+  /** The sheet's danger button: the resize, only if the same compartments still go. */
+  function confirmResize(found: ResizePlan) {
+    resizeConfirm.run(
+      () =>
+        resizeBox({
+          id: boxId,
+          rows: found.rows,
+          cols: found.cols,
+          expectRemoved: found.removes.map((c) => c.id),
+        }),
+      (result) => finishResize(result, found),
+    );
+  }
+
   function startAdd() {
     const only = choice.covered[0];
     if (!only?.uncovered) return;
@@ -417,30 +514,36 @@ export function GridTools({
             event.preventDefault();
             // An archived box changes nothing: the line above says what to do.
             if (archivedBy) return;
-            const before = { rows, cols };
-            resize.run(
-              () =>
-                resizeBox({
-                  id: boxId,
-                  rows: Number(rowsText),
-                  cols: Number(colsText),
-                }),
-              (result) => {
-                setRect(null);
-                const message = `Resized to ${colsText} × ${rowsText}. Added ${result.added}, removed ${result.removed}.`;
-                // Only a resize that removed nothing can be taken back: a removed cell's code is gone.
-                if (result.removed === 0 && result.added > 0) {
-                  remember(
-                    {
-                      kind: "resize",
-                      text: `Undo: resized to ${colsText} × ${rowsText}`,
-                      ...before,
-                    },
-                    message,
+            resizeAsk.clear();
+            resize.clear();
+            const wanted = { rows: Number(rowsText), cols: Number(colsText) };
+            // Every resize says which compartments it expects to go. Growing, or
+            // no change: none, so nothing is asked; if the box has changed
+            // since this page was read and the resize would remove some, the
+            // server refuses and the page reads the box again.
+            if (!resizeShrinks({ rows, cols }, wanted)) {
+              resize.run(
+                () => resizeBox({ id: boxId, ...wanted, expectRemoved: [] }),
+                (result) => finishResize(result, wanted),
+              );
+              return;
+            }
+            // Shrinking: the server says what would go before anything does.
+            resizeAsk.run(
+              () => resizePlan({ id: boxId, ...wanted }),
+              (found: ResizePlan) => {
+                if (found.removes.length === 0) {
+                  resize.run(
+                    () =>
+                      resizeBox({ id: boxId, ...wanted, expectRemoved: [] }),
+                    (result) => finishResize(result, wanted),
                   );
                 } else {
-                  setLast(null);
-                  toast.show({ message });
+                  resizeConfirm.clear();
+                  // Enter in a field submits from the field: the sheet gives focus
+                  // back to where it was, which must be the button.
+                  resizeButtonRef.current?.querySelector("button")?.focus();
+                  setResizeSheet(found);
                 }
               },
             );
@@ -455,7 +558,7 @@ export function GridTools({
               max={GRID_LIMITS.maxCols}
               value={colsText}
               onChange={(event) => setColsText(event.target.value)}
-              error={resize.failure?.fields.cols}
+              error={resizeFailure?.fields.cols}
             />
             <TextField
               label="Rows"
@@ -465,27 +568,26 @@ export function GridTools({
               max={GRID_LIMITS.maxRows}
               value={rowsText}
               onChange={(event) => setRowsText(event.target.value)}
-              error={resize.failure?.fields.rows}
+              error={resizeFailure?.fields.rows}
             />
           </div>
-          <p className="type-small m-0 text-muted">
-            Growing adds empty compartments. Shrinking removes the compartments
-            past the new edge, only when they never held stock.
-          </p>
-          {resize.failure &&
-            !resize.failure.fields.cols &&
-            !resize.failure.fields.rows && (
+          <p className="type-small m-0 text-muted">{RESIZE_HELP}</p>
+          {resizeFailure &&
+            !resizeFailure.fields.cols &&
+            !resizeFailure.fields.rows && (
               <p
                 role="alert"
                 className="type-small m-0 font-semibold text-danger-text"
               >
-                {resizeRefusal(resize.failure)}
+                {resizeChanged(resizeFailure)
+                  ? resizeStaleText(boxName)
+                  : resizeRefusal(resizeFailure)}
               </p>
             )}
-          <div>
+          <div ref={resizeButtonRef}>
             <Button
               type="submit"
-              busy={resize.pending}
+              busy={resize.pending || resizeAsk.pending}
               busyLabel="Resizing…"
               disabled={Boolean(archivedBy)}
             >
@@ -504,6 +606,19 @@ export function GridTools({
         holders={choice.holders}
         error={
           mergeOpen && merge.failure ? gridRefusal(merge.failure).text : null
+        }
+      />
+      <ResizeSheet
+        open={resizeSheet !== null}
+        onClose={() => setResizeSheet(null)}
+        onConfirm={() => resizeSheet && confirmResize(resizeSheet)}
+        busy={resizeConfirm.pending}
+        boxName={boxName}
+        plan={resizeSheet}
+        error={
+          resizeSheet && resizeConfirm.failure
+            ? resizeRefusal(resizeConfirm.failure)
+            : null
         }
       />
       <SplitSheet

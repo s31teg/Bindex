@@ -965,7 +965,7 @@ The same `409` refusals as the merge apply (an open check says `... then split.`
 
 ### `POST /locations/{boxIdOrCode}/resize` (write)
 
-Changes a box's grid: `{"rows": 3, "cols": 3}`. Growing adds compartments; shrinking removes those past the edge, but only if none has been used and no merged compartment straddles the edge. A merged compartment counts with the cells it hid: past the new edge it is removed (with them) only when none of them was ever used, and one that straddles the edge is refused (`Split it first`).
+Changes a box's grid: `{"rows": 3, "cols": 3}`. Growing adds compartments; shrinking removes those past the edge, but only if none has been used and no merged compartment straddles the edge. A merged compartment counts with the cells it hid: past the new edge it is removed (with them) only when none of them was ever used, and one that straddles the edge is refused (`Split it first`). This route does not ask before it shrinks a grid: the question is a sheet of the app, and a script that shrinks a grid means it.
 
 ```json
 {

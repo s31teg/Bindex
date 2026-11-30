@@ -85,6 +85,34 @@ describe("BottomSheet", () => {
   });
 });
 
+describe("a dialog with a detail paragraph", () => {
+  const html = render(
+    <BottomSheet
+      open={false}
+      onClose={() => {}}
+      title="Remove 5 compartments?"
+      description="First."
+      detail="Second."
+    >
+      <p>body</p>
+    </BottomSheet>,
+  );
+
+  it("is described by the description and the detail, both announced", () => {
+    const ids = html.match(/aria-describedby="([^"]+)"/)?.[1]?.split(" ");
+    expect(ids).toHaveLength(2);
+    expect(html).toMatch(new RegExp(`id="${ids?.[0]}"[^>]*>First\\.</p>`));
+    expect(html).toMatch(new RegExp(`id="${ids?.[1]}"[^>]*>Second\\.</p>`));
+  });
+
+  it("leaves the description as the only id when there is no detail", () => {
+    const plain = render(
+      <BottomSheet open={false} onClose={() => {}} title="T" description="D" />,
+    );
+    expect(plain.match(/aria-describedby="([^"]+)"/)?.[1]).not.toContain(" ");
+  });
+});
+
 describe("Toast", () => {
   it("ToastView success shows the message and an Undo action", () => {
     const html = render(

@@ -556,3 +556,435 @@ test("the grid page of an archived box says so on arrival, with a link to where 
   await page.getByRole("link", { name: `Open Box ${made.id}` }).click();
   await expect(page).toHaveURL(new RegExp(`/places/${made.box.box.code}$`));
 });
+
+/** Types a size into the Grid size card and presses Resize grid. */
+async function resizeTo(page: Page, cols: number, rows: number) {
+  await page.getByRole("spinbutton", { name: "Columns" }).fill(String(cols));
+  await page.getByRole("spinbutton", { name: "Rows" }).fill(String(rows));
+  await page.getByRole("button", { name: "Resize grid" }).click();
+}
+
+test("shrinking the grid asks first: Cancel, Escape and a tap outside change nothing, the danger button removes, and growing back does not ask", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await expect(map.getByRole("button")).toHaveCount(25);
+  await expect(
+    page.getByText(
+      "Growing adds empty compartments. Shrinking removes the compartments past the new edge, only when they never held stock, and asks first.",
+    ),
+  ).toBeVisible();
+
+  const sheet = page.getByRole("dialog", { name: "Remove 5 compartments?" });
+  const resize = page.getByRole("button", { name: "Resize grid" });
+  await resizeTo(page, 4, 5);
+  await expect(sheet).toBeVisible();
+  await expect(
+    sheet.getByText(
+      `Shrinking Box ${made.id} to 4×5 removes E1, E2, E3, E4 and E5.`,
+    ),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText(
+      "They never held stock. Their short codes go with them, so a label printed for one of them stops working. This cannot be undone.",
+    ),
+  ).toBeVisible();
+  await expect(sheet.getByText("The cells merged into")).toHaveCount(0);
+  // Nothing has changed yet, and every button is at least 44 px tall.
+  await expect(map.getByRole("button")).toHaveCount(25);
+  for (const name of ["Cancel", "Remove 5 compartments"]) {
+    const box = await sheet.getByRole("button", { name }).boundingBox();
+    expect(box?.height).toBeGreaterThanOrEqual(43.5);
+  }
+
+  // Cancel, Escape and a tap outside close it, change nothing, and give focus back.
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(resize).toBeFocused();
+  await expect(map.getByRole("button")).toHaveCount(25);
+  await resize.click();
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(resize).toBeFocused();
+  await resize.click();
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(8, 8);
+  await expect(sheet).toBeHidden();
+  await expect(resize).toBeFocused();
+  await expect(map.getByRole("button")).toHaveCount(25);
+
+  // The danger button removes them; the toast is the one it always was, with no Undo.
+  await resize.click();
+  await sheet.getByRole("button", { name: "Remove 5 compartments" }).click();
+  await expect(
+    toast(page, "Resized to 4 × 5. Added 0, removed 5."),
+  ).toBeVisible();
+  await expect(
+    toast(page, "Resized to 4 × 5.").getByRole("button"),
+  ).toHaveCount(0);
+  await expect(sheet).toBeHidden();
+  await expect(map.getByRole("button")).toHaveCount(20);
+  await expect(gridCell(page, "D5")).toBeVisible();
+  await expect(gridCell(page, "E1")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Undo: / })).toHaveCount(0);
+  await expect(strip(page)).toHaveText("Nothing chosen.");
+  await expect(page.getByRole("spinbutton", { name: "Columns" })).toHaveValue(
+    "4",
+  );
+
+  // Growing back does not ask.
+  await resizeTo(page, 5, 5);
+  await expect(
+    toast(page, "Resized to 5 × 5. Added 5, removed 0."),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(map.getByRole("button")).toHaveCount(25);
+});
+
+test("a shrink over a part shows the refusal in the card and opens no sheet", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await createItem(app.api, {
+    name: "Hex nut",
+    spec: "M4",
+    tags: [made.id],
+    placement: { locationId: cell(made.box, "E3").id, quantity: 12 },
+  });
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  await resizeTo(page, 4, 5);
+  await expect(
+    alert(
+      page,
+      "E3 has been used, so it cannot be removed. Keep the grid big enough to hold it.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await expect(map.getByRole("button")).toHaveCount(25);
+  // The card's own line sits in the Grid size card, not in the page's refusal line.
+  await expect(page.getByRole("heading", { name: "Grid size" })).toBeVisible();
+});
+
+test("a merged compartment that goes says its cells go with it, and a sheet that went stale says so and changes nothing", async ({
+  app,
+  page,
+  baseURL,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await app.api.post(`/api/v1/locations/${made.box.box.code}/merge`, {
+    rowIdx: 3,
+    colIdx: 4,
+    rowSpan: 2,
+    colSpan: 1,
+  });
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await expect(gridCell(page, "E4-E5")).toBeVisible();
+  await expect(map.getByRole("button")).toHaveCount(24);
+
+  await resizeTo(page, 4, 5);
+  const sheet = page.getByRole("dialog", { name: "Remove 4 compartments?" });
+  await expect(sheet).toBeVisible();
+  await expect(
+    sheet.getByText(
+      `Shrinking Box ${made.id} to 4×5 removes E1, E2, E3 and E4-E5. The cells merged into E4-E5 go with it.`,
+    ),
+  ).toBeVisible();
+
+  // E3 is deleted through the API while the sheet is open: what goes is no longer what was shown.
+  const gone = await page.request.delete(
+    `/api/v1/locations/${cell(made.box, "E3").id}`,
+    { headers: { origin: baseURL as string } },
+  );
+  expect(gone.ok()).toBe(true);
+  await sheet.getByRole("button", { name: "Remove 4 compartments" }).click();
+  await expect(
+    sheet.getByRole("alert").filter({
+      hasText: `Box ${made.id} changed since this was shown. Close this and press Resize grid again.`,
+    }),
+  ).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  const stored = await app.api.get<{
+    grid: { cols: number; compartments: unknown[] };
+  }>(`/api/v1/locations/${made.box.box.code}`);
+  expect(stored.grid.cols).toBe(5);
+  expect(stored.grid.compartments).toHaveLength(23);
+
+  // Close it and press Resize grid again: the sheet now names what goes.
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Resize grid" }).click();
+  const again = page.getByRole("dialog", { name: "Remove 3 compartments?" });
+  await expect(
+    again.getByText(
+      `Shrinking Box ${made.id} to 4×5 removes E1, E2 and E4-E5. The cells merged into E4-E5 go with it.`,
+    ),
+  ).toBeVisible();
+  await again.getByRole("button", { name: "Remove 3 compartments" }).click();
+  await expect(
+    toast(page, "Resized to 4 × 5. Added 0, removed 3."),
+  ).toBeVisible();
+  await expect(gridCell(page, "D5")).toBeVisible();
+});
+
+/** The box as the API has it: its size and the names of its compartments. */
+async function stored(app: App, made: Made) {
+  const got = await app.api.get<{
+    grid: {
+      rows: number;
+      cols: number;
+      compartments: { name: string }[];
+    };
+  }>(`/api/v1/locations/${made.box.box.code}`);
+  return {
+    rows: got.grid.rows,
+    cols: got.grid.cols,
+    names: got.grid.compartments.map((c) => c.name),
+  };
+}
+
+test("a page that is out of date asks nothing and changes nothing: the box was made bigger elsewhere, so the shrink is refused, said in the card, and the page reads the box again", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await expect(map.getByRole("button")).toHaveCount(25);
+
+  // Another tab, a script or Claude makes the box six columns wide.
+  await app.api.post(`/api/v1/locations/${made.box.box.code}/resize`, {
+    rows: 5,
+    cols: 6,
+  });
+  // This page still shows 5 by 5, so Columns 5 and Rows 6 looks like a grow to it.
+  await resizeTo(page, 5, 6);
+  await expect(
+    alert(
+      page,
+      `Box ${made.id} changed since this page was opened. It is shown as it is now: set the size again.`,
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Nothing was removed: F1 to F5 are still there.
+  const now = await stored(app, made);
+  expect([now.rows, now.cols]).toEqual([5, 6]);
+  expect(now.names).toHaveLength(30);
+  for (const name of ["F1", "F2", "F3", "F4", "F5"]) {
+    expect(now.names).toContain(name);
+  }
+  // The page read the box again: the map has six columns, the fields say so,
+  // and the sentence is still there.
+  await expect(map.getByRole("button")).toHaveCount(30);
+  await expect(gridCell(page, "F5")).toBeVisible();
+  await expect(page.getByRole("spinbutton", { name: "Columns" })).toHaveValue(
+    "6",
+  );
+  await expect(page.getByRole("spinbutton", { name: "Rows" })).toHaveValue("5");
+  await expect(
+    alert(page, `Box ${made.id} changed since this page was opened.`),
+  ).toBeVisible();
+});
+
+test("an Undo of a grow that is out of date is refused: the box grew again elsewhere, the sentence is said, the Undo line goes, and nothing is removed", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  await resizeTo(page, 6, 5);
+  await expect(
+    toast(page, "Resized to 6 × 5. Added 5, removed 0."),
+  ).toBeVisible();
+  const undo = page.getByRole("button", { name: "Undo: resized to 6 × 5" });
+  await expect(undo).toBeVisible();
+  await expect(map.getByRole("button")).toHaveCount(30);
+
+  // The box grows again somewhere else: undoing now would remove more than the grow added.
+  await app.api.post(`/api/v1/locations/${made.box.box.code}/resize`, {
+    rows: 5,
+    cols: 7,
+  });
+  // The keyboard presses the line's Undo, as a keyboard user does.
+  await undo.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    alert(
+      page,
+      `Box ${made.id} changed since this page was opened, so the resize was not undone. It is shown as it is now.`,
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Undo: resized to 6 × 5" }),
+  ).toHaveCount(0);
+  // The grow's toast and its Undo go too: the page has just said it is impossible.
+  await expect(toast(page, "Resized to 6 × 5.")).toHaveCount(0);
+  await expect(
+    page.getByRole("status").getByRole("button", { name: "Undo" }),
+  ).toHaveCount(0);
+  // The line the keyboard was on is gone: focus is on the strip, as after an Undo that worked.
+  await expect(strip(page)).toBeFocused();
+  const now = await stored(app, made);
+  expect([now.rows, now.cols]).toEqual([5, 7]);
+  expect(now.names).toHaveLength(35);
+  // The page shows the box as it is now.
+  await expect(map.getByRole("button")).toHaveCount(35);
+  await expect(page.getByRole("spinbutton", { name: "Columns" })).toHaveValue(
+    "7",
+  );
+});
+
+test("a resize that the plan said removes nothing is refused when a compartment appeared past the edge in the meantime, and nothing is removed", async ({
+  app,
+  page,
+  baseURL,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  // The fifth column is deleted through the API: shrinking to four columns removes nothing.
+  for (const name of ["E1", "E2", "E3", "E4", "E5"]) {
+    const gone = await page.request.delete(
+      `/api/v1/locations/${cell(made.box, name).id}`,
+      { headers: { origin: baseURL as string } },
+    );
+    expect(gone.ok()).toBe(true);
+  }
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+
+  // Between the plan (the first action) and the resize (the second) a new E1 is made.
+  let actions = 0;
+  await page.route(`**/places/${made.box.box.code}/grid`, async (route) => {
+    const request = route.request();
+    if (request.method() === "POST" && request.headers()["next-action"]) {
+      actions += 1;
+      if (actions === 2) {
+        await app.api.post(
+          `/api/v1/locations/${made.box.box.code}/compartments`,
+          { rowIdx: 0, colIdx: 4 },
+        );
+      }
+    }
+    await route.continue();
+  });
+  await resizeTo(page, 4, 5);
+
+  await expect(
+    alert(
+      page,
+      `Box ${made.id} changed since this page was opened. It is shown as it is now: set the size again.`,
+    ),
+  ).toBeVisible();
+  expect(actions).toBe(2);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // The new E1 was not removed, and the page shows it.
+  const now = await stored(app, made);
+  expect(now.cols).toBe(5);
+  expect(now.names).toContain("E1");
+  await expect(gridCell(page, "E1")).toBeVisible();
+});
+
+test("the Undo of a grow that nothing changed takes it back", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  await resizeTo(page, 6, 5);
+  await expect(
+    toast(page, "Resized to 6 × 5. Added 5, removed 0."),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Undo: resized to 6 × 5" }).click();
+  await expect(toast(page, "Undone.")).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "changed" }),
+  ).toHaveCount(0);
+  const now = await stored(app, made);
+  expect([now.rows, now.cols]).toEqual([5, 5]);
+  expect(now.names).toHaveLength(25);
+});
+
+test("one compartment goes: the sheet is in the singular", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 1, 3);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  await resizeTo(page, 2, 1);
+  const sheet = page.getByRole("dialog", { name: "Remove 1 compartment?" });
+  await expect(
+    sheet.getByText(`Shrinking Box ${made.id} to 2×1 removes C1.`),
+  ).toBeVisible();
+  await expect(
+    sheet.getByText(
+      "It never held stock. Its short code goes with it, so a label printed for it stops working. This cannot be undone.",
+    ),
+  ).toBeVisible();
+  await sheet.getByRole("button", { name: "Remove 1 compartment" }).click();
+  await expect(
+    toast(page, "Resized to 2 × 1. Added 0, removed 1."),
+  ).toBeVisible();
+});
+
+test("the sheet's refusal reads as the card's does, and Enter in a field still gives focus back to Resize grid", async ({
+  app,
+  page,
+}) => {
+  const made = await makeBox(app, 5, 5);
+  await app.signIn(`/places/${made.box.box.code}/grid`);
+  await app.hydrated();
+  const map = page.getByRole("group", { name: /compartments, choosing$/ });
+  const sheet = page.getByRole("dialog", { name: "Remove 5 compartments?" });
+  const resize = page.getByRole("button", { name: "Resize grid" });
+
+  // Enter in a field opens the sheet; Cancel, Escape and a tap outside give focus to the button.
+  const columns = page.getByRole("spinbutton", { name: "Columns" });
+  await columns.fill("4");
+  await columns.press("Enter");
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("button", { name: "Cancel" }).click();
+  await expect(sheet).toBeHidden();
+  await expect(resize).toBeFocused();
+  await columns.press("Enter");
+  await expect(sheet).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(resize).toBeFocused();
+  await columns.press("Enter");
+  await expect(sheet).toBeVisible();
+  await page.mouse.click(8, 8);
+  await expect(sheet).toBeHidden();
+  await expect(resize).toBeFocused();
+
+  // A part is put into E2 while the sheet is open: the danger button's refusal
+  // is worded as the card words it.
+  await resize.click();
+  await expect(sheet).toBeVisible();
+  await createItem(app.api, {
+    name: "Hex nut",
+    spec: "M4",
+    tags: [made.id],
+    placement: { locationId: cell(made.box, "E2").id, quantity: 6 },
+  });
+  await sheet.getByRole("button", { name: "Remove 5 compartments" }).click();
+  await expect(
+    sheet.getByRole("alert").filter({
+      hasText:
+        "E2 has been used, so it cannot be removed. Keep the grid big enough to hold it.",
+    }),
+  ).toBeVisible();
+  await expect(sheet.getByRole("alert")).not.toContainText("Cannot shrink");
+  await expect(map.getByRole("button")).toHaveCount(25);
+});

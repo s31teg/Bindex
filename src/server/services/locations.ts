@@ -375,6 +375,14 @@ async function lockBox(db: Database, boxId: string): Promise<Location> {
       .where(eq(locations.id, boxId))
       .for("update");
   }
+  return requireEditableBox(db, boxId);
+}
+
+/** The checks of `lockBox` without the locks: a box with a grid, not archived. */
+async function requireEditableBox(
+  db: Database,
+  boxId: string,
+): Promise<Location> {
   const box = await requireLocation(db, boxId);
   if (box.kind !== "box" || box.gridRows === null || box.gridCols === null) {
     throw new ValidationError(`"${box.name}" is not a box with a grid`, {
@@ -1871,16 +1879,175 @@ export async function splitCompartment(
   });
 }
 
+/** What a resize would do to a box (nothing is written by reading it). */
+export type ResizePlan = {
+  rows: number;
+  cols: number;
+  /** The compartments past the new edge, in the order the map reads them. */
+  removes: {
+    id: string;
+    name: string;
+    code: string | null;
+    /** How many cells a merge hid inside it; they go with it. */
+    hiddenCells: number;
+  }[];
+  /** How many empty compartments a grow would add. */
+  adds: number;
+};
+
+type ResizeAssessment = {
+  /** The visible compartments past the new edge. */
+  outside: CompartmentRow[];
+  /** The cells a merge hid inside them. */
+  hiddenOutside: CompartmentRow[];
+  /** The cells a grow would give a compartment. */
+  added: Cell[];
+};
+
+/**
+ * What a resize of `box` to `rows` x `cols` would remove and add, after every
+ * check that can refuse it: a merged compartment across the new edge, a
+ * compartment past the edge with a stock row, ledger history or a stock check,
+ * and a new cell whose name is taken. `resizeBox` and `getResizePlan` both
+ * decide here, so they refuse in the same words. Writes nothing.
+ */
+async function assessResize(
+  tx: Database,
+  box: Location,
+  rows: number,
+  cols: number,
+): Promise<ResizeAssessment> {
+  const oldRows = box.gridRows ?? 0;
+  const oldCols = box.gridCols ?? 0;
+  const existing = await loadCompartments(tx, box.id);
+  // The cells a merge hid lie inside the compartment that covers them, so
+  // they go past the new edge exactly when it does. They count with it: a
+  // merged compartment is removed only when none of them was ever used.
+  const hidden = await loadHiddenCompartments(tx, box.id);
+  const hiddenOutside = hidden.filter(
+    (c) => c.rowIdx >= rows || c.colIdx >= cols,
+  );
+  const outside = existing.filter((c) => c.rowIdx >= rows || c.colIdx >= cols);
+  const straddling = existing.filter(
+    (c) => !outside.includes(c) && !spanFits(c, rows, cols),
+  );
+  if (straddling.length > 0) {
+    throw new ConflictError(
+      `Cannot shrink "${box.name}" to ${rows} x ${cols}: ${namesOf(straddling)} is merged across the new edge. Split it first`,
+      { details: { compartments: straddling.map((c) => c.id) } },
+    );
+  }
+  const occupancy = await occupancyOf(
+    tx,
+    [...outside, ...hiddenOutside].map((c) => c.id),
+  );
+  const blocking = [...outside, ...hiddenOutside].filter((c) =>
+    occupancy.has(c.id),
+  );
+  if (blocking.length > 0) {
+    throw new ConflictError(
+      `Cannot shrink "${box.name}" to ${rows} x ${cols}: ${blocking
+        .map(
+          (c) =>
+            `${c.name} ${describeOccupancy(occupancy.get(c.id) as Occupancy)}`,
+        )
+        .join(
+          ", ",
+        )}. Move the stock out first; a cell with stock history cannot be removed`,
+      {
+        details: {
+          compartments: blocking.map((c) => ({
+            id: c.id,
+            name: c.name,
+            code: c.code,
+            ...occupancy.get(c.id),
+          })),
+        },
+      },
+    );
+  }
+  // Cells added by growing are named from their position; refuse up front,
+  // naming the compartment, when a kept one has been renamed to that name.
+  const keptCells = existing.filter((c) => !outside.includes(c));
+  const goingIds = new Set([...outside, ...hiddenOutside].map((c) => c.id));
+  const added = layoutGrid(rows, cols, keptCells).uncovered.filter(
+    (cell) => cell.rowIdx >= oldRows || cell.colIdx >= oldCols,
+  );
+  assertNamesFree(
+    `Cannot resize "${box.name}" to ${rows} x ${cols}`,
+    added.map((cell) => cellName(cell.rowIdx, cell.colIdx)),
+    (await siblingNames(tx, box.id)).filter((c) => !goingIds.has(c.id)),
+  );
+  return { outside, hiddenOutside, added };
+}
+
+/** Refuses when the compartments to remove are not exactly the ones the owner was shown. */
+function assertShown(
+  box: Location,
+  removing: readonly { id: string }[],
+  shown: readonly string[] | undefined,
+): void {
+  if (shown === undefined) return;
+  const now = new Set(removing.map((c) => c.id));
+  const then = new Set(shown);
+  if (now.size === then.size && [...now].every((id) => then.has(id))) return;
+  throw new ConflictError(
+    `${box.name} changed since this was shown. Close this and press Resize grid again.`,
+    { details: { reason: "resize-changed" } },
+  );
+}
+
+/**
+ * What changing a box's grid to `rows` x `cols` would remove and add, without
+ * doing it: the compartments past the new edge in map order (with how many
+ * hidden cells each carries) and how many empty ones a grow would add. It
+ * refuses what `resizeBox` refuses, in the same words, and writes nothing.
+ */
+export async function getResizePlan(
+  db: Database,
+  boxId: string,
+  size: { rows: number; cols: number },
+): Promise<ResizePlan> {
+  const { rows, cols } = checkGrid(size.rows, size.cols);
+  // One transaction, so the reads agree with each other; nothing is written.
+  return inTransaction(db, async (tx) => {
+    const box = await requireEditableBox(tx, boxId);
+    if (rows === box.gridRows && cols === box.gridCols) {
+      return { rows, cols, removes: [], adds: 0 };
+    }
+    const { outside, hiddenOutside, added } = await assessResize(
+      tx,
+      box,
+      rows,
+      cols,
+    );
+    return {
+      rows,
+      cols,
+      removes: outside.map((c) => ({
+        id: c.id,
+        name: c.name,
+        code: c.code,
+        hiddenCells: hiddenOutside.filter((h) => spansOverlap(c, h)).length,
+      })),
+      adds: added.length,
+    };
+  });
+}
+
 /**
  * Changes a box's grid. Growing adds compartments for the new cells. Shrinking
  * removes the compartments past the new edge, but only when none of them has a
  * stock row, ledger history or a stock check and no merged compartment
- * straddles the edge.
+ * straddles the edge. With `expectRemoved` (the ids the owner was shown by
+ * `getResizePlan`) it also refuses, changing nothing, when the compartments
+ * that would be removed are not exactly those.
  */
 export async function resizeBox(
   db: Database,
   boxId: string,
   size: { rows: number; cols: number },
+  options: { expectRemoved?: readonly string[] } = {},
 ): Promise<{
   box: Location;
   added: Location[];
@@ -1889,93 +2056,34 @@ export async function resizeBox(
   const { rows, cols } = checkGrid(size.rows, size.cols);
   return inTransaction(db, async (tx) => {
     const box = await lockBox(tx, boxId);
-    const oldRows = box.gridRows ?? 0;
-    const oldCols = box.gridCols ?? 0;
-    if (rows === oldRows && cols === oldCols) {
+    if (rows === box.gridRows && cols === box.gridCols) {
+      assertShown(box, [], options.expectRemoved);
       return { box, added: [], removed: [] };
     }
 
-    const existing = await loadCompartments(tx, boxId);
-    // The cells a merge hid lie inside the compartment that covers them, so
-    // they go past the new edge exactly when it does. They count with it: a
-    // merged compartment is removed only when none of them was ever used.
-    const hidden = await loadHiddenCompartments(tx, boxId);
-    const hiddenOutside = hidden.filter(
-      (c) => c.rowIdx >= rows || c.colIdx >= cols,
-    );
-    const outside = existing.filter(
-      (c) => c.rowIdx >= rows || c.colIdx >= cols,
-    );
-    const straddling = existing.filter(
-      (c) => !outside.includes(c) && !spanFits(c, rows, cols),
-    );
-    if (straddling.length > 0) {
-      throw new ConflictError(
-        `Cannot shrink "${box.name}" to ${rows} x ${cols}: ${namesOf(straddling)} is merged across the new edge. Split it first`,
-        { details: { compartments: straddling.map((c) => c.id) } },
-      );
-    }
-    const occupancy = await occupancyOf(
+    const { outside, hiddenOutside, added } = await assessResize(
       tx,
-      [...outside, ...hiddenOutside].map((c) => c.id),
+      box,
+      rows,
+      cols,
     );
-    const blocking = [...outside, ...hiddenOutside].filter((c) =>
-      occupancy.has(c.id),
-    );
-    if (blocking.length > 0) {
-      throw new ConflictError(
-        `Cannot shrink "${box.name}" to ${rows} x ${cols}: ${blocking
-          .map(
-            (c) =>
-              `${c.name} ${describeOccupancy(occupancy.get(c.id) as Occupancy)}`,
-          )
-          .join(
-            ", ",
-          )}. Move the stock out first; a cell with stock history cannot be removed`,
-        {
-          details: {
-            compartments: blocking.map((c) => ({
-              id: c.id,
-              name: c.name,
-              code: c.code,
-              ...occupancy.get(c.id),
-            })),
-          },
-        },
-      );
-    }
-    // Cells added by growing are named from their position; refuse up front,
-    // naming the compartment, when a kept one has been renamed to that name.
-    const keptCells = existing.filter((c) => !outside.includes(c));
-    const goingIds = new Set([...outside, ...hiddenOutside].map((c) => c.id));
-    assertNamesFree(
-      `Cannot resize "${box.name}" to ${rows} x ${cols}`,
-      layoutGrid(rows, cols, keptCells)
-        .uncovered.filter(
-          (cell) => cell.rowIdx >= oldRows || cell.colIdx >= oldCols,
-        )
-        .map((cell) => cellName(cell.rowIdx, cell.colIdx)),
-      (await siblingNames(tx, boxId)).filter((c) => !goingIds.has(c.id)),
-    );
-    if (goingIds.size > 0) {
-      await tx.delete(locations).where(inArray(locations.id, [...goingIds]));
+    assertShown(box, outside, options.expectRemoved);
+    const goingIds = [...outside, ...hiddenOutside].map((c) => c.id);
+    if (goingIds.length > 0) {
+      await tx.delete(locations).where(inArray(locations.id, goingIds));
     }
     await tx
       .update(locations)
       .set({ gridRows: rows, gridCols: cols })
       .where(eq(locations.id, boxId));
 
-    const kept = existing.filter((c) => !outside.includes(c));
-    const layout = layoutGrid(rows, cols, kept);
-    const added: Location[] = [];
-    for (const cell of layout.uncovered) {
-      if (cell.rowIdx >= oldRows || cell.colIdx >= oldCols) {
-        added.push(await insertCell(tx, boxId, cell.rowIdx, cell.colIdx));
-      }
+    const made: Location[] = [];
+    for (const cell of added) {
+      made.push(await insertCell(tx, boxId, cell.rowIdx, cell.colIdx));
     }
     return {
       box: await requireLocation(tx, boxId),
-      added,
+      added: made,
       removed: outside.map((c) => ({ id: c.id, name: c.name, code: c.code })),
     };
   });
