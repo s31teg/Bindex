@@ -1,4 +1,12 @@
-import { cell, createBox, createItem, ensurePrinter, tag } from "./data";
+import {
+  cell,
+  createBox,
+  createItem,
+  createPlace,
+  ensurePrinter,
+  tag,
+} from "./data";
+import { putDrawnPhoto, putLooseList } from "./drawn";
 import { e2eEnv } from "./env";
 import { fakePrinter } from "./printer-control";
 import { type App, expect, test } from "./test";
@@ -73,6 +81,30 @@ async function arrange(
     scopes: ["read"],
   });
 
+  // A drawer with a grid and a bin that keeps loose contents: a drawn photo
+  // and a short list. Their dates ("Photo from 3 Nov 2026") are written by the
+  // server, in its own zone, and sent as text. The names carry the tag, so no
+  // other spec's search finds them.
+  const base = new URL(app.page.url()).origin;
+  const drawer = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Clock drawer ${id}`,
+  });
+  await app.api.post(`/api/v1/locations/${drawer.id}/grid`, {
+    across: 9,
+    deep: 6,
+  });
+  const { bins } = await app.api.post<{
+    bins: { id: string; code: string | null }[];
+  }>(`/api/v1/locations/${drawer.id}/bins`, {
+    changes: [{ op: "add", rect: { col: 0, row: 0, across: 2, deep: 2 } }],
+  });
+  const bin = bins[0];
+  if (!bin) throw new Error("no bin was made");
+  const looseName = `Clockwork spare ${id}`;
+  await putDrawnPhoto(app.page, base, bin.id);
+  await putLooseList(app.page, base, bin.id, [looseName, "Clock cables"]);
+
   const screens: Screens = [
     {
       path: "/settings/printer",
@@ -86,6 +118,21 @@ async function arrange(
     { path: "/places" },
     { path: `/places/${box.box.code}` },
     { path: "/inventory" },
+    // Loose contents: the bin's card, the drawer's "Loose in the bins", and Inventory's block.
+    {
+      path: `/places/${bin.code}`,
+      says: /Photo from \d{1,2} [A-Z][a-z]{2} \d{4}/,
+    },
+    { path: `/places/${bin.code}?find=${encodeURIComponent(looseName)}#loose` },
+    { path: `/places/${drawer.code}`, says: /Loose in the bins/ },
+    {
+      path: `/places/${drawer.code}?bin=${bin.code}`,
+      says: /Loose in the bins/,
+    },
+    {
+      path: `/inventory?q=${encodeURIComponent(looseName)}`,
+      says: new RegExp(`Loose contents[\\s\\S]*${looseName}`),
+    },
     { path: "/add", says: /Clock draft/ },
     { path: "/settings/api", says: /Clock token/ },
     { path: "/settings/account" },

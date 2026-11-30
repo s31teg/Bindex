@@ -49,6 +49,7 @@ import {
   splitCompartment,
   unarchiveLocation,
 } from "./locations";
+import { saveLooseLines } from "./loose-contents";
 
 const t = setupTestDb();
 
@@ -1105,6 +1106,27 @@ describe("arrangeBins add", () => {
     await rejection(
       arrangeBins(t.db, place.id, [{ op: "delete", binId: scoped.id }]),
     ).then((e) => expect(e).toBeInstanceOf(ConflictError));
+  });
+});
+
+describe("arrangeBins delete and loose contents", () => {
+  it("refuses to delete a bin that has a list of loose contents, and allows one whose list was emptied", async () => {
+    const place = await drawer();
+    const listed = await add(place.id, R(0, 0, 1, 1));
+    await saveLooseLines(t.db, listed.id, { rev: 0, lines: ["Power bank"] });
+    await refusal(
+      arrangeBins(t.db, place.id, [{ op: "delete", binId: listed.id }]),
+      ConflictError,
+      "Bin 1 is in use now. Lift it out or remove it instead.",
+    );
+
+    // The row stays when the list is emptied: that is not "in use".
+    await saveLooseLines(t.db, listed.id, { rev: 1, lines: [] });
+    expect(
+      await t.db.select().from(locations).where(eq(locations.id, listed.id)),
+    ).toHaveLength(1);
+    await arrangeBins(t.db, place.id, [{ op: "delete", binId: listed.id }]);
+    expect(await children(place.id)).toEqual([]);
   });
 });
 

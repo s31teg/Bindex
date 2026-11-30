@@ -10,6 +10,7 @@ import {
   ValidationError,
   validationFromZod,
 } from "@/server/errors";
+import { storePlacePhoto } from "@/server/services/loose-contents";
 import {
   MAX_PHOTO_BYTES,
   PhotoTooLargeError,
@@ -19,7 +20,9 @@ import {
 /**
  * POST /api/v1/photos: upload one photo as multipart form data.
  *
- * Fields: `file` (required), `kind`, `itemId`, `locationId`, `intakeId`.
+ * Fields: `file` (required), `kind`, `itemId`, `locationId`, `intakeId`, and
+ * `replace` (only "true"): with `locationId` and nothing else, the photo
+ * becomes the place's photo and the one it replaces is deleted.
  * Needs the "write" scope (a bearer token) or a same-origin signed-in session.
  *
  * This path is left out of the proxy matcher (src/proxy.ts) so large uploads
@@ -44,7 +47,26 @@ const fieldsSchema = z.object({
   itemId: optionalId,
   locationId: optionalId,
   intakeId: optionalId,
+  replace: z.preprocess(blank, z.literal("true").optional()),
 });
+
+function photoBody(stored: {
+  id: string;
+  url: string;
+  thumbUrl: string;
+  width: number;
+  height: number;
+  decoded: unknown;
+}) {
+  return {
+    id: stored.id,
+    url: stored.url,
+    thumbUrl: stored.thumbUrl,
+    width: stored.width,
+    height: stored.height,
+    decoded: stored.decoded,
+  };
+}
 
 function tooLarge(): PhotoTooLargeError {
   return new PhotoTooLargeError("That photo is larger than 15 MB.", {
@@ -123,22 +145,47 @@ export async function POST(request: Request): Promise<Response> {
       itemId: form.get("itemId") ?? undefined,
       locationId: form.get("locationId") ?? undefined,
       intakeId: form.get("intakeId") ?? undefined,
+      replace: form.get("replace") ?? undefined,
     });
     if (!fields.success) throw validationFromZod(fields.error);
+    const { replace, ...place } = fields.data;
 
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (replace) {
+      if (
+        !place.locationId ||
+        place.itemId ||
+        place.intakeId ||
+        (place.kind && place.kind !== "location")
+      ) {
+        throw new ValidationError(
+          "replace takes a locationId and nothing else",
+          { details: { field: "replace" } },
+        );
+      }
+      const stored = await storePlacePhoto(db, {
+        locationId: place.locationId,
+        bytes,
+      });
+      return Response.json(
+        { ...photoBody(stored), replacedPhotoId: stored.replacedPhotoId },
+        { status: stored.duplicate ? 200 : 201, headers: NO_STORE },
+      );
+    }
+
+    // A photo that belongs to a place only can become the place's photo (its
+    // pointer is set while the place has none), and a place's photo is never
+    // read for barcodes or QR codes: a code on a letter or a card in a drawer
+    // is not kept as text. The answer says so even for a picture stored before.
+    const ofPlaceOnly =
+      Boolean(place.locationId) && !place.itemId && !place.intakeId;
     const stored = await storePhoto(db, {
-      bytes: new Uint8Array(await file.arrayBuffer()),
-      ...fields.data,
+      bytes,
+      ...place,
+      ...(ofPlaceOnly ? { decode: false } : {}),
     });
     return Response.json(
-      {
-        id: stored.id,
-        url: stored.url,
-        thumbUrl: stored.thumbUrl,
-        width: stored.width,
-        height: stored.height,
-        decoded: stored.decoded,
-      },
+      photoBody(ofPlaceOnly ? { ...stored, decoded: [] } : stored),
       { status: stored.duplicate ? 200 : 201, headers: NO_STORE },
     );
   } catch (error) {

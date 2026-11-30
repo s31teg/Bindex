@@ -71,6 +71,11 @@ export const settingDefinitions = {
       .strict(),
   ]),
   /**
+   * When Anthropic last said the API key's account has no credit; cleared by
+   * the next reading that works. Not a secret.
+   */
+  visionCreditProblemAt: z.iso.datetime(),
+  /**
    * First-run setup code: only the SHA-256 of the code and its expiry are
    * stored. Present only while no user exists (src/server/auth/setup.ts).
    */

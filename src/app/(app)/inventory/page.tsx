@@ -10,7 +10,9 @@ import {
   InventoryTable,
 } from "@/components/inventory/inventory-list";
 import { LiveSearchField } from "@/components/inventory/live-search";
+import { PlaceHitList } from "@/components/inventory/place-hit-row";
 import { VariantTable } from "@/components/inventory/variant-table";
+import { LabelledSection } from "@/components/labelled-section";
 import { PageBody, PageHeader } from "@/components/page-header";
 import {
   Button,
@@ -31,7 +33,9 @@ import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { loadCategories } from "@/server/services/categories";
 import type { SizeCount, StateCounts } from "@/server/services/items";
+import type { LooseHit } from "@/server/services/loose-contents";
 import { ItemPanel, ItemPanelSkeleton } from "./item-panel";
+import { hitRow, loadLooseHits } from "./loose-results";
 import {
   type InventoryQuery,
   inventoryHref,
@@ -50,7 +54,9 @@ import {
   categoryItems,
   chipItems,
   narrowingLine,
+  noCountedItemsLine,
   noResultsFor,
+  resultsText,
   sizeItems,
   tableLegends,
   tooManyLine,
@@ -123,13 +129,16 @@ async function InventoryContent({
   let sizes: SizeCount[];
   let categories: CategoryView | null = null;
   let chips: CategoryChip[];
+  let places: LooseHit[] = [];
   if (query.category === null) {
-    const [totals, found, sizeChips, loaded] = await Promise.all([
+    const [totals, found, sizeChips, loaded, loose] = await Promise.all([
       loadChipCounts(db, query),
       loadResults(db, query),
       loadSizeCounts(db, query),
       loadedCategories,
+      loadLooseHits(db, query),
     ]);
+    places = loose;
     counts = totals;
     firstRun =
       totals.all === 0 && !query.q && query.filter === "all" && !query.size;
@@ -178,7 +187,16 @@ async function InventoryContent({
   }));
 
   const shownCount = categories ? categories.view.count : results.total;
-  const resultsText = `${shownCount} ${shownCount === 1 ? "result" : "results"}`;
+  const resultsLine = resultsText(shownCount, places.length);
+  const looseBlock =
+    places.length > 0 ? (
+      <LabelledSection heading="Loose contents" className="lg:max-w-4xl">
+        <PlaceHitList
+          rows={places.map((hit) => hitRow(hit, query.q))}
+          label="Places with loose contents"
+        />
+      </LabelledSection>
+    ) : null;
   const sizeRow =
     sizes.length > 0 ? (
       <ChoiceChips
@@ -231,12 +249,12 @@ async function InventoryContent({
                 size={query.size}
                 category={query.category}
                 enterKeyHint="search"
-                resultCount={resultsText}
+                resultCount={resultsLine}
               />
             </form>
           </search>
           <p className="type-code m-0 hidden text-muted lg:block">
-            {resultsText}
+            {resultsLine}
           </p>
           {chips.length > 0 ? (
             // The tabs, then the Category and Size rows with no gap between
@@ -266,9 +284,19 @@ async function InventoryContent({
               entries={entries}
             />
           ) : entries.length === 0 ? (
-            <NoResults query={query} />
+            looseBlock ? (
+              <>
+                {looseBlock}
+                <p className="type-small m-0 text-muted">
+                  {noCountedItemsLine(query.q)}
+                </p>
+              </>
+            ) : (
+              <NoResults query={query} />
+            )
           ) : (
             <>
+              {looseBlock}
               <div className="lg:hidden">
                 <InventoryPhoneList
                   entries={entries}

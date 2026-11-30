@@ -34,6 +34,11 @@ import {
   PRINT_JOB_STATUSES,
   STOCK_CHECK_STATUSES,
 } from "../../lib/domain";
+import {
+  LOOSE_LINES_MAX,
+  LOOSE_NOTES,
+  LOOSE_SUGGESTIONS_MAX,
+} from "../../lib/loose";
 
 /**
  * Database schema. Plain tables, indexes and constraints live here;
@@ -214,6 +219,56 @@ export const locations = pgTable(
     uniqueIndex("locations_compartment_cell_uq")
       .on(t.parentId, t.rowIdx, t.colIdx)
       .where(sql`${t.rowIdx} is not null`),
+  ],
+);
+
+/**
+ * Loose contents (design-spec amendment 42): the short list of names a place
+ * keeps without counting them, plus the reading's waiting suggestion. One row
+ * per place, made by the first save or the first reading; never stock. The
+ * place's photo is `locations.photo_id`. The rules the database does not hold
+ * (cleaned lines, no repeats, no compartment) are in
+ * src/server/services/loose-contents.ts; see docs/migrations.md.
+ */
+export const looseContents = pgTable(
+  "loose_contents",
+  {
+    locationId: uuid("location_id")
+      .primaryKey()
+      .references(() => locations.id, { onDelete: "cascade" }),
+    /** The list in the owner's order. Empty means "emptied"; the row stays so `rev` never goes back. */
+    lines: text("lines").array().notNull().default(sql`'{}'::text[]`),
+    /** Bumped by every change of `lines`; a save names the `rev` it started from. */
+    rev: integer("rev").notNull().default(0),
+    linesUpdatedAt: tstz("lines_updated_at"),
+    /** The waiting suggestion of the last reading, already cleaned. Never the list, never searched. */
+    suggested: text("suggested").array(),
+    suggestedNote: text("suggested_note", { enum: LOOSE_NOTES }),
+    /** The photo the suggestion was read from. */
+    suggestedPhotoId: uuid("suggested_photo_id").references(
+      (): AnyPgColumn => photos.id,
+      { onDelete: "set null" },
+    ),
+    suggestedAt: tstz("suggested_at"),
+    /** The claim of a running reading; a claim older than 3 minutes counts as gone. */
+    readingStartedAt: tstz("reading_started_at"),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    check(
+      "loose_contents_lines_count",
+      sql`cardinality(${t.lines}) <= ${sql.raw(String(LOOSE_LINES_MAX))}`,
+    ),
+    check(
+      "loose_contents_suggested_count",
+      sql`${t.suggested} is null or cardinality(${t.suggested}) <= ${sql.raw(String(LOOSE_SUGGESTIONS_MAX))}`,
+    ),
+    check(
+      "loose_contents_suggested_note_check",
+      sql`${t.suggestedNote} is null or ${oneOf(t.suggestedNote, LOOSE_NOTES)}`,
+    ),
+    check("loose_contents_rev_non_negative", sql`${t.rev} >= 0`),
   ],
 );
 

@@ -10,6 +10,7 @@ import {
   type ItemDetail,
   updateItem,
 } from "@/server/services/items";
+import { promoteLooseLine } from "@/server/services/loose-contents";
 import {
   assignLocation,
   moveStock,
@@ -141,21 +142,44 @@ function itemFields(data: ItemFormData) {
   };
 }
 
+/** The line of a place's loose contents a new item is made from. */
+export type LooseLine = { locationId: string; line: string };
+
+/** The line of a place's list the form was opened from (the hidden fields beside `fromPlace`). */
+const looseLineSchema = z.object({
+  locationId: z.uuid(),
+  line: z.string().trim().min(1).max(200),
+});
+
+/** The line named by the form's two hidden fields, or undefined when it names none. */
+export function looseLineFromForm(formData: FormData): LooseLine | undefined {
+  const parsed = looseLineSchema.safeParse({
+    locationId: formData.get("fromLoosePlace"),
+    line: formData.get("fromLooseLine"),
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * Creates the item. Given `looseLine`, the item is made from that line of a
+ * place's loose contents: the line leaves the list in the same transaction. The
+ * place the form chose is where the item lives, whatever place the line was on.
+ */
 export async function createItemHandler(
   data: ItemFormData,
   { db, actor }: ActionContext,
+  options: { looseLine?: LooseLine } = {},
 ) {
-  const item = await createItem(
-    db,
-    {
-      ...itemFields(data),
-      placement: data.locationId
-        ? { locationId: data.locationId, quantity: data.quantity ?? 0 }
-        : undefined,
-      supplier: storeLink(data),
-    },
-    actor,
-  );
+  const input = {
+    ...itemFields(data),
+    placement: data.locationId
+      ? { locationId: data.locationId, quantity: data.quantity ?? 0 }
+      : undefined,
+    supplier: storeLink(data),
+  };
+  const item = options.looseLine
+    ? await promoteLooseLine(db, input, options.looseLine, actor)
+    : await createItem(db, input, actor);
   return { id: item.id, code: item.code };
 }
 

@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { holdingText } from "@/components/places/model";
 import type { ContentRow, TreeNode } from "@/server/services/locations";
 import { toPlaceTree } from "./_data";
-import { barTitle, contentsText, firstLine } from "./_view";
+import {
+  barTitle,
+  contentsText,
+  firstLine,
+  looseHolders,
+  ownListLine,
+} from "./_view";
 
 const step = (name: string) => ({ id: name, code: null, name, kind: "shelf" });
 
@@ -152,5 +159,92 @@ describe("toPlaceTree with a drawer's grid", () => {
     expect(one?.binCount).toBeUndefined();
     expect(two?.children.map((c) => c.name)).toEqual(["Box 02"]);
     expect(two?.binCount).toBeUndefined();
+  });
+});
+
+describe("loose contents in the holding lines", () => {
+  const node = (
+    name: string,
+    kind: TreeNode["kind"],
+    children: TreeNode[] = [],
+    extra: Partial<TreeNode> = {},
+  ) =>
+    ({
+      id: name,
+      parentId: null,
+      kind,
+      name,
+      code: null,
+      notes: null,
+      itemCount: 0,
+      lowOrOutCount: 0,
+      outCount: 0,
+      gridRows: null,
+      gridCols: null,
+      rowIdx: null,
+      colIdx: null,
+      rowSpan: 1,
+      colSpan: 1,
+      children,
+      ...extra,
+    }) as unknown as TreeNode;
+
+  it("marks a place with its own list or photo and every place above it, not its siblings", () => {
+    const tree = [
+      node("Garage", "room", [
+        node("Drawer 2", "drawer", [
+          node("Bin 1", "box"),
+          node("Bin 4", "box"),
+        ]),
+        node("Cabinet", "cabinet"),
+      ]),
+    ];
+    expect([...looseHolders(tree, new Set(["Bin 4"]))].sort()).toEqual([
+      "Bin 4",
+      "Drawer 2",
+      "Garage",
+    ]);
+    expect(looseHolders(tree, new Set()).size).toBe(0);
+  });
+
+  it("gives the Places tree hasLoose only on the places that hold some, and lets a drawer's bins count for it", () => {
+    const drawer = node(
+      "Drawer 2",
+      "drawer",
+      [node("Bin 1", "box", [], { rowIdx: 0, colIdx: 0 })],
+      { gridRows: 12, gridCols: 18 },
+    );
+    const shelf = node("Shelf", "shelf");
+    const holders = looseHolders([drawer, shelf], new Set(["Bin 1"]));
+    const [out, plain] = toPlaceTree([drawer, shelf], null, holders);
+    expect(out?.hasLoose).toBe(true);
+    expect(out?.binCount).toBe(1);
+    expect(plain && "hasLoose" in plain).toBe(false);
+    expect(out && holdingText(out)).toBe("1 bin · loose contents");
+    expect(plain && holdingText(plain)).toBe("Empty");
+  });
+
+  it("leaves the tree as it was when nothing holds loose contents", () => {
+    const [out] = toPlaceTree([node("Shelf", "shelf")]);
+    expect(out && "hasLoose" in out).toBe(false);
+  });
+
+  it("reads Loose contents for a place with no counted item and the counts for one that has some", () => {
+    expect(contentsText([], { hasLoose: true })).toBe("Loose contents");
+    expect(contentsText([])).toBe("Empty");
+    const row = { itemId: "a", locationId: "x", state: "ok" } as ContentRow;
+    expect(contentsText([row], { hasLoose: true })).toBe("1 item");
+  });
+
+  it("names a child's own list by its first two names, only with no counted item", () => {
+    const list = ["Power bank", "USB sticks", "SD cards", "Card reader"];
+    expect(ownListLine(list, 0)).toBe("Power bank, USB sticks and 2 more");
+    expect(ownListLine(["Cables", "Chargers", "Adapters"], 0)).toBe(
+      "Cables, Chargers and 1 more",
+    );
+    expect(ownListLine(["Cables", "Chargers"], 0)).toBe("Cables, Chargers");
+    expect(ownListLine(list, 2)).toBeNull();
+    expect(ownListLine([], 0)).toBeNull();
+    expect(ownListLine(undefined, 0)).toBeNull();
   });
 });

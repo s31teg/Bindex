@@ -31,12 +31,12 @@ import { describe, expect, it } from "vitest";
  *    in a helper's signature where rule 1 cannot see it in the caller; and an
  *    optional `now` (`now?: Date`), which the other ways of falling back to
  *    the clock need (`if (!now) now = new Date()`).
- * 3. A "use client" file that names `formatMovementWhen` or `formatWhen` (a
- *    call, an alias or a re-export), which write a time in the machine's own
- *    zone, where no reason is written down; and a "use client" file that
- *    imports, directly or through other files, a file, other than the three
- *    that define them, that names one of them (a server component such as the
- *    movements section).
+ * 3. A "use client" file that names `formatMovementWhen`, `formatWhen` or
+ *    `formatLooseDate` (a call, an alias or a re-export), which write a time
+ *    or a date in the machine's own zone, where no reason is written down; and
+ *    a "use client" file that imports, directly or through other files, a
+ *    file, other than the four that define them, that names one of them (a
+ *    server component such as the movements section).
  *
  * It also forbids the one escape hatch that hides a mismatch instead of fixing
  * it (`suppressHydrationWarning`) and a sort or format in the machine's locale.
@@ -102,10 +102,11 @@ const OPTIONAL_NOW = /\bnow\s*\?\s*:/g;
  * A mention of a formatter that writes a time in the machine's own time zone
  * (`getHours()` and the like inside): `formatMovementWhen` in
  * src/components/movement-row.tsx, `formatWhen` in src/components/stock-check/
- * format.ts and in src/components/intake/snapshot.ts. A call, an alias
- * (`import { formatWhen as when }`), a re-export and `ns.formatWhen` all name it.
+ * format.ts and in src/components/intake/snapshot.ts, `formatLooseDate` in
+ * src/lib/loose.ts. A call, an alias (`import { formatWhen as when }`), a
+ * re-export and `ns.formatWhen` all name it.
  */
-const ZONE_FORMATTER_NAME = /\bformat(?:MovementWhen|When)\b/g;
+const ZONE_FORMATTER_NAME = /\bformat(?:MovementWhen|When|LooseDate)\b/g;
 /** A file that starts with the `"use client"` directive (comments may come before it). */
 const USE_CLIENT =
   /^\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*)\s*)*["']use client["']/;
@@ -338,6 +339,8 @@ describe("the scanners", () => {
       'import { formatWhen as when } from "./snapshot";',
       'export { formatWhen } from "./snapshot";',
       'import { formatWhen } from "./snapshot";',
+      "addedOn: formatLooseDate(photo.addedAt)",
+      'import { formatLooseDate as when } from "@/lib/loose";',
     ]) {
       expect(offences(text, ZONE_FORMATTER_NAME), text).toHaveLength(1);
     }
@@ -345,6 +348,8 @@ describe("the scanners", () => {
       "reformatWhen(x)",
       "formatSince(iso)",
       "formatWhenX()",
+      "formatLooseDates(list)",
+      "looseSummary(lines, 3)",
     ]) {
       expect(offences(text, ZONE_FORMATTER_NAME), text).toEqual([]);
     }
@@ -516,18 +521,21 @@ const READS_THE_CLOCK: Record<string, string> = {
     "Date.now() runs in an effect, after hydration",
   "src/components/inventory/make-key.ts":
     "Date.now() makes a key in an event handler",
+  "src/lib/loose.ts":
+    "formatLooseDate writes a date in the machine's own zone (getDate): the zone-formatter rules below keep every \"use client\" file from naming it and from importing a file that calls it, so the server writes the text (the place pages' loader, the MCP read tools) and sends it as text",
 };
 
 /**
  * The files that define a formatter that writes the machine's own time zone
  * (`formatMovementWhen`; `formatWhen` in two places, the second one a
- * pass-through to the first). They name it and are not server components that
- * draw it.
+ * pass-through to the first; `formatLooseDate`). They name it and are not
+ * server components that draw it.
  */
 const DEFINES_ZONE_FORMATTER = [
   "src/components/movement-row.tsx",
   "src/components/intake/snapshot.ts",
   "src/components/stock-check/format.ts",
+  "src/lib/loose.ts",
 ];
 
 /**

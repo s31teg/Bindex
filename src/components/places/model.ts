@@ -74,6 +74,8 @@ export type PlaceTreeNode = {
   lowCount: number;
   /** Of those, how many are out (0 left). */
   outCount: number;
+  /** It, or a place inside it, has a list of loose contents or a photo. Left out when not. */
+  hasLoose?: boolean;
   children: PlaceTreeNode[];
 };
 
@@ -85,16 +87,23 @@ export function itemsPhrase(count: number, noun = "item"): string {
 /**
  * "Empty", "9 items", "9 items · 1 low · 2 out": words first, never colour.
  * A place with bins leads with them: "12 bins · 9 items · 1 low", "12 bins · no items".
+ * With no counted item, a place that holds loose contents (itself or in a place
+ * inside it) reads "Loose contents" where it read "Empty" and "12 bins · loose
+ * contents" where it read "12 bins · no items"; with counted items nothing changes.
  */
 export function holdingText(node: {
   itemCount: number;
   lowCount: number;
   outCount: number;
   binCount?: number;
+  hasLoose?: boolean;
 }): string {
   const bins = node.binCount ? [itemsPhrase(node.binCount, "bin")] : [];
-  if (node.itemCount === 0)
-    return bins.length ? `${bins[0]} · no items` : "Empty";
+  if (node.itemCount === 0) {
+    const none = node.hasLoose ? "loose contents" : "no items";
+    if (bins.length) return `${bins[0]} · ${none}`;
+    return node.hasLoose ? "Loose contents" : "Empty";
+  }
   const parts = [...bins, itemsPhrase(node.itemCount)];
   if (node.lowCount > 0) parts.push(`${node.lowCount} low`);
   if (node.outCount > 0) parts.push(`${node.outCount} out`);

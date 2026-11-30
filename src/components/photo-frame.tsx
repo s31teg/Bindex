@@ -13,6 +13,11 @@ export type PhotoFrameProps = {
   size?: 48 | 72 | 96 | "wide";
   /** A caption under the frame, for example "Packaging photo". */
   caption?: string;
+  /**
+   * "cover" (the default) fills the frame and crops; "contain" draws the whole
+   * picture on surface2, for a place's photo (design-spec amendment 42).
+   */
+  fit?: "cover" | "contain";
   className?: string;
 };
 
@@ -33,6 +38,7 @@ export function PhotoFrame({
   alt,
   size = 96,
   caption,
+  fit = "cover",
   className,
 }: PhotoFrameProps) {
   const { box, px } = SIZE[size];
@@ -53,7 +59,10 @@ export function PhotoFrame({
           height={px ? px : 300}
           loading="lazy"
           decoding="async"
-          className="block size-full object-cover"
+          className={cx(
+            "block size-full",
+            fit === "contain" ? "object-contain" : "object-cover",
+          )}
         />
       ) : (
         <span

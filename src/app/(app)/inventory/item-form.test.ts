@@ -3,11 +3,16 @@ import { emptyForm } from "@/components/inventory/form-defaults";
 import { type FormValues, readForm } from "@/components/inventory/form-state";
 import { runAction } from "@/server/actions";
 import { getItem } from "@/server/services/items";
+import {
+  getLooseContents,
+  saveLooseLines,
+} from "@/server/services/loose-contents";
 import { setupTestDb } from "../../../../test/helpers/db";
 import { makeLocation } from "../../../../test/helpers/factories";
 import {
   createItemHandler,
   itemFormSchema,
+  looseLineFromForm,
   updateItemHandler,
 } from "./item-form";
 
@@ -206,6 +211,134 @@ describe("createItemHandler", () => {
     expect(await t.db.$count((await import("@/server/db/schema")).items)).toBe(
       before,
     );
+  });
+});
+
+describe("createItemHandler from a line of loose contents", () => {
+  async function listed(lines: string[]) {
+    const bin = await place();
+    await saveLooseLines(t.db, bin.id, { lines, rev: 0 });
+    return bin;
+  }
+  const linesOf = async (placeId: string) =>
+    (await getLooseContents(t.db, placeId)).lines;
+
+  it("makes the part where the form says, with its count, and takes the line off the list", async () => {
+    const bin = await listed(["Power bank", "USB sticks \u00d76", "Wallet"]);
+    const target = await place();
+    const result = await save(
+      form({ name: "USB sticks", locationId: target.id, quantity: "6" }),
+      (data, context) =>
+        createItemHandler(data, context, {
+          looseLine: { locationId: bin.id, line: "USB sticks \u00d76" },
+        }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const item = await getItem(t.db, result.data.id);
+    expect(item).toMatchObject({
+      name: "USB sticks",
+      kind: "part",
+      quantity: 6,
+    });
+    expect(item.stock.map((s) => [s.locationId, s.quantity])).toEqual([
+      [target.id, 6],
+    ]);
+    expect(await linesOf(bin.id)).toEqual(["Power bank", "Wallet"]);
+  });
+
+  it("makes a tool of 1 from a line", async () => {
+    const bin = await listed(["Card reader"]);
+    const result = await save(
+      form({
+        kind: "tool",
+        name: "Card reader",
+        locationId: bin.id,
+        quantity: "1",
+      }),
+      (data, context) =>
+        createItemHandler(data, context, {
+          looseLine: { locationId: bin.id, line: "card reader" },
+        }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(await getItem(t.db, result.data.id)).toMatchObject({
+      kind: "tool",
+      quantity: 1,
+    });
+    expect(await linesOf(bin.id)).toEqual([]);
+  });
+
+  it("without a line is today's path: the list is left as it is", async () => {
+    const bin = await listed(["Power bank"]);
+    const result = await save(
+      form({ name: "Power bank", locationId: bin.id, quantity: "1" }),
+    );
+    expect(result.ok).toBe(true);
+    expect(await linesOf(bin.id)).toEqual(["Power bank"]);
+  });
+
+  it("keeps the line when the item cannot be made", async () => {
+    const bin = await listed(["Power bank"]);
+    const result = await save(
+      form({
+        name: "Power bank",
+        kind: "tool",
+        bagged: "on",
+        labelQty: "5",
+        locationId: bin.id,
+        quantity: "1",
+        supplierUrl: "ftp://x.example.com/a",
+      }),
+      (data, context) =>
+        createItemHandler(data, context, {
+          looseLine: { locationId: bin.id, line: "Power bank" },
+        }),
+    );
+    expect(result.ok).toBe(false);
+    expect(await linesOf(bin.id)).toEqual(["Power bank"]);
+  });
+
+  it("still makes the item when the line is already gone", async () => {
+    const bin = await listed(["Wallet"]);
+    const result = await save(
+      form({ name: "Power bank", locationId: bin.id, quantity: "1" }),
+      (data, context) =>
+        createItemHandler(data, context, {
+          looseLine: { locationId: bin.id, line: "Power bank" },
+        }),
+    );
+    expect(result.ok).toBe(true);
+    expect(await linesOf(bin.id)).toEqual(["Wallet"]);
+  });
+});
+
+describe("looseLineFromForm", () => {
+  const post = (fields: Record<string, string>) => {
+    const data = new FormData();
+    for (const [key, value] of Object.entries(fields)) data.set(key, value);
+    return data;
+  };
+  const id = "5d328c92-88bb-416d-9a55-84637d251381";
+
+  it("reads the two hidden fields", () => {
+    expect(
+      looseLineFromForm(
+        post({ fromLoosePlace: id, fromLooseLine: " Power bank " }),
+      ),
+    ).toEqual({ locationId: id, line: "Power bank" });
+  });
+
+  it("is nothing for a form without them, a bad place or an empty line", () => {
+    expect(looseLineFromForm(post({}))).toBeUndefined();
+    expect(
+      looseLineFromForm(post({ fromLoosePlace: "nope", fromLooseLine: "x" })),
+    ).toBeUndefined();
+    expect(
+      looseLineFromForm(post({ fromLoosePlace: id, fromLooseLine: "  " })),
+    ).toBeUndefined();
+    expect(looseLineFromForm(post({ fromLoosePlace: id }))).toBeUndefined();
   });
 });
 

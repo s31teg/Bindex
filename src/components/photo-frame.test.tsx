@@ -28,6 +28,18 @@ describe("PhotoFrame", () => {
     );
   });
 
+  it('draws the whole picture with object-contain when fit is "contain"; the default is unchanged', () => {
+    const contain = render(
+      <PhotoFrame src="/a.jpg" alt="x" size="wide" fit="contain" />,
+    );
+    expect(contain).toContain("object-contain");
+    expect(contain).not.toContain("object-cover");
+    expect(contain).toContain("bg-surface-2");
+    const plain = render(<PhotoFrame src="/a.jpg" alt="x" size="wide" />);
+    expect(plain).toContain("object-cover");
+    expect(plain).not.toContain("object-contain");
+  });
+
   it("without a source shows the placeholder, not an image", () => {
     const html = render(<PhotoFrame alt="No photo yet" />);
     expect(html).not.toContain("<img");

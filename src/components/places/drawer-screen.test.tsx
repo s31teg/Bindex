@@ -2,8 +2,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import { BinEditor, HeightCard } from "./bin-editor";
-import { GRID, tool } from "./bin-fixtures";
-import { DrawerScreen, drawerSummary } from "./drawer-screen";
+import { DRAWER_BINS, GRID, tool } from "./bin-fixtures";
+import { DrawerScreen, drawerSummary, looseBinRow } from "./drawer-screen";
+import type { LooseCardData } from "./loose-model";
 import { PlaceEditPanel } from "./place-edit";
 
 vi.mock("next/navigation", () => ({
@@ -243,5 +244,327 @@ describe("the bin's Height card", () => {
     expect(html).toContain('name="parentId" value="d2"');
     expect(html).not.toContain("data-skeleton");
     expect(html).not.toContain("Tap a bin");
+  });
+});
+
+describe("Loose contents on the drawer page (design-spec amendment 42)", () => {
+  const BIN4 = "b4";
+  const nothing = (id: string): LooseCardData => ({
+    locationId: id,
+    lines: [],
+    rev: 0,
+    linesUpdatedAt: null,
+    linesUpdatedOn: null,
+    photo: null,
+    suggestion: null,
+    reading: null,
+    editable: true,
+  });
+  const photo = {
+    id: "22222222-2222-4222-8222-222222222222",
+    url: "/media/22222222-2222-4222-8222-222222222222/full.jpg",
+    thumbUrl: "/media/22222222-2222-4222-8222-222222222222/thumb.webp",
+    width: 1200,
+    height: 900,
+    addedAt: "2026-11-03T10:05:00.000Z",
+    addedOn: "3 Nov 2026",
+  };
+  const withList = (id: string, lines: string[], hasPhoto = false) => ({
+    ...nothing(id),
+    lines,
+    rev: 2,
+    linesUpdatedAt: "2026-11-03T10:12:00.000Z",
+    linesUpdatedOn: "3 Nov 2026",
+    photo: hasPhoto ? photo : null,
+  });
+  const loose = (
+    over: { drawer?: LooseCardData; bins?: Record<string, LooseCardData> } = {},
+  ) => ({
+    vision: "on" as const,
+    drawer: over.drawer ?? nothing(drawer.id),
+    bins: over.bins ?? {},
+  });
+
+  it("is drawn exactly as before when the page gives it no loose contents", () => {
+    const html = render({ initialBin: "Bin 4" });
+    expect(html).not.toContain("Loose contents");
+    expect(html).toContain("Empty.");
+  });
+
+  it("a bin with nothing keeps 'Empty.' and offers Take photo and Type a list for that bin", () => {
+    const html = render({
+      initialBin: "Bin 4",
+      looseContents: loose({ bins: { [BIN4]: nothing(BIN4) } }),
+    });
+    expect(html).toContain("Empty.");
+    expect(html).toMatch(/<h3[^>]*>Loose contents<\/h3>/);
+    expect(html).toContain('aria-label="Take photo of Bin 4"');
+    expect(html).toContain('aria-label="Type a list for Bin 4"');
+  });
+
+  it("a bin with a list and a photo shows them in its card, after its items and before Print bin label, and no longer says 'Empty.'", () => {
+    const html = render({
+      initialBin: "Bin 4",
+      looseContents: loose({
+        bins: {
+          [BIN4]: withList(
+            BIN4,
+            [
+              "Power bank",
+              "USB sticks",
+              "SD cards",
+              "Card reader",
+              "Hand cream",
+            ],
+            true,
+          ),
+        },
+      }),
+    });
+    const card = html.slice(html.indexOf(">Bin</h2>"));
+    expect(card).not.toContain("Empty.");
+    expect(card.indexOf("Loose contents")).toBeLessThan(
+      card.indexOf("Print bin label"),
+    );
+    expect(card).toContain("Power bank");
+    expect(card).toContain("and 2 more");
+    expect(card).toContain('aria-label="Open the photo of Bin 4"');
+    expect(card).toContain(">Not counted<");
+  });
+
+  it("a bin with a list and no item is not 'Empty.'", () => {
+    const html = render({
+      initialBin: "Bin 4",
+      looseContents: loose({ bins: { [BIN4]: withList(BIN4, ["Cables"]) } }),
+    });
+    expect(html).not.toContain("Empty.");
+  });
+
+  it("the bin card of a bin with items still lists its items and adds the part", () => {
+    const html = render({
+      initialBin: "Bin 1",
+      looseContents: loose({ bins: { b1: nothing("b1") } }),
+    });
+    expect(html).toContain("2.5 mm hex driver");
+    expect(html).toContain('aria-label="Take photo of Bin 1"');
+  });
+
+  it("the drawer's own card has its eyebrow and, with contents, sits after the bin card and before 'Kept in Drawer 2 itself'", () => {
+    const html = render({
+      initialBin: "Bin 4",
+      looseContents: loose({
+        drawer: withList(drawer.id, ["Cables", "Cable ties"]),
+        bins: { [BIN4]: nothing(BIN4) },
+      }),
+    });
+    expect(html).toMatch(/<h2[^>]*>Loose contents of Drawer 2<\/h2>/);
+    expect(html).toContain('id="loose"');
+    const own = html.indexOf("Loose contents of Drawer 2");
+    expect(html.indexOf(">Bin</h2>")).toBeLessThan(own);
+    expect(own).toBeLessThan(html.indexOf("Kept in Drawer 2 itself"));
+    expect(html).toContain("Cable ties");
+  });
+
+  it("with nothing the drawer's card sits just above the summary line, after the rest", () => {
+    const html = render({
+      looseContents: loose({ drawer: nothing(drawer.id) }),
+    });
+    const own = html.indexOf("Loose contents of Drawer 2");
+    expect(own).toBeGreaterThan(html.indexOf("Kept in Drawer 2 itself"));
+    expect(own).toBeLessThan(html.indexOf("3 tools · 7 bins"));
+    expect(html).toContain("Things kept here without counting");
+  });
+
+  it("the map, its key and 'In the bins' do not change: they show what is counted", () => {
+    const base = render();
+    const withLoose = render({
+      looseContents: loose({
+        drawer: withList(drawer.id, ["Cables"]),
+        bins: { [BIN4]: withList(BIN4, ["Power bank"], true) },
+      }),
+    });
+    const part = (markup: string, from: string, to: string) => {
+      const start = markup.indexOf(from);
+      return markup.slice(start, markup.indexOf(to, start));
+    };
+    expect(part(withLoose, 'aria-label="Drawer 2 bins', "Free unit")).toBe(
+      part(base, 'aria-label="Drawer 2 bins', "Free unit"),
+    );
+    expect(part(withLoose, "In the bins", "</section>")).toBe(
+      part(base, "In the bins", "</section>"),
+    );
+  });
+});
+
+describe("Loose in the bins (the place rows of a drawer's bins)", () => {
+  const BIN4 = "b4";
+  const nothing = (id: string): LooseCardData => ({
+    locationId: id,
+    lines: [],
+    rev: 0,
+    linesUpdatedAt: null,
+    linesUpdatedOn: null,
+    photo: null,
+    suggestion: null,
+    reading: null,
+    editable: true,
+  });
+  const photo = {
+    id: "22222222-2222-4222-8222-222222222222",
+    url: "/media/22222222-2222-4222-8222-222222222222/full.jpg",
+    thumbUrl: "/media/22222222-2222-4222-8222-222222222222/thumb.webp",
+    width: 1200,
+    height: 900,
+    addedAt: "2026-11-03T10:05:00.000Z",
+    addedOn: "3 Nov 2026",
+  };
+  const listed = (
+    id: string,
+    lines: string[],
+    withPhoto = false,
+  ): LooseCardData => ({
+    ...nothing(id),
+    lines,
+    rev: 1,
+    linesUpdatedAt: "2026-11-03T10:12:00.000Z",
+    linesUpdatedOn: "3 Nov 2026",
+    photo: withPhoto ? photo : null,
+  });
+  const loose = (bins: Record<string, LooseCardData>) => ({
+    vision: "on" as const,
+    drawer: nothing(drawer.id),
+    bins,
+  });
+  const section = (html: string) => {
+    const start = html.indexOf(">Loose in the bins<");
+    return start < 0
+      ? ""
+      : html.slice(start, html.indexOf("</section>", start));
+  };
+
+  it("lists each bin with a list or a photo under 'In the bins', as a link to the bin's card", () => {
+    const html = render({
+      looseContents: loose({
+        [BIN4]: listed(BIN4, [
+          "Power bank",
+          "USB sticks",
+          "SD cards",
+          "Card reader",
+          "Hand cream",
+        ]),
+        b5: listed("b5", [], true),
+        b6: nothing("b6"),
+      }),
+    });
+    expect(html.indexOf(">In the bins<")).toBeLessThan(
+      html.indexOf(">Loose in the bins<"),
+    );
+    const rows = section(html);
+    expect(rows.match(/<li /g)).toHaveLength(2);
+    expect(rows).toContain('href="/places/B4XXXX#loose"');
+    expect(rows).toContain('href="/places/B5XXXX#loose"');
+    expect(rows).toContain("Bin 4 \u00b7 D1-E2");
+    // The names may be cut at a phone's width; "and 2 more" is a tail of its own.
+    expect(rows).toMatch(
+      /<span class="truncate[^"]*">Power bank, USB sticks, SD cards<\/span><span class="flex-none[^"]*"> and 2 more<\/span>/,
+    );
+    expect(rows).toContain(
+      'aria-label="Bin 4: Power bank, USB sticks, SD cards and 2 more"',
+    );
+    expect(rows).toContain("Photo, no list yet");
+    expect(rows).toContain('aria-label="Bin 5: Photo, no list yet"');
+  });
+
+  it("draws the bin's photo thumbnail, or its code tile when it has no photo", () => {
+    const html = render({
+      looseContents: loose({
+        [BIN4]: listed(BIN4, ["Power bank"]),
+        b5: listed("b5", ["Cable"], true),
+      }),
+    });
+    const rows = section(html);
+    expect(rows).toContain(">B4<");
+    expect(rows).toContain(`src="${photo.thumbUrl}"`);
+    expect(rows).not.toContain(">B5<");
+  });
+
+  it("names a bin off the grid by its name alone, after the bins on the grid", () => {
+    const html = render({
+      looseContents: loose({
+        b9: listed("b9", ["Wallet"]),
+        [BIN4]: listed(BIN4, ["Power bank"]),
+      }),
+    });
+    const rows = section(html);
+    expect(rows.indexOf("Bin 4")).toBeLessThan(rows.indexOf("Bin 9"));
+    expect(rows).toMatch(/>Bin 9</);
+    expect(rows).not.toContain("off the grid");
+  });
+
+  it("is absent when no bin has a list or a photo, and the page is as it was without it", () => {
+    const html = render({
+      looseContents: loose({ [BIN4]: nothing(BIN4), b5: nothing("b5") }),
+    });
+    expect(html).not.toContain("Loose in the bins");
+    expect(render()).not.toContain("Loose in the bins");
+  });
+
+  it("is absent for a bin whose only loose contents is a waiting suggestion", () => {
+    const html = render({
+      looseContents: loose({
+        [BIN4]: {
+          ...nothing(BIN4),
+          suggestion: {
+            names: ["Power bank"],
+            note: null,
+            photoId: photo.id,
+            at: "2026-11-03T10:06:00.000Z",
+            on: "3 Nov 2026",
+          },
+        },
+      }),
+    });
+    expect(html).not.toContain("Loose in the bins");
+  });
+
+  it("draws no number, glyph or chip in a row", () => {
+    const rows = section(
+      render({
+        looseContents: loose({
+          [BIN4]: listed(BIN4, ["USB sticks \u00d76", "Power bank"], true),
+        }),
+      }),
+    );
+    expect(rows).not.toMatch(/type-qty/);
+    for (const word of ["stock-glyph", "data-chip", "Low", "Out"]) {
+      expect(rows).not.toContain(word);
+    }
+    expect(rows.match(/<svg/g)).toHaveLength(1);
+  });
+
+  it("keeps 'and n more' out of the part that is cut, and writes a short list whole", () => {
+    const bin = { id: BIN4, code: "B4XXXX", name: "Bin 4", place: "D1-E2" };
+    expect(
+      looseBinRow(bin, listed(BIN4, ["A", "B", "C", "D", "E"])),
+    ).toMatchObject({
+      detail: "A, B, C",
+      more: "and 2 more",
+      moreJoin: " ",
+      label: "Bin 4: A, B, C and 2 more",
+    });
+    const short = looseBinRow(bin, listed(BIN4, ["A", "B"]));
+    expect(short).toMatchObject({ detail: "A, B", label: "Bin 4: A, B" });
+    expect(short).not.toHaveProperty("more");
+  });
+
+  it("looseBinRow is null for a bin with nothing and a bin with a suggestion only", () => {
+    const bin = DRAWER_BINS[3];
+    if (!bin) throw new Error("fixture");
+    expect(looseBinRow(bin, nothing(bin.id))).toBeNull();
+    expect(looseBinRow(bin, listed(bin.id, ["Cables"]))).toMatchObject({
+      title: "Bin 4 \u00b7 D1-E2",
+      detail: "Cables",
+      label: "Bin 4: Cables",
+    });
   });
 });

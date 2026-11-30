@@ -104,6 +104,12 @@ export type StorePhotoInput = {
   itemId?: string;
   locationId?: string;
   intakeId?: string;
+  /**
+   * Read the barcodes and QR codes in the picture and keep their text (the
+   * default). A place's photo of loose contents turns it off: a code on a
+   * letter or a card in the drawer is not kept.
+   */
+  decode?: boolean;
 };
 
 export type OpenedPhoto = {
@@ -697,7 +703,8 @@ export async function storePhoto(
   await writeAtomically(resolveMediaPath(root, storageKey), normalised.jpeg);
   await writeAtomically(resolveMediaPath(root, thumbKey), normalised.thumb);
 
-  const decoded = await decodeBarcodes(normalised.jpeg);
+  const decoded =
+    input.decode === false ? [] : await decodeBarcodes(normalised.jpeg);
 
   let row: PhotoRow | undefined;
   try {
@@ -880,8 +887,11 @@ export async function listPhotos(
   return rows.map((row) => toInfo(row, primary));
 }
 
+/** The part of a photo row the file steps need. */
+type PhotoFiles = Pick<PhotoRow, "id" | "storageKey" | "thumbKey">;
+
 /** True when a row other than `row` names this storage key or thumb key. */
-async function filesShared(db: Database, row: PhotoRow): Promise<boolean> {
+async function filesShared(db: Database, row: PhotoFiles): Promise<boolean> {
   const others = await db
     .select({ id: photos.id })
     .from(photos)
@@ -898,7 +908,7 @@ async function filesShared(db: Database, row: PhotoRow): Promise<boolean> {
   return others.length > 0;
 }
 
-async function removeFiles(row: PhotoRow): Promise<void> {
+async function removeFiles(row: PhotoFiles): Promise<void> {
   const root = mediaDir();
   for (const key of [row.storageKey, row.thumbKey]) {
     let file: string;
@@ -934,9 +944,22 @@ export async function deletePhoto(
 ): Promise<{ filesRemoved: boolean }> {
   const row = await getRow(db, photoId);
   await db.delete(photos).where(eq(photos.id, photoId));
-  if (await filesShared(db, row)) return { filesRemoved: false };
+  return { filesRemoved: await removeFilesIfUnshared(db, row) };
+}
+
+/**
+ * Removes a deleted photo row's files unless another row names them (the same
+ * bytes are one pair of files). For a caller that deleted the row inside its
+ * own transaction and removes the files once that has committed. Returns
+ * whether the files were removed.
+ */
+export async function removeFilesIfUnshared(
+  db: Database,
+  row: PhotoFiles,
+): Promise<boolean> {
+  if (await filesShared(db, row)) return false;
   await removeFiles(row);
-  return { filesRemoved: true };
+  return true;
 }
 
 /**

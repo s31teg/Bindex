@@ -268,3 +268,68 @@ describe("the way in to merging and splitting", () => {
     expect(other).not.toContain(notice.text);
   });
 });
+
+describe("Loose contents on the box page (design-spec amendment 42)", () => {
+  const data = (lines: string[], hasPhoto = false) => ({
+    locationId: "b0b0b0b0-0000-4000-8000-000000000001",
+    lines,
+    rev: lines.length > 0 ? 1 : 0,
+    linesUpdatedAt: lines.length > 0 ? "2026-11-03T10:12:00.000Z" : null,
+    linesUpdatedOn: lines.length > 0 ? "3 Nov 2026" : null,
+    photo: hasPhoto
+      ? {
+          id: "22222222-2222-4222-8222-222222222222",
+          url: "/media/22222222-2222-4222-8222-222222222222/full.jpg",
+          thumbUrl: "/media/22222222-2222-4222-8222-222222222222/thumb.webp",
+          width: 1200,
+          height: 900,
+          addedAt: "2026-11-03T10:05:00.000Z",
+          addedOn: "3 Nov 2026",
+        }
+      : null,
+    suggestion: null,
+    reading: null,
+    editable: true,
+  });
+  const box = (
+    contents: ReturnType<typeof data>,
+    kept: CompartmentItem[] = [],
+  ) =>
+    render([compartment(0, [DRAWN(1)])], kept, {
+      looseContents: { vision: "on", data: contents },
+    });
+
+  it("is drawn exactly as before when the page gives it no loose contents", () => {
+    expect(render([compartment(0, [DRAWN(1)])])).not.toContain(
+      "Loose contents",
+    );
+  });
+
+  it("has the card, empty, with its sentence and buttons, just above the summary line", () => {
+    const html = box(data([]));
+    expect(html).toMatch(/<h2[^>]*>Loose contents<\/h2>/);
+    expect(html).toContain("Things kept here without counting");
+    expect(html).toContain("Take photo");
+    expect(html).toContain("Type a list");
+    expect(html.indexOf("Loose contents")).toBeLessThan(html.indexOf("1 part"));
+  });
+
+  it("with a list sits after 'Kept in the box itself' and before the summary line", () => {
+    const html = box(data(["Cables", "Cable ties"], true), [PLAIN(9)]);
+    const kept = html.indexOf("Kept in the box itself");
+    const own = html.indexOf(">Loose contents</h2>");
+    expect(kept).toBeGreaterThan(0);
+    expect(own).toBeGreaterThan(kept);
+    expect(html).toContain("Cable ties");
+    expect(html).toContain('aria-label="Open the photo of Box 06"');
+  });
+
+  it("a compartment's card is not a Loose contents card: none is drawn for a selected cell", () => {
+    const html = render([compartment(0, [DRAWN(1)])], [], {
+      initialCell: "A1",
+      looseContents: { vision: "on", data: data([]) },
+    });
+    // One card, the box's own: the compartment card is headed Compartment.
+    expect(html.match(/>Loose contents<\/h2>/g)).toHaveLength(1);
+  });
+});

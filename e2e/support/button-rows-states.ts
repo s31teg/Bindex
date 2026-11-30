@@ -10,6 +10,7 @@ import {
   type ItemMade,
   tag,
 } from "./data";
+import { putDrawnPhoto, putLooseList } from "./drawn";
 import { e2eEnv } from "./env";
 import { fakePrinter } from "./printer-control";
 import { type App, expect } from "./test";
@@ -37,6 +38,18 @@ export type Scene = {
   spare: Place;
   /** A box whose compartment B1-B2 is merged and holds two parts, for the split sheet. */
   merged: BoxMade;
+  /** A drawer with a grid and two bins: one with a drawn photo and a list, one with nothing. */
+  loosePlace: LooseMade;
+};
+
+type LooseMade = {
+  drawer: Place;
+  /** The bin with the drawn photo and the list. */
+  bin: Place;
+  /** A bin with no loose contents: the card's empty state. */
+  empty: Place;
+  /** The name that is on the bin's list and only there, for Inventory's search. */
+  line: string;
 };
 
 type Place = { id: string; code: string | null; name: string };
@@ -117,6 +130,7 @@ async function arrange(app: App): Promise<Scene> {
     rowSpan: 2,
     colSpan: 1,
   });
+  const loosePlace = await arrangeLoose(app, room.id, id);
   // A new bin starts at the height of the newest bin of any bin grid, so the
   // drawer above would leave 6U behind for every spec that runs after this one
   // in the shared database (the words of a toast, "Added Bin 1 at A1, 6U.").
@@ -133,7 +147,48 @@ async function arrange(app: App): Promise<Scene> {
   await app.api.post(`/api/v1/locations/${quiet.id}/bins`, {
     changes: [{ op: "add", rect: { col: 0, row: 0, across: 1, deep: 1 } }],
   });
-  return { room, box, part, fresh, plain, drawer, spare, merged };
+  return { room, box, part, fresh, plain, drawer, spare, merged, loosePlace };
+}
+
+/** A drawer with two bins, one of them with a drawn photo and the list "Solder wick <id>", "USB sticks", "SD cards". */
+async function arrangeLoose(
+  app: App,
+  parentId: string,
+  id: string,
+): Promise<LooseMade> {
+  const drawer = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Loose ${id}`,
+    parentId,
+  });
+  await app.api.post(`/api/v1/locations/${drawer.id}/grid`, {
+    across: 9,
+    deep: 6,
+  });
+  const made = await app.api.post<{ bins: Place[] }>(
+    `/api/v1/locations/${drawer.id}/bins`,
+    {
+      changes: [
+        {
+          op: "add",
+          rect: { col: 0, row: 0, across: 2, deep: 2 },
+          heightUnits: 6,
+        },
+        {
+          op: "add",
+          rect: { col: 3, row: 0, across: 2, deep: 2 },
+          heightUnits: 6,
+        },
+      ],
+    },
+  );
+  const [bin, empty] = made.bins;
+  if (!bin || !empty) throw new Error("the loose drawer's bins were not made");
+  const line = `Solder wick ${id}`;
+  const base = new URL(app.page.url()).origin;
+  await putDrawnPhoto(app.page, base, bin.id);
+  await putLooseList(app.page, base, bin.id, [line, "Spare fuses", "SD cards"]);
+  return { drawer, bin, empty, line };
 }
 
 /** A drawer with a 9 x 6 grid and bins like the sample's: four tall ones, two 1 x 1. */
@@ -918,6 +973,119 @@ export async function emptySplit(run: Run): Promise<void> {
     page.getByRole("status").filter({ hasText: "Split A2-B3 into 4 cells." }),
   ).toBeVisible();
   await rows.look(page, "the grid page after an empty compartment split");
+}
+
+/**
+ * 15. A bin's Loose contents card (design-spec amendment 42): empty at the foot,
+ * with a photo and a list, the list's sheet (M24), the photo's (M25), a line's
+ * (M26) and the dialog that asks before the photo is removed. This server has
+ * no key, so "Read the photo" is never drawn here (flow 93 draws it).
+ */
+export async function looseCard(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const { bin, empty } = scene.loosePlace;
+  const card = page.locator("#loose:visible");
+
+  await app.visit(`/places/${empty.code}`);
+  await expect(card.getByRole("button", { name: "Take photo" })).toBeVisible();
+  await rows.look(page, "a bin's empty Loose contents card");
+  await openAndLook(
+    run,
+    () => card.getByRole("button", { name: "Type a list" }).click(),
+    "a bin's Type a list sheet, empty",
+  );
+
+  await app.visit(`/places/${bin.code}`);
+  await expect(
+    card.getByRole("button", { name: `Open the photo of ${bin.name}` }),
+  ).toBeVisible();
+  await rows.look(page, "a bin's card with a photo and a list");
+  await openAndLook(
+    run,
+    () => card.getByRole("button", { name: "Edit list" }).click(),
+    "a bin's Edit list sheet",
+  );
+  await openAndLook(
+    run,
+    () =>
+      card
+        .getByRole("button", { name: scene.loosePlace.line, exact: true })
+        .click(),
+    "a line's sheet",
+  );
+  await card
+    .getByRole("button", { name: `Open the photo of ${bin.name}` })
+    .click();
+  const sheet = page.getByRole("dialog", { name: `Photo of ${bin.name}` });
+  await expect(sheet).toBeVisible();
+  await rows.look(page, "the photo sheet");
+  await sheet.getByRole("button", { name: "Remove photo" }).click();
+  const ask = page.getByRole("dialog", {
+    name: `Remove the photo of ${bin.name}?`,
+  });
+  await expect(ask).toBeVisible();
+  await rows.look(page, "the dialog that asks before the photo is removed");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toBeHidden();
+  await sheet.getByRole("button", { name: "Close" }).click();
+  await expect(sheet).toBeHidden();
+}
+
+/** 16. The drawer page with the bin's Loose contents part, and "Loose in the bins". */
+export async function looseDrawer(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const { drawer, bin, empty } = scene.loosePlace;
+  await app.visit(`/places/${drawer.code}`);
+  await expect(
+    page.getByRole("region", { name: "Loose in the bins" }),
+  ).toBeVisible();
+  await rows.look(page, "a drawer whose bins hold loose contents, at rest");
+  await app.visit(`/places/${drawer.code}?bin=${bin.code}`);
+  await expect(
+    page.getByRole("button", { name: `Open the photo of ${bin.name}` }),
+  ).toBeVisible();
+  await rows.look(page, "a drawer, a bin with loose contents chosen");
+  await app.visit(`/places/${drawer.code}?bin=${empty.code}`);
+  await expect(
+    page.getByRole("button", { name: `Take photo of ${empty.name}` }),
+  ).toBeVisible();
+  await rows.look(page, "a drawer, a bin with nothing loose chosen");
+  await openAndLook(
+    run,
+    () =>
+      page
+        .getByRole("button", { name: `Type a list for ${empty.name}` })
+        .click(),
+    "a drawer's bin card, Type a list",
+  );
+}
+
+/**
+ * 17. Inventory with a place found by a name on its list, then the place's page
+ * it opens, with the found line marked. The phone's Inventory has no Button of
+ * its own to measure (its rows are links), so it is looked at only where one is
+ * drawn; the page the row opens always is.
+ */
+export async function looseInventory(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  const { bin, line } = scene.loosePlace;
+  await app.visit(`/inventory?q=${encodeURIComponent(line)}`);
+  const places = page.getByRole("list", { name: "Places with loose contents" });
+  await expect(places).toBeVisible();
+  const buttons = page.locator("[data-size]:visible, [data-stepper]:visible");
+  if ((await buttons.count()) > 0) {
+    await rows.look(page, "Inventory with a place found by its list");
+  }
+  await places.getByRole("link").first().click();
+  await expect(page).toHaveURL(new RegExp(`/places/${bin.code}\\?find=`));
+  await app.hydrated();
+  await expect(
+    page.locator("#loose:visible").getByRole("button", { name: line }),
+  ).toHaveAttribute("aria-current", "true");
+  await rows.look(page, "a bin's card with the found line marked");
 }
 
 export { ButtonRows };

@@ -2054,3 +2054,38 @@ describe("turning sign-in off: what the documents say is what the code does", ()
     }
   });
 });
+
+describe("loose contents (design-spec amendment 42)", () => {
+  it("says in the README that a place's photo is sent only when you press Read the photo", () => {
+    const readme = read("README.md");
+    expect(readme).toContain("only when you press Read the photo");
+    expect(readme).toContain("### Loose contents");
+    // The sentence that sets up the section's picture, and the picture, are drawn ones.
+    expect(readme).toContain("docs/screenshots/loose-contents-phone.png");
+    expect(readme).toContain("Loose contents are never counted");
+  });
+
+  it("lists Read the photo among what Bindex sends out, in SECURITY.md", () => {
+    const security = read("SECURITY.md");
+    expect(security).toContain("press Read the photo on a place");
+    expect(security).toContain("The Anthropic API");
+  });
+
+  it("has amendment 42 in the design manual, after amendment 41", () => {
+    const spec = read("design/design-spec.md");
+    expect(spec).toMatch(/^42\. \*\*Loose contents:/m);
+    expect(spec.indexOf("\n42. **Loose contents:")).toBeGreaterThan(
+      spec.indexOf("\n41. **"),
+    );
+    expect(spec).toMatch(/^#{3,4} 7\.34 Place row/m);
+    expect(spec).toMatch(/^#{3,4} 7\.35 Checklist with Save/m);
+  });
+
+  it("has the loose contents screens in screens.md", () => {
+    const screens = read("design/screens.md");
+    for (const id of ["M23", "M24", "M25", "M26", "D7"]) {
+      expect(screens, id).toMatch(new RegExp(`^### ${id} `, "m"));
+    }
+    expect(screens).toContain("### Sample data for the loose contents screens");
+  });
+});

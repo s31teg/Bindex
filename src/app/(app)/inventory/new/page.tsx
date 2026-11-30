@@ -11,6 +11,7 @@ import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { resolveCode } from "@/server/services/codes";
 import { getTree } from "@/server/services/locations";
+import { looseLineOf } from "../loose-results";
 import { createItemAction } from "./actions";
 
 export const metadata: Metadata = { title: "Add item" };
@@ -59,6 +60,20 @@ async function NewItem({
   ]);
   const defaults = emptyForm(kind);
   if (resolved?.type === "location") defaults.locationId = resolved.locationId;
+  // Made from a line of a place's loose contents: the name and the count come with the link.
+  const name = one(params.name).trim().slice(0, 200);
+  if (name) defaults.name = name;
+  const qty = /^\d{1,3}$/.test(one(params.qty)) ? Number(one(params.qty)) : 0;
+  if (qty >= 1) defaults.quantity = String(qty);
+  const fromLoose = await looseLineOf(
+    db,
+    resolved?.type === "location" ? resolved.locationId : null,
+    one(params.loose),
+  );
+  const placeName =
+    resolved?.type === "location"
+      ? flattenPlaces(tree).find((p) => p.id === resolved.locationId)?.name
+      : undefined;
   // Opened from a place's page: Back and Cancel return there.
   const fromPlace = resolved?.type === "location" ? resolved.code : undefined;
   const back = fromPlace ? `/places/${fromPlace}` : "/inventory";
@@ -83,6 +98,12 @@ async function NewItem({
               </Link>
             </p>
           )}
+          {fromLoose && placeName && (
+            <p className="type-small m-0 mb-4 text-muted">
+              Making “{fromLoose.line}” from the list of {placeName} an item.
+              The line leaves the list when you save.
+            </p>
+          )}
           <ItemForm
             action={createItemAction}
             mode="create"
@@ -90,6 +111,7 @@ async function NewItem({
             places={flattenPlaces(tree)}
             cancelHref={back}
             fromPlace={fromPlace}
+            fromLoose={fromLoose ?? undefined}
           />
         </>
       }

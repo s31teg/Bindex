@@ -5,7 +5,9 @@ import {
   categoryItems,
   chipItems,
   narrowingLine,
+  noCountedItemsLine,
   noResultsFor,
+  resultsText,
   sizeItems,
   tableLegends,
   tooManyLine,
@@ -351,6 +353,28 @@ describe("tooManyLine", () => {
     );
     expect(tooManyLine(812, "Machine screws", { q: "m5", size: "M5" })).toBe(
       base,
+    );
+  });
+});
+
+describe("resultsText", () => {
+  it("counts items as it always did", () => {
+    expect(resultsText(0)).toBe("0 results");
+    expect(resultsText(1)).toBe("1 result");
+    expect(resultsText(12)).toBe("12 results");
+  });
+
+  it("adds the places of the Loose contents block", () => {
+    expect(resultsText(2, 1)).toBe("3 results");
+    expect(resultsText(0, 1)).toBe("1 result");
+    expect(resultsText(0, 2)).toBe("2 results");
+  });
+});
+
+describe("noCountedItemsLine", () => {
+  it("names the search", () => {
+    expect(noCountedItemsLine("power bank")).toBe(
+      "No counted items match \u201cpower bank\u201d.",
     );
   });
 });

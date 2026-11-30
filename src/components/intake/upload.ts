@@ -9,13 +9,25 @@ export type UploadedPhoto = {
   decoded: { format: string; text: string }[];
 };
 
-type UploadOptions = {
-  file: Blob & { name?: string };
-  intakeId: string;
+type UploadCallbacks = {
   onProgress?: (fraction: number) => void;
   /** Called before each retry, with the failure that caused it. */
   onRetry?: (attempt: number, message: string) => void;
 };
+
+type UploadOptions = UploadCallbacks & {
+  file: Blob & { name?: string };
+  intakeId: string;
+};
+
+type PlaceUploadOptions = UploadCallbacks & {
+  file: Blob & { name?: string };
+  /** The place's id (the route takes an id, not a short code). */
+  locationId: string;
+};
+
+/** The form fields that tell the server where the photo goes. */
+type Target = { intakeId: string } | { locationId: string };
 
 function messageFrom(body: unknown, fallback: string): string {
   const message = (body as { error?: { message?: unknown } } | null)?.error
@@ -36,12 +48,22 @@ export function isRetryableStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500;
 }
 
-function post(options: UploadOptions): Promise<UploadedPhoto> {
+function post(
+  options: UploadCallbacks & { file: Blob & { name?: string } },
+  target: Target,
+): Promise<UploadedPhoto & { replacedPhotoId?: string | null }> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.set("file", options.file, options.file.name ?? "photo.jpg");
-    form.set("intakeId", options.intakeId);
-    form.set("kind", "packaging");
+    if ("intakeId" in target) {
+      form.set("intakeId", target.intakeId);
+      form.set("kind", "packaging");
+    } else {
+      // A place's photo replaces the one it has (design-spec amendment 42).
+      form.set("locationId", target.locationId);
+      form.set("kind", "location");
+      form.set("replace", "true");
+    }
 
     const request = new XMLHttpRequest();
     request.open("POST", "/api/v1/photos");
@@ -54,7 +76,11 @@ function post(options: UploadOptions): Promise<UploadedPhoto> {
     request.onload = () => {
       if (request.status >= 200 && request.status < 300) {
         options.onProgress?.(1);
-        resolve(request.response as UploadedPhoto);
+        resolve(
+          request.response as UploadedPhoto & {
+            replacedPhotoId?: string | null;
+          },
+        );
         return;
       }
       reject(
@@ -87,7 +113,26 @@ export function uploadPhoto(options: UploadOptions): Promise<UploadedPhoto> {
   return withRetries(
     () => {
       options.onProgress?.(0);
-      return post(options);
+      return post(options, { intakeId: options.intakeId });
+    },
+    {
+      onRetry: (attempt, error) => options.onRetry?.(attempt, error.message),
+    },
+  );
+}
+
+/**
+ * Uploads a place's photo (`replace=true`, `kind=location`): it becomes the
+ * place's photo and the one it replaces is deleted. Progress and retries as
+ * `uploadPhoto`. The answer names the photo it replaced, when there was one.
+ */
+export function uploadPlacePhoto(
+  options: PlaceUploadOptions,
+): Promise<UploadedPhoto & { replacedPhotoId?: string | null }> {
+  return withRetries(
+    () => {
+      options.onProgress?.(0);
+      return post(options, { locationId: options.locationId });
     },
     {
       onRetry: (attempt, error) => options.onRetry?.(attempt, error.message),

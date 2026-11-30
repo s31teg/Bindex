@@ -110,6 +110,40 @@ describe("holdingText", () => {
   });
 });
 
+describe("holdingText with loose contents", () => {
+  const none = { itemCount: 0, lowCount: 0, outCount: 0 };
+
+  it("says Loose contents where it said Empty", () => {
+    expect(holdingText({ ...none, hasLoose: true })).toBe("Loose contents");
+    expect(holdingText({ ...none, hasLoose: false })).toBe("Empty");
+  });
+
+  it("says loose contents after the bins where it said no items", () => {
+    expect(holdingText({ ...none, binCount: 12, hasLoose: true })).toBe(
+      "12 bins · loose contents",
+    );
+    expect(holdingText({ ...none, binCount: 1, hasLoose: true })).toBe(
+      "1 bin · loose contents",
+    );
+    expect(holdingText({ ...none, binCount: 12 })).toBe("12 bins · no items");
+  });
+
+  it("leaves a place with counted items as it was", () => {
+    expect(
+      holdingText({ itemCount: 9, lowCount: 1, outCount: 2, hasLoose: true }),
+    ).toBe("9 items · 1 low · 2 out");
+    expect(
+      holdingText({
+        itemCount: 3,
+        lowCount: 0,
+        outCount: 0,
+        binCount: 2,
+        hasLoose: true,
+      }),
+    ).toBe("2 bins · 3 items");
+  });
+});
+
 describe("links and tiles", () => {
   it("links by short code, falling back to the id", () => {
     expect(placeHref({ code: "AZEQDG", id: "x" })).toBe("/places/AZEQDG");

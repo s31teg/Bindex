@@ -43,6 +43,7 @@ import {
   MAX_PHOTO_BYTES,
   openPhoto,
   PhotoTooLargeError,
+  removeFilesIfUnshared,
   resolveMediaPath,
   setPrimaryPhoto,
   storageKeysFor,
@@ -726,6 +727,36 @@ describe("deletePhoto", () => {
     });
     expect(await deletePhoto(t.db, photo.id)).toEqual({ filesRemoved: false });
     expect(await filesOnDisk()).toHaveLength(2);
+  });
+});
+
+describe("removeFilesIfUnshared", () => {
+  it("removes the files of a row that is gone, and keeps them while another row names them", async () => {
+    const photo = await storePhoto(t.db, { bytes: await makeJpeg() });
+    const row = await rowFor(photo.id);
+    const other = await t.db
+      .insert(photos)
+      .values({
+        sha256: "e".repeat(64),
+        storageKey: row.storageKey,
+        thumbKey: row.thumbKey,
+        mime: row.mime,
+        width: row.width,
+        height: row.height,
+        bytes: row.bytes,
+      })
+      .returning();
+    // The row the caller deleted in its own transaction: another row still
+    // names the files, so they stay.
+    await t.db.delete(photos).where(eq(photos.id, row.id));
+    expect(await removeFilesIfUnshared(t.db, row)).toBe(false);
+    expect(await filesOnDisk()).toHaveLength(2);
+    // Once no row names them they go.
+    await t.db.delete(photos).where(eq(photos.id, other[0]?.id ?? ""));
+    expect(await removeFilesIfUnshared(t.db, row)).toBe(true);
+    expect(await filesOnDisk()).toEqual([]);
+    // Nothing left to remove is not an error.
+    expect(await removeFilesIfUnshared(t.db, row)).toBe(true);
   });
 });
 

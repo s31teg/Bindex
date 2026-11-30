@@ -1084,7 +1084,7 @@ async function assertEmptyOfStock(tx: Database, bin: Location): Promise<void> {
   );
 }
 
-/** Whether anything refers to the bin: stock, ledger, a check, a printed label, a photo, a child. */
+/** Whether anything refers to the bin: stock, ledger, a check, a printed label, a photo, a list of loose contents, a child. */
 async function isInUse(tx: Database, binId: string): Promise<boolean> {
   const [row] = rowsOf<{ used: boolean }>(
     await tx.execute(sql`
@@ -1096,6 +1096,8 @@ async function isInUse(tx: Database, binId: string): Promise<boolean> {
         or exists (select 1 from label_print_jobs
                     where location_id = ${binId} and status <> 'cancelled')
         or exists (select 1 from photos where location_id = ${binId})
+        or exists (select 1 from loose_contents
+                    where location_id = ${binId} and cardinality(lines) > 0)
         or exists (select 1 from locations where parent_id = ${binId})
       ) as used
     `),

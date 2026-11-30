@@ -210,3 +210,19 @@ describe("signInOff", () => {
     await clearSetting(t.db, "signInOff");
   });
 });
+
+describe("visionCreditProblemAt", () => {
+  it("accepts an ISO datetime and refuses other text", async () => {
+    const at = "2026-11-03T10:12:00.000Z";
+    expect(await setSetting(t.db, "visionCreditProblemAt", at)).toBe(at);
+    expect(await getSetting(t.db, "visionCreditProblemAt")).toBe(at);
+    for (const bad of ["", "yesterday", "2026-11-03", "12345"]) {
+      await expect(
+        setSetting(t.db, "visionCreditProblemAt", bad),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await getSetting(t.db, "visionCreditProblemAt")).toBe(at);
+    await clearSetting(t.db, "visionCreditProblemAt");
+    expect(await getSetting(t.db, "visionCreditProblemAt")).toBeUndefined();
+  });
+});

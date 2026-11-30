@@ -54,3 +54,31 @@ describe("the store-link card of the item form", () => {
     expect(html).toContain('value="20"');
   });
 });
+
+describe("the item form made from a line of loose contents", () => {
+  const renderFrom = (fromLoose?: { placeId: string; line: string }) =>
+    renderToStaticMarkup(
+      <ItemForm
+        action={async () => ({ status: "idle" })}
+        defaults={emptyForm("part")}
+        places={[]}
+        mode="create"
+        cancelHref="/places/B4B4B4"
+        fromPlace="B4B4B4"
+        fromLoose={fromLoose}
+      />,
+    );
+
+  it("posts the place and the line in two hidden fields", () => {
+    const html = renderFrom({ placeId: "place-id", line: "USB sticks ×6" });
+    expect(html).toContain('name="fromLoosePlace" value="place-id"');
+    expect(html).toContain('name="fromLooseLine" value="USB sticks ×6"');
+  });
+
+  it("posts neither when the item is not made from a line", () => {
+    const html = renderFrom();
+    expect(html).not.toContain("fromLoosePlace");
+    expect(html).not.toContain("fromLooseLine");
+    expect(html).toContain('name="fromPlace"');
+  });
+});

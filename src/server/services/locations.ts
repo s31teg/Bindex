@@ -1,5 +1,6 @@
 import "server-only";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { PgTransaction } from "drizzle-orm/pg-core";
 import { parseCode } from "@/lib/codes";
 import type { LocationKind } from "@/lib/domain";
 import {
@@ -25,6 +26,7 @@ import {
   items,
   labelPrintJobs,
   locations,
+  photos,
   publicCodes,
   stock,
   stockCheckLines,
@@ -2511,6 +2513,9 @@ const asOccupancy = (r: RemovalReasons): Occupancy => ({
 const onlyAssigned = (r: RemovalReasons) =>
   r.assigned && !r.onHand && !r.history && !r.check && !r.label;
 
+/** The last sentence of the delete text when something in the subtree has a photo or a list. */
+const LOOSE_GOES_TOO = " Its photos and lists of loose contents go with it.";
+
 async function removalStateOf(
   tx: Database,
   loc: Location,
@@ -2533,6 +2538,19 @@ async function removalStateOf(
     .from(stock)
     .where(and(inArray(stock.locationId, ids), sql`${stock.qty} = 0`));
   const assignedItems = Number(assignedRow?.n ?? 0);
+
+  // A photo or a list of loose contents anywhere in the subtree goes with a
+  // delete; it never blocks one, nor an archive.
+  const [looseRow] = rowsOf<{ found: boolean }>(
+    await tx.execute(sql`
+      select (
+        exists (select 1 from locations where id in (${idList(ids)}) and photo_id is not null)
+        or exists (select 1 from loose_contents
+                    where location_id in (${idList(ids)}) and cardinality(lines) > 0)
+      ) as found
+    `),
+  );
+  const hasLooseContents = looseRow?.found === true;
 
   const ownOccupancy = occupancy.get(loc.id) ?? null;
   const insideIds = [...occupancy.keys()].filter((oid) => oid !== loc.id);
@@ -2670,7 +2688,9 @@ async function removalStateOf(
       refusal,
       delete: why
         ? `${loc.name} cannot be deleted because ${why}. ${advice}`
-        : "Delete removes it and every place inside it. This cannot be undone.",
+        : `Delete removes it and every place inside it. This cannot be undone.${
+            hasLooseContents ? LOOSE_GOES_TOO : ""
+          }`,
       deleteWhy: why ? `${loc.name} cannot be deleted because ${why}.` : null,
       archive: archiveSentence,
     },
@@ -2741,7 +2761,7 @@ export async function deleteLocation(
   db: Database,
   id: string,
 ): Promise<{ deleted: number }> {
-  return inTransaction(db, async (tx) => {
+  const { result, freed } = await inTransaction(db, async (tx) => {
     const loc = await requireLocation(tx, id);
     if (loc.kind === "compartment") await assertCompartmentCanGo(tx, loc);
     const state = await removalStateOf(tx, loc);
@@ -2759,6 +2779,26 @@ export async function deleteLocation(
       });
     }
     const sub = await subtreeOf(tx, id);
+    // The photos of the places going: a row is deleted when nothing else uses
+    // it (no item, no draft, no place outside the subtree). One an item also
+    // has stays; the foreign key detaches it from the place. The loose
+    // contents rows go by the foreign key's cascade.
+    const subIds = sub.map((s) => s.id);
+    const freed = await tx
+      .delete(photos)
+      .where(
+        sql`${photos.locationId} in (${idList(subIds)})
+          and ${photos.itemId} is null and ${photos.intakeId} is null
+          and not exists (select 1 from items where items.primary_photo_id = ${photos.id})
+          and not exists (select 1 from locations
+                           where locations.photo_id = ${photos.id}
+                             and locations.id not in (${idList(subIds)}))`,
+      )
+      .returning({
+        id: photos.id,
+        storageKey: photos.storageKey,
+        thumbKey: photos.thumbKey,
+      });
     // Deepest first: the parent reference restricts deleting a parent early.
     const depths = [...new Set(sub.map((s) => s.depth))].sort((a, b) => b - a);
     for (const depth of depths) {
@@ -2769,8 +2809,18 @@ export async function deleteLocation(
         ),
       );
     }
-    return { deleted: sub.length };
+    return { result: { deleted: sub.length }, freed };
   });
+  // Their files go once the delete has committed. Inside a caller's own
+  // transaction the hourly clean-up removes them (the rows are gone by then).
+  if (freed.length > 0 && !(db instanceof PgTransaction)) {
+    // Loaded here and not at the top: media.ts needs the native sharp module,
+    // which the admin command-line bundle must not load for its other commands
+    // (scripts/cli/bundle.test.ts), and it reaches this file through the demo data.
+    const { removeFilesIfUnshared } = await import("./media");
+    for (const row of freed) await removeFilesIfUnshared(db, row);
+  }
+  return result;
 }
 
 // --- Reads -------------------------------------------------------------------

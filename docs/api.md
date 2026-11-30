@@ -10,6 +10,7 @@ All examples use the placeholder host `bindex.example.com` and fake tokens that 
 - [Stock](#stock)
 - [Availability](#availability)
 - [Locations](#locations)
+- [Loose contents](#loose-contents)
 - [Stock checks](#stock-checks)
 - [Intake from a packaging photo](#intake-from-a-packaging-photo)
 - [Photos](#photos)
@@ -886,7 +887,7 @@ curl -X PATCH https://bindex.example.com/api/v1/locations/19T337 \
 
 ### `DELETE /locations/{idOrCode}` (write)
 
-Deletes a place and everything beneath it, but only when nothing in that subtree has a stock row, any stock history or a stock check (the cells a merge hid count: a used one blocks deleting its box). Otherwise `409`. A compartment that covers hidden cells (`A3-B4 covers the hidden cells B3, A4 and B4. Split it first.`) and a hidden cell itself (`B3 is part of A3-B4. Split A3-B4 first`) are refused with `409`. The `message` names what blocks it, the place's own reasons first and then the places inside it, and ends with the next step that works:
+Deletes a place and everything beneath it, but only when nothing in that subtree has a stock row, any stock history or a stock check (the cells a merge hid count: a used one blocks deleting its box). Otherwise `409`. A place's photos and lists of loose contents are deleted with it; they never block a delete. A compartment that covers hidden cells (`A3-B4 covers the hidden cells B3, A4 and B4. Split it first.`) and a hidden cell itself (`B3 is part of A3-B4. Split A3-B4 first`) are refused with `409`. The `message` names what blocks it, the place's own reasons first and then the places inside it, and ends with the next step that works:
 
 - A blocker is described as "it holds stock" (a quantity above 0), "it has an item assigned to it" (a stock row at quantity 0), "it has stock history", "it has a stock check" or, for a bin of a Gridfinity grid, "it has a printed label" (a print that was not cancelled: the printed code must keep opening the bin, so it is archived, never deleted; a drawer holding such a bin is refused the same way). Organiser boxes and other places with a printed label are deleted as before. **A limit:** the guard looks at the bin's parent as it is now. A bin whose label was printed and that was then moved to a plain place, or whose drawer's grid was removed after it was lifted off, is a plain box again and is deleted like any box that never held stock; its printed code then opens nothing. The place itself is not counted among the places inside it: `it has a stock check, and 1 place in it has stock history (Box 05 / A1)`.
 - The places inside are listed by path, the first 5, then `; ...`. When they differ, the message names every reason found: `3 places in it hold stock, have stock history or have an item assigned to them (Office / A; Office / B; Office / C)`.
@@ -1031,7 +1032,7 @@ Changes the bins of a Gridfinity grid. The body is `{"changes": [...]}` (at most
 | `liftOut` | `binId`, optional `size` | Clears the position; the bin stays in the place with its stock. `size` (`{across, deep}`, units) is the footprint it keeps off the grid; undo answers use it. |
 | `remove` | `binId`, optional `size` | Archives the bin (never deletes it) and clears its position; its label still opens it. Refused while it holds stock above 0 (`Bin 1 still holds 2.5 mm hex driver. Put it in another bin first.`) or an open stock check covers it. `size` is the footprint it keeps while removed (undo answers use it). |
 | `restore` | `binId`, optional `rect`, optional `ifTaken`, optional `size` | Brings a removed bin back, at `rect` when given; `size` is the footprint it has when it comes back off the grid. Refused while an open stock check covers the drawer (`A stock check of Drawer 2 is open. Finish or abandon it, then put the bin back.`), as a remove is. When those units are taken, `ifTaken: "offGrid"` (the default) leaves it off the grid and says so in `notes`; `"refuse"` is `409`. |
-| `delete` | `binId` | Deletes a bin that has no stock row, movement, check line or check, no photo, no place inside and no printed label (a cancelled print does not count). It is for the undo of an add; anything else is `409` (`Bin 1 is in use now. Lift it out or remove it instead.`). |
+| `delete` | `binId` | Deletes a bin that has no stock row, movement, check line or check, no photo, no list of loose contents, no place inside and no printed label (a cancelled print does not count). It is for the undo of an add; anything else is `409` (`Bin 1 is in use now. Lift it out or remove it instead.`). |
 | `setHeight` | `binId`, `heightUnits` | Sets the height (1 to 30) or clears it (`null`). Writes no movement and no position. |
 
 A position is `rect`: `{ "col", "row", "across", "deep" }` in **units of 42 mm** from the back-left corner, 0-based, each a multiple of 0.5 (a bin 1 across and 5 deep at the back-left is `{"col": 0, "row": 0, "across": 1, "deep": 5}`; the right half of unit F3 is `{"col": 5.5, "row": 2, "across": 0.5, "deep": 1}`). Anything else is `400` (`Positions and sizes are in units of 42 mm, in steps of 0.5.`), a rectangle outside the grid is `400` (`A1-A7 does not fit: the grid is 6 units front to back.`), and a bin over another is `409` (`Bin 4 does not fit at D4-E5: Bin 3 is in the way.`); a negative position or a size of 0 is `400` in units (`A position is 0 units or more, in units of 42 mm.`, `A size is more than 0 units, in units of 42 mm.`); a grid one unit across or deep says `1 unit`, not `1 units`. Several changes in one call see each other, and every position that changes is cleared before any is set, so two bins can swap places in one call. `heightUnits` is a whole number from 1 to 30 or `null`. An organiser box is `400` (`Box 01 is an organiser box; change its compartments with Merge or split.`), a place with no grid is `400` (`Drawer 2 has no grid. Add a grid first.`), an archived place is `409`. Two requests at once cannot leave a bin outside the grid or two over one cell: the loser is refused, with `That place on the grid is taken now; try again.` (`409`) if the database's index is what caught it. Every body is a strict object, so a misspelt field is `400`.
@@ -1093,6 +1094,41 @@ curl https://bindex.example.com/api/v1/codes/afkapv -H "Authorization: Bearer bd
 ```
 
 For an item code, `type` is `"item"` and `item` holds the full item. `404` when nothing carries the code.
+
+## Loose contents
+
+Things a place holds that are not counted: one photo and a list of names (design-spec amendment 42). A compartment has none. Loose contents are not stock: no quantity, no movement, no line in a stock check, nothing on a label. The photo is the place's `photoId`: set it with `POST /photos` and `replace=true`, remove it with `DELETE /locations/{idOrCode}/photo`.
+
+### `GET /locations/{idOrCode}/loose-contents` (read)
+
+```json
+{ "locationId": "...", "lines": ["Power bank", "USB sticks"], "rev": 3,
+  "linesUpdatedAt": "2026-11-03T10:12:00.000Z",
+  "photo": { "id": "...", "url": "/media/.../full.jpg", "thumbUrl": "/media/.../thumb.webp", "width": 2048, "height": 1536, "addedAt": "2026-11-03T10:05:00.000Z" },
+  "suggestion": null, "reading": null, "editable": true }
+```
+
+`suggestion` is `{ "names": [...], "note": null, "photoId": "...", "at": "..." }` while a reading of the current photo waits to be reviewed; `note` is null, `too_dark`, `blurred` or `nothing_seen`. A suggestion is never part of `lines` and never found by a search. `reading` is `{ "startedAt": "..." }` while a reading runs. `editable` is false for a compartment, an archived place and a place inside one.
+
+### `PUT /locations/{idOrCode}/loose-contents` (write)
+
+Body `{ "lines": [...], "rev": 3, "reviewed": "..." }` replaces the list. Each line is cleaned (control characters become spaces, runs of spaces one space, trimmed); empty lines and a line equal to an earlier one, ignoring case, are dropped. At most 50 lines of 80 characters. `rev` is the `rev` the list was read at: when the list changed since, the answer is `409` with `details: { "reason": "loose-changed", "rev": 4, "lines": [...] }` and nothing is saved. `reviewed`, optional, is the `at` of the suggestion the new list was made from; when that suggestion still waits, it is cleared. Answer: the new contents. `400` for a compartment and over a limit; `409` "Unarchive Bin 4 to change its photo or list." for an archived place.
+
+### `POST /locations/{idOrCode}/loose-contents/read` (write)
+
+Sends the place's photo to the Anthropic API and keeps the names Claude suggests as the waiting `suggestion`. Nothing else starts a reading. It needs `ANTHROPIC_API_KEY` and the `write` scope, because it spends the account's credit. What is sent: that one photo, reduced to 1568 px on the long edge, without metadata, and a fixed request for plain names of the things in it, never any text, number or name seen in it; nothing else from the inventory. The call waits for the answer, up to a minute, and answers the contents; the suggestion is kept even when the caller has gone. `400` "Take a photo of Bin 4 first."; `409` with `details.reason` `"reading"` while another reading of the place runs (one less than 3 minutes old); `503` `unavailable` with `details.reason` (`disabled`, `bad_photo`, `refusal`, `timeout`, `api`, `invalid`), and `details.credit: true` when Anthropic said the account has no credit.
+
+### `DELETE /locations/{idOrCode}/loose-contents/suggestion` (write)
+
+Dismisses the waiting suggestion. Answer: the contents.
+
+### `DELETE /locations/{idOrCode}/photo` (write)
+
+Removes the place's photo: the row and its files are deleted, unless the photo is also an item's or a draft's (then it is only detached). The list stays. Answer `{ "removedPhotoId": "..." }`, or `{ "removedPhotoId": null }` when the place had no photo.
+
+### `GET /loose-contents` (read)
+
+Query `q` (1 to 200 characters), `locationId` (an id or code: that place and everything beneath it), `limit` (1 to 50, default 20). The places whose list has a line that matches: every word of `q` in the line, the last as a prefix and a plural also finding its singular, as `GET /items` matches a name (`text`), or a line spelled like `q` (`similar`). Archived places and places inside them are left out. Answer `{ "items": [...], "nextCursor": null }`; each hit is `{ "location": { "id", "code", "name", "kind", "path", "pathText", "shortPath" }, "matched": ["Power bank"], "lineCount": 5, "photo": { "id", "url", "thumbUrl", "addedAt" } | null, "match": "text" | "similar" }`, text before similar, then the best match, then shallower places, then the path.
 
 ## Stock checks
 
@@ -1339,6 +1375,8 @@ Photos are handled by their own endpoint because they are uploaded as multipart 
 ### `POST /photos` (write)
 
 Multipart form data with a `file` field (JPEG, PNG or WebP, up to 15 MB; iPhone HEIC is refused with a message on how to export JPEG) and optional `kind` (`packaging`, `item`, `location`, `other`), `itemId`, `locationId` or `intakeId` to attach it. The server removes metadata (including GPS), rotates by orientation, scales to at most 2048 px and makes a thumbnail. Identical bytes are stored once, and a stored photo is never moved: uploading the same picture for a second item (or place) answers `409` with `error.details` naming the existing attachment (`photoId`, `itemId`, `locationId`, `intakeId`), and the first owner keeps its photo. An intake refuses a picture that already belongs to an item, a place or another open draft in the same way. Uploading it again for the same target is fine.
+
+`replace=true` with `locationId` (and no `itemId` or `intakeId`) makes the photo the place's photo, `photoId` of the place. The photo it replaces is deleted, row and files, unless it is also an item's or a draft's photo, when it is only detached from the place; the place's waiting suggestion (see Loose contents) is cleared. The answer adds `replacedPhotoId`. A photo uploaded for a place only (a `locationId` and no `itemId` or `intakeId`), with or without `replace`, is not read for barcodes or QR codes (a code on a letter or a card in the drawer is not kept): its `decoded` is always `[]`. A compartment is `400` ("A compartment has no photo of its own. Give its box one."), an archived place, or one inside an archived place, `409`. `replace` without a `locationId`, with an `itemId` or `intakeId`, or with a `kind` other than `location` is `400` ("replace takes a locationId and nothing else").
 
 ```sh
 curl -X POST https://bindex.example.com/api/v1/photos \

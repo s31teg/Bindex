@@ -6,7 +6,8 @@ import {
   gridDescription,
   gridUnitsRowsByCols,
 } from "@/lib/bin-grid";
-import { gridKind, isBinGrid } from "@/lib/grid";
+import { formatPath, gridKind, isBinGrid } from "@/lib/grid";
+import { formatLooseDate } from "@/lib/loose";
 import { NotFoundError } from "@/server/errors";
 import {
   type AvailabilityLine,
@@ -21,9 +22,16 @@ import {
 } from "@/server/services/items";
 import {
   getContents,
+  getPaths,
   getTree,
   type TreeNode,
 } from "@/server/services/locations";
+import {
+  getLooseFor,
+  type LooseContents,
+  type LooseHit,
+  searchLooseContents,
+} from "@/server/services/loose-contents";
 import { lowStock, MAX_QUANTITY, reorderList } from "@/server/services/stock";
 import {
   cursorField,
@@ -87,6 +95,151 @@ function itemLine(item: {
     : " (no place yet)";
   const flag = item.state === "ok" ? "" : ` ${item.state.toUpperCase()}`;
   return `- ${code}${quote(item.name)}${spec}: ${item.quantity} ${quote(item.unit, 40)}${flag}${where}`;
+}
+
+/** The heading of the block of places that keep things by name without counting them. */
+const LOOSE_HEAD = "Loose contents (listed by the owner, not counted):";
+
+/** At most this many places with loose contents in one answer of get_location_contents. */
+const MAX_LOOSE_PLACES = 50;
+/** At most this many places in the `places` of one search_parts answer. */
+const MAX_PLACE_HITS = 10;
+
+/** " (photo added 3 Nov 2026)" or nothing. */
+const photoNote = (addedAt: string | null) =>
+  addedAt ? `photo added ${formatLooseDate(addedAt)}` : null;
+
+/** A place that matched, as the answer gives it. */
+function placeHit(hit: LooseHit) {
+  return {
+    location: {
+      id: hit.location.id,
+      code: hit.location.code,
+      name: hit.location.name,
+      kind: hit.location.kind,
+      path: hit.location.pathText,
+    },
+    matched: hit.matched,
+    lineCount: hit.lineCount,
+    photoAddedAt: hit.photo?.addedAt ?? null,
+  };
+}
+
+/** `- [B4K9QX] "<path>": "Power bank" (5 things listed; photo added 3 Nov 2026)` */
+function placeHitLine(hit: LooseHit): string {
+  const code = hit.location.code ? `[${hit.location.code}] ` : "";
+  const notes = [
+    `${plural(hit.lineCount, "thing")} listed`,
+    photoNote(hit.photo?.addedAt ?? null),
+  ].filter((note) => note !== null);
+  return `- ${code}${quote(hit.location.pathText, 200)}: ${hit.matched.map((line) => quote(line)).join(", ")} (${notes.join("; ")})`;
+}
+
+type LoosePlace = {
+  location: {
+    id: string;
+    code: string | null;
+    name: string;
+    kind: TreeNode["kind"];
+    path: string;
+  };
+  lines: string[];
+  photoAddedAt: string | null;
+};
+
+/**
+ * The loose contents of a place and, when `recursive`, of every live place
+ * beneath it: the place first, then the others by path. A place that is
+ * archived, or inside an archived one, has none to show.
+ */
+async function looseContentsOf(
+  db: ToolEnv["db"],
+  place: {
+    id: string;
+    code: string | null;
+    name: string;
+    kind: TreeNode["kind"];
+    pathText: string;
+  },
+  recursive: boolean,
+): Promise<{ loose: LoosePlace[]; total: number }> {
+  const beneath: TreeNode[] = [];
+  if (recursive) {
+    // The tree leaves out archived places and everything inside them, so a
+    // place that is archived, or inside an archived one, is not found.
+    const find = (nodes: TreeNode[]): TreeNode | undefined => {
+      for (const node of nodes) {
+        if (node.id === place.id) return node;
+        const inside = find(node.children);
+        if (inside) return inside;
+      }
+      return undefined;
+    };
+    const collect = (node: TreeNode) => {
+      for (const child of node.children) {
+        beneath.push(child);
+        collect(child);
+      }
+    };
+    const root = find(await getTree(db));
+    if (root) collect(root);
+  }
+  const found = await getLooseFor(db, [place.id, ...beneath.map((n) => n.id)]);
+  const shown = (contents: LooseContents | undefined) =>
+    contents !== undefined &&
+    (contents.lines.length > 0 || contents.photo !== null);
+  const own = found.get(place.id);
+  const loose: LoosePlace[] = [];
+  if (shown(own) && own?.editable) {
+    loose.push({
+      location: {
+        id: place.id,
+        code: place.code,
+        name: place.name,
+        kind: place.kind,
+        path: place.pathText,
+      },
+      lines: own.lines,
+      photoAddedAt: own.photo?.addedAt ?? null,
+    });
+  }
+  const withContents = beneath.filter((node) => shown(found.get(node.id)));
+  const paths = await getPaths(
+    db,
+    withContents.map((node) => node.id),
+  );
+  const others = withContents
+    .map((node) => {
+      const contents = found.get(node.id) as LooseContents;
+      return {
+        location: {
+          id: node.id,
+          code: node.code,
+          name: node.name,
+          kind: node.kind,
+          path: formatPath(paths.get(node.id) ?? []),
+        },
+        lines: contents.lines,
+        photoAddedAt: contents.photo?.addedAt ?? null,
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.location.path.localeCompare(b.location.path) ||
+        (a.location.id < b.location.id ? -1 : 1),
+    );
+  loose.push(...others);
+  return { loose: loose.slice(0, MAX_LOOSE_PLACES), total: loose.length };
+}
+
+/** `- "<path>": "Power bank", "USB sticks" (photo added 3 Nov 2026)` */
+function looseLine(place: LoosePlace): string {
+  const things =
+    place.lines.length > 0
+      ? place.lines.map((line) => quote(line)).join(", ")
+      : "no things listed";
+  const note = photoNote(place.photoAddedAt);
+  return `- ${quote(place.location.path, 200)}: ${things}${note ? ` (${note})` : ""}`;
 }
 
 type PlaceRow = { path: string; code: string | null; quantity: number };
@@ -179,7 +332,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "search_parts",
     title: "Search parts and tools",
     description:
-      "Find parts and tools in the workshop inventory by name, size (e.g. 'M3 x 8'), material, short code or supplier product code. Use it first to answer 'do I have ...?' or 'where is ...?'. Returns how many are on hand and where. For a whole bill of materials use check_availability instead.",
+      "Find parts and tools in the workshop inventory by name, size (e.g. 'M3 x 8'), material, short code or supplier product code. Use it first to answer 'do I have ...?' or 'where is ...?'. Returns how many are on hand and where. It also returns places whose loose contents match: things the owner keeps in a place and lists by name without counting, such as a power bank in a bin. For those, say where they are and that they are not counted; never give a quantity for them. For a whole bill of materials use check_availability instead.",
     scope: "read",
     inputSchema: z.object({
       query: z
@@ -217,6 +370,18 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       ),
       total: z.number().int().describe("All matches, not just this page."),
       nextCursor: z.string().nullable(),
+      places: z
+        .array(
+          z.object({
+            location: placeRefSchema,
+            matched: z.array(z.string()),
+            lineCount: z.number().int(),
+            photoAddedAt: z.string().nullable(),
+          }),
+        )
+        .describe(
+          "Places whose loose contents match the query: things the owner keeps there and lists by name, without a count. Filled on the first page of a search with words and no kind or state; limited to locationId's subtree when one is given.",
+        ),
     }),
     annotations: READ_ONLY,
     run: async (input, { db }) => {
@@ -239,18 +404,40 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
         ...summaryRow(item),
         locations: placesByItem.get(item.id) ?? [],
       }));
+      // Loose contents: only a first page of a search with words and nothing
+      // that is about counted stock (a kind or a state).
+      const looksForPlaces =
+        (input.query ?? "").trim() !== "" &&
+        input.kind === undefined &&
+        input.state === undefined &&
+        input.cursor === undefined;
+      const hits = looksForPlaces
+        ? await searchLooseContents(db, {
+            query: input.query as string,
+            locationId: place?.id,
+            limit: MAX_PLACE_HITS,
+          })
+        : [];
+      const places = hits.map(placeHit);
       const head =
         rows.length === 0
-          ? "Nothing matches. Try fewer or different words, a size like 'M3 x 8', or search without a filter."
+          ? places.length > 0
+            ? "No counted item matches."
+            : "Nothing matches. Try fewer or different words, a size like 'M3 x 8', or search without a filter."
           : `${rows.length} of ${plural(result.total, "match", "matches")}:`;
-      const text = [head, ...rows.map((r) => searchLine(r, r.locations))].join(
-        "\n",
-      );
+      const text = [
+        head,
+        ...rows.map((r) => searchLine(r, r.locations)),
+        ...(places.length > 0
+          ? [LOOSE_HEAD, ...hits.map((hit) => placeHitLine(hit))]
+          : []),
+      ].join("\n");
       return {
         data: {
           items: rows,
           total: result.total,
           nextCursor: result.nextCursor,
+          places,
         },
         text: text + moreHint(result.nextCursor),
       };
@@ -551,7 +738,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "get_location_contents",
     title: "What is in a place",
     description:
-      "List the items stored in one place (a box, compartment, drawer, cabinet ...) with quantities. Use it to answer 'what is in Box 01?' or 'what is in the garage cabinet?'. Set recursive to include everything in the places beneath it.",
+      "List the items stored in one place (a box, compartment, drawer, cabinet ...) with quantities. Use it to answer 'what is in Box 01?' or 'what is in the garage cabinet?'. It also lists the loose contents kept there: things listed by name, not counted. Set recursive to include everything in the places beneath it.",
     scope: "read",
     inputSchema: z.object({
       idOrCode: z
@@ -588,10 +775,32 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       ),
       total: z.number().int(),
       nextCursor: z.string().nullable(),
+      loose: z
+        .array(
+          z.object({
+            location: placeRefSchema,
+            lines: z.array(z.string()),
+            photoAddedAt: z.string().nullable(),
+          }),
+        )
+        .describe(
+          "Things the owner keeps here and lists by name, not counted: the place itself first when it has a list or a photo, then, with recursive, every place beneath it that has. At most 50.",
+        ),
+      looseTotal: z
+        .number()
+        .int()
+        .describe(
+          "How many places have loose contents, not just those listed.",
+        ),
     }),
     annotations: READ_ONLY,
     run: async (input, { db }) => {
       const place = await requirePlace(db, input.idOrCode);
+      const { loose, total: looseTotal } = await looseContentsOf(
+        db,
+        place,
+        input.recursive ?? false,
+      );
       const rows = await getContents(db, place.id, {
         recursive: input.recursive ?? false,
       });
@@ -622,7 +831,9 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       });
       const head =
         items.length === 0
-          ? `${quote(place.pathText, 200)} holds nothing${input.recursive ? "" : " directly; try recursive: true to include the places beneath it"}.`
+          ? loose.length > 0
+            ? `${quote(place.pathText, 200)} holds no counted stock${input.recursive ? "" : " directly"}.`
+            : `${quote(place.pathText, 200)} holds nothing${input.recursive ? "" : " directly; try recursive: true to include the places beneath it"}.`
           : `${items.length} of ${plural(total, "stock row")} in ${quote(place.pathText, 200)}:`;
       const lines = items.map(
         (i) =>
@@ -640,8 +851,23 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           items,
           total,
           nextCursor,
+          loose,
+          looseTotal,
         },
-        text: [head, ...lines].join("\n") + moreHint(nextCursor),
+        text:
+          [
+            head,
+            ...lines,
+            ...(loose.length > 0
+              ? [
+                  LOOSE_HEAD,
+                  ...loose.map(looseLine),
+                  ...(looseTotal > loose.length
+                    ? [`- and ${looseTotal - loose.length} more places`]
+                    : []),
+                ]
+              : []),
+          ].join("\n") + moreHint(nextCursor),
       };
     },
   });

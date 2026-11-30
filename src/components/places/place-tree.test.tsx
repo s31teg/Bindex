@@ -55,3 +55,45 @@ describe("PlaceTree with a Gridfinity drawer", () => {
     expect(html).toContain("Empty");
   });
 });
+
+describe("PlaceTree with loose contents", () => {
+  const html = renderToStaticMarkup(
+    <PlaceTree
+      nodes={[
+        node("Garage", "room", {
+          hasLoose: true,
+          children: [
+            node("Drawer 2", "drawer", {
+              gridKind: "bins",
+              binCount: 12,
+              hasLoose: true,
+            }),
+            node("Drawer 3", "drawer", { gridKind: "bins", binCount: 4 }),
+            node("Shelf", "shelf", { hasLoose: true }),
+            node("Cabinet", "cabinet", {
+              itemCount: 2,
+              lowCount: 1,
+              hasLoose: true,
+            }),
+            node("Bench", "other"),
+          ],
+        }),
+      ]}
+    />,
+  );
+
+  it("says loose contents where a place with a bin grid said no items", () => {
+    expect(html).toContain("12 bins · loose contents");
+    expect(html).toContain("4 bins · no items");
+  });
+
+  it("says Loose contents where a place said Empty, and keeps Empty for one with none", () => {
+    expect(html).toContain(">Loose contents<");
+    expect(html).toContain(">Empty<");
+  });
+
+  it("leaves a place with counted items as it was", () => {
+    expect(html).toContain("2 items · 1 low");
+    expect(html).not.toContain("2 items · loose");
+  });
+});

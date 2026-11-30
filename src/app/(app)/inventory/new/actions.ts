@@ -8,7 +8,11 @@ import {
   readForm,
 } from "@/components/inventory/form-state";
 import { runAction } from "@/server/actions";
-import { createItemHandler, itemFormSchema } from "../item-form";
+import {
+  createItemHandler,
+  itemFormSchema,
+  looseLineFromForm,
+} from "../item-form";
 
 /** Saves a new item, then opens its page. A failure comes back as the form's state. */
 export async function createItemAction(
@@ -16,7 +20,10 @@ export async function createItemAction(
   formData: FormData,
 ): Promise<ItemFormState> {
   const values = readForm(formData);
-  const result = await runAction(itemFormSchema, values, createItemHandler);
+  const looseLine = looseLineFromForm(formData);
+  const result = await runAction(itemFormSchema, values, (data, context) =>
+    createItemHandler(data, context, looseLine ? { looseLine } : {}),
+  );
   if (!result.ok) return errorState(result.error, values);
   const address = result.data.code ?? result.data.id;
   // Added from a place's page: the item page's Back returns there, and it

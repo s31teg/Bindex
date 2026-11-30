@@ -18,6 +18,7 @@ export const README_PICTURES = [
   "category-phone.png",
   "run-sizes-phone.png",
   "run-places-phone.png",
+  "loose-contents-phone.png",
   "inventory-desktop.png",
   "place-desktop.png",
   "printer-desktop.png",

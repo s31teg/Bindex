@@ -12,7 +12,7 @@ import {
 } from "@/server/services/locations";
 import { isVisionEnabled } from "@/server/services/vision";
 import { LabelPanel } from "../_components/label-panel";
-import { containerOptions, loadBoxView, loadTree } from "./_data";
+import { containerOptions, loadBoxView, loadLoose, loadTree } from "./_data";
 import { barTitle, firstLine, parentOf } from "./_view";
 
 /**
@@ -47,17 +47,21 @@ export async function BoxView({
   place,
   cell,
   hidden = null,
+  find = "",
 }: {
   place: LocationDetail;
   cell: string | null;
+  /** The Inventory search that led here; its matching lines of the box's list are marked. */
+  find?: string;
   /** The code of a hidden cell whose label was scanned, when that is how the page was reached. */
   hidden?: string | null;
 }) {
   const db = getDb();
-  const [grid, tree, removal] = await Promise.all([
+  const [grid, tree, removal, loose] = await Promise.all([
     getBoxGrid(db, place.id),
     loadTree(),
     getRemovalState(db, place.id),
+    loadLoose(db, place.id),
   ]);
   const view = await loadBoxView(db, grid);
   const hiddenNotice = await noticeFor(db, place.id, hidden);
@@ -105,6 +109,11 @@ export async function BoxView({
           checkHref={`/check/start?place=${encodeURIComponent(code)}`}
           // Whether "Put something here" may promise that a photo is read.
           visionEnabled={isVisionEnabled()}
+          looseContents={{
+            vision: loose.vision,
+            data: loose.contents,
+            ...(find ? { find } : {}),
+          }}
           labelSlot={
             <Suspense fallback={<Skeleton className="h-40 w-full" />}>
               <LabelPanel target={{ locationId: place.id }} primary />

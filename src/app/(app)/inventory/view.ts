@@ -3,6 +3,20 @@ import type { VariantTable } from "@/lib/variant-table";
 import type { SizeCount, StateCounts } from "@/server/services/items";
 import { type Filter, type InventoryQuery, inventoryHref } from "./query";
 
+/**
+ * The count under the search: "3 results". The places of the "Loose contents"
+ * block count with the items: 1 place and 2 items is "3 results".
+ */
+export function resultsText(items: number, places = 0): string {
+  const total = items + places;
+  return `${total} ${total === 1 ? "result" : "results"}`;
+}
+
+/** The line that stands in for the list when places matched and no counted item did. */
+export function noCountedItemsLine(q: string): string {
+  return `No counted items match \u201c${q}\u201d.`;
+}
+
 export function chipItems(
   query: InventoryQuery,
   counts: Pick<StateCounts, "low" | "out"> & Partial<StateCounts>,

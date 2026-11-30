@@ -27,6 +27,8 @@ import { cx } from "@/components/ui/cx";
 import { runHref } from "@/lib/item-run";
 import type { PlaceOption } from "@/lib/place-options";
 import { ItemLine } from "./item-line";
+import { LooseContentsCard } from "./loose-contents-card";
+import type { LooseCardData, VisionState } from "./loose-model";
 import {
   type BoxCompartment,
   boxSummary,
@@ -70,6 +72,16 @@ export type BoxScreenProps = {
    * and the sentence that says so, shown above the map, where it is in view on arrival, with that compartment chosen.
    */
   hiddenNotice?: { coverId: string; text: string } | null;
+  /**
+   * The box's own loose contents (design-spec amendment 42): its card sits
+   * after "Kept in the box itself". Left out, the page is drawn without it.
+   */
+  looseContents?: {
+    vision: VisionState;
+    data: LooseCardData;
+    /** The Inventory search that led here: matching lines are marked. */
+    find?: string;
+  };
 };
 
 /** A link-style action in a card (amendment 20): Index Blue, underlined, 44 px tall. */
@@ -196,6 +208,7 @@ export function BoxScreen({
   labelSlot,
   visionEnabled,
   hiddenNotice = null,
+  looseContents,
 }: BoxScreenProps) {
   const pathname = usePathname();
   const [editing, setEditing] = useState(false);
@@ -336,6 +349,16 @@ export function BoxScreen({
               ))}
             </div>
           </Card>
+        )}
+
+        {looseContents && (
+          <LooseContentsCard
+            place={{ id: box.id, code: box.code, name: box.name }}
+            contents={looseContents.data}
+            vision={looseContents.vision}
+            variant="page"
+            {...(looseContents.find ? { find: looseContents.find } : {})}
+          />
         )}
 
         <p className="type-body-strong m-0" aria-live="polite">

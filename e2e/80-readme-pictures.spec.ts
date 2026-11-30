@@ -27,6 +27,7 @@ import {
   createPlace,
   ensurePrinter,
 } from "./support/data";
+import { putDrawnPhoto, putLooseList } from "./support/drawn";
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import { type Api, expect, test } from "./support/test";
@@ -66,7 +67,11 @@ import { type Api, expect, test } from "./support/test";
  * the Add a grid sheet with the spare stated (U1) and a bin's page (M21, C3).
  * They need Drawer 2's grid and bins made first, through
  * POST /api/v1/locations/{id}/grid and /bins, and a name in
- * test/helpers/readme-pictures.ts and a use in README.md each.
+ * test/helpers/readme-pictures.ts and a use in README.md each. The one
+ * picture that has them is loose-contents-phone.png (Bin 4's page, with its
+ * drawn photo and its list of loose contents); it is made after every other
+ * picture, because it gives Drawer 2 its grid and bins, which none of the
+ * earlier ones may show.
  *
  * Sizes: a phone picture is 780 px wide (a 390 px screen at 2x), a desktop one
  * 2880 px wide (1440 px at 2x), hero.png is 1600 x 800 and labels.png 1600 x
@@ -104,6 +109,7 @@ const HEIGHT = {
   categoryPhone: 844,
   runSizesPhone: 980,
   runPlacesPhone: 844,
+  loosePhone: 1000,
   inventoryDesktop: 1612,
   placeDesktop: 1135,
   printerDesktop: 1020,
@@ -270,6 +276,8 @@ type Sample = {
   b2: { code: string; id: string };
   insert: { id: string; code: string };
   cabinet: { code: string };
+  /** Drawer 2 of the tool cabinet, which gets its grid and bins in the last picture. */
+  drawer2: { id: string; code: string };
   driver: { id: string };
   /** Compartment F1 of Box 02, which stays empty until the run sample. */
   box02F1: string;
@@ -500,6 +508,10 @@ async function createSample(api: Api): Promise<Sample> {
     },
     insert: { id: insert.id, code: SHORT_CODE },
     cabinet: { code: cabinet.code as string },
+    drawer2: {
+      id: (drawers["Drawer 2"] as { id: string }).id,
+      code: (drawers["Drawer 2"] as { code: string }).code,
+    },
     driver: { id: driver },
     box02F1: cell(box02, "F1").id,
   };
@@ -1358,6 +1370,35 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
       await insertPicture(browser, "dark", "insert-preview-dark.png");
     }
 
+    // --- the loose contents picture, after every other one: it gives Drawer 2 its
+    // grid and bins, which the pictures above must not show --------------------------
+    if (wanted("loose-contents-phone.png")) {
+      const loose = await createLooseSample(
+        app.page,
+        e2eEnv("E2E_APP_URL"),
+        app.api,
+        sample.drawer2,
+      );
+      await phoneShot(
+        "loose-contents-phone.png",
+        HEIGHT.loosePhone,
+        `/places/${loose.bin4.code}`,
+        {
+          scheme: "dark",
+          before: async (shotPage) => {
+            await expect(
+              shotPage.getByRole("button", {
+                name: "Open the photo of Bin 4",
+              }),
+            ).toBeVisible();
+            await expect(
+              shotPage.getByRole("list", { name: "Loose contents of Bin 4" }),
+            ).toBeVisible();
+          },
+        },
+      );
+    }
+
     // Every picture the README uses was written, unless a subset was asked for.
     if (ONLY.length === 0) {
       expect(written.map((w) => w.name).sort()).toEqual(
@@ -1371,6 +1412,89 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+/**
+ * The data of the loose contents screens (design/screens.md, "Sample data for
+ * the loose contents screens"), on Drawer 2 with the grid screens' data: a 9 x 6
+ * grid (entered from 390 x 260 mm, which is 9 x 6 units) and its twelve bins,
+ * Bin 4 (D1-E2, 2 x 2) with a drawn photo of a printed bin seen from above, with
+ * a fixed background so the picture is the same on every run, and the list
+ * "Power bank", "USB sticks", "SD cards", "Card reader", "Hand cream"; Drawer 2
+ * itself has the list "Cables", "Cable ties" and no photo. The picture is drawn
+ * (e2e/support/drawn.ts) and says "illustration"; no photograph is used.
+ */
+async function createLooseSample(
+  page: Page,
+  base: string,
+  api: Api,
+  drawer: { id: string; code: string },
+): Promise<{ bin4: { code: string; id: string } }> {
+  await api.post(`/api/v1/locations/${drawer.id}/grid`, {
+    across: 9,
+    deep: 6,
+  });
+  // Bins 1 to 4 are 6U high (A1-A5, B1-B5, C1-C5 and D1-E2), Bins 5 to 12 are 3U (F1 to I1, F2 to I2).
+  const rect = (col: number, row: number, across: number, deep: number) => ({
+    col,
+    row,
+    across,
+    deep,
+  });
+  const plan: [ReturnType<typeof rect>, number][] = [
+    [rect(0, 0, 1, 5), 6],
+    [rect(1, 0, 1, 5), 6],
+    [rect(2, 0, 1, 5), 6],
+    [rect(3, 0, 2, 2), 6],
+    ...[5, 6, 7, 8].map((col): [ReturnType<typeof rect>, number] => [
+      rect(col, 0, 1, 1),
+      3,
+    ]),
+    ...[5, 6, 7, 8].map((col): [ReturnType<typeof rect>, number] => [
+      rect(col, 1, 1, 1),
+      3,
+    ]),
+  ];
+  const made = await api.post<{ bins: { id: string; code: string }[] }>(
+    `/api/v1/locations/${drawer.id}/bins`,
+    {
+      changes: plan.map(([where, heightUnits]) => ({
+        op: "add",
+        rect: where,
+        heightUnits,
+      })),
+    },
+  );
+  expect(made.bins.length, "twelve bins were made").toBe(12);
+  const bin4 = made.bins[3];
+  expect(bin4, "Bin 4").toBeTruthy();
+  const { id, code } = bin4 as { id: string; code: string };
+  await putDrawnPhoto(page, base, id, { shade: "#d9d6cf" });
+  await putLooseList(page, base, id, [
+    "Power bank",
+    "USB sticks",
+    "SD cards",
+    "Card reader",
+    "Hand cream",
+  ]);
+  await putLooseList(page, base, drawer.id, ["Cables", "Cable ties"]);
+  // The card says when the photo was taken and the list changed: 3 November of
+  // this year, as the sample data does, so the picture does not show the day it
+  // was made. (The ledger-style dates of the other pictures are fixed the same way.)
+  const day = new Date(new Date().getFullYear(), 10, 3, 10, 15);
+  await withDatabase(async (client) => {
+    const photo = await client.query(
+      "update photos set created_at = $1 where location_id = $2",
+      [day, id],
+    );
+    expect(photo.rowCount, "Bin 4's photo").toBe(1);
+    const lists = await client.query(
+      "update loose_contents set lines_updated_at = $1 where location_id = any($2)",
+      [day, [id, drawer.id]],
+    );
+    expect(lists.rowCount, "the two lists").toBe(2);
+  });
+  return { bin4: { code, id } };
+}
 
 /**
  * The page shows the fake printer's own address and port. The picture shows

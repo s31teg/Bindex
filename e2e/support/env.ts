@@ -9,6 +9,8 @@ export const PUBLIC_BASE_URL = "https://bindex.example.com";
 
 type Name =
   | "E2E_APP_URL"
+  | "E2E_APP_DIR"
+  | "E2E_MEDIA_DIR"
   | "E2E_OWNER_PASSWORD"
   | "E2E_SETUP_CODE"
   | "E2E_PRINTER_CONTROL"

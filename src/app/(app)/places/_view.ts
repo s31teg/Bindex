@@ -1,5 +1,6 @@
 import { holdingText, placeHref } from "@/components/places/model";
 import type { BreadcrumbItem } from "@/components/ui";
+import { looseSummary } from "@/lib/loose";
 import { firstNoteLine } from "@/lib/place-options";
 import type {
   ContentRow,
@@ -46,7 +47,10 @@ export function barTitle(
  * kept in two places inside the group has two rows: items are counted once, for
  * the total and for low and out alike.
  */
-export function contentsText(rows: readonly ContentRow[]): string {
+export function contentsText(
+  rows: readonly ContentRow[],
+  options: { hasLoose?: boolean } = {},
+): string {
   const ids = (state?: ContentRow["state"]) =>
     new Set(
       rows
@@ -57,5 +61,45 @@ export function contentsText(rows: readonly ContentRow[]): string {
     itemCount: ids(),
     lowCount: ids("low"),
     outCount: ids("out"),
+    ...(options.hasLoose ? { hasLoose: true } : {}),
   });
+}
+
+/**
+ * The ids of the places that hold loose contents: a place that has a list or a
+ * photo (`own`), and every place above it. A waiting suggestion or a reading
+ * alone is not in `own`. Compartments never are.
+ */
+export function looseHolders(
+  tree: readonly { id: string; children: readonly unknown[] }[],
+  own: ReadonlySet<string>,
+): Set<string> {
+  const holders = new Set<string>();
+  const walk = (node: {
+    id: string;
+    children: readonly unknown[];
+  }): boolean => {
+    let holds = own.has(node.id);
+    for (const child of node.children) {
+      if (walk(child as typeof node)) holds = true;
+    }
+    if (holds) holders.add(node.id);
+    return holds;
+  };
+  for (const node of tree) walk(node);
+  return holders;
+}
+
+/**
+ * The holding line of a place listed under "Inside <name>" when it has a list
+ * of its own and no counted item: the list's first two names ("Power bank, USB
+ * sticks and 3 more"), so a box of bags reads bag by bag. Null otherwise: the
+ * short form of `holdingText` stands.
+ */
+export function ownListLine(
+  lines: readonly string[] | undefined,
+  itemCount: number,
+): string | null {
+  if (itemCount !== 0 || !lines || lines.length === 0) return null;
+  return looseSummary(lines, 2);
 }

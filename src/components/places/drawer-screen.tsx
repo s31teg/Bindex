@@ -17,6 +17,10 @@ import { putInBin, undoPutInBin } from "@/app/(app)/places/bin-actions";
 import { binMapWidth, CompartmentMap } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
 import {
+  PlaceHitRow,
+  type PlaceHitRowProps,
+} from "@/components/inventory/place-hit-row";
+import {
   anyPartPicture,
   hasPartPicture,
   PartPicture,
@@ -41,6 +45,7 @@ import {
   isWholeBin,
 } from "@/lib/bin-grid";
 import type { LocationKind } from "@/lib/domain";
+import { looseSummary } from "@/lib/loose";
 import type { PlaceOption } from "@/lib/place-options";
 import { AddPlaceButton } from "./add-place";
 import {
@@ -54,11 +59,15 @@ import {
 } from "./bin-model";
 import { BinLabelSheet } from "./item-label-sheet";
 import { ItemLine } from "./item-line";
+import { LooseContentsCard } from "./loose-contents-card";
+import { hasLoose, type LooseCardData, type VisionState } from "./loose-model";
+import { looseEyebrowOf } from "./loose-words";
 import {
   type CompartmentItem,
   itemsPhrase,
   keepTogether,
   placeHref,
+  tileCode,
 } from "./model";
 import {
   PLACE_ACTIONS,
@@ -86,6 +95,18 @@ export type DrawerScreenProps = {
   labelSlot: ReactNode;
   /** "Inside Drawer 2": the other places in this one, rendered by the page. */
   insideSlot?: ReactNode;
+  /**
+   * Loose contents (design-spec amendment 42): the drawer's own card and the
+   * part of each bin's card, by the bin's id. Left out, the page is drawn
+   * without them.
+   */
+  looseContents?: {
+    vision: VisionState;
+    drawer: LooseCardData;
+    bins: Record<string, LooseCardData>;
+    /** The Inventory search that led here: matching lines are marked. */
+    find?: string;
+  };
 };
 
 /** A link-style action in a card (amendment 20): Index Blue, underlined, 44 px tall. */
@@ -229,6 +250,68 @@ function InTheBins({
 }
 
 /**
+ * The row of a bin in "Loose in the bins": its photo or code tile, its name and
+ * where it sits ("Bin 4 · D1-E2"; a bin off the grid has its name only), then
+ * what its list says ("Power bank, USB sticks, SD cards and 2 more") or "Photo,
+ * no list yet". Null for a bin with neither a photo nor a line.
+ */
+export function looseBinRow(
+  bin: Pick<BinData, "id" | "code" | "name" | "place">,
+  contents: Pick<LooseCardData, "photo" | "lines">,
+): PlaceHitRowProps | null {
+  if (contents.photo === null && contents.lines.length === 0) return null;
+  const summary =
+    contents.lines.length > 0
+      ? looseSummary(contents.lines, 3)
+      : "Photo, no list yet";
+  // The names may be cut at a phone's width; "and 2 more" is a tail of its own and always shows.
+  const hidden = Math.max(contents.lines.length - 3, 0);
+  return {
+    href: `${placeHref(bin)}#loose`,
+    photo: contents.photo ? { thumbUrl: contents.photo.thumbUrl } : null,
+    tile: tileCode("box", bin.name),
+    title: bin.place ? `${bin.name} \u00b7 ${bin.place}` : bin.name,
+    detail: hidden > 0 ? contents.lines.slice(0, 3).join(", ") : summary,
+    ...(hidden > 0 ? { more: `and ${hidden} more`, moreJoin: " " } : {}),
+    label: `${bin.name}: ${summary}`,
+    detailWeight: "regular",
+  };
+}
+
+/**
+ * "Loose in the bins": every bin of the drawer that has a photo or a list, as a
+ * place row (design-spec 7.34) that opens the bin's page at its card. Nothing
+ * is drawn when no bin has loose contents.
+ */
+function LooseInTheBins({
+  bins,
+  contents,
+}: {
+  bins: readonly BinData[];
+  contents: Record<string, LooseCardData>;
+}) {
+  const headingId = useId();
+  const rows = bins.flatMap((bin) => {
+    const own = contents[bin.id];
+    const row = own ? looseBinRow(bin, own) : null;
+    return row ? [row] : [];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby={headingId}>
+      <h2 id={headingId} className="type-caps-label m-0 text-muted">
+        Loose in the bins
+      </h2>
+      <ul className="m-0 flex list-none flex-col divide-y divide-line overflow-hidden rounded-lg border border-wall bg-surface p-0">
+        {rows.map((row) => (
+          <PlaceHitRow key={row.href} {...row} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * A drawer, shelf or other place with a Gridfinity grid (design/screens.md M20,
  * frames B3, B8, C1): the map of its bins with free units dashed and "Front"
  * under it, the bin chosen, what is kept in the drawer itself with "Put in a
@@ -245,6 +328,7 @@ export function DrawerScreen({
   checkHref,
   labelSlot,
   insideSlot,
+  looseContents,
 }: DrawerScreenProps) {
   const pathname = usePathname();
   const toast = useToast();
@@ -349,6 +433,21 @@ export function DrawerScreen({
 
   const selectedName = selected ? keepTogether(selected.name) : null;
   const selectedFacts = selected ? binFacts(selected) : null;
+  const selectedLoose = selected
+    ? (looseContents?.bins[selected.id] ?? null)
+    : null;
+  const drawerLoose = looseContents?.drawer ?? null;
+  const drawerCard =
+    looseContents && drawerLoose ? (
+      <LooseContentsCard
+        place={{ id: drawer.id, code: drawer.code, name: drawer.name }}
+        contents={drawerLoose}
+        vision={looseContents.vision}
+        variant="page"
+        eyebrow={looseEyebrowOf(drawer.name)}
+        {...(looseContents.find ? { find: looseContents.find } : {})}
+      />
+    ) : null;
 
   return (
     <div
@@ -403,6 +502,9 @@ export function DrawerScreen({
           {grid.bins.length === 0 ? "Add bins" : "Arrange bins"}
         </Button>
         <InTheBins bins={grid.bins} selectedId={selectedId} onSelect={select} />
+        {looseContents && (
+          <LooseInTheBins bins={everyBin} contents={looseContents.bins} />
+        )}
       </div>
 
       <div className="flex min-w-0 flex-col gap-4 min-[90rem]:max-w-96 min-[90rem]:flex-[100_1_16rem]">
@@ -413,7 +515,10 @@ export function DrawerScreen({
               <span className="type-code text-muted">{selectedFacts}</span>
             </p>
             {selected.items.length === 0 ? (
-              <p className="type-body m-0 text-muted">Empty.</p>
+              // "Empty." only when the bin holds no loose contents either.
+              selectedLoose && hasLoose(selectedLoose) ? null : (
+                <p className="type-body m-0 text-muted">Empty.</p>
+              )
             ) : (
               <div className="flex flex-col gap-4 divide-y divide-line [&>*:not(:first-child)]:pt-4">
                 {selected.items.map((item) => (
@@ -427,12 +532,26 @@ export function DrawerScreen({
                 ))}
               </div>
             )}
+            {selectedLoose && looseContents && (
+              <LooseContentsCard
+                place={{
+                  id: selected.id,
+                  code: selected.code,
+                  name: selected.name,
+                }}
+                contents={selectedLoose}
+                vision={looseContents.vision}
+                variant="bin-card"
+              />
+            )}
             <BinLabelSheet binId={selected.id} binName={selected.name} />
             <Link href={placeHref(selected) as Route} className={LINK_ACTION}>
               Open {selected.name}
             </Link>
           </Card>
         )}
+
+        {drawerLoose && hasLoose(drawerLoose) && drawerCard}
 
         {kept.length > 0 && (
           <section className="flex flex-col gap-2" aria-labelledby="kept-in">
@@ -518,6 +637,8 @@ export function DrawerScreen({
         )}
 
         {insideSlot}
+
+        {drawerLoose && !hasLoose(drawerLoose) && drawerCard}
 
         <p className="type-body-strong m-0" aria-live="polite">
           {drawerSummary(allItems, everyBin.length, free.length)}

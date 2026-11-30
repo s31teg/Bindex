@@ -7,6 +7,8 @@ import { anyPartPicture } from "@/components/part-picture";
 import { AddGridButton } from "@/components/places/add-grid";
 import { AddBoxButton, AddPlaceButton } from "@/components/places/add-place";
 import { BinEditor, HeightCard } from "@/components/places/bin-editor";
+import { LooseContentsCard } from "@/components/places/loose-contents-card";
+import { hasLoose } from "@/components/places/loose-model";
 import {
   holdingText,
   itemHref,
@@ -44,9 +46,15 @@ import {
   listChildren,
 } from "@/server/services/locations";
 import { LabelPanel } from "../_components/label-panel";
-import { containerOptions, loadTree } from "./_data";
+import { containerOptions, loadLoose, loadLooseMarks, loadTree } from "./_data";
 import { itemFacts } from "./_facts";
-import { barTitle, contentsText, firstLine, parentOf } from "./_view";
+import {
+  barTitle,
+  contentsText,
+  firstLine,
+  ownListLine,
+  parentOf,
+} from "./_view";
 
 /**
  * A cabinet, drawer, shelf, room or other place (design/screens.md M6). A bin
@@ -54,7 +62,14 @@ import { barTitle, contentsText, firstLine, parentOf } from "./_view";
  * height and a link to Arrange bins; any box that has a height shows its Height
  * card in the Edit panel.
  */
-export async function PlainPlaceView({ place }: { place: LocationDetail }) {
+export async function PlainPlaceView({
+  place,
+  find = "",
+}: {
+  place: LocationDetail;
+  /** The Inventory search that led here; its matching lines of the list are marked. */
+  find?: string;
+}) {
   const db = getDb();
   const depth = place.path.length;
   const gridPlace =
@@ -80,11 +95,13 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
     ["drawer", "shelf", "other"].includes(place.kind) &&
     place.gridRows === null &&
     !place.archivedAt;
-  const [children, rows, tree, removal] = await Promise.all([
+  const [children, rows, tree, removal, loose, marks] = await Promise.all([
     listChildren(db, place.id),
     getContents(db, place.id, { recursive: true }),
     loadTree(),
     getRemovalState(db, place.id),
+    loadLoose(db, place.id),
+    loadLooseMarks(),
   ]);
   const facts = await itemFacts(
     db,
@@ -135,7 +152,18 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
   const gridCode = bin ? (bin.code ?? bin.id) : null;
   const arrangeHref = gridCode ? `/places/${gridCode}/bins` : null;
   const checkHref = `/check/start?place=${encodeURIComponent(code)}`;
-  const nothing = places.length === 0 && here.length === 0;
+  const holdsLoose = hasLoose(loose.contents);
+  const nothing = places.length === 0 && here.length === 0 && !holdsLoose;
+  // Loose contents (amendment 42): near the top when there is something, just above the actions when empty.
+  const looseCard = (
+    <LooseContentsCard
+      place={{ id: place.id, code: place.code, name: place.name }}
+      contents={loose.contents}
+      vision={loose.vision}
+      variant="page"
+      {...(find ? { find } : {})}
+    />
+  );
   const lines = place.notes?.split("\n") ?? [];
   // A bin (or a box with a height) has extra sections in its Edit panel.
   const Editor = showHeight ? BinEditor : PlaceEditor;
@@ -173,6 +201,7 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
         >
           {bin ? `${place.name} · ${bin.name}` : barTitle(place)}
         </InverseBar>
+        {holdsLoose && looseCard}
         {bin && binGrid && arrangeHref && (
           <WhereItSits
             gridName={bin.name}
@@ -207,7 +236,16 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
             <RowList>
               {places.map((child) => {
                 const group = inside.get(child.id) ?? [];
-                const summary = contentsText(group.map((g) => g.row));
+                const ownList = marks.lists.get(child.id);
+                const summary =
+                  ownListLine(
+                    ownList,
+                    new Set(group.map((g) => g.row.itemId)).size,
+                  ) ??
+                  contentsText(
+                    group.map((g) => g.row),
+                    { hasLoose: marks.holders.has(child.id) },
+                  );
                 const note = firstLine(child.notes);
                 const text = note ? `${note} · ${summary}` : summary;
                 const treeNode = findNode(tree, child.id);
@@ -221,12 +259,16 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
                       name={child.name}
                       summary={
                         child.kind === "box" && treeNode
-                          ? `${note ? `${note} · ` : ""}${holdingText({
-                              itemCount: treeNode.itemCount,
-                              lowCount:
-                                treeNode.lowOrOutCount - treeNode.outCount,
-                              outCount: treeNode.outCount,
-                            })}`
+                          ? `${note ? `${note} · ` : ""}${
+                              ownListLine(ownList, treeNode.itemCount) ??
+                              holdingText({
+                                itemCount: treeNode.itemCount,
+                                lowCount:
+                                  treeNode.lowOrOutCount - treeNode.outCount,
+                                outCount: treeNode.outCount,
+                                hasLoose: marks.holders.has(child.id),
+                              })
+                            }`
                           : text
                       }
                       href={href}
@@ -303,6 +345,8 @@ export async function PlainPlaceView({ place }: { place: LocationDetail }) {
             Add a part or a tool to this place, or add a place inside it.
           </EmptyState>
         )}
+
+        {!holdsLoose && looseCard}
 
         <Editor
           actions={

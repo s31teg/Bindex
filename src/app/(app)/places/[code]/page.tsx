@@ -19,6 +19,8 @@ type Props = {
     cell?: string | string[];
     hidden?: string | string[];
     bin?: string | string[];
+    /** The Inventory search that led here: the matching lines of the loose contents are marked. */
+    find?: string | string[];
   }>;
 };
 
@@ -53,7 +55,8 @@ function PlaceSkeleton() {
 async function PlaceContent({ params, searchParams }: Props) {
   await requireUserOrRedirect();
   const { code } = await params;
-  const { cell, hidden, bin } = await searchParams;
+  const { cell, hidden, bin, find } = await searchParams;
+  const found = Array.isArray(find) ? (find[0] ?? "") : (find ?? "");
   const db = getDb();
   const place = await getLocation(db, decodeURIComponent(code));
   if (!place) notFound();
@@ -81,6 +84,7 @@ async function PlaceContent({ params, searchParams }: Props) {
         place={place}
         cell={Array.isArray(cell) ? (cell[0] ?? null) : (cell ?? null)}
         hidden={Array.isArray(hidden) ? (hidden[0] ?? null) : (hidden ?? null)}
+        find={found}
       />
     );
   }
@@ -89,8 +93,9 @@ async function PlaceContent({ params, searchParams }: Props) {
       <BinGridView
         place={place}
         bin={Array.isArray(bin) ? (bin[0] ?? null) : (bin ?? null)}
+        find={found}
       />
     );
   }
-  return <PlainPlaceView place={place} />;
+  return <PlainPlaceView place={place} find={found} />;
 }

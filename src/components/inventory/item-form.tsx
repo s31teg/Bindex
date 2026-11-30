@@ -43,6 +43,11 @@ export type ItemFormProps = {
   /** The code of the place's page the form was opened from; the save comes back to it. */
   fromPlace?: string;
   /**
+   * The line of a place's loose contents this item is made from: the save then
+   * takes the line off that place's list, in the same transaction.
+   */
+  fromLoose?: { placeId: string; line: string };
+  /**
    * Set when the item lives in several places: the picker is replaced by this
    * sentence, because moving stock between places is done from the item page.
    */
@@ -61,6 +66,7 @@ export function ItemForm({
   mode,
   cancelHref,
   fromPlace,
+  fromLoose,
   placesNote,
 }: ItemFormProps) {
   const [state, formAction, pending] = useActionState(action, IDLE);
@@ -95,6 +101,16 @@ export function ItemForm({
       )}
       <input type="hidden" name="kind" value={kind} />
       {fromPlace && <input type="hidden" name="fromPlace" value={fromPlace} />}
+      {fromLoose && (
+        <>
+          <input
+            type="hidden"
+            name="fromLoosePlace"
+            value={fromLoose.placeId}
+          />
+          <input type="hidden" name="fromLooseLine" value={fromLoose.line} />
+        </>
+      )}
 
       <Card eyebrow="Item">
         <SegmentedControl

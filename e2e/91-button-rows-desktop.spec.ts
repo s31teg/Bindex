@@ -14,6 +14,9 @@ import {
   inventoryPanel,
   itemMenu,
   itemPage,
+  looseCard,
+  looseDrawer,
+  looseInventory,
   pickerDrawer,
   placeSheets,
   printerPage,
@@ -72,6 +75,15 @@ const groups = [
   ["the printer page with two printers", severalPrinters],
   ["the scan sheets of a typed code", scanTyped],
   ["the grid page after an empty compartment splits at once", emptySplit],
+  [
+    "a bin's Loose contents card: empty, photo and list, its sheets and dialog",
+    looseCard,
+  ],
+  [
+    "a drawer's Loose contents: the bin card's part and Loose in the bins",
+    looseDrawer,
+  ],
+  ["Inventory with a place found by its Loose contents", looseInventory],
 ] as const;
 
 for (const [name, states] of groups as readonly Group[]) {

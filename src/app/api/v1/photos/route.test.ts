@@ -13,7 +13,7 @@ import {
 import { SESSION_COOKIE_NAME } from "@/lib/auth-paths";
 import { createApiToken } from "@/server/auth/api-tokens";
 import { createSession } from "@/server/auth/sessions";
-import { items, photos } from "@/server/db/schema";
+import { items, locations, photos } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { resetEnvCache } from "@/server/env";
 import {
@@ -25,11 +25,16 @@ import {
   heicBytes,
   makeJpeg,
   makeMediaDir,
+  makePlainPhoto,
   makeQrPng,
   textBytes,
 } from "@/server/services/media.fixtures";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
-import { makeItem, makeUser } from "../../../../../test/helpers/factories";
+import {
+  makeItem,
+  makeLocation,
+  makeUser,
+} from "../../../../../test/helpers/factories";
 
 // `connection()` only works inside a Next.js request.
 vi.mock("next/server", () => ({ connection: async () => {} }));
@@ -442,5 +447,210 @@ describe("bad input", () => {
     const [row] = await t.db.select().from(photos);
     const stored = await readFile(path.join(mediaDir, row?.storageKey ?? ""));
     expect(stored[0]).toBe(0xff);
+  });
+});
+
+describe("replace=true: a place's photo", () => {
+  const replace = { name: "replace", value: "true" };
+
+  it("makes the photo the place's photo, answers replacedPhotoId and deletes the old row", async () => {
+    const bin = await makeLocation(t.db, { name: "Bin 4", kind: "box" });
+    const first = await upload([
+      file(await makePlainPhoto(320, 240)),
+      { name: "locationId", value: bin.id },
+      replace,
+    ]);
+    expect(first.status).toBe(201);
+    const firstBody = await first.json();
+    expect(firstBody.replacedPhotoId).toBeNull();
+    expect(Object.keys(firstBody).sort()).toEqual(
+      [
+        "decoded",
+        "height",
+        "id",
+        "replacedPhotoId",
+        "thumbUrl",
+        "url",
+        "width",
+      ].sort(),
+    );
+    const [placed] = await t.db
+      .select()
+      .from(locations)
+      .where(eq(locations.id, bin.id));
+    expect(placed?.photoId).toBe(firstBody.id);
+
+    const second = await upload([
+      file(await makePlainPhoto(330, 240)),
+      { name: "locationId", value: bin.id },
+      replace,
+    ]);
+    expect(second.status).toBe(201);
+    const secondBody = await second.json();
+    expect(secondBody.replacedPhotoId).toBe(firstBody.id);
+    const [after] = await t.db
+      .select()
+      .from(locations)
+      .where(eq(locations.id, bin.id));
+    expect(after?.photoId).toBe(secondBody.id);
+    const rows = await t.db.select().from(photos);
+    expect(rows.map((row) => row.id)).toEqual([secondBody.id]);
+  });
+
+  it("is 400 without a locationId, with an itemId or an intakeId, or with another kind", async () => {
+    const bytes = await makeJpeg();
+    const item = await makeItem(t.db);
+    const bin = await makeLocation(t.db, { name: "Bin 4", kind: "box" });
+    const bare = await upload([file(bytes), replace]);
+    expect(bare.status).toBe(400);
+    expect((await bare.json()).error.message).toBe(
+      "replace takes a locationId and nothing else",
+    );
+    const withItem = await upload([
+      file(bytes),
+      replace,
+      { name: "locationId", value: bin.id },
+      { name: "itemId", value: item.id },
+    ]);
+    expect(withItem.status).toBe(400);
+    const onlyItem = await upload([
+      file(bytes),
+      replace,
+      { name: "itemId", value: item.id },
+    ]);
+    expect(onlyItem.status).toBe(400);
+    const otherKind = await upload([
+      file(bytes),
+      replace,
+      { name: "locationId", value: bin.id },
+      { name: "kind", value: "packaging" },
+    ]);
+    expect(otherKind.status).toBe(400);
+    const notTrue = await upload([
+      file(bytes),
+      { name: "replace", value: "yes" },
+      { name: "locationId", value: bin.id },
+    ]);
+    expect(notTrue.status).toBe(400);
+    expect(await t.db.select().from(photos)).toHaveLength(0);
+  });
+
+  it("answers 400 for a compartment, naming the box, and stores nothing", async () => {
+    const box = await makeLocation(t.db, {
+      name: "Box 01",
+      kind: "box",
+      gridRows: 1,
+      gridCols: 1,
+    });
+    const cell = await makeLocation(t.db, {
+      name: "A1",
+      kind: "compartment",
+      parentId: box.id,
+      rowIdx: 0,
+      colIdx: 0,
+    });
+    const response = await upload([
+      file(await makeJpeg()),
+      replace,
+      { name: "locationId", value: cell.id },
+    ]);
+    expect(response.status).toBe(400);
+    expect((await response.json()).error.message).toBe(
+      "A compartment has no photo of its own. Give its box one.",
+    );
+    expect(await t.db.select().from(photos)).toHaveLength(0);
+  });
+
+  it("answers 409 for an archived place", async () => {
+    const bin = await makeLocation(t.db, {
+      name: "Bin 4",
+      kind: "box",
+      archivedAt: new Date(),
+    });
+    const response = await upload([
+      file(await makeJpeg()),
+      replace,
+      { name: "locationId", value: bin.id },
+    ]);
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.message).toBe(
+      "Unarchive Bin 4 to change its photo or list.",
+    );
+  });
+
+  it("is refused to a read token, and stores nothing", async () => {
+    const bin = await makeLocation(t.db, { name: "Bin 4", kind: "box" });
+    const response = await upload(
+      [file(await makeJpeg()), replace, { name: "locationId", value: bin.id }],
+      { authorization: `Bearer ${readToken}` },
+    );
+    expect(response.status).toBe(403);
+    expect(await t.db.select().from(photos)).toHaveLength(0);
+  });
+
+  it("without replace, still only attaches: a place's pointer is set only while it has none", async () => {
+    const bin = await makeLocation(t.db, { name: "Bin 4", kind: "box" });
+    const one = await (
+      await upload([
+        file(await makePlainPhoto(320, 240)),
+        { name: "locationId", value: bin.id },
+      ])
+    ).json();
+    const two = await (
+      await upload([
+        file(await makePlainPhoto(330, 240)),
+        { name: "locationId", value: bin.id },
+      ])
+    ).json();
+    expect(two.replacedPhotoId).toBeUndefined();
+    const [placed] = await t.db
+      .select()
+      .from(locations)
+      .where(eq(locations.id, bin.id));
+    expect(placed?.photoId).toBe(one.id);
+    expect(await t.db.select().from(photos)).toHaveLength(2);
+  });
+
+  it("without replace, a photo that belongs to a place only is not read for codes either", async () => {
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 3",
+      kind: "drawer",
+    });
+    const response = await upload([
+      file(await makeQrPng("MADE-UP-QR-TEXT"), "drawer.png"),
+      { name: "kind", value: "location" },
+      { name: "locationId", value: drawer.id },
+    ]);
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.decoded).toEqual([]);
+    const [row] = await t.db
+      .select()
+      .from(photos)
+      .where(eq(photos.id, body.id));
+    expect(row?.decoded).toEqual([]);
+    // It became the place's photo, which is why its codes must not be kept.
+    const [placed] = await t.db
+      .select()
+      .from(locations)
+      .where(eq(locations.id, drawer.id));
+    expect(placed?.photoId).toBe(body.id);
+  });
+
+  it("a photo that names an item as well as a place is still read for codes", async () => {
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 3",
+      kind: "drawer",
+    });
+    const item = await makeItem(t.db, { name: "Wing nut" });
+    const text = "MADE-UP-PACKET-TEXT";
+    const response = await upload([
+      file(await makeQrPng(text), "packet.png"),
+      { name: "itemId", value: item.id },
+      { name: "locationId", value: drawer.id },
+    ]);
+    expect(response.status).toBe(201);
+    const body = await response.json();
+    expect(body.decoded).toEqual([{ format: "QRCode", text }]);
   });
 });

@@ -42,7 +42,7 @@ describe("test database", () => {
     const tables = await names(
       sql`select tablename as name from pg_tables where schemaname = 'public'`,
     );
-    expect(tables).toHaveLength(18);
+    expect(tables).toHaveLength(19);
   });
 
   it("starts each test file empty and can be reset", async () => {

@@ -2,7 +2,6 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client } from "pg";
@@ -12,6 +11,12 @@ import {
   type FakeZebra,
   startFakeZebra,
 } from "../test/helpers/fake-zebra";
+import {
+  freePort,
+  serverEnvironment,
+  stopServer,
+  waitFor,
+} from "./support/app-server";
 import { PUBLIC_BASE_URL } from "./support/env";
 
 /**
@@ -32,7 +37,6 @@ import { PUBLIC_BASE_URL } from "./support/env";
  */
 
 const ROOT = resolve(__dirname, "..");
-const STARTUP_TIMEOUT_MS = 90_000;
 
 type Started = {
   server?: ChildProcess;
@@ -108,18 +112,6 @@ async function resetDatabase(url: string): Promise<void> {
   }
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const probe = net.createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      const port = typeof address === "object" && address ? address.port : 0;
-      probe.close(() => resolvePort(port));
-    });
-  });
-}
-
 function startControl(fake: FakeZebra): Promise<Server> {
   const server = createServer(async (request, response) => {
     const send = (status: number, body: unknown) => {
@@ -159,70 +151,6 @@ function startControl(fake: FakeZebra): Promise<Server> {
   return new Promise((resolveServer, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolveServer(server));
-  });
-}
-
-/** The server's environment: the process's own, minus anything that would leak in. */
-function serverEnvironment(extra: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of [
-    "ANTHROPIC_API_KEY",
-    "BINDEX_VISION_MODEL",
-    "TRUSTED_PROXY_HOPS",
-    "LOG_LEVEL",
-    "TEST_DATABASE_URL",
-    "E2E_DATABASE_URL",
-    // The suite runs the server as a home network: sign-in needed until a
-    // spec turns it off (e2e/90-no-sign-in.spec.ts), with no Access settings.
-    "BINDEX_SIGN_IN",
-    "BINDEX_ACCESS_TEAM_DOMAIN",
-    "BINDEX_ACCESS_AUD",
-  ]) {
-    delete env[name];
-  }
-  return {
-    ...env,
-    NODE_ENV: "production" as const,
-    NEXT_TELEMETRY_DISABLED: "1",
-    HOSTNAME: "127.0.0.1",
-    ...extra,
-  };
-}
-
-async function waitFor<T>(
-  what: string,
-  probe: () => Promise<T | undefined> | T | undefined,
-  started: Started,
-): Promise<T> {
-  const deadline = Date.now() + STARTUP_TIMEOUT_MS;
-  for (;;) {
-    const value = await probe();
-    if (value !== undefined) return value;
-    if (started.server?.exitCode != null) {
-      throw new Error(
-        `The app server exited (code ${started.server.exitCode}) while waiting for ${what}.\n${tail(started)}`,
-      );
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for ${what}.\n${tail(started)}`);
-    }
-    await new Promise((done) => setTimeout(done, 150));
-  }
-}
-
-function tail(started: Started): string {
-  return `--- server output (last lines) ---\n${started.serverLog.join("").split("\n").slice(-30).join("\n")}`;
-}
-
-async function stopServer(child: ChildProcess | undefined): Promise<void> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise<void>((done) => {
-    const kill = setTimeout(() => child.kill("SIGKILL"), 5000);
-    child.once("exit", () => {
-      clearTimeout(kill);
-      done();
-    });
-    child.kill("SIGTERM");
   });
 }
 
@@ -333,6 +261,10 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     );
 
     process.env.E2E_APP_URL = appUrl;
+    // The standalone copy and the media folder it runs on, for a spec that
+    // starts a second server of its own on the same database (flow 93).
+    process.env.E2E_APP_DIR = appDir;
+    process.env.E2E_MEDIA_DIR = mediaDir;
     process.env.E2E_SETUP_CODE = setupCode;
     process.env.E2E_OWNER_PASSWORD = `e2e-${randomBytes(12).toString("hex")}`;
     process.env.E2E_PRINTER_CONTROL = `http://127.0.0.1:${controlPort}`;

@@ -1,5 +1,14 @@
+import { rm, stat } from "node:fs/promises";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import {
   cellName,
   formatPath as formatPathFromLib,
@@ -11,14 +20,19 @@ import {
   makeLocation,
   makeMovement,
 } from "../../../test/helpers/factories";
+import { transaction } from "../db/client";
 import {
+  items,
   locations,
+  looseContents,
+  photos,
   publicCodes,
   stock,
   stockCheckLines,
   stockChecks,
   stockMovements,
 } from "../db/schema";
+import { resetEnvCache } from "../env";
 import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { archiveItem } from "./items";
 import {
@@ -46,6 +60,13 @@ import {
   unarchiveLocation,
   updateLocation,
 } from "./locations";
+import {
+  removePlacePhoto,
+  saveLooseLines,
+  storePlacePhoto,
+} from "./loose-contents";
+import { resolveMediaPath } from "./media";
+import { makeMediaDir, makePlainPhoto } from "./media.fixtures";
 import { moveStock, unassignLocation } from "./stock";
 
 const t = setupTestDb();
@@ -4447,5 +4468,203 @@ describe("getResizePlan and resizeBox with expectRemoved", () => {
       removes: [],
       adds: 0,
     });
+  });
+});
+
+describe("loose contents when a place is deleted or its removal is described", () => {
+  let mediaDir: string;
+  const saved: Record<string, string | undefined> = {};
+
+  beforeAll(async () => {
+    mediaDir = await makeMediaDir();
+    for (const name of ["MEDIA_DIR", "DATABASE_URL"])
+      saved[name] = process.env[name];
+    process.env.MEDIA_DIR = mediaDir;
+    process.env.DATABASE_URL = "postgres://bindex@127.0.0.1:5432/bindex_unused";
+    resetEnvCache();
+  });
+
+  afterAll(async () => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    resetEnvCache();
+    await rm(mediaDir, { recursive: true, force: true });
+  });
+
+  let pictures = 0;
+  const picture = () => {
+    pictures += 1;
+    return makePlainPhoto(300 + pictures, 200);
+  };
+  const fileExists = (key: string) =>
+    stat(resolveMediaPath(mediaDir, key)).then(
+      () => true,
+      () => false,
+    );
+  const SENTENCE = "Its photos and lists of loose contents go with it.";
+
+  /** Drawer 2 > Bin 4, both plain (no grid). */
+  async function drawerWithBin() {
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+    });
+    const bin = await createLocation(t.db, {
+      parentId: drawer.id,
+      kind: "box",
+      name: "Bin 4",
+    });
+    return { drawer, bin };
+  }
+
+  it("deletes a free photo of a place in the subtree with its row at once, and its files after", async () => {
+    const { drawer, bin } = await drawerWithBin();
+    const own = await storePlacePhoto(t.db, {
+      locationId: drawer.id,
+      bytes: await picture(),
+    });
+    const inner = await storePlacePhoto(t.db, {
+      locationId: bin.id,
+      bytes: await picture(),
+    });
+    const rows = await t.db.select().from(photos);
+    const keys = rows.flatMap((r) => [r.storageKey, r.thumbKey]);
+    expect(keys).toHaveLength(4);
+    await saveLooseLines(t.db, bin.id, { rev: 0, lines: ["Power bank"] });
+
+    await deleteLocation(t.db, drawer.id);
+    expect(await t.db.select().from(photos)).toEqual([]);
+    expect(await t.db.select().from(looseContents)).toEqual([]);
+    for (const key of keys) expect(await fileExists(key), key).toBe(false);
+    expect([own.id, inner.id]).toHaveLength(2);
+  });
+
+  it("keeps a photo an item also has, only detaching it", async () => {
+    const { bin } = await drawerWithBin();
+    const item = await makeItem(t.db, { name: "Power bank" });
+    const stored = await storePlacePhoto(t.db, {
+      locationId: bin.id,
+      bytes: await picture(),
+    });
+    await t.db
+      .update(photos)
+      .set({ itemId: item.id })
+      .where(eq(photos.id, stored.id));
+    await t.db
+      .update(items)
+      .set({ primaryPhotoId: stored.id })
+      .where(eq(items.id, item.id));
+    const [row] = await t.db
+      .select()
+      .from(photos)
+      .where(eq(photos.id, stored.id));
+
+    await deleteLocation(t.db, bin.id);
+    const [kept] = await t.db
+      .select()
+      .from(photos)
+      .where(eq(photos.id, stored.id));
+    expect(kept?.itemId).toBe(item.id);
+    expect(kept?.locationId).toBeNull();
+    expect(await fileExists(row?.storageKey ?? "")).toBe(true);
+  });
+
+  it("leaves the files to the clean-up when it runs inside the caller's transaction", async () => {
+    const { bin } = await drawerWithBin();
+    const stored = await storePlacePhoto(t.db, {
+      locationId: bin.id,
+      bytes: await picture(),
+    });
+    const [row] = await t.db
+      .select()
+      .from(photos)
+      .where(eq(photos.id, stored.id));
+    await transaction((tx) => deleteLocation(tx, bin.id), t.db);
+    expect(await t.db.select().from(photos)).toEqual([]);
+    expect(await fileExists(row?.storageKey ?? "")).toBe(true);
+  });
+
+  it("does not delete the photo of a place outside the subtree", async () => {
+    const { drawer } = await drawerWithBin();
+    const elsewhere = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf",
+    });
+    const stored = await storePlacePhoto(t.db, {
+      locationId: elsewhere.id,
+      bytes: await picture(),
+    });
+    await deleteLocation(t.db, drawer.id);
+    expect(
+      await t.db.select().from(photos).where(eq(photos.id, stored.id)),
+    ).toHaveLength(1);
+  });
+
+  it("adds the sentence about photos and lists only when the subtree has one", async () => {
+    const { drawer, bin } = await drawerWithBin();
+    const plain =
+      "Delete removes it and every place inside it. This cannot be undone.";
+    expect((await getRemovalState(t.db, drawer.id)).sentences.delete).toBe(
+      plain,
+    );
+
+    // An emptied list, or a suggestion with no photo, is not something that goes.
+    await saveLooseLines(t.db, bin.id, { rev: 0, lines: ["x"] });
+    await saveLooseLines(t.db, bin.id, { rev: 1, lines: [] });
+    expect((await getRemovalState(t.db, drawer.id)).sentences.delete).toBe(
+      plain,
+    );
+
+    await saveLooseLines(t.db, bin.id, { rev: 2, lines: ["Power bank"] });
+    expect((await getRemovalState(t.db, bin.id)).sentences.delete).toBe(
+      `${plain} ${SENTENCE}`,
+    );
+    expect((await getRemovalState(t.db, drawer.id)).sentences.delete).toBe(
+      `${plain} ${SENTENCE}`,
+    );
+
+    await saveLooseLines(t.db, bin.id, { rev: 3, lines: [] });
+    await storePlacePhoto(t.db, {
+      locationId: drawer.id,
+      bytes: await picture(),
+    });
+    expect((await getRemovalState(t.db, drawer.id)).sentences.delete).toBe(
+      `${plain} ${SENTENCE}`,
+    );
+    expect((await getRemovalState(t.db, bin.id)).sentences.delete).toBe(plain);
+    await removePlacePhoto(t.db, drawer.id);
+    expect((await getRemovalState(t.db, drawer.id)).sentences.delete).toBe(
+      plain,
+    );
+  });
+
+  it("does not add the sentence to a refusal, and never blocks a delete or an archive", async () => {
+    const { drawer, bin } = await drawerWithBin();
+    const item = await makeItem(t.db);
+    await storePlacePhoto(t.db, { locationId: bin.id, bytes: await picture() });
+    await saveLooseLines(t.db, bin.id, { rev: 0, lines: ["Power bank"] });
+    const withStock = await makeLocation(t.db, {
+      kind: "box",
+      name: "Counted",
+      parentId: drawer.id,
+    });
+    await makeMovement(t.db, item.id, withStock.id, 2);
+    const state = await getRemovalState(t.db, drawer.id);
+    expect(state.canDelete).toBe(false);
+    expect(state.sentences.delete).not.toContain("loose contents");
+    // Archive works on a place that has a photo and a list.
+    await expect(archiveLocation(t.db, bin.id)).resolves.toMatchObject({
+      archivedAt: expect.any(Date),
+    });
+  });
+
+  it("can delete a place that has a photo and a list when nothing is counted in it", async () => {
+    const { bin } = await drawerWithBin();
+    await storePlacePhoto(t.db, { locationId: bin.id, bytes: await picture() });
+    await saveLooseLines(t.db, bin.id, { rev: 0, lines: ["Power bank"] });
+    expect((await getRemovalState(t.db, bin.id)).canDelete).toBe(true);
+    await expect(deleteLocation(t.db, bin.id)).resolves.toEqual({ deleted: 1 });
   });
 });

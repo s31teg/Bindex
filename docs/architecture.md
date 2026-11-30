@@ -236,10 +236,15 @@ Every item and location has a six-character **short code** (Crockford base32, no
 | `stock`, `stock_movements` | Quantity on hand per location, and the ledger behind it |
 | `stock_checks`, `stock_check_lines` | Stock-check sessions: each line keeps the quantity expected when the check started (a snapshot) and the count. The review shows the stock now and the quantity Finish will set, which is the count plus the movements recorded after the line was counted; "Matches" counts the stock as it is now, not the snapshot |
 | `photos`, `intakes` | Stored images, and "add from a packaging photo" drafts |
+| `loose_contents` | One row per place that keeps loose contents: the list of names (`lines`, in the owner's order), `rev` for saves from two devices, the waiting suggestion of the last reading and the claim of a running one. The place's photo is `locations.photo_id`. Not stock (see [Loose contents](#loose-contents)) |
 | `public_codes` | Short code to item or location |
 | `printers`, `printer_formats`, `label_print_jobs` | Printer settings, formats installed on each printer, print history and the waiting tray |
 | `store_products` | The product index: one row per product page of the supplier's sitemap (handle, address, host), with the page's title and, once a lookup has seen it, the product code the page carries. A trigram index on the handle makes matching a name to a page one query |
 | `app_settings` | Non-secret settings: the public base URL, the store host, the hashed first-run setup code, the label settings (`largeLabels`, `labelSheetAfterPrint` and `labelRolls`, see [Labels](#labels)) and `signInOff`, the row that exists only while sign-in is turned off (its mode, the account it names, the addresses at which a session starts and, behind Access, the team domain and audience). Only `src/server/auth/sign-in.ts` writes it, and the start-up task and the command line delete it |
+
+### Loose contents
+
+A place other than a compartment can keep loose contents (design-spec amendment 42). Its photo is `locations.photo_id`, as before; its list is the row of `loose_contents` for the place: `lines` in the owner's order, `rev` for saves from two devices, the waiting suggestion of the last reading and the claim of a running one. They are not stock: nothing writes `stock` or `stock_movements` for them, so a stock check never has a line for them, and no label prints them. The services are `src/server/services/loose-contents.ts` (the list, the photo, the search, making a line an item) and `loose-reading.ts` (Read the photo). A reading is started only by `POST /locations/{id}/loose-contents/read`, which waits for the model; it is a route handler and not a server action because the client runs server actions one at a time, and a minute's reading would hold up every other action on the page. The model call is not given the request's abort signal, so a phone that locks still finds the suggestion when it comes back. The search is its own query beside `searchItems`, whose callers are unchanged; Inventory shows its places above the items.
 
 ### Categories
 

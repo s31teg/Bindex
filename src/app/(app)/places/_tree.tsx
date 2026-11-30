@@ -3,7 +3,12 @@ import { PlaceTree } from "@/components/places/place-tree";
 import { Skeleton } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { requireUserOrRedirect } from "@/server/auth/guards";
-import { containerOptions, loadTree, toPlaceTree } from "./_data";
+import {
+  containerOptions,
+  loadLooseMarks,
+  loadTree,
+  toPlaceTree,
+} from "./_data";
 
 /** Rows of grey blocks while the tree loads. */
 export function TreeSkeleton({ className }: { className?: string }) {
@@ -25,7 +30,7 @@ export async function TreeWithActions({
   className?: string;
 }) {
   await requireUserOrRedirect();
-  const tree = await loadTree();
+  const [tree, marks] = await Promise.all([loadTree(), loadLooseMarks()]);
   const options = containerOptions(tree);
   return (
     <div className={cx("flex flex-col gap-4", className)}>
@@ -33,7 +38,7 @@ export async function TreeWithActions({
         <AddPlaceButton options={options} variant="primary" />
         <AddBoxButton options={options} />
       </div>
-      <PlaceTree nodes={toPlaceTree(tree)} />
+      <PlaceTree nodes={toPlaceTree(tree, null, marks.holders)} />
     </div>
   );
 }

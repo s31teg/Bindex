@@ -20,8 +20,14 @@ import {
   listChildren,
 } from "@/server/services/locations";
 import { LabelPanel } from "../_components/label-panel";
-import { containerOptions, loadBinView, loadTree } from "./_data";
-import { barTitle, firstLine, parentOf } from "./_view";
+import {
+  containerOptions,
+  loadBinView,
+  loadLooseForDrawer,
+  loadLooseMarks,
+  loadTree,
+} from "./_data";
+import { barTitle, firstLine, ownListLine, parentOf } from "./_view";
 
 function findNode<T extends { id: string; children: T[] }>(
   nodes: readonly T[],
@@ -44,19 +50,30 @@ function findNode<T extends { id: string; children: T[] }>(
 export async function BinGridView({
   place,
   bin = null,
+  find = "",
 }: {
   place: LocationDetail;
   /** The `?bin=` value from the address: a bin's code, name or id. */
   bin?: string | null;
+  /** The Inventory search that led here; its matching lines are marked. */
+  find?: string;
 }) {
   const db = getDb();
-  const [grid, tree, removal, children] = await Promise.all([
+  const [grid, tree, removal, children, marks] = await Promise.all([
     getBinGrid(db, place.id),
     loadTree(),
     getRemovalState(db, place.id),
     listChildren(db, place.id),
+    loadLooseMarks(),
   ]);
-  const view = await loadBinView(db, grid);
+  const [view, loose] = await Promise.all([
+    loadBinView(db, grid),
+    loadLooseForDrawer(
+      db,
+      place.id,
+      [...grid.bins, ...grid.offGrid].map((b) => b.id),
+    ),
+  ]);
   const parent = parentOf(place);
   const parentHref = parent ? placeHref(parent) : "/places";
   const code = place.code ?? place.id;
@@ -104,6 +121,7 @@ export async function BinGridView({
           }}
           grid={view.data}
           kept={view.kept}
+          looseContents={{ ...loose, ...(find ? { find } : {}) }}
           initialBin={bin}
           moveOptions={containerOptions(tree, place.id)}
           addOptions={containerOptions(tree)}
@@ -121,11 +139,16 @@ export async function BinGridView({
                     const node = findNode(tree, child.id);
                     const note = firstLine(child.notes);
                     const summary = node
-                      ? holdingText({
+                      ? (ownListLine(
+                          marks.lists.get(child.id),
+                          node.itemCount,
+                        ) ??
+                        holdingText({
                           itemCount: node.itemCount,
                           lowCount: node.lowOrOutCount - node.outCount,
                           outCount: node.outCount,
-                        })
+                          hasLoose: marks.holders.has(child.id),
+                        }))
                       : "Empty";
                     return (
                       <DrawerRow

@@ -10,6 +10,7 @@ import { stock, stockMovements } from "../db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { archiveItem } from "./items";
 import { archiveLocation } from "./locations";
+import { getLooseContents, saveLooseLines } from "./loose-contents";
 import { adjustStock } from "./stock";
 import {
   abandonCheck,
@@ -166,6 +167,52 @@ describe("startCheck", () => {
     );
     expect(lines.map((l) => [l.itemName, l.locationId])).toEqual([
       ["Saw", bin2.id],
+    ]);
+  });
+
+  it("has exactly the counted tool's line for a drawer with loose contents in two bins", async () => {
+    const drawer = await makeLocation(t.db, {
+      name: "Drawer 2",
+      kind: "drawer",
+    });
+    const bin3 = await makeLocation(t.db, {
+      name: "Bin 3",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const bin4 = await makeLocation(t.db, {
+      name: "Bin 4",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    const saw = await makeItem(t.db, { name: "Saw", kind: "tool" });
+    await makeMovement(t.db, saw.id, bin3.id, 1, { reason: "initial" });
+    await saveLooseLines(t.db, bin3.id, {
+      rev: 0,
+      lines: ["Power bank", "USB sticks"],
+    });
+    await saveLooseLines(t.db, bin4.id, {
+      rev: 0,
+      lines: ["Card reader", "Wallet", "Hand cream"],
+    });
+
+    const started = await startCheck(
+      t.db,
+      { scopeLocationId: drawer.id },
+      actor,
+    );
+    expect(started.lineCount).toBe(1);
+    const lines = (await getCheck(t.db, started.id)).groups.flatMap(
+      (g) => g.lines,
+    );
+    expect(lines.map((l) => [l.itemName, l.locationId, l.expectedQty])).toEqual(
+      [["Saw", bin3.id, 1]],
+    );
+    // Nothing a check does touches the lists.
+    expect((await getLooseContents(t.db, bin4.id)).lines).toEqual([
+      "Card reader",
+      "Wallet",
+      "Hand cream",
     ]);
   });
 

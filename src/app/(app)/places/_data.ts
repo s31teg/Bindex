@@ -1,6 +1,10 @@
 import "server-only";
 import { cache } from "react";
 import type { BinGridData } from "@/components/places/bin-model";
+import type {
+  LooseCardData,
+  VisionState,
+} from "@/components/places/loose-model";
 import {
   type BoxCompartment,
   type CompartmentItem,
@@ -8,6 +12,7 @@ import {
   type PlaceTreeNode,
 } from "@/components/places/model";
 import { gridKind, isBinGrid } from "@/lib/grid";
+import { formatLooseDate } from "@/lib/loose";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import { getDb } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
@@ -18,8 +23,15 @@ import {
   getTree,
   type TreeNode,
 } from "@/server/services/locations";
+import {
+  getArchivedBlockers,
+  getLooseContents,
+  getLooseFor,
+  type LooseContents,
+} from "@/server/services/loose-contents";
+import { visionState } from "@/server/services/loose-reading";
 import { itemFacts } from "./_facts";
-import { firstLine } from "./_view";
+import { firstLine, looseHolders } from "./_view";
 
 /** The whole place tree, read once per request however many components ask. */
 export const loadTree = cache(
@@ -36,6 +48,8 @@ export function isBinNode(node: TreeNode, parent: TreeNode | null): boolean {
   );
 }
 
+const NO_PLACES: ReadonlySet<string> = new Set();
+
 /**
  * The tree as plain data for the client: no compartments, and no bins (a
  * drawer with a grid says how many it has, as a box does not list its
@@ -44,6 +58,7 @@ export function isBinNode(node: TreeNode, parent: TreeNode | null): boolean {
 export function toPlaceTree(
   nodes: readonly TreeNode[],
   parent: TreeNode | null = null,
+  holders: ReadonlySet<string> = NO_PLACES,
 ): PlaceTreeNode[] {
   return nodes
     .filter((node) => node.kind !== "compartment" && !isBinNode(node, parent))
@@ -62,7 +77,8 @@ export function toPlaceTree(
         outCount: node.outCount,
         gridKind: gridKind(node),
         ...(bins > 0 ? { binCount: bins } : {}),
-        children: toPlaceTree(node.children, node),
+        ...(holders.has(node.id) ? { hasLoose: true } : {}),
+        children: toPlaceTree(node.children, node, holders),
       };
     });
 }
@@ -210,3 +226,140 @@ export async function loadBinView(
     ],
   };
 }
+
+// --- Loose contents (design-spec amendment 42) ------------------------------------------------------
+
+/** A place's loose contents with its dates written on the server ("3 Nov 2026"), so no time zone can differ on the client. */
+export function toLooseCard(
+  contents: LooseContents,
+  archivedName: string | null = null,
+): LooseCardData {
+  return {
+    locationId: contents.locationId,
+    lines: contents.lines,
+    rev: contents.rev,
+    linesUpdatedAt: contents.linesUpdatedAt,
+    linesUpdatedOn: contents.linesUpdatedAt
+      ? formatLooseDate(contents.linesUpdatedAt)
+      : null,
+    photo: contents.photo
+      ? { ...contents.photo, addedOn: formatLooseDate(contents.photo.addedAt) }
+      : null,
+    suggestion: contents.suggestion
+      ? { ...contents.suggestion, on: formatLooseDate(contents.suggestion.at) }
+      : null,
+    reading: contents.reading,
+    editable: contents.editable,
+    archivedName: contents.editable ? null : archivedName,
+  };
+}
+
+/** A place that keeps nothing: no row, no photo. */
+export function emptyLooseCard(
+  locationId: string,
+  editable: boolean,
+  archivedName: string | null = null,
+): LooseCardData {
+  return {
+    locationId,
+    lines: [],
+    rev: 0,
+    linesUpdatedAt: null,
+    linesUpdatedOn: null,
+    photo: null,
+    suggestion: null,
+    reading: null,
+    editable,
+    archivedName: editable ? null : archivedName,
+  };
+}
+
+/** What a place's page needs for its Loose contents card. */
+export async function loadLoose(
+  db: Database,
+  placeId: string,
+): Promise<{ vision: VisionState; contents: LooseCardData }> {
+  const [contents, vision] = await Promise.all([
+    getLooseContents(db, placeId),
+    visionState(db),
+  ]);
+  // The card names what to unarchive: the nearest archived place, which is not always this one.
+  const blockers = contents.editable
+    ? null
+    : await getArchivedBlockers(db, [placeId]);
+  return {
+    vision,
+    contents: toLooseCard(contents, blockers?.get(placeId) ?? null),
+  };
+}
+
+/**
+ * A drawer's own contents and those of each of its bins, for the drawer page:
+ * a bin with nothing is an empty card that is as editable as the drawer.
+ */
+export async function loadLooseForDrawer(
+  db: Database,
+  drawerId: string,
+  binIds: readonly string[],
+): Promise<{
+  vision: VisionState;
+  drawer: LooseCardData;
+  bins: Record<string, LooseCardData>;
+}> {
+  const [drawer, held, vision] = await Promise.all([
+    getLooseContents(db, drawerId),
+    getLooseFor(db, binIds),
+    visionState(db),
+  ]);
+  const blocked = [drawer, ...held.values()].some((c) => !c.editable);
+  const blockers = blocked
+    ? await getArchivedBlockers(db, [drawerId, ...binIds])
+    : new Map<string, string>();
+  const bins: Record<string, LooseCardData> = {};
+  for (const id of binIds) {
+    const own = held.get(id);
+    bins[id] = own
+      ? toLooseCard(own, blockers.get(id) ?? null)
+      : emptyLooseCard(id, drawer.editable, blockers.get(drawerId) ?? null);
+  }
+  return {
+    vision,
+    drawer: toLooseCard(drawer, blockers.get(drawerId) ?? null),
+    bins,
+  };
+}
+
+/** Which places hold loose contents, for the holding lines of the tree and of "Inside ...". */
+export type LooseMarks = {
+  /** A place with a list or a photo, and every place above it. */
+  holders: ReadonlySet<string>;
+  /** The lists of the places that have one, by place id. */
+  lists: ReadonlyMap<string, readonly string[]>;
+};
+
+/** The marks of a tree: its places' lists and photos, read in one query. */
+export async function looseMarksFor(
+  db: Database,
+  tree: readonly TreeNode[],
+): Promise<LooseMarks> {
+  const ids: string[] = [];
+  const walk = (node: TreeNode) => {
+    if (node.kind === "compartment") return;
+    ids.push(node.id);
+    for (const child of node.children) walk(child);
+  };
+  for (const node of tree) walk(node);
+  const held = await getLooseFor(db, ids);
+  const own = new Set<string>();
+  const lists = new Map<string, readonly string[]>();
+  for (const [id, contents] of held) {
+    if (contents.lines.length > 0) lists.set(id, contents.lines);
+    if (contents.lines.length > 0 || contents.photo !== null) own.add(id);
+  }
+  return { holders: looseHolders(tree, own), lists };
+}
+
+/** The marks of the whole tree, read once per request. */
+export const loadLooseMarks = cache(
+  async (): Promise<LooseMarks> => looseMarksFor(getDb(), await loadTree()),
+);
