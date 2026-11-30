@@ -213,6 +213,12 @@ export const test = base.extend<{ app: App }>({
     await use(e2eEnv("E2E_APP_URL"));
   },
   app: async ({ page, baseURL }, use, testInfo) => {
+    // E2E_CPU_THROTTLE=6 runs the page as on a slow runner (Chrome's CPU throttling, 6 times slower).
+    const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 0);
+    if (throttle > 1) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
+    }
     const app = createApp(page, baseURL as string);
     await use(app);
     // A test that already failed reports its own reason.

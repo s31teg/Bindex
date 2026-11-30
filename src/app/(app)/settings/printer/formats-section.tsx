@@ -16,9 +16,12 @@ import {
 export function FormatsSection({
   printer,
   formats,
+  renderedAt,
 }: {
   printer: PrinterView;
   formats: readonly FormatRow[];
+  /** ISO time the server rendered the page at (see FormatList). */
+  renderedAt: string;
 }) {
   const [on, setOn] = useState(printer.useStoredFormats);
   const [confirming, setConfirming] = useState(false);
@@ -49,7 +52,7 @@ export function FormatsSection({
         job is only the text and the QR payload. Without them every print sends
         the whole label.
       </p>
-      <FormatList formats={formats} />
+      <FormatList formats={formats} renderedAt={renderedAt} />
       <div className="flex flex-wrap gap-2">
         <Button
           variant="secondary"

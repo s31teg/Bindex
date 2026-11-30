@@ -36,6 +36,7 @@ const printer = (o: Partial<PrinterView> = {}): PrinterView => ({
     lines: [],
     warnings: [],
     checkedAt: null,
+    renderedAt: "2026-11-27T14:00:00Z",
   },
   ...o,
 });

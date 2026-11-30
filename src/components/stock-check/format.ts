@@ -4,9 +4,9 @@ import { formatMovementWhen } from "@/components/movement-row";
  * When a check started or finished, in the app's one date format (the one the
  * movement rows, tokens and the label tray use): today shows the time ("Today
  * 15:12"), the last six days the weekday ("Mon 18:40"), older the date
- * ("12 Nov").
+ * ("12 Nov"). `now` is the caller's clock.
  */
-export function formatWhen(value: string | Date, now?: Date): string {
+export function formatWhen(value: string | Date, now: Date): string {
   return formatMovementWhen(new Date(value), now);
 }
 

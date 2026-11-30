@@ -340,6 +340,29 @@ describe("formatWhen", () => {
     );
     expect(formatWhen(new Date(2026, 10, 12, 9, 5), now)).toBe("12 Nov");
   });
+
+  it("writes all twelve months from the one table, September as Sep", () => {
+    const names = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const later = new Date(2027, 11, 31, 12, 0);
+    names.forEach((name, month) => {
+      expect(formatWhen(new Date(2026, month, 9, 9, 5), later)).toBe(
+        `9 ${name}`,
+      );
+    });
+  });
 });
 
 describe("form state", () => {

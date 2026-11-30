@@ -58,6 +58,29 @@ describe("formatMovementWhen", () => {
     );
     expect(formatMovementWhen(new Date(2026, 10, 2, 9, 0), now)).toBe("2 Nov");
   });
+
+  it("writes all twelve months from the one table, September as Sep", () => {
+    const names = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    const later = new Date(2027, 11, 31, 12, 0);
+    names.forEach((name, month) => {
+      expect(formatMovementWhen(new Date(2026, month, 9, 9, 0), later)).toBe(
+        `9 ${name}`,
+      );
+    });
+  });
 });
 
 describe("MovementRow", () => {

@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { DraftList } from "@/components/intake/draft-list";
 import { addFromPhotoIntro } from "@/components/intake/photo-words";
 import { byHandHref } from "@/components/intake/place-links";
+import { formatWhen } from "@/components/intake/snapshot";
 import { StartCapture } from "@/components/intake/start-capture";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { Skeleton } from "@/components/ui";
@@ -35,6 +36,7 @@ async function Start({
     ),
   ]);
   const ref = place ? { id: place.id, code: place.code } : null;
+  const now = new Date();
   return (
     <>
       <p className="type-body m-0 text-muted">
@@ -49,13 +51,13 @@ async function Start({
       )}
       <StartCapture place={ref} />
       <DraftList
-        nowIso={new Date().toISOString()}
         drafts={drafts.map((draft) => ({
           id: draft.id,
           name: draft.name,
           photoCount: draft.photoCount,
           thumbUrl: draft.thumbUrl,
           updatedAt: draft.updatedAt.toISOString(),
+          when: formatWhen(draft.updatedAt, now),
         }))}
       />
       <p className="type-small m-0">

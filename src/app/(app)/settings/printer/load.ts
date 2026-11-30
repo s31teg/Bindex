@@ -20,7 +20,7 @@ import {
 import { loadRollState, rollOf } from "@/server/printing/roll-state";
 
 /** A printer row as plain data for the screen. */
-export function toPrinterView(printer: Printer): PrinterView {
+export function toPrinterView(printer: Printer, now: Date): PrinterView {
   const info = printer.lastInfo as Partial<
     NonNullable<PrinterView["info"]>
   > | null;
@@ -54,7 +54,7 @@ export function toPrinterView(printer: Printer): PrinterView {
             checkedAt: info.checkedAt,
           }
         : null,
-    state: describePrinterState(readStoredStatus(printer.lastStatus)),
+    state: describePrinterState(readStoredStatus(printer.lastStatus), now),
   };
 }
 
@@ -104,6 +104,8 @@ export type PrinterPageData = {
   largeLabels: boolean;
   /** The roll the owner said this printer holds (35 x 15 mm unless set). */
   roll: LabelSize;
+  /** ISO time this was read at: the "now" the screen counts ages from until the browser takes over. */
+  renderedAt: string;
 };
 
 /** Everything /settings/printer shows: the chosen printer (the default unless one is asked for). */
@@ -126,6 +128,8 @@ export async function loadPrinterPage(
     }
   }
   const rolls = await loadRollState(db);
+  const now = new Date();
+  const renderedAt = now.toISOString();
   if (!chosen) {
     return {
       choices,
@@ -133,13 +137,15 @@ export async function loadPrinterPage(
       formats: [],
       largeLabels: rolls.enabled,
       roll: "35x15",
+      renderedAt,
     };
   }
   return {
     choices,
-    printer: toPrinterView(chosen),
+    printer: toPrinterView(chosen, now),
     formats: await formatRowsFor(db, chosen),
     largeLabels: rolls.enabled,
     roll: rollOf(rolls, chosen),
+    renderedAt,
   };
 }

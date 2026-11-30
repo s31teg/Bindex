@@ -1,7 +1,7 @@
 import { Check, CircleAlert, X } from "lucide-react";
 import { Icon } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
-import { ageWords } from "./printer-state";
+import { Ago } from "./ago";
 import type { FormatRow, FormatState } from "./types";
 
 const KIND_WORDS: Record<FormatRow["kind"], string> = {
@@ -54,8 +54,8 @@ export function FormatStateMark({ state }: { state: FormatState }) {
 
 export type FormatListProps = {
   formats: readonly FormatRow[];
-  /** Overrides "now", for tests. */
-  now?: Date;
+  /** ISO time the server rendered at: the "now" the first render counts ages from (see Ago). */
+  renderedAt: string;
   className?: string;
 };
 
@@ -63,7 +63,11 @@ export type FormatListProps = {
  * The formats this printer should hold. The state is what Bindex last
  * recorded; "Install or verify" asks the printer and updates it.
  */
-export function FormatList({ formats, now, className }: FormatListProps) {
+export function FormatList({
+  formats,
+  renderedAt,
+  className,
+}: FormatListProps) {
   return (
     <ul
       className={cx(
@@ -84,9 +88,14 @@ export function FormatList({ formats, now, className }: FormatListProps) {
               {formatDescription(format)}
             </span>
             <span className="type-caption text-muted">
-              {format.verifiedAt
-                ? `Seen on the printer ${ageWords(format.verifiedAt, now)}`
-                : "Not seen on the printer yet"}
+              {format.verifiedAt ? (
+                <>
+                  Seen on the printer{" "}
+                  <Ago iso={format.verifiedAt} renderedAt={renderedAt} />
+                </>
+              ) : (
+                "Not seen on the printer yet"
+              )}
             </span>
           </span>
           <span className="ml-auto flex-none min-[360px]:ml-0">

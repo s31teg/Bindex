@@ -18,12 +18,18 @@ const committed = (adjusted: number): CheckView => ({
   changes: [],
 });
 
+const NOW = new Date("2026-11-27T16:00:00");
+
 describe("CheckSummary", () => {
   it("counts the lines a check changed, not items: one part in two compartments is two lines", () => {
-    const two = renderToStaticMarkup(<CheckSummary view={committed(2)} />);
+    const two = renderToStaticMarkup(
+      <CheckSummary view={committed(2)} now={NOW} />,
+    );
     expect(two).toContain("2 lines changed: −4 in total.");
     expect(two).not.toContain("items changed");
-    const one = renderToStaticMarkup(<CheckSummary view={committed(1)} />);
+    const one = renderToStaticMarkup(
+      <CheckSummary view={committed(1)} now={NOW} />,
+    );
     expect(one).toContain("1 line changed: −2 in total.");
   });
 });

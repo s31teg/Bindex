@@ -6,6 +6,8 @@
  * once its dates have been through JSON.
  */
 
+import { MONTHS_SHORT } from "@/lib/months";
+
 export type DecodedCode = { format: string; text: string };
 
 export type PhotoSnapshot = {
@@ -342,8 +344,8 @@ export function allCodes(photos: readonly PhotoSnapshot[]): DecodedCode[] {
 
 // --- Dates ----------------------------------------------------------------------------------
 
-/** "today 14:02", "yesterday 09:30", "12 Nov". The clock is passed in so a test can fix it. */
-export function formatWhen(when: Date, now: Date = new Date()): string {
+/** "today 14:02", "yesterday 09:30", "12 Nov". `now` is the caller's clock. */
+export function formatWhen(when: Date, now: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const time = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -352,19 +354,6 @@ export function formatWhen(when: Date, now: Date = new Date()): string {
   );
   if (days === 0) return `today ${time}`;
   if (days === 1) return `yesterday ${time}`;
-  const month = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "May",
-    "Jun",
-    "Jul",
-    "Aug",
-    "Sep",
-    "Oct",
-    "Nov",
-    "Dec",
-  ][when.getMonth()];
+  const month = MONTHS_SHORT[when.getMonth()];
   return `${when.getDate()} ${month}`;
 }

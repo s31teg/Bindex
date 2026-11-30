@@ -74,7 +74,7 @@ export function categoryIndex(facts: readonly CategoryFact[]): CategoryIndex {
         (a, b) =>
           b[1] - a[1] ||
           Number(capitalised(b[0])) - Number(capitalised(a[0])) ||
-          a[0].localeCompare(b[0]),
+          a[0].localeCompare(b[0], "en"),
       )[0];
       return best?.[0] ?? null;
     },
@@ -169,7 +169,9 @@ export function categoryChips(
     .filter((key) => key !== NO_CATEGORY && !isKindId(key))
     .map((key) => ({ key, label: labelOf(key) }))
     .sort(
-      (a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key),
+      (a, b) =>
+        a.label.localeCompare(b.label, "en") ||
+        a.key.localeCompare(b.key, "en"),
     );
   const ordered = [
     ...KIND_IDS.filter((key) => present.has(key)).map((key) => ({

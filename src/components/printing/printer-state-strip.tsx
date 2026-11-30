@@ -8,11 +8,8 @@ import {
 import type { ReactNode } from "react";
 import { Icon } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
-import {
-  ageWords,
-  type PrinterStateKind,
-  type PrinterStateView,
-} from "./printer-state";
+import { Ago } from "./ago";
+import type { PrinterStateKind, PrinterStateView } from "./printer-state";
 
 /** The states that need a person at the printer: drawn on the amber fill with dark ink. */
 const NEEDS_PERSON: ReadonlySet<PrinterStateKind> = new Set([
@@ -126,7 +123,7 @@ export function PrinterStateStrip({
               warn ? "text-on-warn-fill" : "text-muted",
             )}
           >
-            Checked {ageWords(view.checkedAt)}
+            Checked <Ago iso={view.checkedAt} renderedAt={view.renderedAt} />
           </span>
         )}
       </span>

@@ -72,7 +72,7 @@ export function shoppingList(entries: readonly ReorderEntry[]): string {
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
   const names = [...groups.keys()].sort((a, b) =>
-    a === NO_STORE ? 1 : b === NO_STORE ? -1 : a.localeCompare(b),
+    a === NO_STORE ? 1 : b === NO_STORE ? -1 : a.localeCompare(b, "en"),
   );
   const blocks = names.map(
     (name) => `${name}\n${(groups.get(name) ?? []).map(lineText).join("\n")}`,

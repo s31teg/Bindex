@@ -420,6 +420,32 @@ describe("the hints of the boxes", () => {
     expect(formatSince("2026-01-02T23:59:59.000Z")).toBe("2 Jan 2026");
     expect(formatSince("not a date")).toBe("");
   });
+
+  it("writes all twelve months from its own table, September as Sep", () => {
+    const names = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ];
+    names.forEach((name, month) => {
+      const iso = new Date(Date.UTC(2026, month, 9, 12)).toISOString();
+      expect(formatSince(iso)).toBe(`9 ${name} 2026`);
+    });
+  });
+
+  it("takes the UTC day, not the machine's, at the edges of a day and a year", () => {
+    expect(formatSince("2026-09-30T23:59:59.000Z")).toBe("30 Sep 2026");
+    expect(formatSince("2027-01-01T00:00:00.000Z")).toBe("1 Jan 2027");
+  });
 });
 
 describe("Turn on sign-in? (5.4)", () => {

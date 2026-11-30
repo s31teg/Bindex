@@ -292,7 +292,7 @@ function finishCompare(a: string, b: string): number {
   if (ra >= 0 || rb >= 0) {
     return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
   }
-  return a.localeCompare(b);
+  return a.localeCompare(b, "en");
 }
 
 function rowAxis(place: TablePlace, insertSize: string | null): Axis {
@@ -416,7 +416,7 @@ function compareRows(kind: KindId, a: string, b: string): number {
     case "machine-screw":
     case "nut":
     case "washer":
-      return numberIn(a) - numberIn(b) || a.localeCompare(b);
+      return numberIn(a) - numberIn(b) || a.localeCompare(b, "en");
     case "insert":
       return (
         numberIn(a) - numberIn(b) || a.localeCompare(b, "en", { numeric: true })
@@ -439,11 +439,11 @@ function compareRows(kind: KindId, a: string, b: string): number {
       );
     }
     case "crimp-terminal":
-      return numberIn(a) - numberIn(b) || a.localeCompare(b);
+      return numberIn(a) - numberIn(b) || a.localeCompare(b, "en");
     case "dowel-pin":
     case "magnet":
     case "self-tapping-screw":
-      return numberIn(a) - numberIn(b) || a.localeCompare(b);
+      return numberIn(a) - numberIn(b) || a.localeCompare(b, "en");
     case "spring-plunger": {
       const [dA, lA] = a.split("x").map(Number);
       const [dB, lB] = b.split("x").map(Number);
@@ -667,7 +667,7 @@ function majority(boxes: readonly string[]): string | null {
   const counts = new Map<string, number>();
   for (const box of boxes) counts.set(box, (counts.get(box) ?? 0) + 1);
   const best = [...counts].sort(
-    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "en"),
   )[0];
   return best?.[0] ?? null;
 }
@@ -719,7 +719,7 @@ export function buildTables(
       (a, b) =>
         order
           ? order.indexOf(a) - order.indexOf(b)
-          : Number(a) - Number(b) || a.localeCompare(b),
+          : Number(a) - Number(b) || a.localeCompare(b, "en"),
     );
     const rows = rowKeys.map((key) =>
       rowAxis({ ...first, rowKey: key }, insertSize.get(key) ?? null),

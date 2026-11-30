@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Button, Card } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import type { MovementReason } from "@/lib/domain";
+import { MONTHS_SHORT } from "@/lib/months";
 
 export type MovementRowProps = {
   /** The signed change. Leave out for a count that records no change. */
@@ -51,20 +52,6 @@ export function signedAmount(delta: number): string {
   return delta < 0 ? `−${Math.abs(delta)}` : `+${delta}`;
 }
 
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
 const two = (n: number): string => String(n).padStart(2, "0");
@@ -72,16 +59,18 @@ const two = (n: number): string => String(n).padStart(2, "0");
 /**
  * When a movement happened: today shows the time ("Today 14:02"), the last
  * six days the weekday ("Mon 18:40"), anything older the date ("12 Nov").
- * Uses the local time zone of wherever it runs.
+ * Uses the local time zone of wherever it runs, so a client component writes it
+ * only once hydrated (test/hydration-boundary.test.ts). `now` is the caller's
+ * clock, never the function's own.
  */
-export function formatMovementWhen(date: Date, now: Date = new Date()): string {
+export function formatMovementWhen(date: Date, now: Date): string {
   const startOfDay = (d: Date) =>
     new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
   const time = `${two(date.getHours())}:${two(date.getMinutes())}`;
   if (days === 0) return `Today ${time}`;
   if (days > 0 && days < 7) return `${WEEKDAYS[date.getDay()]} ${time}`;
-  return `${date.getDate()} ${MONTHS[date.getMonth()]}`;
+  return `${date.getDate()} ${MONTHS_SHORT[date.getMonth()]}`;
 }
 
 /**

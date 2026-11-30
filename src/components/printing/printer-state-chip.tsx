@@ -16,8 +16,8 @@ export type PrinterStateChipProps = {
   checkedAt?: string | null;
   href?: string;
   className?: string;
-  /** Overrides "now", for tests. */
-  now?: Date;
+  /** The page's clock: the chip is a server component, so the page reads it and passes it on. */
+  now: Date;
 };
 
 /**

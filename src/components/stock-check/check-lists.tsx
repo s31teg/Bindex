@@ -23,7 +23,14 @@ export type CheckListEntry = {
 };
 
 /** A check in progress: the whole card is the link that resumes it. */
-export function OpenCheckCard({ check }: { check: CheckListEntry }) {
+export function OpenCheckCard({
+  check,
+  now,
+}: {
+  check: CheckListEntry;
+  /** The page's clock. */
+  now: Date;
+}) {
   return (
     <li className="m-0">
       <Pressable
@@ -39,7 +46,7 @@ export function OpenCheckCard({ check }: { check: CheckListEntry }) {
         />
         <span className="type-small break-words text-muted">
           {check.path === check.name ? "" : `${check.path} · `}
-          started {formatWhen(check.startedAt)}
+          started {formatWhen(check.startedAt, now)}
         </span>
         <span className="type-button flex min-h-11 items-center justify-end gap-1">
           Resume
@@ -64,9 +71,12 @@ export function resultText(check: CheckListEntry): string {
 /** A past check: its place, when, and what it changed. A link to the summary. */
 export function PastCheckRow({
   check,
+  now,
   className,
 }: {
   check: CheckListEntry;
+  /** The page's clock. */
+  now: Date;
   className?: string;
 }) {
   return (
@@ -81,7 +91,8 @@ export function PastCheckRow({
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="type-body-strong truncate">{check.name}</span>
           <span className="type-small truncate text-muted">
-            {formatWhen(check.startedAt)} · {linesText(check.counted)} counted
+            {formatWhen(check.startedAt, now)} · {linesText(check.counted)}{" "}
+            counted
           </span>
           <span className="type-small truncate">{resultText(check)}</span>
         </span>

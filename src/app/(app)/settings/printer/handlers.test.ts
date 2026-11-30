@@ -516,6 +516,21 @@ describe("the roll of a printer", () => {
     expect(page.formats).toHaveLength(7);
   });
 
+  it("the page data carries the instant it was read at, with a printer and without", async () => {
+    const before = Date.now();
+    const without = await loadPrinterPage(t.db);
+    expect(Date.parse(without.renderedAt)).toBeGreaterThanOrEqual(before);
+    const zebra = await fake();
+    await printerFor(zebra);
+    const page = await loadPrinterPage(t.db);
+    expect(Date.parse(page.renderedAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(page.renderedAt)).toBeLessThanOrEqual(Date.now());
+    // The status the strip shows was made at that same moment's clock.
+    expect(
+      Date.parse(page.printer?.state.renderedAt ?? ""),
+    ).toBeLessThanOrEqual(Date.parse(page.renderedAt));
+  });
+
   it("the stored formats card lists the three BXW rows only for a 50 × 40 printer with the setting on", async () => {
     const zebra = await fake();
     const printer = await printerFor(zebra);

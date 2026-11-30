@@ -155,7 +155,7 @@ export async function refreshStatusHandler(
 ): Promise<StatusResult> {
   const status = await getStatus(db, data.printerId);
   return {
-    state: describePrinterState(readStoredStatus(status)),
+    state: describePrinterState(readStoredStatus(status), new Date()),
     labelLengthMm: status.labelLengthMm,
   };
 }

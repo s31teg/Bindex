@@ -3,7 +3,7 @@
 import { ChevronRight } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useBrowserNow } from "@/components/clock";
 import { LabelledSection } from "@/components/labelled-section";
 import { PhotoFrame } from "@/components/photo-frame";
 import { Card, Icon } from "@/components/ui";
@@ -16,6 +16,8 @@ export type DraftRow = {
   thumbUrl: string | null;
   /** ISO time of the last change. */
   updatedAt: string;
+  /** The last change in words as the server wrote it ("today 14:02"): what the first render shows. */
+  when: string;
 };
 
 /** "2 photos" or "1 photo", "No photos". */
@@ -25,26 +27,17 @@ export function photoCountText(count: number): string {
 }
 
 /**
- * The time in the browser's own zone: the server renders it in its own, so
- * the first paint says what the server said and the browser corrects it.
+ * The time in the browser's own zone: the server writes it in its own, so the
+ * first render says exactly what the server said (`when`) and, once hydrated,
+ * the browser's clock and zone take over.
  */
-function When({ iso, nowIso }: { iso: string; nowIso: string }) {
-  const [text, setText] = useState(() =>
-    formatWhen(new Date(iso), new Date(nowIso)),
-  );
-  useEffect(() => setText(formatWhen(new Date(iso))), [iso]);
-  return <span suppressHydrationWarning>{text}</span>;
+function When({ iso, when }: { iso: string; when: string }) {
+  const now = useBrowserNow();
+  return <span>{now ? formatWhen(new Date(iso), now) : when}</span>;
 }
 
 /** Drafts in progress to continue, newest first. */
-export function DraftList({
-  drafts,
-  nowIso,
-}: {
-  drafts: readonly DraftRow[];
-  /** The server's clock, so the first paint needs none of its own. */
-  nowIso: string;
-}) {
+export function DraftList({ drafts }: { drafts: readonly DraftRow[] }) {
   if (drafts.length === 0) return null;
   return (
     <LabelledSection heading="Drafts to continue">
@@ -63,7 +56,7 @@ export function DraftList({
                   </span>
                   <span className="type-small text-muted">
                     {photoCountText(draft.photoCount)} ·{" "}
-                    <When iso={draft.updatedAt} nowIso={nowIso} />
+                    <When iso={draft.updatedAt} when={draft.when} />
                   </span>
                 </span>
                 <Icon icon={ChevronRight} className="text-muted" />

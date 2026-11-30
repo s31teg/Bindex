@@ -38,6 +38,7 @@ export async function LabelsPage({ before }: { before: number | null }) {
               lines: [],
               warnings: [],
               checkedAt: null,
+              renderedAt: new Date().toISOString(),
             }}
             note="Without one, labels print from the browser."
             action={

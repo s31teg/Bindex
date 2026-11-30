@@ -36,7 +36,7 @@ const status = (over: Record<string, unknown> = {}) => ({
 
 describe("describePrinterState", () => {
   it("is not checked without a stored status, and ignores junk", () => {
-    expect(describePrinterState(null).kind).toBe("not-checked");
+    expect(describePrinterState(null, NOW).kind).toBe("not-checked");
     expect(readStoredStatus("nonsense")).toBeNull();
     expect(readStoredStatus({ checkedAt: 3 })).toBeNull();
   });
@@ -90,7 +90,7 @@ describe("describePrinterState", () => {
       "not-answering",
     ],
   ])("maps %#", (stored, kind) => {
-    expect(describePrinterState(readStoredStatus(stored)).kind).toBe(kind);
+    expect(describePrinterState(readStoredStatus(stored), NOW).kind).toBe(kind);
   });
 
   it("ages in words", () => {
@@ -117,6 +117,7 @@ describe("PrinterStateStrip and chip", () => {
           ],
         }),
       ),
+      NOW,
     );
     const html = render(
       <PrinterStateStrip view={view} detail="Workshop Zebra · 35×15 mm" />,
@@ -150,7 +151,7 @@ describe("PrinterStateStrip and chip", () => {
   });
 
   it("with no printer it says Set up printer", () => {
-    const html = render(<PrinterStateChip kind="not-set-up" />);
+    const html = render(<PrinterStateChip kind="not-set-up" now={NOW} />);
     expect(html).toContain("Set up printer");
     expect(html).not.toContain("Printer: ");
   });
@@ -206,6 +207,7 @@ describe("FormatList at 320 px", () => {
   it("stacks a row under 360 px: code and state on one line, the description below, whole", () => {
     const html = render(
       <FormatList
+        renderedAt={NOW.toISOString()}
         formats={[
           {
             name: "BXP1A",
@@ -243,7 +245,7 @@ describe("FormatList", () => {
   it("marks installed, out of date and missing in words", () => {
     const html = render(
       <FormatList
-        now={NOW}
+        renderedAt={NOW.toISOString()}
         formats={[
           {
             name: "BXP1A",

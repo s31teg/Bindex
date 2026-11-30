@@ -36,6 +36,8 @@ export type PrinterStateView = {
   warnings: string[];
   /** ISO time of the check this is from; null when never checked. */
   checkedAt: string | null;
+  /** ISO time the server made this view at: the "now" a hydrated component counts the age of `checkedAt` from. */
+  renderedAt: string;
   /** The print head, when the printer answered: closed or open. */
   head?: "closed" | "open" | null;
   /** The labels, when the printer answered: loaded ("ok") or out. */
@@ -97,7 +99,9 @@ const HEADLINE: [code: string, kind: PrinterStateKind][] = [
 /** Turns a stored status into the words shown on the strip, the chip and the status section. */
 export function describePrinterState(
   status: StoredStatus | null,
+  now: Date,
 ): PrinterStateView {
+  const renderedAt = now.toISOString();
   if (!status) {
     return {
       kind: "not-checked",
@@ -105,6 +109,7 @@ export function describePrinterState(
       lines: [],
       warnings: [],
       checkedAt: null,
+      renderedAt,
     };
   }
   const warnings = status.warnings.map((warning) => warning.message);
@@ -127,6 +132,7 @@ export function describePrinterState(
     lines: status.problems.map((problem) => problem.message),
     warnings,
     checkedAt: status.checkedAt,
+    renderedAt,
     head: status.reachable
       ? codes.has("head-open")
         ? "open"
@@ -137,7 +143,7 @@ export function describePrinterState(
 }
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
-export function ageWords(iso: string | null, now: Date = new Date()): string {
+export function ageWords(iso: string | null, now: Date): string {
   if (!iso) return "never";
   const seconds = Math.max(
     0,
@@ -155,7 +161,7 @@ export function ageWords(iso: string | null, now: Date = new Date()): string {
 /** Past this age the chip says when the state was last seen, since it is not live. */
 export const STALE_AFTER_MS = 60 * 60 * 1000;
 
-export function isStale(iso: string | null, now: Date = new Date()): boolean {
+export function isStale(iso: string | null, now: Date): boolean {
   if (!iso) return true;
   return now.getTime() - Date.parse(iso) > STALE_AFTER_MS;
 }

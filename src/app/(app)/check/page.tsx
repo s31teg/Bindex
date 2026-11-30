@@ -61,13 +61,15 @@ async function Checks() {
     new Set(open.checks.map((c) => c.scopeLocationId)),
   );
 
+  const now = new Date();
+
   return (
     <>
       {inProgress.length > 0 && (
         <LabelledSection heading="In progress">
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {inProgress.map((check) => (
-              <OpenCheckCard key={check.id} check={check} />
+              <OpenCheckCard key={check.id} check={check} now={now} />
             ))}
           </ul>
         </LabelledSection>
@@ -87,7 +89,7 @@ async function Checks() {
         {past.length > 0 ? (
           <RowList label="Past checks">
             {past.map((check) => (
-              <PastCheckRow key={check.id} check={check} />
+              <PastCheckRow key={check.id} check={check} now={now} />
             ))}
           </RowList>
         ) : (

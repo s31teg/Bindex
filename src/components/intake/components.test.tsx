@@ -451,17 +451,12 @@ describe("VariantChoiceList", () => {
 
 describe("DraftList", () => {
   it("renders nothing without drafts", () => {
-    expect(
-      renderToStaticMarkup(
-        <DraftList drafts={[]} nowIso="2026-11-27T15:00:00Z" />,
-      ),
-    ).toBe("");
+    expect(renderToStaticMarkup(<DraftList drafts={[]} />)).toBe("");
   });
 
   it("links each draft with its photo count", () => {
     const html = renderToStaticMarkup(
       <DraftList
-        nowIso="2026-11-27T15:00:00Z"
         drafts={[
           {
             id: "d1",
@@ -469,6 +464,7 @@ describe("DraftList", () => {
             photoCount: 2,
             thumbUrl: "/media/p/thumb.webp",
             updatedAt: "2026-11-27T14:02:00Z",
+            when: "today 14:02",
           },
           {
             id: "d2",
@@ -476,6 +472,7 @@ describe("DraftList", () => {
             photoCount: 0,
             thumbUrl: null,
             updatedAt: "2026-11-26T14:02:00Z",
+            when: "yesterday 14:02",
           },
         ]}
       />,
@@ -485,6 +482,27 @@ describe("DraftList", () => {
     expect(html).toContain("2 photos");
     expect(html).toContain("Untitled draft");
     expect(html).toContain("No photos");
+  });
+
+  it("the first render says what the server wrote, not what this machine's clock and zone make of the time", () => {
+    // The server's text is "today 09:15" although the machine would write "today 14:02" (in UTC) from this time.
+    const html = renderToStaticMarkup(
+      <DraftList
+        drafts={[
+          {
+            id: "d1",
+            name: "Heat-set insert",
+            photoCount: 2,
+            thumbUrl: null,
+            updatedAt: "2026-11-27T14:02:00Z",
+            when: "today 09:15",
+          },
+        ]}
+      />,
+    );
+    expect(html).toContain("today 09:15");
+    expect(html).not.toContain("14:02");
+    expect(html).not.toContain("suppressHydrationWarning");
   });
 
   it("counts photos", () => {

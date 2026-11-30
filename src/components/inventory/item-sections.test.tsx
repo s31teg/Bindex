@@ -121,6 +121,7 @@ describe("TagChip", () => {
 });
 
 describe("ItemMovements", () => {
+  const NOW = new Date("2026-11-27T15:00:00");
   const movement = (
     id: number,
     delta: number,
@@ -134,9 +135,9 @@ describe("ItemMovements", () => {
   });
 
   it("says so when nothing has happened", () => {
-    expect(render(<ItemMovements movements={[]} showAllHref="/x" />)).toContain(
-      "Nothing has been counted or moved yet.",
-    );
+    expect(
+      render(<ItemMovements movements={[]} showAllHref="/x" now={NOW} />),
+    ).toContain("Nothing has been counted or moved yet.");
   });
 
   it("shows a count's quantity and a removal's sign", () => {
@@ -144,6 +145,7 @@ describe("ItemMovements", () => {
       <ItemMovements
         movements={[movement(2, -4, "consume"), movement(1, 4, "count")]}
         showAllHref="/x"
+        now={NOW}
       />,
     );
     expect(html).toContain("−4");
@@ -157,7 +159,11 @@ describe("ItemMovements", () => {
       movement(i + 1, -1, "consume"),
     );
     const html = render(
-      <ItemMovements movements={many} showAllHref="/i/ABC/movements" />,
+      <ItemMovements
+        movements={many}
+        showAllHref="/i/ABC/movements"
+        now={NOW}
+      />,
     );
     expect(html).toContain('href="/i/ABC/movements"');
     expect(html.match(/<li/g)).toHaveLength(5);

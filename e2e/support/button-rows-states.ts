@@ -864,6 +864,15 @@ export async function severalPrinters(run: Run): Promise<void> {
 export async function scanTyped(run: Run): Promise<void> {
   const { app, scene, rows } = run;
   const { page } = app;
+  // "Wing nut" is a search, and a search that finds exactly one item opens that item ("Found it"):
+  // it answers "Not a Bindex label" only when it finds several. The scene has one Wing nut, and a
+  // second came from another spec's data (73-add-run's "Wing Nut"), so alone this test failed on
+  // a fresh database. Its own second one makes it independent of what ran before.
+  await createItem(app.api, {
+    name: `Wing nut spare ${tag()}`,
+    spec: "M6",
+    placement: { locationId: cell(scene.box, "A2").id, quantity: 3 },
+  });
   await app.visit("/scan");
   const field = page.getByLabel(/^(Or t|T)ype the code$/);
   const typed = async (text: string, title: string) => {

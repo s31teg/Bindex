@@ -133,6 +133,7 @@ async function ItemView({
   const movements = summariseMovements(item.recentMovements, places, {
     showPlace: places.length > 1,
   });
+  const now = new Date();
 
   const category = shownCategory(item);
 
@@ -206,6 +207,7 @@ async function ItemView({
               <ItemMovements
                 movements={movements}
                 showAllHref={`/i/${address}/movements`}
+                now={now}
               />
             </div>
           </div>

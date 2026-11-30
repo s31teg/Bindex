@@ -224,10 +224,13 @@ export type MovementSummary = {
 export function ItemMovements({
   movements,
   showAllHref,
+  now,
   limit = 5,
 }: {
   movements: MovementSummary[];
   showAllHref: string;
+  /** The page's clock ("Today 14:02" counts from it); a server component does not read its own. */
+  now: Date;
   limit?: number;
 }) {
   if (movements.length === 0) {
@@ -251,7 +254,7 @@ export function ItemMovements({
           delta={movement.delta}
           counted={movement.reason === "count" ? movement.counted : undefined}
           detail={movement.detail}
-          when={formatMovementWhen(movement.createdAt)}
+          when={formatMovementWhen(movement.createdAt, now)}
           dateTime={movement.createdAt.toISOString()}
         />
       ))}

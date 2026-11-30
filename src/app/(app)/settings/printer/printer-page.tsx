@@ -25,12 +25,15 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
   await connection();
   await requireUserOrRedirect();
   const db = getDb();
-  const [{ choices, printer, formats, largeLabels, roll }, baseUrl, signInOff] =
-    await Promise.all([
-      loadPrinterPage(db, requestedId),
-      labelBaseUrl(db),
-      passwordAskedNow(db),
-    ]);
+  const [
+    { choices, printer, formats, largeLabels, roll, renderedAt },
+    baseUrl,
+    signInOff,
+  ] = await Promise.all([
+    loadPrinterPage(db, requestedId),
+    labelBaseUrl(db),
+    passwordAskedNow(db),
+  ]);
 
   if (!printer) {
     return (
@@ -82,6 +85,7 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
           key={`f-${printer.id}`}
           printer={printer}
           formats={formats}
+          renderedAt={renderedAt}
         />
         <TestSection key={`t-${printer.id}`} printer={printer} />
         <PreviewCard printer={printer} baseUrl={baseUrl} />

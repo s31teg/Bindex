@@ -96,7 +96,10 @@ export async function loadLabelsPage(
             Number(printer.labelHeightMm),
             rolls.enabled ? rollOf(rolls, printer) : null,
           ),
-          state: describePrinterState(readStoredStatus(printer.lastStatus)),
+          state: describePrinterState(
+            readStoredStatus(printer.lastStatus),
+            now,
+          ),
         }
       : null,
   };

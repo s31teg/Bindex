@@ -19,13 +19,15 @@ export async function PrinterChip() {
   await connection();
   if (!(await getCurrentUser())) return null;
   const printer = await getDefaultPrinter(getDb());
-  if (!printer) return <PrinterStateChip kind="not-set-up" />;
-  const state = describePrinterState(readStoredStatus(printer.lastStatus));
+  const now = new Date();
+  if (!printer) return <PrinterStateChip kind="not-set-up" now={now} />;
+  const state = describePrinterState(readStoredStatus(printer.lastStatus), now);
   return (
     <PrinterStateChip
       name={printer.name}
       kind={state.kind}
       checkedAt={state.checkedAt}
+      now={now}
     />
   );
 }

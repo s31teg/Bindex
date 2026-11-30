@@ -60,7 +60,9 @@ async function Check({
     throw error;
   }
 
-  if (view.status !== "open") return <CheckSummary view={view} />;
+  if (view.status !== "open") {
+    return <CheckSummary view={view} now={new Date()} />;
+  }
   const line = first(query.line) ?? null;
   const place = first(query.place) ?? null;
   const opening = openingLine(view.lines, { line, place });

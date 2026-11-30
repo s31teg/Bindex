@@ -172,6 +172,16 @@ Public, or authenticating themselves:
 
 Every screen is also a designed page in `design/screens.md`. [mcp.md](mcp.md) lists the MCP tools and [cli.md](cli.md) the admin command-line tool.
 
+**A time or a date on a screen.** A component that the server renders and the browser hydrates must write, on its first render, exactly the text the server wrote, or React throws "Minified React error #418". So it never reads the clock (`new Date()`, `Date.now()`), a time zone or a locale (`Intl`, `toLocale…`, `getHours()`) while it renders. A time reaches a screen in one of three ways:
+
+- A server component writes it and sends it as text. It is in the server's time zone, which the `TZ` setting chooses (`docs/deployment.md`).
+- A client component counts from the server's clock: the server stamps `renderedAt` (an ISO time) on the data it sends, the first render counts from that stamp, and once hydrated the browser's clock takes over (`useNow` in `src/components/clock.ts`; `Ago` in `src/components/printing/ago.tsx` is the example).
+- A client component shows the text the server wrote and, once hydrated, writes it again in the browser's own zone (`DraftRow.when` with `useBrowserNow`).
+
+The helpers that count from "now" (`ageWords`, `isStale`, `describePrinterState`, `formatMovementWhen` and both `formatWhen`) take it as a required argument, so the type check makes every caller say whose clock it is: a page or handler on the server reads the clock once and passes it down, and a client component takes it from `useNow` or `useBrowserNow`. The sorts that client code shares name their locale (`localeCompare(b, "en")`), so a phone and the server order a list the same way. A short month name in a text that client code may write comes from `MONTHS_SHORT` in `src/lib/months.ts`, not from `Intl`, because each machine's language data spells some months differently (September is "Sept" in newer data and "Sep" in older); a date that only a server component writes, such as the job list on Labels, may still use `Intl`. `suppressHydrationWarning` is not used.
+
+Two checks hold this. `test/hydration-boundary.test.ts` scans the source that the browser runs; its header says exactly what it forbids and what it cannot see (it reads text, follows imports by their text, and cannot tell whether the "now" a caller passes is the right one). `e2e/94-clock-and-zone.spec.ts` and its desktop twin open the screens that write times with a browser whose clock runs ahead and with browsers in other time zones and locales.
+
 ## Data model
 
 One adjacency tree of **locations** covers organiser boxes and garage furniture alike. A box has a grid (`grid_rows`, `grid_cols`) and its compartments are child locations carrying `row_idx`, `col_idx` and optional spans for merged cells; a cabinet has drawers; anything can nest. A drawer, shelf or other place can also have a grid (a Gridfinity grid, counted in cells of 21 mm, half a 42 mm unit), with bins (child boxes) placed on it by position and span, each with an optional height in 7 mm units (`height_units`).

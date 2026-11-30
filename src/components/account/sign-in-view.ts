@@ -6,6 +6,8 @@
  * their tests say the same thing.
  */
 
+import { MONTHS_SHORT } from "@/lib/months";
+
 export type SignInViewMode = "access" | "network";
 
 export type SignInViewOffer =
@@ -88,16 +90,15 @@ export type SignInCardProps = {
   candidates: AddressChoice[];
 };
 
-/** "29 Nov 2026", always in UTC so the server and the tests agree. */
+/**
+ * "29 Nov 2026", the UTC day: the getters and the month names (`MONTHS_SHORT`)
+ * are the same on every machine, so the server and a phone write the same text
+ * in the first render of the sign-in card.
+ */
 export function formatSince(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  return `${date.getUTCDate()} ${MONTHS_SHORT[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
 }
 
 /** The hint under an address: this page's address, the label address, or both. */

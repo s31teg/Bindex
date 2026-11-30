@@ -81,6 +81,7 @@ async function Movements({
   const address = item.code ?? item.id;
   const { movements, hasMore } = await loadMovements(db, item.id, pages);
   const rows = summariseMovements(movements, places, { showPlace: true });
+  const now = new Date();
 
   return (
     <>
@@ -103,7 +104,7 @@ async function Movements({
                 delta={row.delta}
                 counted={row.reason === "count" ? row.counted : undefined}
                 detail={row.detail}
-                when={formatMovementWhen(row.createdAt)}
+                when={formatMovementWhen(row.createdAt, now)}
                 dateTime={row.createdAt.toISOString()}
               />
             ))}

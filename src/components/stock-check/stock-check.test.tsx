@@ -189,6 +189,7 @@ describe("name and spec in the review rows (320 px)", () => {
 });
 
 describe("check lists", () => {
+  const NOW = new Date("2026-11-27T16:00:00");
   const entry = {
     id: "id1",
     name: "Box 01",
@@ -204,7 +205,9 @@ describe("check lists", () => {
   };
 
   it("shows progress in words and a link that resumes the check", () => {
-    const html = renderToStaticMarkup(<OpenCheckCard check={entry} />);
+    const html = renderToStaticMarkup(
+      <OpenCheckCard check={entry} now={NOW} />,
+    );
     expect(html).toContain("6 of 9 counted");
     expect(html).toContain('href="/check/id1"');
     expect(html).toContain("Resume");
@@ -228,10 +231,10 @@ describe("check lists", () => {
     ).toBe("3 lines changed: +5 and −9 in total");
     expect(
       renderToStaticMarkup(
-        <PastCheckRow check={{ ...entry, status: "committed" }} />,
+        <PastCheckRow check={{ ...entry, status: "committed" }} now={NOW} />,
       ),
       // The app's one date format (never the long "27 Nov 2026"), whatever day the test runs.
-    ).toContain(formatWhen(entry.startedAt));
+    ).toContain(formatWhen(entry.startedAt, NOW));
   });
 });
 

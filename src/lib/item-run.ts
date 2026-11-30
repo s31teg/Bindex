@@ -352,7 +352,7 @@ function compareRows(kind: RunKindId, a: string, b: string): number {
         LEVER_RUN_ROWS.indexOf(b as (typeof LEVER_RUN_ROWS)[number])
       );
     default:
-      return numberIn(a) - numberIn(b) || a.localeCompare(b);
+      return numberIn(a) - numberIn(b) || a.localeCompare(b, "en");
   }
 }
 
@@ -857,7 +857,7 @@ function commonName(names: readonly string[]): string | null {
     counts.set(folded, entry);
   }
   const best = [...counts.entries()].sort(
-    (a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]),
+    (a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0], "en"),
   )[0]?.[1];
   if (!best) return null;
   return (
@@ -1044,8 +1044,8 @@ export function suggestBox(
   const best = [...boxes].sort(
     (a, b) =>
       b[1].count - a[1].count ||
-      a[1].name.localeCompare(b[1].name) ||
-      a[0].localeCompare(b[0]),
+      a[1].name.localeCompare(b[1].name, "en") ||
+      a[0].localeCompare(b[0], "en"),
   )[0];
   return best?.[0] ?? null;
 }

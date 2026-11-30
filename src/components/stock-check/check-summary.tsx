@@ -10,7 +10,14 @@ import type { CheckView } from "./types";
  * A check that is no longer open. Finished: what it changed in stock, and
  * the lines that differed. Abandoned: said plainly, with no change to stock.
  */
-export function CheckSummary({ view }: { view: CheckView }) {
+export function CheckSummary({
+  view,
+  now,
+}: {
+  view: CheckView;
+  /** The page's clock. */
+  now: Date;
+}) {
   const committed = view.status === "committed";
   // After finishing, every line that was not counted is still as it was.
   const uncounted = view.lines.filter(
@@ -54,9 +61,9 @@ export function CheckSummary({ view }: { view: CheckView }) {
             </p>
           )}
           <p className="type-small m-0 text-muted">
-            {view.scopePath} · started {formatWhen(view.startedAt)}
+            {view.scopePath} · started {formatWhen(view.startedAt, now)}
             {committed && view.committedAt
-              ? ` · finished ${formatWhen(view.committedAt)}`
+              ? ` · finished ${formatWhen(view.committedAt, now)}`
               : ""}
           </p>
           {committed && uncounted > 0 && (
