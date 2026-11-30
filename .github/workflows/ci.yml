@@ -62,7 +62,9 @@ jobs:
 
   e2e:
     name: End-to-end tests (production build, PostgreSQL, fake printer)
-    timeout-minutes: 20
+    # The suite runs with one worker on one database and takes about 19 minutes
+    # on this runner. The limit stops a run that hangs, with room to grow.
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     services:
       postgres:
