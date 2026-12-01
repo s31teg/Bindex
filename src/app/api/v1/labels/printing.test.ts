@@ -760,6 +760,37 @@ describe("printers", () => {
     ).toBe(404);
   });
 
+  it("test-print and glyph-test answer the size they were made for: 35 x 15 mm with the second size off", async () => {
+    const test = await post(testPrint.POST, {}, pid());
+    expect(test.status, JSON.stringify(test.body)).toBe(200);
+    expect(Object.keys(test.body).sort()).toEqual(["size", "zpl"]);
+    expect(test.body.size).toBe("35x15");
+    expect(test.body.zpl).toContain("^PW280");
+    const glyphs = await post(glyphTest.POST, {}, pid());
+    expect(Object.keys(glyphs.body).sort()).toEqual(["size", "zpl"]);
+    expect(glyphs.body.size).toBe("35x15");
+    expect(glyphs.body.zpl).toContain("^PW280");
+  });
+
+  it("test-print and glyph-test make the 50 x 40 mm labels for a printer set to that roll", async () => {
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const test = await post(testPrint.POST, { copies: 2 }, pid());
+    expect(test.status, JSON.stringify(test.body)).toBe(200);
+    expect(Object.keys(test.body).sort()).toEqual(["size", "zpl"]);
+    expect(test.body.size).toBe("50x40");
+    expect(test.body.zpl).toContain("^PW400");
+    expect(test.body.zpl).toContain("^LH0,0");
+    expect(test.body.zpl).toContain("^PQ2");
+    expect(zebra.jobs.at(-1)?.data).toBe(test.body.zpl);
+    const glyphs = await post(glyphTest.POST, {}, pid());
+    expect(Object.keys(glyphs.body).sort()).toEqual(["size", "zpl"]);
+    expect(glyphs.body.size).toBe("50x40");
+    expect(glyphs.body.zpl).toContain("^PW400");
+    expect(glyphs.body.zpl).toContain("50 X 40 MM");
+    expect(zebra.jobs.at(-1)?.data).toBe(glyphs.body.zpl);
+  });
+
   it("sends raw ZPL only for a signed-in session, never for a token", async () => {
     const ok = await post(
       raw.POST,

@@ -50,13 +50,19 @@ import {
   removeFormats,
   sendRaw,
   testConnection,
+  testLabelRoll,
   updatePrinter,
   verifyFormats,
 } from "./printers";
 import { setLargeLabels, setRoll } from "./rolls";
 import { describeStatus, offlineStatus } from "./status";
 import { setZebraTimeouts } from "./zebra-client";
-import { formatName, listFormats } from "./zpl";
+import {
+  buildLargeGlyphTestLabel,
+  buildLargeTestLabel,
+  formatName,
+  listFormats,
+} from "./zpl";
 
 const t = setupTestDb();
 
@@ -990,6 +996,207 @@ describe("test labels", () => {
     const { zpl } = await printGlyphTest(t.db, printer.id);
     expect(zebra.jobs[0]?.data).toBe(zpl);
     expect(zpl).toContain("^CI28");
+  });
+});
+
+describe("test labels follow the roll", () => {
+  const BASE = "https://bindex.example.com";
+
+  it("testLabelRoll: off, on and never said, on with 50 x 40 mm, and a stale record while off", async () => {
+    const printer = await makePrinter(t.db);
+    expect(await testLabelRoll(t.db, printer)).toEqual({
+      size: "35x15",
+      largeLabels: false,
+    });
+    await setLargeLabels(t.db, true);
+    expect(await testLabelRoll(t.db, printer)).toEqual({
+      size: "35x15",
+      largeLabels: true,
+    });
+    await setRoll(t.db, printer.id, "50x40");
+    expect(await testLabelRoll(t.db, printer)).toEqual({
+      size: "50x40",
+      largeLabels: true,
+    });
+    // A record left in the setting while the second size is off says nothing.
+    await setSetting(t.db, "largeLabels", false);
+    expect(await testLabelRoll(t.db, printer)).toEqual({
+      size: "35x15",
+      largeLabels: false,
+    });
+  });
+
+  it("the test label of the 50 x 40 mm roll is the large label, with none of the offsets", async () => {
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra, {
+      name: "Workshop Zebra",
+      offsetX: 3,
+      glyphWidthRatio: "0.600",
+    });
+    await setRoll(t.db, printer.id, "50x40");
+    const sent = await printTestLabel(t.db, printer.id);
+    expect(sent.size).toBe("50x40");
+    expect(sent.largeLabels).toBe(true);
+    expect(zebra.jobs).toHaveLength(1);
+    const zpl = zebra.jobs[0]?.data ?? "";
+    expect(zpl).toBe(sent.zpl);
+    expect(zpl).toBe(
+      buildLargeTestLabel({
+        printer: profileFor(printer),
+        glyphWidthRatio: 0.6,
+        baseUrl: BASE,
+      }),
+    );
+    for (const part of [
+      "^PW400",
+      "^LL320",
+      "^LH0,0",
+      "^FO24,146^BQN,2,6",
+      "^FD50 X 40^FS",
+    ]) {
+      expect(zpl).toContain(part);
+    }
+    expect(zpl).not.toContain("^LH3,0");
+  });
+
+  it("the character test of the 50 x 40 mm roll says the size", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra, { offsetX: 3 });
+    await setRoll(t.db, printer.id, "50x40");
+    const sent = await printGlyphTest(t.db, printer.id, { copies: 2 });
+    expect(sent.size).toBe("50x40");
+    expect(zebra.jobs[0]?.data).toBe(sent.zpl);
+    expect(sent.zpl).toBe(
+      buildLargeGlyphTestLabel({ printer: profileFor(printer), copies: 2 }),
+    );
+    expect(sent.zpl).toContain("^PW400");
+    expect(sent.zpl).toContain("50 X 40 MM");
+    expect(sent.zpl).toContain("^PQ2");
+  });
+
+  it("the 35 x 15 mm roll and the second size off say their size and send today's label", async () => {
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const off = await printTestLabel(t.db, printer.id);
+    expect(off).toMatchObject({ size: "35x15", largeLabels: false });
+    expect(off.zpl).toContain("^PW280");
+    await setLargeLabels(t.db, true);
+    const on = await printGlyphTest(t.db, printer.id);
+    expect(on).toMatchObject({ size: "35x15", largeLabels: true });
+    expect(on.zpl).toContain("^PW280");
+  });
+
+  it("reads the roll at the call: a roll said after the page loaded is the one used", async () => {
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    // What a page loaded now would show: the 35 x 15 mm roll.
+    expect(await testLabelRoll(t.db, printer)).toMatchObject({
+      size: "35x15",
+    });
+    // Another device says the 50 x 40 mm roll is in; the press reads it.
+    await setRoll(t.db, printer.id, "50x40");
+    const sent = await printTestLabel(t.db, printer.id);
+    expect(sent.size).toBe("50x40");
+    expect(zebra.jobs[0]?.data).toContain("^PW400");
+    // And back: the next press sends the small label.
+    await setRoll(t.db, printer.id, "35x15");
+    zebra.clearJobs();
+    const back = await printTestLabel(t.db, printer.id);
+    expect(back.size).toBe("35x15");
+    expect(zebra.jobs[0]?.data).toContain("^PW280");
+  });
+
+  it.each([
+    8, 12,
+  ])("at %i dots/mm: the 50 x 40 mm roll gets the large labels and every other case the small ones, as the fake printer received them", async (dpmm) => {
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    const zebra = await fake();
+    const printer = await printerFor(zebra, {
+      name: "Workshop Zebra",
+      dpmm,
+    });
+    const width = (zpl: string | undefined) => /\^PW(\d+)/.exec(zpl ?? "")?.[1];
+    const press = async () => {
+      zebra.clearJobs();
+      await printTestLabel(t.db, printer.id);
+      await printGlyphTest(t.db, printer.id);
+      return zebra.jobs.map((job) => job.data);
+    };
+    const small = String(35 * dpmm);
+    const large = String(50 * dpmm);
+    const sizes = async () => (await press()).map(width);
+    // Setting off.
+    expect(await sizes()).toEqual([small, small]);
+    // On, nothing said.
+    await setLargeLabels(t.db, true);
+    expect(await sizes()).toEqual([small, small]);
+    // On, the large roll: both are large, with none of the offsets, and are what the builders make.
+    await setRoll(t.db, printer.id, "50x40");
+    const sent = await press();
+    expect(sent.map(width)).toEqual([large, large]);
+    expect(sent[0]).toBe(
+      buildLargeTestLabel({
+        printer: profileFor(printer),
+        glyphWidthRatio: 0.56,
+        baseUrl: BASE,
+      }),
+    );
+    expect(sent[1]).toBe(
+      buildLargeGlyphTestLabel({ printer: profileFor(printer) }),
+    );
+    // The roll changed after a page loaded: the next press reads it.
+    await setRoll(t.db, printer.id, "35x15");
+    expect(await sizes()).toEqual([small, small]);
+  });
+
+  it("two printers with different rolls each get the label of their own roll", async () => {
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    await setLargeLabels(t.db, true);
+    const small = await fake();
+    const big = await fake();
+    const a = await printerFor(small, { name: "Small roll" });
+    const b = await printerFor(big, { name: "Big roll" });
+    await setRoll(t.db, b.id, "50x40");
+    await printTestLabel(t.db, a.id);
+    await printTestLabel(t.db, b.id);
+    await printGlyphTest(t.db, a.id);
+    await printGlyphTest(t.db, b.id);
+    expect(small.jobs.map((job) => /\^PW(\d+)/.exec(job.data)?.[1])).toEqual([
+      "280",
+      "280",
+    ]);
+    expect(big.jobs.map((job) => /\^PW(\d+)/.exec(job.data)?.[1])).toEqual([
+      "400",
+      "400",
+    ]);
+  });
+
+  it("the second size turned off after the roll was said sends the small label", async () => {
+    await setSetting(t.db, "publicBaseUrl", BASE);
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    await setLargeLabels(t.db, false);
+    const sent = await printTestLabel(t.db, printer.id);
+    expect(sent).toMatchObject({ size: "35x15", largeLabels: false });
+    expect(sent.zpl).toContain("^PW280");
+  });
+
+  it("still needs the base URL first, and sends nothing without it", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setRoll(t.db, printer.id, "50x40");
+    const error = await rejection(printTestLabel(t.db, printer.id));
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(zebra.jobs).toHaveLength(0);
   });
 });
 

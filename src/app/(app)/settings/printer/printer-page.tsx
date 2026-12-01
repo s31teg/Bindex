@@ -87,9 +87,18 @@ export async function PrinterPage({ requestedId }: { requestedId?: string }) {
           formats={formats}
           renderedAt={renderedAt}
         />
-        <TestSection key={`t-${printer.id}`} printer={printer} />
+        <TestSection
+          key={`t-${printer.id}`}
+          printer={printer}
+          largeLabels={largeLabels}
+          roll={roll}
+        />
         <PreviewCard printer={printer} baseUrl={baseUrl} />
-        <TuningSection key={`u-${printer.id}`} printer={printer} />
+        <TuningSection
+          key={`u-${printer.id}`}
+          printer={printer}
+          largeLabels={largeLabels}
+        />
         <AdvancedSection
           key={`a-${printer.id}`}
           printer={printer}

@@ -10,7 +10,7 @@ import {
 } from "vitest";
 import { printers } from "@/server/db/schema";
 import { UnavailableError } from "@/server/errors";
-import { setLargeLabels } from "@/server/printing/rolls";
+import { setLargeLabels, setRoll } from "@/server/printing/rolls";
 import { setZebraTimeouts } from "@/server/printing/zebra-client";
 import { getSetting, setSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
@@ -416,6 +416,117 @@ describe("test buttons", () => {
         handler({ printerId: printer.id }, ctx()),
       ).rejects.toBeInstanceOf(UnavailableError);
     }
+  });
+});
+
+describe("the result of a test names the size while the second size is on", () => {
+  const SENT =
+    "The printer does not confirm a print: check the label that came out.";
+  const SMALL_DETAIL =
+    "Scan its QR code. If the text or the code sits off the label, change the offsets under Fine tuning.";
+  const GLYPH_DETAIL =
+    "Look for × ° Ø µ · é on the label. If every one printed as itself, turn on “This printer prints × ° Ø correctly” under Fine tuning.";
+
+  async function onePrinter() {
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    return { zebra, printer, address: `127.0.0.1:${zebra.port}` };
+  }
+
+  it("test label, second size off: today's sentence and detail", async () => {
+    const { printer, address } = await onePrinter();
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note).toEqual({
+      tone: "ok",
+      text: `Test label sent to ${address}. ${SENT}`,
+      details: [SMALL_DETAIL],
+    });
+  });
+
+  it("test label, on, 35 x 15 mm", async () => {
+    const { printer, address } = await onePrinter();
+    await setLargeLabels(t.db, true);
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note).toEqual({
+      tone: "ok",
+      text: `35 × 15 mm test label sent to ${address}. ${SENT}`,
+      details: [SMALL_DETAIL],
+    });
+  });
+
+  it("test label, on, 50 x 40 mm: names the size and says how to read it", async () => {
+    const { zebra, printer, address } = await onePrinter();
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note).toEqual({
+      tone: "ok",
+      text: `50 × 40 mm test label sent to ${address}. ${SENT}`,
+      details: [
+        "Scan its QR code from a hand-span, 20 to 30 cm.",
+        "The offsets under Fine tuning do not move a 50 × 40 mm label: if the border or the text sits off the label, count the ticks along the top and the right edge to see by how much and write it down.",
+        "If a line of letters runs past the right edge, raise the text width ratio under Fine tuning. It changes the 35 × 15 mm labels too.",
+      ],
+    });
+    expect(zebra.jobs[0]?.data).toContain("^PW400");
+  });
+
+  it("character test: today's sentence off, the size's name on", async () => {
+    const { zebra, printer, address } = await onePrinter();
+    expect(
+      await printGlyphTestHandler({ printerId: printer.id }, ctx()),
+    ).toEqual({
+      tone: "ok",
+      text: `Character test sent to ${address}.`,
+      details: [GLYPH_DETAIL],
+    });
+    await setLargeLabels(t.db, true);
+    expect(
+      (await printGlyphTestHandler({ printerId: printer.id }, ctx())).text,
+    ).toBe(`35 × 15 mm character test sent to ${address}.`);
+    await setRoll(t.db, printer.id, "50x40");
+    expect(
+      await printGlyphTestHandler({ printerId: printer.id }, ctx()),
+    ).toEqual({
+      tone: "ok",
+      text: `50 × 40 mm character test sent to ${address}.`,
+      details: [GLYPH_DETAIL],
+    });
+    expect(zebra.jobs.at(-1)?.data).toContain("50 X 40 MM");
+  });
+
+  it("the roll is read at the press, and the page reloaded after it shows the roll used", async () => {
+    const { zebra, printer, address } = await onePrinter();
+    await setLargeLabels(t.db, true);
+    // The page the owner has open: the 35 x 15 mm roll.
+    expect((await loadPrinterPage(t.db)).roll).toBe("35x15");
+    // Another device says the 50 x 40 mm roll is in; then the press.
+    await setRoll(t.db, printer.id, "50x40");
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note.text).toBe(`50 × 40 mm test label sent to ${address}. ${SENT}`);
+    expect(zebra.jobs[0]?.data).toContain("^PW400");
+    expect((await loadPrinterPage(t.db)).roll).toBe("50x40");
+  });
+
+  it("the second size turned off elsewhere: today's sentence", async () => {
+    const { printer, address } = await onePrinter();
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    await setLargeLabels(t.db, false);
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note.text).toBe(`Test label sent to ${address}. ${SENT}`);
+  });
+
+  it("no label address: the same failure, and nothing is sent, with the large roll in", async () => {
+    await t.db.execute(`delete from app_settings` as never);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const note = await printTestLabelHandler({ printerId: printer.id }, ctx());
+    expect(note.tone).toBe("fail");
+    expect(note.link?.href).toBe("/settings/labels");
+    expect(zebra.labelBlocks()).toHaveLength(0);
   });
 });
 

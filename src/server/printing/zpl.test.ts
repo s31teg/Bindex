@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   buildLabelUrl,
+  charBudget,
   fitLabel,
   fitLargeLabel,
   getTemplate,
@@ -24,6 +27,8 @@ import {
   assertQrOverrides,
   buildGlyphTestLabel,
   buildInlineJob,
+  buildLargeGlyphTestLabel,
+  buildLargeTestLabel,
   buildMediaSetup,
   buildRecallJob,
   buildStoredFormat,
@@ -453,6 +458,12 @@ describe("coordinates", () => {
         buildRecallJob({ template, tier: "A", data, printer, copies: 1 }),
         buildTestLabel({ printer, baseUrl: BASE_URL }),
         buildGlyphTestLabel({ printer }),
+        buildLargeTestLabel({
+          printer,
+          glyphWidthRatio: 0.56,
+          baseUrl: BASE_URL,
+        }),
+        buildLargeGlyphTestLabel({ printer }),
         ...listFormats(printer).map((f) => f.zpl),
       ].join("\n");
       expect(all).not.toContain("^FB");
@@ -1420,5 +1431,477 @@ describe("the 50 x 40 mm label", () => {
         "BXT1A",
       ]);
     }
+  });
+});
+
+describe("the 50 x 40 mm test label and character test", () => {
+  const large = (
+    over: Partial<PrinterProfile> = {},
+    ratio = 0.56,
+    baseUrl = BASE_URL,
+    copies?: number,
+  ) =>
+    buildLargeTestLabel({
+      printer: { ...printer, name: "Workshop Zebra", ...over },
+      glyphWidthRatio: ratio,
+      baseUrl,
+      copies,
+    });
+  const glyph = (over: Partial<PrinterProfile> = {}, copies?: number) =>
+    buildLargeGlyphTestLabel({
+      printer: { ...printer, name: "Workshop Zebra", ...over },
+      copies,
+    });
+  /** The text of each ^A0N line, in order: hero, line 2, line 3, size words, name, code. */
+  const texts = (zpl: string) =>
+    lines(zpl)
+      .filter((line) => line.includes("^A0N"))
+      .map((line) => line.replace(/^.*\^FD/, "").replace(/\^FS$/, ""));
+
+  const LARGE_TEST_8 = [
+    "^XA",
+    "^CI28",
+    "^PW400",
+    "^LL320",
+    "^LH0,0",
+    "^BY2,3,1",
+    "^FO0,0^GB400,320,1^FS",
+    "^FO40,0^GB1,6,1^FS",
+    "^FO80,0^GB1,10,1^FS",
+    "^FO120,0^GB1,6,1^FS",
+    "^FO160,0^GB1,10,1^FS",
+    "^FO200,0^GB1,6,1^FS",
+    "^FO200,314^GB1,6,1^FS",
+    "^FO240,0^GB1,10,1^FS",
+    "^FO240,310^GB1,10,1^FS",
+    "^FO280,0^GB1,6,1^FS",
+    "^FO280,314^GB1,6,1^FS",
+    "^FO320,0^GB1,10,1^FS",
+    "^FO320,310^GB1,10,1^FS",
+    "^FO360,0^GB1,6,1^FS",
+    "^FO360,314^GB1,6,1^FS",
+    "^FO0,40^GB6,1,1^FS",
+    "^FO394,40^GB6,1,1^FS",
+    "^FO0,80^GB10,1,1^FS",
+    "^FO390,80^GB10,1,1^FS",
+    "^FO0,120^GB6,1,1^FS",
+    "^FO394,120^GB6,1,1^FS",
+    "^FO390,160^GB10,1,1^FS",
+    "^FO394,200^GB6,1,1^FS",
+    "^FO390,240^GB10,1,1^FS",
+    "^FO394,280^GB6,1,1^FS",
+    "^FO24,146^BQN,2,6^FH^FDMM,AHTTPS://BINDEX.EXAMPLE.COM/I/TEST00^FS",
+    "^FO16,12^A0N,72,56^FH^FDABCDEFGHIJ^FS",
+    "^FO16,88^A0N,32,22^FH^FDABCDEFGHIJKLMNOPQRSTUVWXYZ01^FS",
+    "^FO198,130^A0N,32,22^FH^FDABCDEFGHIJKLMNO^FS",
+    "^FO198,170^A0N,32,22^FH^FD50 X 40^FS",
+    "^FO198,210^A0N,32,22^FH^FDWORKSHOP ZEBRA^FS",
+    "^FO198,268^A0N,28,20^FH^FDTEST00^FS",
+    `^FO352,272${markGraphic(4).command}^FS`,
+    "^PQ1",
+    "^XZ",
+  ];
+  const LARGE_TEST_12 = [
+    "^XA",
+    "^CI28",
+    "^PW600",
+    "^LL480",
+    "^LH0,0",
+    "^BY2,3,1",
+    "^FO0,0^GB600,480,1^FS",
+    "^FO60,0^GB1,9,1^FS",
+    "^FO120,0^GB1,15,1^FS",
+    "^FO180,0^GB1,9,1^FS",
+    "^FO240,0^GB1,15,1^FS",
+    "^FO300,0^GB1,9,1^FS",
+    "^FO300,471^GB1,9,1^FS",
+    "^FO360,0^GB1,15,1^FS",
+    "^FO360,465^GB1,15,1^FS",
+    "^FO420,0^GB1,9,1^FS",
+    "^FO420,471^GB1,9,1^FS",
+    "^FO480,0^GB1,15,1^FS",
+    "^FO480,465^GB1,15,1^FS",
+    "^FO540,0^GB1,9,1^FS",
+    "^FO540,471^GB1,9,1^FS",
+    "^FO0,60^GB9,1,1^FS",
+    "^FO591,60^GB9,1,1^FS",
+    "^FO0,120^GB15,1,1^FS",
+    "^FO585,120^GB15,1,1^FS",
+    "^FO0,180^GB9,1,1^FS",
+    "^FO591,180^GB9,1,1^FS",
+    "^FO585,240^GB15,1,1^FS",
+    "^FO591,300^GB9,1,1^FS",
+    "^FO585,360^GB15,1,1^FS",
+    "^FO591,420^GB9,1,1^FS",
+    "^FO36,219^BQN,2,9^FH^FDMM,AHTTPS://BINDEX.EXAMPLE.COM/I/TEST00^FS",
+    "^FO24,18^A0N,108,84^FH^FDABCDEFGHIJ^FS",
+    "^FO24,132^A0N,48,33^FH^FDABCDEFGHIJKLMNOPQRSTUVWXYZ01^FS",
+    "^FO297,195^A0N,48,33^FH^FDABCDEFGHIJKLMNO^FS",
+    "^FO297,255^A0N,48,33^FH^FD50 X 40^FS",
+    "^FO297,315^A0N,48,33^FH^FDWORKSHOP ZEBRA^FS",
+    "^FO297,402^A0N,42,30^FH^FDTEST00^FS",
+    `^FO528,408${markGraphic(6).command}^FS`,
+    "^PQ1",
+    "^XZ",
+  ];
+  const LARGE_GLYPH_8 = [
+    "^XA",
+    "^CI28",
+    "^PW400",
+    "^LL320",
+    "^LH0,0",
+    "^FO16,20^A0N,56,30^FH^FD_C3_97 _C2_B0 _C3_98 _C2_B5 _C2_B7 _C3_A9 _E2_8C_80^FS",
+    "^FO16,88^A0N,32,22^FH^FDX DEG DIA U  E DIA^FS",
+    "^FO16,130^A0N,32,22^FH^FD50 X 40 MM^FS",
+    "^PQ1",
+    "^XZ",
+  ];
+  const LARGE_GLYPH_12 = [
+    "^XA",
+    "^CI28",
+    "^PW600",
+    "^LL480",
+    "^LH0,0",
+    "^FO24,30^A0N,84,45^FH^FD_C3_97 _C2_B0 _C3_98 _C2_B5 _C2_B7 _C3_A9 _E2_8C_80^FS",
+    "^FO24,132^A0N,48,33^FH^FDX DEG DIA U  E DIA^FS",
+    "^FO24,195^A0N,48,33^FH^FD50 X 40 MM^FS",
+    "^PQ1",
+    "^XZ",
+  ];
+
+  it("is the contract's bytes at 8 dots/mm, line by line", () => {
+    expect(lines(large())).toEqual(LARGE_TEST_8);
+    expect(large()).toBe(`${LARGE_TEST_8.join("\n")}\n`);
+  });
+
+  it("is the contract's bytes at 12 dots/mm, line by line", () => {
+    expect(lines(large({ dpmm: 12 }))).toEqual(LARGE_TEST_12);
+  });
+
+  it("the character test is the contract's bytes at both resolutions", () => {
+    expect(lines(glyph())).toEqual(LARGE_GLYPH_8);
+    expect(lines(glyph({ dpmm: 12 }))).toEqual(LARGE_GLYPH_12);
+    expect(glyph()).toBe(`${LARGE_GLYPH_8.join("\n")}\n`);
+  });
+
+  it("takes nothing of the 35 x 15 mm tuning: a tuned printer gives the bytes of a plain one", () => {
+    const tuned = {
+      offsetX: 6,
+      offsetY: 3,
+      qrYNudge: -4,
+      qrMagnification: 2,
+      labelWidthMm: "50",
+      labelHeightMm: "40",
+    };
+    expect(large(tuned)).toBe(large());
+    expect(large({ ...tuned, dpmm: 12 })).toBe(large({ dpmm: 12 }));
+    expect(glyph(tuned)).toBe(glyph());
+    expect(glyph({ ...tuned, dpmm: 12 })).toBe(glyph({ dpmm: 12 }));
+    expect(lines(large(tuned))).toContain("^LH0,0");
+  });
+
+  /** What a line of the part template may hold at a glyph ratio: its tier A size's budget. */
+  const budgetOf = (index: number, ratio: number) => {
+    const size = LARGE_TEMPLATES.part.fields[index]?.sizes[0];
+    if (!size) throw new RangeError(`The part template has no line ${index}`);
+    return charBudget(size, ratio);
+  };
+  /** The ruler, written out: the letters A to Z, then the digits 0 to 9, twice. */
+  const RULER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(2);
+
+  it("makes each ruler as long as a real line may be at the printer's glyph ratio", () => {
+    // The contract's table (section 5.3): budgets of hero, line 2, line 3, line 4, line 5, code.
+    const table: [number, number[], string][] = [
+      [0.56, [10, 28, 15, 15, 15, 12], "WORKSHOP ZEBRA"],
+      [0.6, [10, 27, 14, 14, 14, 12], "WORKSHOP ZEBRA"],
+      [1.2, [5, 13, 7, 7, 7, 6], "WORKS.."],
+    ];
+    for (const [ratio, expected, name] of table) {
+      const budgets = [0, 1, 2, 3, 4, 5].map((i) => budgetOf(i, ratio));
+      expect(budgets, `budgets at ratio ${ratio}`).toEqual(expected);
+      const printed = texts(large({}, ratio));
+      expect(printed, `six lines at ratio ${ratio}`).toHaveLength(6);
+      // The three rulers are exactly as long as their lines' budgets.
+      for (const i of [0, 1, 2]) {
+        expect(printed[i], `ruler ${i} at ratio ${ratio}`).toBe(
+          RULER.slice(0, budgets[i]),
+        );
+      }
+      // No text is longer than its budget.
+      for (const [i, text] of printed.entries()) {
+        expect(text.length, `line ${i} at ratio ${ratio}`).toBeLessThanOrEqual(
+          budgets[i] ?? 0,
+        );
+      }
+      // The fixed texts are printed whole (the name is cut to its budget only when it does not fit).
+      expect(printed[3], `size words at ratio ${ratio}`).toBe("50 X 40");
+      expect(printed[4], `name at ratio ${ratio}`).toBe(name);
+      expect(printed[5], `code at ratio ${ratio}`).toBe("TEST00");
+    }
+    // The text lengths the label shows at each ratio.
+    const lengths = (ratio: number) =>
+      texts(large({}, ratio)).map((text) => text.length);
+    expect(lengths(0.56)).toEqual([10, 28, 15, 7, 14, 6]);
+    expect(lengths(0.6)).toEqual([10, 27, 14, 7, 14, 6]);
+    expect(lengths(1.2)).toEqual([5, 13, 7, 7, 7, 6]);
+    expect(texts(large({}, 0.56))[3]).toBe("50 X 40");
+    // The longest ruler any ratio asks for is shorter than the ruler is.
+    expect(budgetOf(1, 0.3)).toBe(54);
+    expect(texts(large({}, 0.3))[1]).toHaveLength(54);
+    expect(texts(large({}, 0.3))[1]).toBe(RULER.slice(0, 54));
+  });
+
+  it("never cuts the size words, and shortens the name when the ratio is high", () => {
+    const zpl = large({}, 1.2);
+    expect(lines(zpl)).toContain("^FO198,170^A0N,32,22^FH^FD50 X 40^FS");
+    expect(texts(zpl)[4]).toBe("WORKS..");
+  });
+
+  it("a version 3 address prints at the module the job chooses and no tick enters the QR's quiet zone", () => {
+    const base = "https://bindex-workshop-inventory.example.com";
+    const at8 = lines(large({}, 0.56, base));
+    expect(at8.some((line) => line.includes("^BQN,2,5^"))).toBe(true);
+    const at12 = lines(large({ dpmm: 12 }, 0.56, base));
+    expect(at12.some((line) => line.includes("^BQN,2,7^"))).toBe(true);
+    for (const [zpl, dpmm, mag] of [
+      [at8, 8, 5],
+      [at12, 12, 7],
+    ] as const) {
+      const layout = LARGE_TEMPLATES.part;
+      const scale = dpmm / 8;
+      const qx = Math.round(layout.qr.x * scale);
+      const qy = Math.round(layout.qr.y * scale);
+      const quiet = 4 * mag;
+      const side = 29 * mag;
+      const [w, h] = [
+        Math.round(layout.width * scale),
+        Math.round(layout.height * scale),
+      ];
+      let ticks = 0;
+      for (const line of zpl) {
+        const m = /^\^FO(\d+),(\d+)\^GB(\d+),(\d+),1\^FS$/.exec(line);
+        if (!m) continue;
+        const [x, y, bw, bh] = m.slice(1).map(Number) as [
+          number,
+          number,
+          number,
+          number,
+        ];
+        if (x === 0 && y === 0 && bw === w && bh === h) continue;
+        ticks += 1;
+        const overlapsX = x < qx + side + quiet && qx - quiet < x + bw;
+        const overlapsY = y < qy + side + quiet && qy - quiet < y + bh;
+        expect(overlapsX && overlapsY, line).toBe(false);
+      }
+      expect(ticks).toBeGreaterThan(0);
+    }
+    // The frame, exactly (contract 5.2): the border, then every tick left standing, in the builder's order.
+    const frame = (zpl: readonly string[]) =>
+      zpl.filter((line) => /^\^FO\d+,\d+\^GB/.test(line));
+    // At 8 dots/mm the bottom edge keeps the 5 mm ticks at 5 and 15 mm (x 40 and 120, 6 dots long)
+    // and drops the 10 and 20 mm ones (x 80 and 160, 10 dots long); the left edge drops its ticks from y 160 down.
+    const bottom8 = at8.filter((line) => /^\^FO\d+,31\d\^GB/.test(line));
+    expect(bottom8).toEqual([
+      "^FO40,314^GB1,6,1^FS",
+      "^FO120,314^GB1,6,1^FS",
+      "^FO200,314^GB1,6,1^FS",
+      "^FO240,310^GB1,10,1^FS",
+      "^FO280,314^GB1,6,1^FS",
+      "^FO320,310^GB1,10,1^FS",
+      "^FO360,314^GB1,6,1^FS",
+    ]);
+    expect(at8).toContain("^FO40,314^GB1,6,1^FS");
+    expect(at8).toContain("^FO120,314^GB1,6,1^FS");
+    expect(at8).not.toContain("^FO80,310^GB1,10,1^FS");
+    expect(at8).not.toContain("^FO160,310^GB1,10,1^FS");
+    expect(frame(at8)).toEqual([
+      "^FO0,0^GB400,320,1^FS",
+      "^FO40,0^GB1,6,1^FS",
+      "^FO40,314^GB1,6,1^FS",
+      "^FO80,0^GB1,10,1^FS",
+      "^FO120,0^GB1,6,1^FS",
+      "^FO120,314^GB1,6,1^FS",
+      "^FO160,0^GB1,10,1^FS",
+      "^FO200,0^GB1,6,1^FS",
+      "^FO200,314^GB1,6,1^FS",
+      "^FO240,0^GB1,10,1^FS",
+      "^FO240,310^GB1,10,1^FS",
+      "^FO280,0^GB1,6,1^FS",
+      "^FO280,314^GB1,6,1^FS",
+      "^FO320,0^GB1,10,1^FS",
+      "^FO320,310^GB1,10,1^FS",
+      "^FO360,0^GB1,6,1^FS",
+      "^FO360,314^GB1,6,1^FS",
+      "^FO0,40^GB6,1,1^FS",
+      "^FO394,40^GB6,1,1^FS",
+      "^FO0,80^GB10,1,1^FS",
+      "^FO390,80^GB10,1,1^FS",
+      "^FO0,120^GB6,1,1^FS",
+      "^FO394,120^GB6,1,1^FS",
+      "^FO390,160^GB10,1,1^FS",
+      "^FO394,200^GB6,1,1^FS",
+      "^FO390,240^GB10,1,1^FS",
+      "^FO394,280^GB6,1,1^FS",
+    ]);
+    // At 12 dots/mm (module 7, a quiet zone of 28 dots) the zone reaches no bottom tick (they start at y 465),
+    // so all nine stay; the left edge keeps y 60, 120 and 180 and drops 240 and below.
+    expect(frame(at12)).toEqual([
+      "^FO0,0^GB600,480,1^FS",
+      "^FO60,0^GB1,9,1^FS",
+      "^FO60,471^GB1,9,1^FS",
+      "^FO120,0^GB1,15,1^FS",
+      "^FO120,465^GB1,15,1^FS",
+      "^FO180,0^GB1,9,1^FS",
+      "^FO180,471^GB1,9,1^FS",
+      "^FO240,0^GB1,15,1^FS",
+      "^FO240,465^GB1,15,1^FS",
+      "^FO300,0^GB1,9,1^FS",
+      "^FO300,471^GB1,9,1^FS",
+      "^FO360,0^GB1,15,1^FS",
+      "^FO360,465^GB1,15,1^FS",
+      "^FO420,0^GB1,9,1^FS",
+      "^FO420,471^GB1,9,1^FS",
+      "^FO480,0^GB1,15,1^FS",
+      "^FO480,465^GB1,15,1^FS",
+      "^FO540,0^GB1,9,1^FS",
+      "^FO540,471^GB1,9,1^FS",
+      "^FO0,60^GB9,1,1^FS",
+      "^FO591,60^GB9,1,1^FS",
+      "^FO0,120^GB15,1,1^FS",
+      "^FO585,120^GB15,1,1^FS",
+      "^FO0,180^GB9,1,1^FS",
+      "^FO591,180^GB9,1,1^FS",
+      "^FO585,240^GB15,1,1^FS",
+      "^FO591,300^GB9,1,1^FS",
+      "^FO585,360^GB15,1,1^FS",
+      "^FO591,420^GB9,1,1^FS",
+    ]);
+  });
+
+  it("is the same job as a real 50 x 40 mm label with the frame lines added", () => {
+    const payload = buildLabelUrl(BASE_URL, "TEST00");
+    for (const [ratio, name] of [
+      [0.56, "WORKSHOP ZEBRA"],
+      [1.2, "WORKS.."],
+    ] as const) {
+      const zpl = large({}, ratio, BASE_URL, 3);
+      const rest = lines(zpl).filter((line) => !/^\^FO\d+,\d+\^GB/.test(line));
+      // The six lines, made here from the written-out ruler, the budgets and the fixed texts
+      // (contract 5.1), not read back from the label.
+      const expected = [
+        RULER.slice(0, budgetOf(0, ratio)),
+        RULER.slice(0, budgetOf(1, ratio)),
+        RULER.slice(0, budgetOf(2, ratio)),
+        "50 X 40",
+        name,
+        "TEST00",
+      ];
+      const job = buildInlineJob({
+        template: LARGE_TEMPLATES.part,
+        tier: "A",
+        data: { qrPayload: payload, lines: expected },
+        printer: { ...printer, name: "Workshop Zebra" },
+        copies: 3,
+      });
+      expect(rest, `ratio ${ratio}`).toEqual(lines(job));
+      // The frame is placed directly after ^BY, where the 35 x 15 mm test label has its border.
+      const all = lines(zpl);
+      expect(all[all.indexOf("^BY2,3,1") + 1]).toBe("^FO0,0^GB400,320,1^FS");
+    }
+  });
+
+  it("refuses a base URL whose address cannot be a QR code, with today's sentence", () => {
+    expect(() => large({}, 0.56, "https://bindex.example.com/?a=b")).toThrow(
+      ValidationError,
+    );
+    expect(() => large({}, 0.56, "https://bindex.example.com/?a=b")).toThrow(
+      /^The base URL cannot be encoded in a label QR code \(invalid-characters\)$/,
+    );
+    expect(() =>
+      buildTestLabel({ printer, baseUrl: "https://bindex.example.com/?a=b" }),
+    ).toThrow(
+      /^The base URL cannot be encoded in a label QR code \(invalid-characters\)$/,
+    );
+  });
+
+  it("asks for as many copies as it is told, within the limit", () => {
+    expect(lines(large({}, 0.56, BASE_URL, 2)).at(-2)).toBe("^PQ2");
+    expect(lines(glyph({}, 2)).at(-2)).toBe("^PQ2");
+    expect(() => large({}, 0.56, BASE_URL, MAX_COPIES + 1)).toThrow(
+      ValidationError,
+    );
+    expect(() => glyph({}, 0)).toThrow(ValidationError);
+  });
+
+  it("states a resolution it does not support the way the other labels do", () => {
+    expect(() => large({ dpmm: 6 })).toThrow(ValidationError);
+    expect(() => glyph({ dpmm: 6 })).toThrow(ValidationError);
+  });
+
+  it("is what design/label-spec.json large.testLabel says", () => {
+    const spec = JSON.parse(
+      readFileSync(
+        fileURLToPath(
+          new URL("../../../design/label-spec.json", import.meta.url),
+        ),
+        "utf8",
+      ),
+    ) as {
+      large: {
+        testLabel: {
+          template: string;
+          tier: string;
+          ruler: string;
+          lines: Record<string, string>;
+          border: { thickness: number };
+          ticks: {
+            everyMm: number;
+            lengthMm: Record<string, number>;
+            notInQrQuietZone: boolean;
+          };
+        };
+        characterTest: {
+          glyphs: { field: string; tier: string };
+          folded: { field: string };
+          sizeWords: { x: string; y: string; text: string };
+        };
+      };
+    };
+    const { testLabel, characterTest } = spec.large;
+    expect(testLabel.template).toBe("part");
+    expect(testLabel.tier).toBe("A");
+    expect(testLabel.border.thickness).toBe(1);
+    expect(testLabel.ticks).toEqual({
+      everyMm: 5,
+      lengthMm: { "5": 0.75, "10": 1.25 },
+      notInQrQuietZone: true,
+    });
+    // The ruler, the lines' words and the tier are the builder's.
+    const text = texts(large({}, 0.3));
+    const ruler = testLabel.ruler.repeat(2);
+    expect(text[0]).toBe(ruler.slice(0, text[0]?.length));
+    expect(text[1]).toBe(ruler.slice(0, text[1]?.length));
+    expect(text[2]).toBe(ruler.slice(0, text[2]?.length));
+    expect(testLabel.lines).toEqual({
+      hero: "ruler",
+      line2: "ruler",
+      line3: "ruler",
+      line4: "50 X 40",
+      line5: "printer name, upper case, folded",
+      code: "TEST00",
+    });
+    expect(text[3]).toBe(testLabel.lines.line4);
+    expect(text[5]).toBe(testLabel.lines.code);
+    // Tier A's hero size is the one the rulers are fitted to.
+    expect(resolveFields(LARGE_TEMPLATES.part, "A")[0]?.h).toBe(72);
+    expect(lines(large())).toContain("^FO16,12^A0N,72,56^FH^FDABCDEFGHIJ^FS");
+    expect(characterTest.glyphs).toEqual({ field: "hero", tier: "C" });
+    expect(characterTest.folded).toEqual({ field: "line2" });
+    expect(characterTest.sizeWords).toEqual({
+      x: "line2",
+      y: "line3",
+      text: "50 X 40 MM",
+    });
+    expect(texts(glyph())[2]).toBe(characterTest.sizeWords.text);
   });
 });

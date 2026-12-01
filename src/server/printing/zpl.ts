@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   asciiFold,
   buildLabelUrl,
+  charBudget,
   checkQrPayload,
   type Dpmm,
   type FittedLabel,
@@ -708,6 +709,142 @@ export function buildGlyphTestLabel(input: {
     home(printer),
     `${fo(s(12), s(10))}^A0N,${s(32)},${s(24)}^FH^FD${escapeFieldData(glyphs)}^FS`,
     `${fo(s(12), s(56))}^A0N,${s(22)},${s(16)}^FH^FD${escapeFieldData(upperCase(asciiFold(glyphs)))}^FS`,
+    `^PQ${copies}`,
+    "^XZ",
+  ]);
+}
+
+/** What the 50 x 40 mm test label's rulers are made of: as long as the longest line may be. */
+const TEST_RULER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".repeat(2);
+
+/** The size words on the 50 x 40 mm test label (seven characters: they fit at every glyph ratio). */
+const LARGE_TEST_SIZE_WORDS = "50 X 40";
+
+/**
+ * The border and the ticks of the 50 x 40 mm test label: a 1-dot border at the
+ * label's edges and a tick every 5 mm (longer at each 10 mm) along all four
+ * edges, as the 35 x 15 mm test label draws them, except that a tick whose
+ * rectangle enters the QR's quiet zone is left out: the test must say whether
+ * that code scans, not whether it scans with ticks inside its margin. The
+ * border is kept whole.
+ */
+function largeTestFrame(
+  layout: LabelTemplate,
+  zone: { x0: number; y0: number; x1: number; y1: number },
+): string[] {
+  const { width, height, dpmm } = layout;
+  const hits = (x0: number, y0: number, x1: number, y1: number) =>
+    x0 < zone.x1 && zone.x0 < x1 && y0 < zone.y1 && zone.y0 < y1;
+  const out = [`^FO0,0^GB${width},${height},1^FS`];
+  for (let mm = 5; mm < width / dpmm; mm += 5) {
+    const len = Math.round((mm % 10 === 0 ? 1.25 : 0.75) * dpmm);
+    const x = mm * dpmm;
+    if (!hits(x, 0, x + 1, len)) out.push(`^FO${x},0^GB1,${len},1^FS`);
+    if (!hits(x, height - len, x + 1, height)) {
+      out.push(`^FO${x},${height - len}^GB1,${len},1^FS`);
+    }
+  }
+  for (let mm = 5; mm < height / dpmm; mm += 5) {
+    const len = Math.round((mm % 10 === 0 ? 1.25 : 0.75) * dpmm);
+    const y = mm * dpmm;
+    if (!hits(0, y, len, y + 1)) out.push(`^FO0,${y}^GB${len},1,1^FS`);
+    if (!hits(width - len, y, width, y + 1)) {
+      out.push(`^FO${width - len},${y}^GB${len},1,1^FS`);
+    }
+  }
+  return out;
+}
+
+/**
+ * The calibration label of the 50 x 40 mm roll: the part label at tier A, made
+ * by the same job as a real one (`buildInlineJob`), so it takes from the
+ * printer only what a real 50 x 40 mm label takes (its resolution; the offsets
+ * and the QR tuning of the 35 x 15 mm roll do not move it), with the real QR
+ * for the base URL and a border and ticks drawn after ^BY, as the 35 x 15 mm
+ * test label has them. Its text lines are rulers as long as a real line may be
+ * at the printer's glyph ratio, "50 X 40", the printer's name and the test
+ * code.
+ */
+export function buildLargeTestLabel(input: {
+  printer: PrinterProfile;
+  glyphWidthRatio: number;
+  baseUrl: string;
+  copies?: number;
+}): string {
+  const template = LARGE_TEMPLATES.part;
+  const printer = profileForTemplate(template, input.printer);
+  const { dpmm } = checkPrinter(printer);
+  const layout = layoutFor(template, { dpmm });
+  const payload = buildLabelUrl(input.baseUrl, TEST_CODE);
+  const fit = checkQrPayload(payload, layout);
+  if (!fit.ok) {
+    throw new ValidationError(
+      `The base URL cannot be encoded in a label QR code (${fit.fit})`,
+    );
+  }
+  const budget = (index: number) => {
+    const size = template.fields[index]?.sizes[0];
+    if (!size) throw new RangeError(`The part template has no line ${index}`);
+    return charBudget(size, input.glyphWidthRatio);
+  };
+  const lines = [
+    TEST_RULER.slice(0, budget(0)),
+    TEST_RULER.slice(0, budget(1)),
+    TEST_RULER.slice(0, budget(2)),
+    truncateText(LARGE_TEST_SIZE_WORDS, budget(3)).text,
+    truncateText(upperCase(asciiFold(input.printer.name)), budget(4)).text,
+    truncateText(TEST_CODE, budget(5)).text,
+  ];
+  const job = buildInlineJob({
+    template,
+    tier: "A",
+    data: { qrPayload: payload, lines },
+    printer: input.printer,
+    copies: input.copies ?? 1,
+  });
+  const quiet = layout.qr.quietZoneModules * fit.magnification;
+  const size = qrModules(fit.version) * fit.magnification;
+  const zone = {
+    x0: layout.qr.x - quiet,
+    y0: layout.qr.y - quiet,
+    x1: layout.qr.x + size + quiet,
+    y1: layout.qr.y + size + quiet,
+  };
+  const all = job.trimEnd().split("\n");
+  const at = all.indexOf(BARCODE_DEFAULTS) + 1;
+  all.splice(at, 0, ...largeTestFrame(layout, zone));
+  return join(all);
+}
+
+/**
+ * The glyph test of the 50 x 40 mm roll: the same symbols and folded text as
+ * `buildGlyphTestLabel`, at the part label's hero (tier C) and second-line
+ * sizes, and the size in words underneath. Sent as a 50 x 40 mm job: the
+ * layout's own ^PW and ^LL, ^LH0,0.
+ */
+export function buildLargeGlyphTestLabel(input: {
+  printer: PrinterProfile;
+  copies?: number;
+}): string {
+  const template = LARGE_TEMPLATES.part;
+  const printer = profileForTemplate(template, input.printer);
+  const copies = checkCopies(input.copies ?? 1);
+  const { dpmm, widthDots, heightDots } = checkPrinter(printer);
+  const layout = layoutFor(template, { dpmm });
+  const [hero, line2, line3] = resolveFields(layout, "C");
+  if (!hero || !line2 || !line3) {
+    throw new RangeError("The part template has fewer than three text lines");
+  }
+  const glyphs = "× ° Ø µ · é ⌀";
+  return join([
+    "^XA",
+    "^CI28",
+    `^PW${widthDots}`,
+    `^LL${heightDots}`,
+    home(printer),
+    `${fo(hero.x, hero.y)}${font(hero)}^FH^FD${escapeFieldData(glyphs)}^FS`,
+    `${fo(line2.x, line2.y)}${font(line2)}^FH^FD${escapeFieldData(upperCase(asciiFold(glyphs)))}^FS`,
+    `${fo(line2.x, line3.y)}${font(line3)}^FH^FD${escapeFieldData("50 X 40 MM")}^FS`,
     `^PQ${copies}`,
     "^XZ",
   ]);

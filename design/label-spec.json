@@ -309,6 +309,46 @@
       "naming": "BXW<layout version digit><tier letter>, e.g. BXW1A.ZPL: one set for every kind",
       "fields": "FN1 = QR payload (MM,A<payload>), FN2..FN7 = hero, line 2 to line 5, code"
     },
-    "quantityRule": "A label states a quantity only for bagged parts. Default: no quantity. Never a location bar."
+    "quantityRule": "A label states a quantity only for bagged parts. Default: no quantity. Never a location bar.",
+    "testLabel": {
+      "note": "The 50 x 40 mm test label (Settings > Printer, Print test label, while the printer is set to the 50 x 40 mm roll): the part label at tier A, made by the same job as a real label, so it takes from the printer only what a real label takes (resolution; ^LH0,0, no QR nudge, the layout's own module size and ^PW/^LL). A 1-dot border at the label's edges and a tick every 5 mm (0.75 mm long, 1.25 mm at each 10 mm) along all four edges, drawn after ^BY; a tick is left out where its rectangle would enter the QR code's quiet zone, so the top and right edges carry all of them and the left and bottom edges only those clear of the zone. The three long lines are letter rulers as long as a real line may be at the printer's glyph ratio; line 4 says 50 X 40, line 5 the printer's name (upper case, ASCII-folded), the code line TEST00.",
+      "template": "part",
+      "tier": "A",
+      "ruler": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+      "lines": {
+        "hero": "ruler",
+        "line2": "ruler",
+        "line3": "ruler",
+        "line4": "50 X 40",
+        "line5": "printer name, upper case, folded",
+        "code": "TEST00"
+      },
+      "border": {
+        "thickness": 1
+      },
+      "ticks": {
+        "everyMm": 5,
+        "lengthMm": {
+          "5": 0.75,
+          "10": 1.25
+        },
+        "notInQrQuietZone": true
+      }
+    },
+    "characterTest": {
+      "note": "The 50 x 40 mm character test: the same symbols as the 35 x 15 mm one, drawn at the hero's tier C size, the folded text under them at line 2's size and position, and the size in words at line 2's x and line 3's y and size. No border, no QR. Sent with ^PW/^LL from the layout and ^LH0,0.",
+      "glyphs": {
+        "field": "hero",
+        "tier": "C"
+      },
+      "folded": {
+        "field": "line2"
+      },
+      "sizeWords": {
+        "x": "line2",
+        "y": "line3",
+        "text": "50 X 40 MM"
+      }
+    }
   }
 }

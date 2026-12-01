@@ -85,4 +85,22 @@ test("printer settings: add, test, install formats, print the test label", async
   expect(label).toContain("^BQ");
   expect(label).toContain("HTTPS://BINDEX.EXAMPLE.COM/I/");
   expect(label).toContain("WORKSHOP ZEBRA");
+
+  // With the second size off the Media card says that only 35 × 15 mm labels are printed, and links to the switch.
+  await expect(
+    page.getByText(
+      "Bindex prints only 35 × 15 mm labels. The switch for 50 × 40 mm labels is in Label settings, under Label sizes.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Turn on 50 × 40 mm labels" }),
+  ).toHaveAttribute("href", "/settings/labels");
+  await expect(page.getByText("Roll in this printer")).toHaveCount(0);
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: `Test label sent to 127.0.0.1:${port}.` })
+      .first(),
+  ).toBeVisible();
 });

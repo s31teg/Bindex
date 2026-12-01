@@ -1670,7 +1670,7 @@ Makes the printer measure its labels and recalibrate its sensors. Answers `{ "se
 
 ### `POST /printers/{id}/test-print` and `/glyph-test` (admin)
 
-`test-print` prints the calibration label for the printer's offsets with the real QR code for your public address. `glyph-test` prints a label showing which special characters the printer's font has. Optional `{"copies": 1}` (1 to 100). Both answer with the ZPL that was sent: `{ "zpl": "..." }`.
+`test-print` prints the calibration label with the real QR code for your public address. `glyph-test` prints a label showing which special characters the printer's font has. Both are made for the roll this printer holds: with "Print 50 × 40 mm labels too" on and the printer set to the 50 × 40 mm roll (Settings > Printer, Roll in this printer; the API cannot set the roll), they are 50 × 40 mm labels, sent with none of the printer's offsets (`^LH0,0`), like every 50 × 40 mm label; otherwise they are the 35 × 15 mm labels. The roll is read when the request arrives. Optional `{"copies": 1}` (1 to 100). Both answer with the ZPL that was sent and the size it was made for: `{ "zpl": "...", "size": "35x15" }` (`"35x15"` or `"50x40"`).
 
 ### `POST /printers/{id}/raw` (session)
 

@@ -351,10 +351,24 @@ export async function printTestLabelHandler(
 ): Promise<Note> {
   if (!(await labelBaseUrl(db))) return NO_BASE_URL;
   const printer = await getPrinter(db, data.printerId);
-  await printTestLabel(db, data.printerId);
+  const { size, largeLabels } = await printTestLabel(db, data.printerId);
+  // The size is named only while the second size is on, as the label popups do.
+  const named = largeLabels ? `${sizeWords(size)} test label` : "Test label";
+  const sent = `${named} sent to ${where(printer)}. The printer does not confirm a print: check the label that came out.`;
+  if (size === "50x40") {
+    return {
+      tone: "ok",
+      text: sent,
+      details: [
+        "Scan its QR code from a hand-span, 20 to 30 cm.",
+        "The offsets under Fine tuning do not move a 50 × 40 mm label: if the border or the text sits off the label, count the ticks along the top and the right edge to see by how much and write it down.",
+        "If a line of letters runs past the right edge, raise the text width ratio under Fine tuning. It changes the 35 × 15 mm labels too.",
+      ],
+    };
+  }
   return {
     tone: "ok",
-    text: `Test label sent to ${where(printer)}. The printer does not confirm a print: check the label that came out.`,
+    text: sent,
     details: [
       "Scan its QR code. If the text or the code sits off the label, change the offsets under Fine tuning.",
     ],
@@ -366,10 +380,13 @@ export async function printGlyphTestHandler(
   { db }: Ctx,
 ): Promise<Note> {
   const printer = await getPrinter(db, data.printerId);
-  await printGlyphTest(db, data.printerId);
+  const { size, largeLabels } = await printGlyphTest(db, data.printerId);
+  const named = largeLabels
+    ? `${sizeWords(size)} character test`
+    : "Character test";
   return {
     tone: "ok",
-    text: `Character test sent to ${where(printer)}.`,
+    text: `${named} sent to ${where(printer)}.`,
     details: [
       "Look for × ° Ø µ · é on the label. If every one printed as itself, turn on “This printer prints × ° Ø correctly” under Fine tuning.",
     ],

@@ -1,5 +1,7 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/printing/confirm-dialog";
 import { ResultNote } from "@/components/printing/note";
@@ -13,6 +15,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Icon,
   QuantityStepper,
   SegmentedControl,
   Select,
@@ -44,6 +47,19 @@ export function dotsLine(
   return `${dots(widthMm)} × ${dots(heightMm)} dots at ${dpmm} dots per millimetre`;
 }
 
+/** After the page reloads: a roll saved elsewhere replaces the one shown, unless this card is saving one. */
+export function adoptSavedRoll(
+  saved: LabelSize,
+  seen: LabelSize,
+  saving: boolean,
+): boolean {
+  return saved !== seen && !saving;
+}
+
+/** What Apply to printer sends is the 35 × 15 mm roll's size: said above the button while the other roll is in. */
+export const APPLY_LARGE_ROLL_WARNING =
+  "The 50 × 40 mm roll is in. Apply to printer sends the 35 × 15 mm roll's size: untick “Save in the printer”, or apply it with the small roll in.";
+
 const ROLLS = [
   { value: "35x15", label: "35 × 15 mm" },
   { value: "50x40", label: "50 × 40 mm" },
@@ -66,8 +82,13 @@ export function MediaSection({
   /** The roll the owner said this printer holds. */
   roll?: LabelSize;
 }) {
-  const [roll, setRoll] = useState<LabelSize>(savedRoll);
   const rollNote = useBusyNote();
+  const [roll, setRoll] = useState<LabelSize>(savedRoll);
+  const [seenRoll, setSeenRoll] = useState<LabelSize>(savedRoll);
+  if (adoptSavedRoll(savedRoll, seenRoll, rollNote.busy !== null)) {
+    setSeenRoll(savedRoll);
+    setRoll(savedRoll);
+  }
   const [width, setWidth] = useState(String(printer.labelWidthMm));
   const [height, setHeight] = useState(String(printer.labelHeightMm));
   const [dpmm, setDpmm] = useState<8 | 12>(printer.dpmm);
@@ -97,7 +118,7 @@ export function MediaSection({
 
   return (
     <Card eyebrow="Media">
-      {largeLabels && (
+      {largeLabels ? (
         <div className="flex flex-col gap-2">
           <span className="type-small-strong">Roll in this printer</span>
           <SegmentedControl
@@ -127,6 +148,21 @@ export function MediaSection({
             CANCEL for 2 seconds, or Calibrate under Test).
           </p>
         </div>
+      ) : (
+        <>
+          <p className="type-small m-0 text-muted">
+            Bindex prints only 35 × 15 mm labels. The switch for 50 × 40 mm
+            labels is in Label settings, under Label sizes.
+          </p>
+          <p className="m-0">
+            <Link
+              href="/settings/labels"
+              className="type-body-strong inline-flex min-h-11 items-center text-accent underline underline-offset-2"
+            >
+              Turn on 50 × 40 mm labels
+            </Link>
+          </p>
+        </>
       )}
       <div className="grid grid-cols-2 gap-3">
         <TextField
@@ -212,6 +248,12 @@ export function MediaSection({
           ))}
         </Select>
       </div>
+      {largeLabels && roll === "50x40" && (
+        <p className="type-small flex items-start gap-2">
+          <Icon icon={TriangleAlert} size={16} className="mt-0.5" />
+          <span>{APPLY_LARGE_ROLL_WARNING}</span>
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <Button
           variant="secondary"

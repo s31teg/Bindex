@@ -191,6 +191,139 @@ test("two sizes: the wrong roll sends nothing, the roll is said, the large label
       page.getByText("Workshop Zebra · 50 × 40 mm roll", { exact: true }),
     ).toBeVisible();
 
+    // The test label and the character test follow the roll: the Test card says which size, the press sends it.
+    const port = e2eEnv("E2E_PRINTER_PORT");
+    const roll = (name: "35 × 15 mm" | "50 × 40 mm") =>
+      page
+        .getByRole("group", { name: "Roll in this printer" })
+        .getByRole("button", { name, exact: true });
+    await expect(
+      page.getByText(
+        "Workshop Zebra has the 50 × 40 mm roll in, so the test label and the character test print at 50 × 40 mm. The offsets under Fine tuning do not move them.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    // The Fine tuning card says its offsets do not move this label, and Apply to printer says what it sends.
+    await expect(
+      page.getByText(
+        "The offsets move 35 × 15 mm labels only. A 50 × 40 mm label is sent without them.",
+        { exact: true },
+      ),
+    ).toBeAttached();
+    await expect(
+      page.getByText(
+        "The 50 × 40 mm roll is in. Apply to printer sends the 35 × 15 mm roll's size: untick “Save in the printer”, or apply it with the small roll in.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Apply to printer", exact: true }),
+    ).toBeVisible();
+    await fakePrinter.clearJobs();
+    await page.getByRole("button", { name: "Print test label" }).click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: `50 × 40 mm test label sent to 127.0.0.1:${port}.` })
+        .first(),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await fakePrinter.snapshot()).labels.length)
+      .toBe(1);
+    const [testLabel] = (await fakePrinter.snapshot()).labels;
+    for (const part of [
+      "^PW400",
+      "^LL320",
+      "^LH0,0",
+      "^FO0,0^GB400,320,1^FS",
+      "^FO24,146^BQN,2,6",
+      "/I/TEST00",
+      "^FD50 X 40^FS",
+    ]) {
+      expect(testLabel, part).toContain(part);
+    }
+    await fakePrinter.clearJobs();
+    await page.getByRole("button", { name: "Print character test" }).click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({
+          hasText: `50 × 40 mm character test sent to 127.0.0.1:${port}.`,
+        })
+        .first(),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await fakePrinter.snapshot()).labels.length)
+      .toBe(1);
+    const [glyphLabel] = (await fakePrinter.snapshot()).labels;
+    expect(glyphLabel).toContain("^PW400");
+    expect(glyphLabel).toContain("50 X 40 MM");
+
+    // Another device says the small roll is in. This page still shows the large one until the press: the server reads the roll, sends the small label, and the page then shows it.
+    const other = await page.context().newPage();
+    try {
+      await other.goto("/settings/printer");
+      await other.waitForFunction(() =>
+        Object.keys(document).some((key) => key.startsWith("__reactContainer")),
+      );
+      await other
+        .getByRole("group", { name: "Roll in this printer" })
+        .getByRole("button", { name: "35 × 15 mm", exact: true })
+        .click();
+      await expect(
+        other
+          .getByRole("status")
+          .filter({
+            hasText: "Saved. Workshop Zebra has the 35 × 15 mm roll in.",
+          })
+          .first(),
+      ).toBeVisible();
+    } finally {
+      await other.close();
+    }
+    await expect(roll("50 × 40 mm")).toHaveAttribute("aria-pressed", "true");
+    await fakePrinter.clearJobs();
+    await page.getByRole("button", { name: "Print test label" }).click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: `35 × 15 mm test label sent to 127.0.0.1:${port}.` })
+        .first(),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await fakePrinter.snapshot()).labels.length)
+      .toBe(1);
+    const [smallLabel] = (await fakePrinter.snapshot()).labels;
+    expect(smallLabel).toContain("^PW280");
+    expect(smallLabel).toContain("^LL120");
+    // The page reloaded after the press and now shows the roll the server used.
+    await expect(roll("35 × 15 mm")).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByText("Workshop Zebra · 35 × 15 mm roll", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Workshop Zebra has the 35 × 15 mm roll in, so the test label and the character test print at 35 × 15 mm.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(/^The 50 × 40 mm roll is in\. Apply to printer/),
+    ).toHaveCount(0);
+    // Saying the large roll is in again is a save that goes out.
+    await roll("50 × 40 mm").click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({
+          hasText: "Saved. Workshop Zebra has the 50 × 40 mm roll in.",
+        })
+        .first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Workshop Zebra · 50 × 40 mm roll", { exact: true }),
+    ).toBeVisible();
+
     // Turning the setting off puts every printer back on the 35 × 15 mm roll.
     await setLargeLabels(page, false);
     await app.visit("/settings/printer");
@@ -198,6 +331,27 @@ test("two sizes: the wrong roll sends nothing, the roll is said, the large label
     await expect(
       page.getByText("Workshop Zebra · 35×15 mm", { exact: true }),
     ).toBeVisible();
+    // The Media card points to the switch, and the test label is today's again.
+    await expect(
+      page.getByText(
+        "Bindex prints only 35 × 15 mm labels. The switch for 50 × 40 mm labels is in Label settings, under Label sizes.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await fakePrinter.clearJobs();
+    await page.getByRole("button", { name: "Print test label" }).click();
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: `Test label sent to 127.0.0.1:${port}.` })
+        .first(),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await fakePrinter.snapshot()).labels.length)
+      .toBe(1);
+    const [offLabel] = (await fakePrinter.snapshot()).labels;
+    expect(offLabel).toContain("^PW280");
+    expect(offLabel).toContain("^LL120");
     // Remove the stored formats (the large ones too), then a fresh printer gets exactly seven.
     await page.getByRole("button", { name: "Remove Bindex formats" }).click();
     await page.getByRole("button", { name: "Remove formats" }).click();

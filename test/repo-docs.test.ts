@@ -2419,3 +2419,77 @@ describe("The default minimum is in the documents (design-spec amendment 47)", (
     expect(board).toContain("Parts are low at or below");
   });
 });
+
+describe("the test label follows the roll (design-spec amendment 49)", () => {
+  const POINTER =
+    "Bindex prints only 35 × 15 mm labels. The switch for 50 × 40 mm labels is in Label settings, under Label sizes.";
+  const SMALL_LINE =
+    "Workshop Zebra has the 35 × 15 mm roll in, so the test label and the character test print at 35 × 15 mm.";
+  const FINE_TUNING_LINE =
+    "The offsets move 35 × 15 mm labels only. A 50 × 40 mm label is sent without them.";
+  const APPLY_WARNING =
+    "The 50 × 40 mm roll is in. Apply to printer sends the 35 × 15 mm roll's size: untick “Save in the printer”, or apply it with the small roll in.";
+
+  it("has amendment 49 in the design manual, after amendment 45", () => {
+    const spec = read("design/design-spec.md");
+    expect(spec).toMatch(/^49\. \*\*The test label follows the roll;/m);
+    expect(
+      spec.indexOf("\n49. **The test label follows the roll;"),
+    ).toBeGreaterThan(spec.indexOf("\n45. **"));
+    expect(spec).toContain(POINTER);
+    expect(spec).toContain(FINE_TUNING_LINE);
+    expect(spec).toContain(APPLY_WARNING);
+    // The section 8 rows say it too.
+    expect(spec).toContain(
+      'label card "Media" (with the second size off, a line and the link "Turn on 50 × 40 mm labels", amendment 49; ',
+    );
+    expect(spec).toContain(
+      "in one row, amendment 40; with the second size on, a line above them naming the roll and the size the tests print at, amendment 49",
+    );
+  });
+
+  it("has both Test card sentences and the pointer in screens.md, and the two lines of the Printer page", () => {
+    const screens = read("design/screens.md");
+    expect(screens).toContain(SMALL_LINE);
+    expect(screens).toContain(
+      'Workshop Zebra has the 35 × 15 mm roll in, so the test label and the character test print at 35 × 15 mm."; with the 50 × 40 mm roll it adds "The offsets under Fine tuning do not move them."',
+    );
+    expect(screens).toContain(POINTER);
+    expect(screens).toContain(FINE_TUNING_LINE);
+    expect(screens).toContain(APPLY_WARNING);
+  });
+
+  it("says in docs/printing.md what the test label does and that darkness is one setting", () => {
+    const printing = read("docs/printing.md");
+    expect(printing).toContain("**The test label follows the roll.**");
+    expect(printing).toContain("Darkness is one setting for both rolls.");
+    expect(printing).toContain(
+      "The offsets move only 35 × 15 mm labels: a 50 × 40 mm label and its test label are sent with none of them.",
+    );
+    expect(printing).toContain(
+      "press Print test label and Print character test,",
+    );
+  });
+
+  it("says in docs/api.md and docs/architecture.md what the two routes answer and how", () => {
+    expect(read("docs/api.md")).toContain('"size": "35x15"');
+    expect(read("docs/architecture.md")).toContain("`buildLargeTestLabel`");
+  });
+
+  it("has the 50 × 40 mm test label in label-spec.json and the pointer on board D.5", () => {
+    const spec = JSON.parse(read("design/label-spec.json")) as {
+      large: { testLabel: unknown; characterTest: unknown };
+    };
+    expect(spec.large.testLabel).toBeTruthy();
+    expect(spec.large.characterTest).toBeTruthy();
+    const board = read("design/boards/components.html");
+    const frame = board.indexOf("D.5 Settings · Printer");
+    const media = board.indexOf(">Media</h2>", frame);
+    expect(board.indexOf(POINTER, media)).toBe(
+      media +
+        ">Media</h2>".length +
+        '<p style="color:#575A60;font-size:14px;line-height:20px;margin:0px">'
+          .length,
+    );
+  });
+});

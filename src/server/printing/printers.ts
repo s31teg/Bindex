@@ -3,6 +3,7 @@ import { isIPv4, isIPv6 } from "node:net";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { MEDIA_TRACKING_MODES } from "@/lib/domain";
+import type { LabelSize } from "@/lib/labels/sizes";
 import { printerFormats, printers } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { getEnv } from "@/server/env";
@@ -32,6 +33,8 @@ import {
 import {
   assertQrOverrides,
   buildGlyphTestLabel,
+  buildLargeGlyphTestLabel,
+  buildLargeTestLabel,
   buildMediaSetup,
   buildTestLabel,
   FORMAT_DRIVE,
@@ -941,36 +944,70 @@ export async function cancelAll(
   await sendAndRecord(db, printer, "~JA\n");
 }
 
-/** Prints the calibration label for the printer's offsets, with the real QR for the base URL. */
+/** What a test label is made for: the roll the owner said this printer holds, read now. */
+export async function testLabelRoll(
+  db: Database,
+  printer: Pick<Printer, "id">,
+): Promise<{ size: LabelSize; largeLabels: boolean }> {
+  const state = await loadRollState(db);
+  return { size: rollOf(state, printer), largeLabels: state.enabled };
+}
+
+/**
+ * Prints the calibration label for the roll this printer holds, with the real
+ * QR for the base URL: the 35 x 15 mm label (the printer's offsets move it), or
+ * the 50 x 40 mm label while the second size is on and the owner said this
+ * printer holds that roll. The roll is read at the call; the label is made for
+ * it, so it is never refused for its size and never waits.
+ */
 export async function printTestLabel(
   db: Database,
   printerId: string,
   options: { copies?: number } = {},
-): Promise<{ zpl: string }> {
+): Promise<{ zpl: string; size: LabelSize; largeLabels: boolean }> {
   const printer = await getPrinter(db, printerId);
   const baseUrl = await requireBaseUrl(db);
-  const zpl = buildTestLabel({
-    printer: profileFor(printer),
-    baseUrl,
-    copies: options.copies,
-  });
+  const { size, largeLabels } = await testLabelRoll(db, printer);
+  const zpl =
+    size === "50x40"
+      ? buildLargeTestLabel({
+          printer: profileFor(printer),
+          glyphWidthRatio: Number(printer.glyphWidthRatio),
+          baseUrl,
+          copies: options.copies,
+        })
+      : buildTestLabel({
+          printer: profileFor(printer),
+          baseUrl,
+          copies: options.copies,
+        });
   await sendAndRecord(db, printer, zpl);
-  return { zpl };
+  return { zpl, size, largeLabels };
 }
 
-/** Prints the glyph test label (× ° Ø µ · é ⌀) to see which characters the font has. */
+/**
+ * Prints the glyph test label (× ° Ø µ · é ⌀) to see which characters the font
+ * has, for the roll this printer holds (as `printTestLabel`).
+ */
 export async function printGlyphTest(
   db: Database,
   printerId: string,
   options: { copies?: number } = {},
-): Promise<{ zpl: string }> {
+): Promise<{ zpl: string; size: LabelSize; largeLabels: boolean }> {
   const printer = await getPrinter(db, printerId);
-  const zpl = buildGlyphTestLabel({
-    printer: profileFor(printer),
-    copies: options.copies,
-  });
+  const { size, largeLabels } = await testLabelRoll(db, printer);
+  const zpl =
+    size === "50x40"
+      ? buildLargeGlyphTestLabel({
+          printer: profileFor(printer),
+          copies: options.copies,
+        })
+      : buildGlyphTestLabel({
+          printer: profileFor(printer),
+          copies: options.copies,
+        });
   await sendAndRecord(db, printer, zpl);
-  return { zpl };
+  return { zpl, size, largeLabels };
 }
 
 /** Commands that make the printer answer, so a reply is read by default. */

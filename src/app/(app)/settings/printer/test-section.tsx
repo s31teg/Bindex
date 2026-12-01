@@ -7,6 +7,7 @@ import { ResultNote } from "@/components/printing/note";
 import type { PrinterView } from "@/components/printing/types";
 import { useBusyNote } from "@/components/printing/use-busy-note";
 import { Button, Card, useToast } from "@/components/ui";
+import { type LabelSize, sizeWords } from "@/lib/labels/sizes";
 import {
   calibrateAction,
   cancelAllAction,
@@ -14,7 +15,35 @@ import {
   printTestLabelAction,
 } from "./actions";
 
-export function TestSection({ printer }: { printer: PrinterView }) {
+/**
+ * The line that says which size the tests print at, before the press: the roll
+ * the owner said this printer holds. Null while the second size is off (the
+ * card is then as it always was).
+ */
+export function testRollLine(
+  name: string,
+  largeLabels: boolean,
+  roll: LabelSize,
+): string | null {
+  if (!largeLabels) return null;
+  const size = sizeWords(roll);
+  const line = `${name} has the ${size} roll in, so the test label and the character test print at ${size}.`;
+  return roll === "50x40"
+    ? `${line} The offsets under Fine tuning do not move them.`
+    : line;
+}
+
+export function TestSection({
+  printer,
+  largeLabels = false,
+  roll = "35x15",
+}: {
+  printer: PrinterView;
+  /** "Print 50 × 40 mm labels too" is on. */
+  largeLabels?: boolean;
+  /** The roll the owner said this printer holds. */
+  roll?: LabelSize;
+}) {
   const [confirming, setConfirming] = useState(false);
   const { busy, note, run } = useBusyNote();
   const toast = useToast();
@@ -45,9 +74,12 @@ export function TestSection({ printer }: { printer: PrinterView }) {
     </Button>
   );
 
+  const rollLine = testRollLine(printer.name, largeLabels, roll);
+
   return (
     <>
       <Card eyebrow="Test">
+        {rollLine !== null && <p className="type-small">{rollLine}</p>}
         <p className="type-small text-muted">
           The printer does not confirm what it prints, so look at the label that
           comes out.

@@ -97,12 +97,17 @@ export async function removeFormatsAction(input: unknown) {
   return changed(await runAction(printerIdSchema, input, removeFormatsHandler));
 }
 
+/** Reloads the page after a test: the roll the server used is the one the page then shows. */
 export async function printTestLabelAction(input: unknown) {
-  return runAction(printerIdSchema, input, printTestLabelHandler);
+  return changed(
+    await runAction(printerIdSchema, input, printTestLabelHandler),
+  );
 }
 
 export async function printGlyphTestAction(input: unknown) {
-  return runAction(printerIdSchema, input, printGlyphTestHandler);
+  return changed(
+    await runAction(printerIdSchema, input, printGlyphTestHandler),
+  );
 }
 
 export async function calibrateAction(input: unknown) {
