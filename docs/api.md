@@ -1446,7 +1446,7 @@ curl -X POST https://bindex.example.com/api/v1/photos \
   "thumbUrl": "/media/7c1d5e2a-8f3b-4a60-9d14-2b6e0f9a1c33/thumb.webp",
   "width": 1600,
   "height": 1200,
-  "decoded": [ { "format": "EAN13", "text": "4006381333931" } ]
+  "decoded": [ { "format": "EAN13", "text": "5012345678962" } ]
 }
 ```
 

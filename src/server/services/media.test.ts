@@ -482,8 +482,8 @@ describe("barcodes", () => {
       },
     });
     const cases: [string, "EAN13" | "UPCA" | "Code128", string][] = [
-      ["5901234123457", "EAN13", "5901234123457"],
-      ["036000291452", "UPCA", "0036000291452"],
+      ["5012345678955", "EAN13", "5012345678955"],
+      ["012345678912", "UPCA", "0012345678912"],
       ["BX-4417-M3", "Code128", "BX-4417-M3"],
     ];
     for (const [input, format, expected] of cases) {

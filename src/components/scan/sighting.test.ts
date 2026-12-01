@@ -8,8 +8,8 @@ const square: Rect = { left: 100, top: 100, width: 200, height: 200 };
 const LABEL_A = "HTTPS://BINDEX.EXAMPLE.COM/I/AAAAAA";
 const LABEL_B = "HTTPS://BINDEX.EXAMPLE.COM/I/BBBBBB";
 const LABEL_C = "https://bindex.example.com/i/cccccc";
-const EAN = "5901234123457";
-const EAN_2 = "4006381333931";
+const EAN = "5012345678955";
+const EAN_2 = "5012345678962";
 
 /** A 40 px square code whose middle is at (x, y). */
 function at(value: string, x: number, y: number, half = 20): ReadCode {

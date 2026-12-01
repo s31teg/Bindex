@@ -31,7 +31,7 @@ const OUTSIDE = { x: 195, y: 650 };
 const link = (code: string) => `HTTPS://BINDEX.EXAMPLE.COM/I/${code}`;
 const A = link("AAAAAA");
 const B = link("BBBBBB");
-const EAN = "5901234123457";
+const EAN = "5012345678955";
 
 /** A code of `side` view px whose middle is at (x, y). The frame outline is the same box (the mapping is tested in geometry.test.ts). */
 function code(value: string, x: number, y: number, side = 60): ScanCode {

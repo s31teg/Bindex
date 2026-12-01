@@ -1057,7 +1057,7 @@ describe("the MakerWorld bag, from what the reading might return", () => {
 
   it("uses a code in a decoded barcode, and never the barcode's own number", async () => {
     const { id } = await createIntake(t.db);
-    await addQrPhoto(id, "6977252421225");
+    await addQrPhoto(id, "5012345678931");
     await addQrPhoto(id, "B-AB012");
     const vision = visionClient(async () =>
       okMessage({
@@ -1080,7 +1080,7 @@ describe("the MakerWorld bag, from what the reading might return", () => {
   it("collects every code once, canonical, in the order found", () => {
     const codes = collectProductCodes(
       [
-        { format: "EAN-13", text: "6977252421225" },
+        { format: "EAN-13", text: "5012345678931" },
         { format: "Code128", text: "b-ab012" },
         { format: "Code128", text: "XY034" },
       ] as never,
@@ -1157,7 +1157,7 @@ describe("the MakerWorld AA175 bag", () => {
   it("names the item with the bag's own words, matches the AA175 variant and labels it M4x10 / BHCS MACHINE SCREW", async () => {
     const place = await makeLocation(t.db, { name: "Box 01" });
     const { id } = await createIntake(t.db, { locationId: place.id });
-    await addQrPhoto(id, "6977252422185");
+    await addQrPhoto(id, "5012345678948");
     const vision = visionClient(async () => okMessage(BAG_AA175));
     const shop = fakeStore(BHCS_ROUTES);
     const { finished } = await extract(id, {

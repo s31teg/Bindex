@@ -1109,8 +1109,8 @@ describe("Put away's answers", () => {
 
   it("an item whose photo shows the camera's form of a printed UPC-A is offered for the printed number", async () => {
     // A made-up UPC-A (a correct check digit, carried by nothing in the world) and the 13-digit form a camera reads.
-    await photoShowing(w.magnet.id, "0712345003218", 2);
-    const found = (await look("712345003218")) as Unknown;
+    await photoShowing(w.magnet.id, "0012345678929", 2);
+    const found = (await look("012345678929")) as Unknown;
     expect(found.inPhotos.map((item) => item.id)).toEqual([w.magnet.id]);
   });
 

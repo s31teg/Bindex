@@ -179,13 +179,13 @@ describe("CodesList", () => {
       <CodesList
         codes={[
           { format: "QRCode", text: "https://bindex.example.com/p" },
-          { format: "EAN_13", text: "4006381333931" },
+          { format: "EAN_13", text: "5012345678962" },
         ]}
       />,
     );
     expect(html).toContain("Found a QR code:");
     expect(html).toContain("Found a barcode (EAN-13):");
-    expect(html).toContain("4006381333931");
+    expect(html).toContain("5012345678962");
   });
 });
 

@@ -10,8 +10,8 @@ import type { CodeName } from "./types";
 
 const LABEL_A = "HTTPS://BINDEX.EXAMPLE.COM/I/AAAAAA";
 const LABEL_B = "HTTPS://BINDEX.EXAMPLE.COM/I/BBBBBB";
-const EAN = "5901234123457";
-const EAN_2 = "4006381333931";
+const EAN = "5012345678955";
+const EAN_2 = "5012345678962";
 
 describe("choosePhotoCode", () => {
   it("finds nothing in a photo with no code", () => {

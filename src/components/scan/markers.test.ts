@@ -485,8 +485,8 @@ describe("markerName", () => {
   });
 
   it("is the text of any other code, cut when long", () => {
-    expect(markerName({ label: null, value: "5901234123457" })).toBe(
-      "Barcode 5901234123457",
+    expect(markerName({ label: null, value: "5012345678955" })).toBe(
+      "Barcode 5012345678955",
     );
     expect(
       markerName({ label: null, value: "0123456789012345678901234567890" }),

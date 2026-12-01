@@ -694,7 +694,7 @@ describe("the sentences that follow a take", () => {
 describe("the photo list", () => {
   it("says what nameLine says, in the component and in the design documents", () => {
     const source = read("src/components/scan/photo-choice.ts");
-    const option = { value: "5901234123457", label: null, kind: "barcode" };
+    const option = { value: "5012345678955", label: null, kind: "barcode" };
     const words = {
       looking: nameLine(
         option as never,

@@ -91,7 +91,7 @@ describe("namesHandler", () => {
       `https://bindex.example.com/I/${tool.code}`,
       `https://bindex.example.com/I/${boxCode}`,
       "https://bindex.example.com/I/ZZZZZZ",
-      "5901234123457",
+      "5012345678955",
     ];
     const { names } = await namesHandler(namesSchema.parse({ texts }), ctx());
     expect(names).toEqual([
@@ -342,13 +342,13 @@ describe("lookupHandler", () => {
       expect(found, mode).toMatchObject({ kind: "matches", total: 2 });
     }
     // The code on one part alone still finds that part.
-    const alone = await look("5901234123457");
+    const alone = await look("5012345678955");
     expect(alone.kind).toBe("matches");
   });
 
   it("lists matches, or none, for other text", async () => {
     await world();
-    const none = await look("5901234123457");
+    const none = await look("5012345678955");
     expect(none).toMatchObject({ kind: "matches", items: [], total: 0 });
     const some = await look("heat");
     expect(some.kind === "item" || some.kind === "matches").toBe(true);

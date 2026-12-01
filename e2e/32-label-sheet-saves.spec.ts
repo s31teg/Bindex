@@ -9,6 +9,7 @@ import {
 } from "./support/data";
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
+import { changeCookiesWhileQuiet, trackRequests } from "./support/quiet-page";
 import { setAfterPrint } from "./support/settings";
 import { expect, test } from "./support/test";
 
@@ -364,6 +365,8 @@ test("a failed load says why, links to sign in when the session is gone, and Try
   page,
   baseURL,
 }) => {
+  // Before the first visit: every request the page makes is known (support/quiet-page.ts).
+  const requests = trackRequests(page);
   const arranged = await arrange(app);
 
   // A call that does not get through: the sheet says so and offers Try again.
@@ -398,11 +401,22 @@ test("a failed load says why, links to sign in when the session is gone, and Try
   await page.unroute("**/places/**");
 
   // A session that is gone: the action's own message and a way back in.
-  await page
-    .context()
-    .addCookies([
-      { name: "bindex_session", value: "A".repeat(43), url: baseURL as string },
-    ]);
+  // The page stays open (it is what the next click acts on), so the cookie is changed while
+  // nothing of it is under way and nothing can start: an answer to a prefetch that left with
+  // the old cookie would put it back (src/proxy.ts re-issues the cookie on every request).
+  const gone = "A".repeat(43);
+  await changeCookiesWhileQuiet(page, requests, () =>
+    page
+      .context()
+      .addCookies([
+        { name: "bindex_session", value: gone, url: baseURL as string },
+      ]),
+  );
+  expect(
+    (await page.context().cookies()).find((c) => c.name === "bindex_session")
+      ?.value,
+    "the browser holds the session cookie the spec set",
+  ).toBe(gone);
   await openButton(page).click();
   const expired = page.getByRole("dialog", { name: "Part label" });
   await expect(expired.getByRole("alert")).toContainText("Sign in to continue");
