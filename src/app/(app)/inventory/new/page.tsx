@@ -15,6 +15,7 @@ import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { resolveCode } from "@/server/services/codes";
 import { getTree } from "@/server/services/locations";
+import { getDefaultMinQty } from "@/server/services/minimum";
 import { looseLineOf } from "../loose-results";
 import { createItemAction } from "./actions";
 
@@ -60,9 +61,10 @@ async function NewItem({
   // From Put away's "Add it to Bindex": the packet's barcode, checked, and that Back goes to the scanner.
   const carry = carryFromParams(params.barcode, params.back);
   const db = getDb();
-  const [tree, resolved] = await Promise.all([
+  const [tree, resolved, defaultMinQty] = await Promise.all([
     getTree(db),
     one(params.place) ? resolveCode(db, one(params.place)) : null,
+    getDefaultMinQty(db),
   ]);
   const defaults = emptyForm(kind);
   if (resolved?.type === "location") defaults.locationId = resolved.locationId;
@@ -122,6 +124,7 @@ async function NewItem({
             mode="create"
             defaults={defaults}
             places={flattenPlaces(tree)}
+            defaultMinQty={defaultMinQty}
             cancelHref={back}
             fromPlace={fromPlace}
             fromLoose={fromLoose ?? undefined}

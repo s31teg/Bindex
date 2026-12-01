@@ -20,7 +20,7 @@ export type SidebarKey =
   | "labels"
   | "reorder"
   | "settings";
-export type SettingsKey = "printer" | "labels" | "api" | "account";
+export type SettingsKey = "printer" | "labels" | "reorder" | "api" | "account";
 
 export type NavItem<K extends string> = {
   key: K;
@@ -55,6 +55,7 @@ export const SETTINGS_ITEMS: readonly {
 }[] = [
   { key: "printer", label: "Printer", href: "/settings/printer" },
   { key: "labels", label: "Label settings", href: "/settings/labels" },
+  { key: "reorder", label: "Reorder settings", href: "/settings/reorder" },
   { key: "api", label: "API & MCP", href: "/settings/api" },
   { key: "account", label: "Account", href: "/settings/account" },
 ];

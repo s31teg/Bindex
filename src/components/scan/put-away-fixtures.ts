@@ -11,6 +11,7 @@ export const insertItem: ScanItem & { code: string | null; archived: boolean } =
     unit: "pcs",
     quantity: 132,
     min: 20,
+    minByDefault: false,
     state: "ok",
     locationId: "22222222-2222-4222-8222-222222222222",
     location: "Box 01 / B2",

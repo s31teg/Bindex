@@ -34,6 +34,7 @@ import {
 } from "@/server/errors";
 import { barcodesOf, type ItemBarcode, rememberBarcode } from "./barcodes";
 import { allocateCode, getCodeFor, resolveCode } from "./codes";
+import { isLowSql, minQtyInForceSql } from "./minimum";
 import { sizeKey, sizeKeyParam } from "./size-order";
 import {
   assertActiveLocation,
@@ -178,6 +179,11 @@ export type ItemDetail = {
   tags: string[];
   unit: string;
   minQty: number | null;
+  /**
+   * The minimum the state is judged on: `minQty`, or for a part with none the
+   * default minimum when one is set. Never written.
+   */
+  minQtyInForce: number | null;
   labelQty: number | null;
   brand: string | null;
   serialNo: string | null;
@@ -272,8 +278,19 @@ export async function findItem(
 ): Promise<ItemDetail | null> {
   const id = await resolveItemId(db, idOrCode);
   if (!id) return null;
-  const [row] = await db.select().from(items).where(eq(items.id, id));
-  if (!row) return null;
+  const [found] = await db
+    .select({
+      row: items,
+      minQtyInForce: sql<
+        number | null
+      >`${minQtyInForceSql(items.kind, items.minQty)}`,
+    })
+    .from(items)
+    .where(eq(items.id, id));
+  if (!found) return null;
+  const { row } = found;
+  const minQtyInForce =
+    found.minQtyInForce === null ? null : Number(found.minQtyInForce);
 
   const stockRows = await db
     .select({ locationId: stock.locationId, qty: stock.qty })
@@ -324,6 +341,7 @@ export async function findItem(
     tags: row.tags,
     unit: row.unit,
     minQty: row.minQty,
+    minQtyInForce,
     labelQty: row.labelQty,
     brand: row.brand,
     serialNo: row.serialNo,
@@ -333,7 +351,7 @@ export async function findItem(
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     quantity,
-    state: stockState(quantity, row.minQty),
+    state: stockState(quantity, minQtyInForce),
     stock: stockList,
     supplierLinks: links,
     photos: photoRows.map((p) => p.id),
@@ -617,6 +635,8 @@ export type ItemSummary = {
   tags: string[];
   unit: string;
   minQty: number | null;
+  /** The minimum `state` is judged on (see ItemDetail). */
+  minQtyInForce: number | null;
   labelQty: number | null;
   brand: string | null;
   archived: boolean;
@@ -671,6 +691,7 @@ type SearchRow = {
   tags: string[] | string;
   unit: string;
   min_qty: number | null;
+  min_in_force: number | null;
   label_qty: number | null;
   brand: string | null;
   archived: boolean;
@@ -845,6 +866,7 @@ type FactRow = {
   category: string | null;
   qty: string;
   min_qty: number | null;
+  min_in_force: number | null;
   size: string | null;
 };
 
@@ -956,10 +978,10 @@ async function runSearch(
       : undefined,
     input.state === "out" ? sql`s.qty = 0` : undefined,
     input.state === "low"
-      ? sql`(s.min_qty is not null and s.qty > 0 and s.qty <= s.min_qty)`
+      ? isLowSql(sql`s.qty`, sql`s.min_in_force`)
       : undefined,
     input.state === "ok"
-      ? sql`(s.qty > 0 and (s.min_qty is null or s.qty > s.min_qty))`
+      ? sql`(s.qty > 0 and (s.min_in_force is null or s.qty > s.min_in_force))`
       : undefined,
     input.ids && input.ids.length > 0
       ? sql`s.id in (${sql.join(
@@ -997,7 +1019,9 @@ async function runSearch(
     ),
     base as (
       select i.id, i.kind, i.name, lower(i.name) as name_key, i.spec, i.spec_norm, i.material,
-             i.category, i.tags, i.unit, i.min_qty, i.label_qty, i.brand,
+             i.category, i.tags, i.unit, i.min_qty,
+             ${minQtyInForceSql(sql`i.kind`, sql`i.min_qty`)} as min_in_force,
+             i.label_qty, i.brand,
              (i.archived_at is not null) as archived,
              coalesce(q.qty, 0) as qty,
              pc.code as code,
@@ -1040,7 +1064,7 @@ async function runSearch(
     // One light row for every match: what the category view is worked out from.
     const rows = rowsOf<FactRow>(
       await db.execute(sql`${ctes}
-        select id, code, kind, name, spec, material, category, qty::text as qty, min_qty,
+        select id, code, kind, name, spec, material, category, qty::text as qty, min_qty, min_in_force,
                case when thread is null then null else 'M' || thread::text end as size
         from counted c
         order by c.tier, c.neg_score, c.name_key, c.id`),
@@ -1103,7 +1127,7 @@ async function runSearch(
       from chain group by leaf
     )
     select p.id, p.code, p.kind, p.name, p.spec, p.material, p.category, p.tags,
-           p.unit, p.min_qty, p.label_qty, p.brand, p.archived, p.qty,
+           p.unit, p.min_qty, p.min_in_force, p.label_qty, p.brand, p.archived, p.qty,
            p.tier, p.hit_bc, p.neg_score::text as neg_score, p.name_key, p.size_key, p.total,
            p.photo_id, ml.location_id, paths.path,
            (select sl.product_code from supplier_links sl where sl.item_id = p.id
@@ -1130,6 +1154,8 @@ async function runSearch(
     items: pageRows.map((row) => {
       const quantity = Number(row.qty);
       const minQty = row.min_qty === null ? null : Number(row.min_qty);
+      const minQtyInForce =
+        row.min_in_force === null ? null : Number(row.min_in_force);
       return {
         id: row.id,
         code: row.code,
@@ -1141,11 +1167,12 @@ async function runSearch(
         tags: Array.isArray(row.tags) ? row.tags : [],
         unit: row.unit,
         minQty,
+        minQtyInForce,
         labelQty: row.label_qty === null ? null : Number(row.label_qty),
         brand: row.brand,
         archived: row.archived,
         quantity,
-        state: stockState(quantity, minQty),
+        state: stockState(quantity, minQtyInForce),
         locationId: row.location_id,
         locationPath: row.path,
         productCode: row.product_code,
@@ -1174,6 +1201,8 @@ export async function categoryFacts(
   return (result.facts ?? []).map((row) => {
     const quantity = Number(row.qty);
     const minQty = row.min_qty === null ? null : Number(row.min_qty);
+    const minQtyInForce =
+      row.min_in_force === null ? null : Number(row.min_in_force);
     return {
       id: row.id,
       code: row.code,
@@ -1185,7 +1214,7 @@ export async function categoryFacts(
       quantity,
       minQty,
       size: row.size,
-      state: stockState(quantity, minQty),
+      state: stockState(quantity, minQtyInForce),
     };
   });
 }
@@ -1224,10 +1253,12 @@ export async function countsByState(db: Database): Promise<StateCounts> {
         count(*)::int as "all",
         (count(*) filter (where kind = 'part'))::int as parts,
         (count(*) filter (where kind = 'tool'))::int as tools,
-        (count(*) filter (where min_qty is not null and qty > 0 and qty <= min_qty))::int as low,
+        (count(*) filter (where ${isLowSql(sql`qty`, sql`min_in_force`)}))::int as low,
         (count(*) filter (where qty = 0))::int as "out"
       from (
-        select i.kind, i.min_qty, coalesce(q.qty, 0) as qty
+        select i.kind, i.min_qty,
+               ${minQtyInForceSql(sql`i.kind`, sql`i.min_qty`)} as min_in_force,
+               coalesce(q.qty, 0) as qty
         from items i
         left join (select item_id, sum(qty)::bigint as qty from stock group by item_id) q
           on q.item_id = i.id

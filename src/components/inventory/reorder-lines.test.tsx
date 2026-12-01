@@ -13,6 +13,7 @@ const linked: ReorderEntry = {
   unit: "pcs",
   quantity: 6,
   minQty: 10,
+  minQtyInForce: 10,
   state: "low",
   supplier: {
     supplier: "Bambu Lab",
@@ -52,6 +53,35 @@ describe("ReorderList", () => {
     }
     expect(html).toContain('href="https://store.example.com/p/aa003"');
     expect(html).toContain('rel="noopener noreferrer"');
+  });
+
+  it("says 'minimum 10' for an own minimum and 'default minimum 10' for the default, each with its chip", () => {
+    const own = render(<ReorderList entries={[linked]} />);
+    expect(own).toContain("6 pcs left, minimum 10");
+    expect(own).toContain("Low · min 10");
+    expect(own).not.toContain("default");
+
+    const byDefault = render(
+      <ReorderList entries={[{ ...linked, minQty: null }]} />,
+    );
+    expect(byDefault).toContain("6 pcs left, default minimum 10");
+    expect(byDefault).toContain("Low · default 10");
+    expect(byDefault).not.toContain("Low · min");
+  });
+
+  it("says no minimum when none is in force, and 'default minimum' on an out line too", () => {
+    const none = render(
+      <ReorderList
+        entries={[{ ...bare, minQty: null, minQtyInForce: null }]}
+      />,
+    );
+    expect(none).toContain("0 pcs left");
+    expect(none).not.toContain("minimum");
+    const out = render(
+      <ReorderList entries={[{ ...bare, minQty: null, minQtyInForce: 10 }]} />,
+    );
+    expect(out).toContain("0 pcs left, default minimum 10");
+    expect(out).toContain("Out");
   });
 
   it("makes the item name a 44 px link", () => {

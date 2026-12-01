@@ -2,6 +2,7 @@ import "server-only";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { baseUrlSchema } from "@/lib/base-url";
+import { DEFAULT_MIN_QTY_MAX } from "@/lib/default-minimum";
 import { LABEL_SIZES } from "@/lib/labels/sizes";
 import {
   accessAudSchema,
@@ -37,6 +38,12 @@ export const settingDefinitions = {
    * stay open. Unset means close.
    */
   labelSheetAfterPrint: z.enum(["close", "stay"]),
+  /**
+   * The default minimum: a part with no minimum of its own is low at or
+   * below it. Unset means no default (such a part is never low). Tools never
+   * take it. See src/server/services/minimum.ts.
+   */
+  defaultMinQty: z.number().int().min(1).max(DEFAULT_MIN_QTY_MAX),
   /**
    * Which roll each printer holds, as the owner said: printer id to label
    * size. A printer missing from it holds the 35 x 15 mm roll. Only read while

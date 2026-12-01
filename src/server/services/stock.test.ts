@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
 import {
   makeItem,
@@ -22,6 +22,8 @@ import {
   createLocation,
   mergeCompartments,
 } from "./locations";
+import { setDefaultMinQty } from "./minimum";
+import { clearSetting } from "./settings";
 import {
   adjustStock,
   assertActiveLocation,
@@ -1085,6 +1087,74 @@ const MISSING = "00000000-0000-4000-8000-000000000000";
 function pgError(code: string) {
   return Object.assign(new Error(`database error ${code}`), { code });
 }
+
+describe("lowStock and reorderList with a default minimum", () => {
+  afterEach(async () => {
+    await clearSetting(t.db, "defaultMinQty");
+  });
+
+  it("list a part with no minimum of its own, and leave out a tool, an own 5 at 6 and an own 0 at 1", async () => {
+    const box = await makeLocation(t.db);
+    const mk = async (
+      name: string,
+      q: number,
+      min: number | null,
+      kind: "part" | "tool" = "part",
+    ) => {
+      const item = await makeItem(t.db, { name, minQty: min, kind });
+      if (q > 0) await makeMovement(t.db, item.id, box.id, q);
+      else
+        await t.db
+          .insert(stock)
+          .values({ itemId: item.id, locationId: box.id });
+      return item;
+    };
+    const empty = await mk("Empty part", 0, null);
+    const seven = await mk("Seven part", 7, null);
+    const tool = await mk("Empty tool", 0, null, "tool");
+    const own = await mk("Own five", 6, 5);
+    const never = await mk("Own zero", 1, 0);
+    await addSupplierLink(t.db, seven.id, {
+      url: "https://bindex.example.com/p/seven",
+      packQty: 4,
+      isPrimary: true,
+    });
+    const ids = new Set([empty, seven, tool, own, never].map((i) => i.id));
+    const mine = <T extends { itemId: string }>(rows: T[]) =>
+      rows.filter((r) => ids.has(r.itemId));
+
+    expect(mine(await lowStock(t.db))).toEqual([]);
+    await setDefaultMinQty(t.db, 10);
+
+    const rows = mine(await lowStock(t.db));
+    expect(
+      rows.map((r) => [r.name, r.quantity, r.minQty, r.minQtyInForce, r.state]),
+    ).toEqual([
+      ["Empty part", 0, null, 10, "out"],
+      ["Seven part", 7, null, 10, "low"],
+    ]);
+
+    const line = mine(await reorderList(t.db)).find(
+      (l) => l.itemId === seven.id,
+    );
+    // ceil(max(1, 10 - 7 + 1) / 4)
+    expect(line).toMatchObject({
+      minQty: null,
+      minQtyInForce: 10,
+      state: "low",
+      packQty: 4,
+      packsToBuy: 1,
+    });
+    const every = mine(await reorderList(t.db, { onlyLow: false }));
+    expect(every.map((l) => [l.name, l.minQtyInForce, l.state])).toEqual([
+      ["Empty part", 10, "out"],
+      ["Seven part", 10, "low"],
+      ["Empty tool", null, "out"],
+      ["Own five", 5, "ok"],
+      ["Own zero", 0, "ok"],
+    ]);
+  });
+});
 
 describe("translateServiceError", () => {
   it("turns a deadlock or serialisation failure into a retryable conflict", () => {

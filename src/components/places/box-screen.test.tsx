@@ -37,6 +37,7 @@ function item(
     spec,
     qty: 10,
     minQty: null,
+    minQtyInForce: null,
     state: "ok",
     unit: "pcs",
     kind: "part",
@@ -331,5 +332,29 @@ describe("Loose contents on the box page (design-spec amendment 42)", () => {
     });
     // One card, the box's own: the compartment card is headed Compartment.
     expect(html.match(/>Loose contents<\/h2>/g)).toHaveLength(1);
+  });
+});
+
+describe("the low chip in the box page's list", () => {
+  it("says DEFAULT for a part that follows the default minimum and MIN for one with its own", () => {
+    const html = listOf(
+      render([
+        compartment(0, [
+          item(1, "Spacer", "M3", {
+            qty: 4,
+            state: "low",
+            minQtyInForce: 10,
+          }),
+          item(2, "Washer", "M4", {
+            qty: 4,
+            state: "low",
+            minQty: 5,
+            minQtyInForce: 5,
+          }),
+        ]),
+      ]),
+    );
+    expect(html).toContain("Low · default 10");
+    expect(html).toContain("Low · min 5");
   });
 });

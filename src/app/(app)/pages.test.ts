@@ -20,6 +20,7 @@ describe("More", () => {
       "/reorder",
       "/settings/printer",
       "/settings/labels",
+      "/settings/reorder",
       "/settings/api",
       "/settings/account",
     ]) {
@@ -36,7 +37,7 @@ describe("More", () => {
 });
 
 describe("Settings", () => {
-  it("lists the four sections for the phone and goes back to More", async () => {
+  it("lists the five sections for the phone and goes back to More", async () => {
     const html = await render(() => import("./settings/page"));
     for (const href of [
       "/settings/printer",
@@ -53,7 +54,7 @@ describe("Settings", () => {
   it("shows the sections the way More does: a 72 px row with an icon and a chevron, so they read as links", async () => {
     const html = await render(() => import("./settings/page"));
     const rows = html.match(/<a[^>]*min-h-18[^>]*>[\s\S]*?<\/a>/g) ?? [];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     for (const row of rows) {
       expect(row).toContain("<svg");
       expect(row).toContain("lucide-chevron-right");

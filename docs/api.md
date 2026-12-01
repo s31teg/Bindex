@@ -190,7 +190,7 @@ Search and list items. Without `q` they are in name order, and items that share 
 | `q` | Search text. |
 | `kind` | `part` or `tool`. |
 | `locationId` | Only items with stock in this place or anywhere beneath it. A place id or its short code; `404` when no place matches. |
-| `state` | `ok`, `low` (at or below the minimum, but not zero) or `out` (zero in total). |
+| `state` | `ok`, `low` (above zero and at or below the minimum in force) or `out` (zero in total). |
 | `includeArchived` | `true` to include archived items. |
 | `limit` | 1 to 100, default 30. |
 | `cursor` | From the previous page. |
@@ -212,6 +212,7 @@ curl "https://bindex.example.com/api/v1/items?q=m3%20screw&state=low" \
       "tags": ["steel"],
       "unit": "pcs",
       "minQty": 20,
+      "minQtyInForce": 20,
       "quantity": 7,
       "state": "low",
       "locationId": "d14112d4-ae00-4505-a847-e91515e7a79e",
@@ -239,7 +240,7 @@ Creates an item, gives it a short code and, if `placement` is given, puts it in 
 | `spec`, `material`, `category`, `brand`, `serialNo`, `notes` | Optional text. `spec` is a size such as `M3×8`. It is stored in display form whoever writes it (see [Specs](#specs)) and matched in a normalised form. |
 | `tags` | Optional list of strings. |
 | `unit` | Default `pcs`. |
-| `minQty` | Alert level. At or below it the item is `low`. |
+| `minQty` | The item's own minimum. At or below it the item is `low`. `null`: a part follows the default minimum when the owner has set one in Settings > Reorder settings; a tool is then never low. `0`: never low. |
 | `labelQty` | Pieces in the bag, printed on the label. Parts only. |
 | `placement` | `{"locationId": id or code, "quantity": n}`. A quantity above 0 writes an `initial` movement. |
 | `supplier` | A supplier link, same fields as [`POST /items/{idOrCode}/supplier-links`](#post-itemsidorcodesupplier-links-write). |
@@ -265,6 +266,7 @@ curl -X POST https://bindex.example.com/api/v1/items \
   "spec": "M3×8",
   "unit": "pcs",
   "minQty": 20,
+  "minQtyInForce": 20,
   "quantity": 40,
   "state": "ok",
   "stock": [
@@ -359,6 +361,8 @@ Adds a place to reorder from. The item's first link becomes its primary link. Th
 |---|---|
 | `url` | Required, an http(s) address. |
 | `supplier` | Shop name. |
+
+Every answer that carries `minQty` also carries `minQtyInForce`, the minimum the `state` is judged on: `minQty` when it is set, otherwise for a part the default minimum when one is set, otherwise `null`. It is the default exactly when `minQty` is `null` and `minQtyInForce` is not. It is read only; write `minQty`. The default minimum itself is set in the app (Settings > Reorder settings); the API neither reads nor writes it.
 | `productName`, `productCode`, `variantId` | Optional. |
 | `packQty` | Pieces per pack, 1 or more. |
 | `priceMinor`, `currency` | Price in minor units and a three-letter code. |
@@ -557,7 +561,7 @@ curl -X POST https://bindex.example.com/api/v1/stock/movements/3/undo -H "Author
 
 ### `GET /stock/low` (read)
 
-Items at or below their minimum, worst first. Items with no minimum are never low. `limit` up to 100 (default 100). There is no next page.
+Items at or below their minimum in force, worst first. Items with no minimum in force are never listed; with a default minimum set, that is only tools with no minimum of their own. `minQty` is the item's own minimum (`null` when it follows the default) and `minQtyInForce` the number it is judged on. `limit` up to 100 (default 100). There is no next page, so with a default minimum set, which can make more than 100 parts low, the list can stop short: `GET /stock/reorder` has no limit and lists every one of them.
 
 ```sh
 curl https://bindex.example.com/api/v1/stock/low -H "Authorization: Bearer bdx_..."
@@ -565,14 +569,14 @@ curl https://bindex.example.com/api/v1/stock/low -H "Authorization: Bearer bdx_.
 
 ```json
 {
-  "items": [ { "itemId": "2751225d-...", "code": "Y2SFJW", "name": "Hex screw", "spec": "M3×8", "unit": "pcs", "quantity": 7, "minQty": 20, "state": "low" } ],
+  "items": [ { "itemId": "2751225d-...", "code": "Y2SFJW", "name": "Hex screw", "spec": "M3×8", "unit": "pcs", "quantity": 7, "minQty": 20, "minQtyInForce": 20, "state": "low" } ],
   "nextCursor": null
 }
 ```
 
 ### `GET /stock/reorder` (read)
 
-What to buy: the low items with their primary supplier link and the packs to order to get back above the minimum. `onlyLow=false` lists every active item. Lines without a supplier link are kept so you can add one. The shortest items come first; items as short as each other are by name, then by size.
+What to buy: the items at or below their minimum in force, with their primary supplier link and the packs to order to get back above the minimum in force. `onlyLow=false` lists every active item. Lines without a supplier link are kept so you can add one. The shortest items come first; items as short as each other are by name, then by size.
 
 ```sh
 curl https://bindex.example.com/api/v1/stock/reorder -H "Authorization: Bearer bdx_..."
@@ -582,7 +586,7 @@ curl https://bindex.example.com/api/v1/stock/reorder -H "Authorization: Bearer b
 {
   "items": [
     {
-      "itemId": "2751225d-...", "code": "Y2SFJW", "name": "Hex screw", "quantity": 7, "minQty": 20, "state": "low",
+      "itemId": "2751225d-...", "code": "Y2SFJW", "name": "Hex screw", "quantity": 7, "minQty": 20, "minQtyInForce": 20, "state": "low",
       "supplier": { "supplier": "Example Store", "url": "https://store.example.com/products/m3-screw", "productCode": null, "packQty": 100, "priceMinor": 499, "currency": "EUR" },
       "packQty": 100,
       "packsToBuy": 1
@@ -592,7 +596,7 @@ curl https://bindex.example.com/api/v1/stock/reorder -H "Authorization: Bearer b
 }
 ```
 
-`packsToBuy` is `null` when no pack size is known and `0` when the item is above its minimum.
+`packsToBuy` is `null` when no pack size is known and `0` when the item is above its minimum in force.
 
 ## Availability
 
@@ -778,7 +782,7 @@ One tree of places covers rooms, furniture, organiser boxes and their compartmen
 
 ### `GET /locations` (read)
 
-The whole tree in one answer. Each node carries its subtree's `itemCount` and `totalQty`, and `lowOrOutCount` and `outCount`. The last two count the items in the subtree that are low or out on their **total in all places** against their minimum, as Inventory judges them, not on the part of them held inside the subtree: an item with 2 in this box and 40 elsewhere is not low here. Each node also carries the place's `notes` as typed (`null` when it has none; the app shows the first line of it beside the name in its place list), so a client can label a place without asking for it by itself. Archived places are left out unless `includeArchived=true`.
+The whole tree in one answer. Each node carries its subtree's `itemCount` and `totalQty`, and `lowOrOutCount` and `outCount`. The last two count the items in the subtree that are low or out on their **total in all places** against their minimum in force, as Inventory judges them, not on the part of them held inside the subtree: an item with 2 in this box and 40 elsewhere is not low here. Each node also carries the place's `notes` as typed (`null` when it has none; the app shows the first line of it beside the name in its place list), so a client can label a place without asking for it by itself. Archived places are left out unless `includeArchived=true`.
 
 ```sh
 curl https://bindex.example.com/api/v1/locations -H "Authorization: Bearer bdx_..."
@@ -868,7 +872,7 @@ A place with its `path` (the whole way from the top of the tree, this place last
 
 A box's `grid` carries the box's own `id`, `name` and `code` as well as `rows`, `cols`, its `compartments` (each with its `id`, `name`, `code`, `rowIdx`, `colIdx`, `rowSpan`, `colSpan` and `items`), the `uncovered` cells (`{rowIdx, colIdx}`) and the `items` stocked on the box itself. Archived items are left out of it.
 
-Each item of a compartment (and of the box itself) has `itemId`, `name`, `spec`, `minQty` and `locationId`, the place that holds it (the compartment, or the box for the box's own items). It has `qty`, the quantity **in that place**, and `totalQty`, the item's total in every place. Its `state` (`ok`, `low` or `out`) is the item's: its `totalQty` against its `minQty`, as Inventory shows it. A compartment that holds 0 of an item that is in stock elsewhere shows `qty` 0 and `state` `ok`, not `out`.
+Each item of a compartment (and of the box itself) has `itemId`, `name`, `spec`, `minQty`, `minQtyInForce` and `locationId`, the place that holds it (the compartment, or the box for the box's own items). It has `qty`, the quantity **in that place**, and `totalQty`, the item's total in every place. Its `state` (`ok`, `low` or `out`) is the item's: its `totalQty` against its `minQtyInForce`, as Inventory shows it. A compartment that holds 0 of an item that is in stock elsewhere shows `qty` 0 and `state` `ok`, not `out`.
 
 ```sh
 curl https://bindex.example.com/api/v1/locations/19T337 -H "Authorization: Bearer bdx_..."
@@ -887,7 +891,7 @@ curl https://bindex.example.com/api/v1/locations/19T337 -H "Authorization: Beare
     "rows": 1, "cols": 2,
     "compartments": [
       { "id": "d14112d4-...", "name": "A1", "code": "AFKAPV", "rowIdx": 0, "colIdx": 0, "rowSpan": 1, "colSpan": 1,
-        "items": [ { "itemId": "2751225d-...", "locationId": "d14112d4-...", "name": "Hex screw", "spec": "M3×8", "qty": 7, "totalQty": 7, "minQty": 20, "state": "low" } ] },
+        "items": [ { "itemId": "2751225d-...", "locationId": "d14112d4-...", "name": "Hex screw", "spec": "M3×8", "qty": 7, "totalQty": 7, "minQty": 20, "minQtyInForce": 20, "state": "low" } ] },
       { "id": "214161f2-...", "name": "B1", "code": "J88A4J", "rowIdx": 0, "colIdx": 1, "rowSpan": 1, "colSpan": 1, "items": [] }
     ],
     "uncovered": [],
@@ -910,7 +914,7 @@ A **bin grid's** `grid` is told apart by `gridKind: "bins"` and `cellsPerUnit: 2
       { "id": "a1c3...", "code": "Q7M2KD", "name": "Bin 1", "parentId": "5d2a...", "archived": false,
         "rowIdx": 0, "colIdx": 0, "rowSpan": 10, "colSpan": 2, "col": 0, "row": 0, "across": 1, "deep": 5,
         "place": "A1-A5", "size": "1×5", "heightUnits": 6,
-        "items": [ { "itemId": "2751...", "name": "2.5 mm hex driver", "spec": null, "qty": 1, "totalQty": 1, "minQty": null, "state": "ok" } ] }
+        "items": [ { "itemId": "2751...", "name": "2.5 mm hex driver", "spec": null, "qty": 1, "totalQty": 1, "minQty": null, "minQtyInForce": null, "state": "ok" } ] }
     ],
     "free": [ { "rowIdx": 0, "colIdx": 2 }, "..." ], "freeUnits": 49, "offGrid": [], "items": [],
     "newBinHeight": 6, "compartments": [], "uncovered": []
@@ -1111,7 +1115,7 @@ Adds a compartment where a cell has none (for example after one was deleted). `r
 
 ### `GET /locations/{idOrCode}/contents` (read)
 
-What is stored in a place: one row per stock row, with the exact place's path, **from the top of the tree** (`path` is the list of places, root first, and `pathText` is the same as one line). `qty` is the quantity in that place; `totalQty` is the item's total in every place; `state` (`ok`, `low` or `out`) is the item's own, its `totalQty` against its `minQty`, as Inventory shows it, so a row that holds 0 of an item that is in stock elsewhere is not `out`. `recursive=true` includes everything beneath it (archived places left out unless `includeArchived=true`). The rows are by name, then, for items of one name, by size, then by where the stock is.
+What is stored in a place: one row per stock row, with the exact place's path, **from the top of the tree** (`path` is the list of places, root first, and `pathText` is the same as one line). `qty` is the quantity in that place; `totalQty` is the item's total in every place; `state` (`ok`, `low` or `out`) is the item's own, its `totalQty` against its `minQtyInForce`, as Inventory shows it, so a row that holds 0 of an item that is in stock elsewhere is not `out`. `recursive=true` includes everything beneath it (archived places left out unless `includeArchived=true`). The rows are by name, then, for items of one name, by size, then by where the stock is.
 
 ```sh
 curl "https://bindex.example.com/api/v1/locations/19T337/contents?recursive=true" -H "Authorization: Bearer bdx_..."
@@ -1120,7 +1124,7 @@ curl "https://bindex.example.com/api/v1/locations/19T337/contents?recursive=true
 ```json
 {
   "items": [
-    { "itemId": "2751225d-...", "name": "Hex screw", "spec": "M3×8", "kind": "part", "unit": "pcs", "qty": 7, "totalQty": 7, "minQty": 20, "state": "low",
+    { "itemId": "2751225d-...", "name": "Hex screw", "spec": "M3×8", "kind": "part", "unit": "pcs", "qty": 7, "totalQty": 7, "minQty": 20, "minQtyInForce": 20, "state": "low",
       "locationId": "d14112d4-...", "pathText": "Office / Shelf A / Box 01 / A1",
       "path": [ { "name": "Office", "...": "..." }, { "name": "Shelf A", "...": "..." }, { "name": "Box 01", "...": "..." }, { "name": "A1", "...": "..." } ] }
   ],
@@ -1736,7 +1740,7 @@ curl "https://bindex.example.com/api/v1/export?format=json" -H "Authorization: B
 }
 ```
 
-The CSV (`text/csv`, sent as an attachment) has one row per item and place; an item with no place gets one row with the place columns empty. Columns: `code, name, kind, spec, material, category, brand, unit, tags, min_qty, total_quantity, state, archived, location_code, location_path, location_quantity, supplier, supplier_product_code, supplier_url, pack_qty, price_minor, currency`. Tags are joined with `; ` and the supplier columns describe the primary link. Text cells that start with `=`, `+`, `-` or `@` get a leading apostrophe so a spreadsheet never runs them as a formula.
+The CSV (`text/csv`, sent as an attachment) has one row per item and place; an item with no place gets one row with the place columns empty. Columns: `code, name, kind, spec, material, category, brand, unit, tags, min_qty, total_quantity, state, archived, location_code, location_path, location_quantity, supplier, supplier_product_code, supplier_url, pack_qty, price_minor, currency, min_qty_in_force` (the last is the minimum the state is judged on, see Items). Tags are joined with `; ` and the supplier columns describe the primary link. Text cells that start with `=`, `+`, `-` or `@` get a leading apostrophe so a spreadsheet never runs them as a formula.
 
 ```csv
 code,name,kind,spec,...,location_path,location_quantity,supplier,...

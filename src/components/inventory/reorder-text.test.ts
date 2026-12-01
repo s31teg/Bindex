@@ -9,6 +9,7 @@ const entry = (overrides: Partial<ReorderEntry> = {}): ReorderEntry => ({
   unit: "pcs",
   quantity: 6,
   minQty: 10,
+  minQtyInForce: 10,
   state: "low",
   supplier: {
     supplier: "Bambu Lab",
@@ -58,6 +59,30 @@ describe("shoppingList", () => {
     );
   });
 
+  it("tells a line with no store link how low it is: own minimum, default minimum, or none", () => {
+    const bare = (over: Partial<ReorderEntry>) =>
+      shoppingList([
+        entry({
+          name: "FHCS Machine Screw",
+          spec: "M3×30",
+          quantity: 9,
+          supplier: null,
+          packQty: null,
+          packsToBuy: null,
+          ...over,
+        }),
+      ]);
+    expect(bare({ minQty: 20, minQtyInForce: 20 })).toContain(
+      "- FHCS Machine Screw M3×30: 9 left, minimum 20\n",
+    );
+    expect(bare({ minQty: null, minQtyInForce: 10 })).toContain(
+      "- FHCS Machine Screw M3×30: 9 left, default minimum 10\n",
+    );
+    expect(bare({ minQty: null, minQtyInForce: null })).toContain(
+      "- FHCS Machine Screw M3×30: 9 left\n",
+    );
+  });
+
   it("names the item when the product name does not", () => {
     const text = shoppingList([
       entry({
@@ -86,6 +111,7 @@ describe("shoppingList", () => {
         spec: "M3×12",
         quantity: 0,
         minQty: 20,
+        minQtyInForce: 20,
         state: "out",
         supplier: null,
         packQty: null,

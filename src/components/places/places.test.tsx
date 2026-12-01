@@ -221,6 +221,7 @@ describe("EditMap", () => {
           spec: null,
           qty: 1,
           minQty: null,
+          minQtyInForce: null,
           state: "ok",
           unit: "pcs",
           kind: "part",

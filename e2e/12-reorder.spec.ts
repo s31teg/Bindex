@@ -38,7 +38,8 @@ test("reorder: a low item with a store link shows Open store page", async ({
 
   await page.getByRole("link", { name: "More" }).click();
   await app.hydrated();
-  await page.getByRole("link", { name: /Reorder/ }).click();
+  // More lists the queue ("Reorder") and its settings ("Reorder settings"): the queue is the one asked for.
+  await page.getByRole("link", { name: /^Reorder(?! settings)/ }).click();
   await expect(page).toHaveURL(/\/reorder$/);
   await app.check();
   await expect(

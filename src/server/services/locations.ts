@@ -45,6 +45,7 @@ import {
 } from "@/server/errors";
 import { allocateCode } from "./codes";
 import { type CoveringCompartment, coveringCompartment } from "./hidden-cells";
+import { isLowSql, minQtyInForceSql } from "./minimum";
 import { sizeKey } from "./size-order";
 import { moveStock } from "./stock";
 
@@ -106,7 +107,7 @@ export type TreeNode = {
   totalQty: number;
   /**
    * How many of those items are low or out, judged on each item's total
-   * quantity in all places against its minimum (as Inventory judges it), not on
+   * quantity in all places against its minimum in force (as Inventory judges it), not on
    * the part held inside this subtree.
    */
   lowOrOutCount: number;
@@ -124,7 +125,9 @@ export type GridItem = {
   /** The item's total quantity in every place. */
   totalQty: number;
   minQty: number | null;
-  /** The item's state: its total against its minimum, as Inventory says it. */
+  /** The minimum `state` is judged on: `minQty`, or for a part with none the default minimum. */
+  minQtyInForce: number | null;
+  /** The item's state: its total against its minimum in force, as Inventory says it. */
   state: StockState;
 };
 
@@ -167,7 +170,9 @@ export type ContentRow = {
   /** The item's total quantity in every place. */
   totalQty: number;
   minQty: number | null;
-  /** The item's state: its total against its minimum, as Inventory says it. */
+  /** The minimum `state` is judged on: `minQty`, or for a part with none the default minimum. */
+  minQtyInForce: number | null;
+  /** The item's state: its total against its minimum in force, as Inventory says it. */
   state: StockState;
   locationId: string;
   /** Path of the exact location holding this stock, root first. */
@@ -3057,19 +3062,20 @@ export async function getTree(
       select item_id, sum(qty)::bigint as qty from stock group by item_id
     ),
     per_item as (
-      select c.root_id, s.item_id, sum(s.qty)::bigint as qty, i.min_qty,
+      select c.root_id, s.item_id, sum(s.qty)::bigint as qty,
+             ${minQtyInForceSql(sql`i.kind`, sql`i.min_qty`)} as min_in_force,
              t.qty as item_qty
         from closure c
         join stock s on s.location_id = c.node_id
         join items i on i.id = s.item_id and i.archived_at is null
         join item_total t on t.item_id = s.item_id
-       group by c.root_id, s.item_id, i.min_qty, t.qty
+       group by c.root_id, s.item_id, i.kind, i.min_qty, t.qty
     ),
     agg as (
       select root_id,
              count(*)::int as item_count,
              coalesce(sum(qty), 0)::bigint as total_qty,
-             (count(*) filter (where item_qty = 0 or (min_qty is not null and item_qty <= min_qty)))::int as low_or_out,
+             (count(*) filter (where item_qty = 0 or ${isLowSql(sql`item_qty`, sql`min_in_force`)}))::int as low_or_out,
              (count(*) filter (where item_qty = 0))::int as out_count
         from per_item group by root_id
     )
@@ -3151,11 +3157,11 @@ export async function totalsOf(
 }
 
 /**
- * The state a row of one place shows: the item's total against its minimum, the
- * one rule Inventory, the low-stock list and Reorder use.
+ * The state a row of one place shows: the item's total against its minimum in
+ * force, the one rule every screen and list uses.
  */
-function itemState(totalQty: number, minQty: number | null): StockState {
-  return stockState(totalQty, minQty);
+function itemState(totalQty: number, minQtyInForce: number | null): StockState {
+  return stockState(totalQty, minQtyInForce);
 }
 
 export function toGridItem(
@@ -3165,11 +3171,12 @@ export function toGridItem(
     spec: string | null;
     qty: number;
     minQty: number | null;
+    minQtyInForce: number | null;
   },
   totals: ReadonlyMap<string, number>,
 ): GridItem {
   const totalQty = totals.get(row.itemId) ?? row.qty;
-  return { ...row, totalQty, state: itemState(totalQty, row.minQty) };
+  return { ...row, totalQty, state: itemState(totalQty, row.minQtyInForce) };
 }
 
 /**
@@ -3195,6 +3202,9 @@ export async function getBoxGrid(
       spec: items.spec,
       qty: stock.qty,
       minQty: items.minQty,
+      minQtyInForce: sql<
+        number | null
+      >`${minQtyInForceSql(items.kind, items.minQty)}`,
     })
     .from(stock)
     .innerJoin(items, eq(items.id, stock.itemId))
@@ -3265,6 +3275,9 @@ export async function getContents(
       unit: items.unit,
       qty: stock.qty,
       minQty: items.minQty,
+      minQtyInForce: sql<
+        number | null
+      >`${minQtyInForceSql(items.kind, items.minQty)}`,
       locationId: stock.locationId,
       size: sizeKey(items.specNorm),
     })
@@ -3292,7 +3305,7 @@ export async function getContents(
     return {
       ...r,
       totalQty,
-      state: itemState(totalQty, r.minQty),
+      state: itemState(totalQty, r.minQtyInForce),
       path,
       pathText: formatPath(path),
     };

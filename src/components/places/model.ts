@@ -96,7 +96,7 @@ export type PlaceTreeNode = {
   bagCount?: number;
   /** Distinct items held in it or anything inside it. */
   itemCount: number;
-  /** Of those, how many are low (above 0, at or under their minimum). */
+  /** Of those, how many are low (above 0, at or under their minimum in force). */
   lowCount: number;
   /** Of those, how many are out (0 left). */
   outCount: number;
@@ -179,7 +179,14 @@ export type CompartmentItem = {
   /** With the name, spec and kind, decides whether the part has a picture. Left out: none is looked for beyond what the name says. */
   material?: string | null;
   qty: number;
+  /** The item's own minimum. */
   minQty: number | null;
+  /**
+   * The minimum the state is judged on: `minQty`, or for a part with none the
+   * default minimum. It is the default exactly when `minQty` is null and this
+   * is not.
+   */
+  minQtyInForce: number | null;
   state: StockState;
   /** "pcs", "m" ... */
   unit: string;

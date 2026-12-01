@@ -52,6 +52,7 @@ import {
   filledByMatch,
   followServer,
   formFromDraft,
+  intakeMinimumHelp,
   validateForm,
   withBarcodeTick,
 } from "./form-state";
@@ -83,6 +84,8 @@ const MAX_QUANTITY = 1_000_000_000;
 export type IntakeEditorProps = {
   initial: IntakeSnapshot;
   places: readonly PlaceOption[];
+  /** The default minimum, so the Minimum field can say what empty means. */
+  defaultMinQty: number | null;
   /** Whether the server can read photos (an API key is set). */
   visionEnabled: boolean;
   /** The default printer's name, or null when none is set up. */
@@ -146,6 +149,7 @@ let uploadCounter = 0;
 export function IntakeEditor({
   initial,
   places,
+  defaultMinQty,
   visionEnabled,
   printerName,
   fromPlace = null,
@@ -841,7 +845,7 @@ export function IntakeEditor({
             autoComplete="off"
             value={form.minQty}
             error={errors.minQty}
-            help="Optional. Low stock is flagged at or below this."
+            help={intakeMinimumHelp(form.kind, defaultMinQty)}
             onChange={(event) => update({ minQty: event.target.value })}
           />
         </Card>

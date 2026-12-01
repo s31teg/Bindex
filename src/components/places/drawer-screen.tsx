@@ -47,6 +47,7 @@ import {
 import type { LocationKind } from "@/lib/domain";
 import { looseSummary } from "@/lib/loose";
 import type { PlaceOption } from "@/lib/place-options";
+import { isDefaultMinimum } from "@/lib/stock-state";
 import { AddPlaceButton } from "./add-place";
 import {
   type BinData,
@@ -235,7 +236,11 @@ function InTheBins({
                       <Qty value={item.qty} minChars={3} />
                     </span>
                     {item.state === "low" && (
-                      <Chip kind="low" min={item.minQty ?? undefined} />
+                      <Chip
+                        kind="low"
+                        min={item.minQtyInForce ?? undefined}
+                        byDefault={isDefaultMinimum(item)}
+                      />
                     )}
                     {item.state === "out" && <Chip kind="out" />}
                   </span>

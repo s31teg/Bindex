@@ -71,6 +71,7 @@ function Rows({
           location={item.location}
           quantity={item.quantity}
           min={item.min}
+          minByDefault={item.minByDefault}
           state={item.state}
           photo={{ src: item.photoSrc }}
         />

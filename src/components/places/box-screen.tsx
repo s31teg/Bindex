@@ -26,6 +26,7 @@ import {
 import { cx } from "@/components/ui/cx";
 import { runHref } from "@/lib/item-run";
 import type { PlaceOption } from "@/lib/place-options";
+import { isDefaultMinimum } from "@/lib/stock-state";
 import { ItemLine } from "./item-line";
 import { LooseContentsCard } from "./loose-contents-card";
 import type { LooseCardData, VisionState } from "./loose-model";
@@ -178,7 +179,11 @@ function ContentsList({
                       <Qty value={item.qty} minChars={3} />
                     </span>
                     {item.state === "low" && (
-                      <Chip kind="low" min={item.minQty ?? undefined} />
+                      <Chip
+                        kind="low"
+                        min={item.minQtyInForce ?? undefined}
+                        byDefault={isDefaultMinimum(item)}
+                      />
                     )}
                     {item.state === "out" && <Chip kind="out" />}
                   </span>

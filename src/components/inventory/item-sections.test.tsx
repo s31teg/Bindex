@@ -235,4 +235,82 @@ describe("ItemReorder", () => {
     expect(add).toContain("Product link, code or name");
     expect(add).not.toContain('value="https://');
   });
+
+  describe("low by the default minimum", () => {
+    const line = "Low at or below 10, the default minimum.";
+    const reorder = (
+      props: Partial<React.ComponentProps<typeof ItemReorder>>,
+    ) =>
+      render(
+        <ToastProvider>
+          <ItemReorder
+            itemId="i1"
+            link={link}
+            minimum={10}
+            editHref="/i/7K2Q9X/edit"
+            {...props}
+          />
+        </ToastProvider>,
+      );
+
+    it("begins the card with the sentence and the link, before the key-value list, when there is a store link", () => {
+      const html = reorder({ lowByDefault: true, minimumByDefault: true });
+      expect(html).toContain(line);
+      expect(html).toMatch(
+        /<a [^>]*href="\/i\/7K2Q9X\/edit"[^>]*>Set its own minimum<\/a>/,
+      );
+      // The card's first thing: after its eyebrow, before the Supplier row.
+      expect(html.indexOf(">Reorder<")).toBeLessThan(html.indexOf(line));
+      expect(html.indexOf(line)).toBeLessThan(html.indexOf("Supplier"));
+      expect(html.indexOf("Set its own minimum")).toBeLessThan(
+        html.indexOf("Supplier"),
+      );
+      expect(html).toMatch(
+        /<dt[^>]*>Minimum<\/dt><dd[^>]*>10 \(default\)<\/dd>/,
+      );
+    });
+
+    it("begins the no-link card with it, before 'No store link yet'", () => {
+      const html = reorder({
+        link: null,
+        lowByDefault: true,
+        minimumByDefault: true,
+      });
+      expect(html).toContain(line);
+      expect(html).toContain("Set its own minimum");
+      expect(html.indexOf(line)).toBeLessThan(
+        html.indexOf("No store link yet."),
+      );
+      expect(html.indexOf(">Reorder<")).toBeLessThan(html.indexOf(line));
+    });
+
+    it("draws neither sentence nor link without lowByDefault, and the markup is the own-minimum card's byte for byte", () => {
+      const plain = reorder({ minimum: 20, editHref: undefined });
+      for (const html of [
+        reorder({ minimumByDefault: true }),
+        reorder({ minimum: 20 }),
+        plain,
+      ]) {
+        expect(html).not.toContain("the default minimum.");
+        expect(html).not.toContain("Set its own minimum");
+      }
+      expect(reorder({ minimum: 20 })).toBe(plain);
+      expect(
+        render(
+          <ToastProvider>
+            <ItemReorder itemId="i1" link={null} minimum={null} />
+          </ToastProvider>,
+        ),
+      ).not.toContain("default");
+    });
+
+    it("draws no sentence when there is no link target or no minimum, even if told lowByDefault", () => {
+      expect(
+        reorder({ lowByDefault: true, editHref: undefined }),
+      ).not.toContain(line);
+      expect(reorder({ lowByDefault: true, minimum: null })).not.toContain(
+        "the default minimum.",
+      );
+    });
+  });
 });

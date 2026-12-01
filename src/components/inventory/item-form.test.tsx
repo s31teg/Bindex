@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 import { emptyForm } from "./form-defaults";
 import { ItemForm } from "./item-form";
 
-const render = (values = emptyForm("part")) =>
+const render = (
+  values = emptyForm("part"),
+  defaultMinQty: number | null = null,
+) =>
   renderToStaticMarkup(
     <ItemForm
       action={async () => ({ status: "idle" })}
       defaults={values}
       places={[]}
+      defaultMinQty={defaultMinQty}
       mode="create"
       cancelHref="/inventory"
     />,
@@ -62,6 +66,7 @@ describe("the item form made from a line of loose contents", () => {
         action={async () => ({ status: "idle" })}
         defaults={emptyForm("part")}
         places={[]}
+        defaultMinQty={null}
         mode="create"
         cancelHref="/places/B4B4B4"
         fromPlace="B4B4B4"
@@ -93,6 +98,7 @@ describe("the item form opened from Put away", () => {
         action={async () => ({ status: "idle" })}
         defaults={values}
         places={[]}
+        defaultMinQty={null}
         mode="create"
         cancelHref="/scan?mode=put-away"
         back="scan"
@@ -124,5 +130,53 @@ describe("the item form opened from Put away", () => {
   it("does not offer the barcode when editing", () => {
     const html = renderCarried({ mode: "edit", back: undefined });
     expect(html).not.toContain('name="barcode"');
+  });
+});
+
+describe("the Minimum field's help", () => {
+  const TODAY = "At or below this it shows as low and joins the reorder list.";
+  const renderKind = (
+    kind: "part" | "tool",
+    defaultMinQty: number | null,
+    mode: "create" | "edit" = "create",
+  ) =>
+    renderToStaticMarkup(
+      <ItemForm
+        action={async () => ({ status: "idle" })}
+        defaults={emptyForm(kind)}
+        places={[]}
+        defaultMinQty={defaultMinQty}
+        mode={mode}
+        cancelHref="/inventory"
+      />,
+    );
+
+  it("is today's sentence, exactly, with no default", () => {
+    const html = renderKind("part", null);
+    expect(html).toContain(`>${TODAY}</p>`);
+    expect(html).not.toContain("Empty: the default");
+  });
+
+  it("says what empty and 0 mean while a default is set, on Add and on Edit", () => {
+    for (const mode of ["create", "edit"] as const) {
+      const html = renderKind("part", 10, mode);
+      expect(html).toContain(
+        `>${TODAY} Empty: the default, 10. 0: never low.</p>`,
+      );
+    }
+  });
+
+  it("leaves the field itself empty for a part with no minimum of its own", () => {
+    const html = renderKind("part", 10);
+    expect(html).toMatch(
+      /name="minQty"[^>]*value=""|name="minQty"(?![^>]*value=)/,
+    );
+    expect(html).not.toContain('value="10"');
+  });
+
+  it("shows a tool no Minimum field, whatever the default", () => {
+    const html = renderKind("tool", 10);
+    expect(html).not.toContain('name="minQty"');
+    expect(html).not.toContain("Empty: the default");
   });
 });

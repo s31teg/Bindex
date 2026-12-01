@@ -34,6 +34,22 @@ export const supplierSchema = z.object({
 });
 
 /** An item as search results and lists show it. */
+/** An item's own minimum, as every output schema that carries it describes it. */
+export const minQtyField = z
+  .number()
+  .int()
+  .nullable()
+  .describe("The item's own minimum, if set (0: never low).");
+
+/** The minimum an item's state is judged on, described the same wherever it is carried. */
+export const minQtyInForceField = z
+  .number()
+  .int()
+  .nullable()
+  .describe(
+    "The minimum its state is judged on: minQty, or for a part with none the default minimum when one is set in Settings. Null: never low.",
+  );
+
 export const itemSummarySchema = z.object({
   id: z.string(),
   code: z.string().nullable().describe("Short code printed on the label."),
@@ -45,9 +61,10 @@ export const itemSummarySchema = z.object({
   brand: z.string().nullable(),
   unit: z.string(),
   quantity: z.number().int().describe("Total on hand in every place."),
-  minQty: z.number().int().nullable().describe("Reorder threshold, if set."),
+  minQty: minQtyField,
+  minQtyInForce: minQtyInForceField,
   state: stockStateSchema.describe(
-    "out = none left, low = at or below minQty.",
+    "out = none left, low = above 0 and at or below minQtyInForce.",
   ),
   location: z
     .string()

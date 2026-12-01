@@ -33,7 +33,8 @@ import {
   storePlacePhoto,
 } from "@/server/services/loose-contents";
 import { makeMediaDir, makePlainPhoto } from "@/server/services/media.fixtures";
-import { setSetting } from "@/server/services/settings";
+import { setDefaultMinQty } from "@/server/services/minimum";
+import { clearSetting, setSetting } from "@/server/services/settings";
 import { addSupplierLink } from "@/server/services/suppliers";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
 import {
@@ -2323,5 +2324,158 @@ describe("barcodes the owner paired with an item (design-spec amendment 45)", ()
       (x) => x.name,
     );
     expect(names.filter((name) => /barcode/i.test(name))).toEqual([]);
+  });
+});
+
+describe("the default minimum", () => {
+  afterEach(async () => {
+    await clearSetting(t.db, "defaultMinQty");
+  });
+
+  it("search_parts and get_item carry minQtyInForce beside minQty", async () => {
+    const before = await call("search_parts", { query: "Nylon spacer" });
+    expect(before.structuredContent?.items).toHaveLength(2);
+    for (const item of before.structuredContent?.items ?? []) {
+      expect(item).toMatchObject({
+        minQty: null,
+        minQtyInForce: null,
+        state: "ok",
+      });
+    }
+    const own = await call("get_item", { idOrCode: fx.insert.id });
+    expect(own.structuredContent).toMatchObject({
+      minQty: 50,
+      minQtyInForce: 50,
+    });
+
+    await setDefaultMinQty(t.db, 10);
+    const after = await call("search_parts", { query: "Nylon spacer" });
+    for (const item of after.structuredContent?.items ?? []) {
+      expect(item).toMatchObject({
+        minQty: null,
+        minQtyInForce: 10,
+        state: "low",
+      });
+    }
+    const low = await call("search_parts", { state: "low" });
+    expect(
+      low.structuredContent?.items.map((i: { id: string }) => i.id).sort(),
+    ).toEqual([fx.insert.id, fx.spacerA.id, fx.spacerB.id].sort());
+    // A tool never takes the default.
+    const tool = await call("get_item", { idOrCode: fx.pliers.id });
+    expect(tool.structuredContent).toMatchObject({
+      kind: "tool",
+      minQty: null,
+      minQtyInForce: null,
+    });
+  });
+
+  it("get_item's text says where the minimum comes from", async () => {
+    expect(
+      textOf(await call("get_item", { idOrCode: fx.insert.id })),
+    ).toContain("(low, minimum 50)");
+    await setDefaultMinQty(t.db, 10);
+    const text = textOf(await call("get_item", { idOrCode: fx.spacerA.id }));
+    expect(text).toContain("(low, default minimum 10)");
+  });
+
+  it("low_stock and reorder_list list a part by the default, and say so", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const low = await call("low_stock", {});
+    const spacer = low.structuredContent?.items.find(
+      (i: { itemId: string }) => i.itemId === fx.spacerA.id,
+    );
+    expect(spacer).toMatchObject({
+      quantity: 10,
+      minQty: null,
+      minQtyInForce: 10,
+      state: "low",
+    });
+    expect(textOf(low)).toMatch(
+      /Nylon spacer.*: 10 .*, default minimum 10 \(low\)/,
+    );
+    expect(textOf(low)).toMatch(/Heat set insert.*, minimum 50 \(low\)/);
+
+    const buy = await call("reorder_list", {});
+    const line = buy.structuredContent?.lines.find(
+      (l: { itemId: string }) => l.itemId === fx.spacerA.id,
+    );
+    expect(line).toMatchObject({ minQty: null, minQtyInForce: 10 });
+    expect(textOf(buy)).toMatch(/Nylon spacer.*, default minimum 10/);
+  });
+
+  it("get_location_contents carries minQtyInForce", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const shelf = await call("get_location_contents", {
+      idOrCode: fx.shelf.id,
+    });
+    expect(shelf.structuredContent?.items).toHaveLength(2);
+    for (const row of shelf.structuredContent?.items ?? []) {
+      expect(row).toMatchObject({
+        minQty: null,
+        minQtyInForce: 10,
+        state: "low",
+      });
+    }
+  });
+
+  it("every output schema that carries minQty says which minimum is the item's own and which one its state is judged on", async () => {
+    const reply = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const tools = reply.result?.tools as {
+      name: string;
+      outputSchema: unknown;
+    }[];
+    const carriers = new Map<string, number>();
+    const walk = (name: string, node: unknown): void => {
+      if (Array.isArray(node)) {
+        for (const child of node) walk(name, child);
+        return;
+      }
+      if (node === null || typeof node !== "object") return;
+      const record = node as Record<string, unknown>;
+      const props = record.properties as
+        | Record<string, { description?: string }>
+        | undefined;
+      if (props && "minQty" in props) {
+        carriers.set(name, (carriers.get(name) ?? 0) + 1);
+        expect(props.minQty?.description, `${name} minQty`).toMatch(
+          /own minimum.*0: never low/,
+        );
+        expect(
+          props.minQtyInForce?.description,
+          `${name} minQtyInForce`,
+        ).toMatch(/default minimum when one is set in Settings/);
+      }
+      for (const child of Object.values(record)) walk(name, child);
+    };
+    for (const tool of tools) walk(tool.name, tool.outputSchema);
+    // Every tool that carries the two numbers.
+    expect([...carriers.keys()].sort()).toEqual(
+      expect.arrayContaining([
+        "get_item",
+        "get_location_contents",
+        "low_stock",
+        "reorder_list",
+        "search_parts",
+      ]),
+    );
+  });
+
+  it("the descriptions say minimum in force, and none says threshold", async () => {
+    const reply = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const tools = reply.result?.tools as {
+      name: string;
+      description: string;
+    }[];
+    const describe_ = (name: string) =>
+      tools.find((tool) => tool.name === name)?.description ?? "";
+    expect(describe_("low_stock")).toContain("minimum in force");
+    expect(describe_("reorder_list")).toContain("minimum in force");
+    expect(JSON.stringify(reply.result?.tools)).not.toMatch(/threshold/i);
+    expect(JSON.stringify(reply.result?.tools)).toContain("minQtyInForce");
   });
 });

@@ -83,6 +83,27 @@ describe("ScanResultPanel: low", () => {
   });
 });
 
+describe("ScanResultPanel: low by the default minimum", () => {
+  const html = render(<ScanResultPanel {...low} minByDefault />);
+
+  it("says DEFAULT in the chip, after the location chip, with the same glyph and Reorder", () => {
+    expect(html).toContain('aria-label="Low stock"');
+    expect(html).toContain("Low · default 10");
+    expect(html).not.toContain("Low · min");
+    expect(html.indexOf("Low · default 10")).toBeGreaterThan(
+      html.indexOf(">Box 02 / A1<"),
+    );
+    expect(html).toContain(">Reorder<");
+  });
+
+  it("is the own-minimum sheet but for the chip's word", () => {
+    const own = render(<ScanResultPanel {...low} />);
+    expect(html.replace("Low · default 10", "X")).toBe(
+      own.replace("Low · min 10", "X"),
+    );
+  });
+});
+
 describe("ScanResultPanel: out", () => {
   const html = render(<ScanResultPanel {...out} />);
 

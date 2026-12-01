@@ -60,6 +60,7 @@ const CSV_HEADER = [
   "pack_qty",
   "price_minor",
   "currency",
+  "min_qty_in_force",
 ] as const;
 
 function csvRows(items: readonly ItemDetail[]) {
@@ -95,6 +96,7 @@ function csvRows(items: readonly ItemDetail[]) {
       place?.path,
       place?.quantity,
       ...supplierCells,
+      item.minQtyInForce,
     ]);
   });
 }

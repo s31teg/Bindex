@@ -29,8 +29,10 @@ export type InventoryRowProps = {
   /** How many other places hold it too: "Box 01 / B2 +1". */
   morePlaces?: number;
   quantity: number;
-  /** The minimum; with `quantity` it decides low and out. */
+  /** The minimum in force; with `quantity` it decides low and out. */
   min?: number | null;
+  /** The minimum is the default minimum: the low chip says "default" in place of "min". */
+  minByDefault?: boolean;
   /** Overrides the state worked out from quantity and minimum. */
   state?: StockState;
   /** The current or selected row: tint, 8 px marker and aria-current. */
@@ -102,6 +104,7 @@ export function InventoryRow({
   morePlaces = 0,
   quantity,
   min,
+  minByDefault = false,
   state,
   selected = false,
   photo,
@@ -180,7 +183,9 @@ export function InventoryRow({
             <StockGlyph state={current} size={20} />
             <Qty value={quantity} minChars={3} />
           </span>
-          {current === "low" && <Chip kind="low" min={min ?? undefined} />}
+          {current === "low" && (
+            <Chip kind="low" min={min ?? undefined} byDefault={minByDefault} />
+          )}
           {current === "out" && <Chip kind="out" />}
         </span>
       </Pressable>

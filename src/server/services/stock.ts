@@ -16,6 +16,7 @@ import {
   ValidationError,
 } from "@/server/errors";
 import { coveringCompartment } from "./hidden-cells";
+import { defaultMinQtySql, minQtyInForceSql } from "./minimum";
 import { sizeKey } from "./size-order";
 
 /**
@@ -1245,7 +1246,10 @@ export type LowStockItem = {
   spec: string | null;
   unit: string;
   quantity: number;
-  minQty: number;
+  /** The item's own minimum; null for a part listed by the default minimum. */
+  minQty: number | null;
+  /** The minimum the item is listed and judged on (never null in this list). */
+  minQtyInForce: number;
   state: StockState;
 };
 
@@ -1256,7 +1260,8 @@ type LowRow = {
   spec: string | null;
   unit: string;
   qty: number;
-  min_qty: number;
+  min_qty: number | null;
+  min_in_force: number | null;
   p_supplier: string | null;
   p_product_name: string | null;
   p_product_code: string | null;
@@ -1267,9 +1272,9 @@ type LowRow = {
 };
 
 /**
- * Packs to order to get back above the minimum: ceil(max(1, min - have + 1) / pack).
- * 0 for an item that is already above its minimum (or above 0 when it has
- * none): nothing needs buying. Null when no pack size is known.
+ * Packs to order to get back above the minimum in force: ceil(max(1, min - have + 1) / pack).
+ * 0 for an item that is already above its minimum in force (or above 0 when
+ * none is in force): nothing needs buying. Null when no pack size is known.
  */
 export function packsToBuy(
   minQty: number | null | undefined,
@@ -1286,8 +1291,12 @@ async function itemsWithSupplier(
   db: Database,
   options: { onlyLow: boolean; limit?: number },
 ): Promise<LowRow[]> {
+  // The default minimum joins as one row (`dm.d`), so no sub-select sits in
+  // the window or the ORDER BY, and the shortage is written once.
+  const minInForce = minQtyInForceSql(sql`i.kind`, sql`i.min_qty`, sql`dm.d`);
+  const shortage = sql`(coalesce(q.qty, 0) - coalesce(${minInForce}, 0))`;
   const lowCondition = options.onlyLow
-    ? sql`and i.min_qty is not null and coalesce(q.qty, 0) <= i.min_qty`
+    ? sql`and ${minInForce} is not null and coalesce(q.qty, 0) <= ${minInForce}`
     : sql``;
   const limit = options.limit ? sql`limit ${options.limit}` : sql``;
   // Items as short as each other and of one name go by size. The key is worked
@@ -1297,17 +1306,19 @@ async function itemsWithSupplier(
   // size; a list where few items share a name and a shortage costs almost
   // nothing more.
   const tiedSizeKey = sql`case when count(*) over (
-        partition by (coalesce(q.qty, 0) - coalesce(i.min_qty, 0)), lower(i.name)
+        partition by ${shortage}, lower(i.name)
       ) > 1 then ${sizeKey(sql`i.spec_norm`)} end`;
   return rowsOf<LowRow>(
     await db.execute(sql`
       select i.id, pc.code, i.name, i.spec, i.unit,
              coalesce(q.qty, 0)::bigint as qty, i.min_qty,
+             ${minInForce} as min_in_force,
              sl.supplier as p_supplier, sl.product_name as p_product_name,
              sl.product_code as p_product_code, sl.url as p_url,
              sl.pack_qty as p_pack_qty, sl.price_minor as p_price_minor,
              sl.currency as p_currency
       from items i
+      cross join (select ${defaultMinQtySql} as d) dm
       left join (select item_id, sum(qty)::bigint as qty from stock group by item_id) q
         on q.item_id = i.id
       left join public_codes pc on pc.item_id = i.id
@@ -1318,14 +1329,14 @@ async function itemsWithSupplier(
         limit 1
       ) sl on true
       where i.archived_at is null ${lowCondition}
-      order by (coalesce(q.qty, 0) - coalesce(i.min_qty, 0)) asc, lower(i.name),
+      order by ${shortage} asc, lower(i.name),
                ${tiedSizeKey}, i.id
       ${limit}
     `),
   );
 }
 
-/** Items at or below their minimum, worst first; items as short as each other go by name, then by size. Items with no minimum are never low. */
+/** Items at or below their minimum in force, worst first; items as short as each other go by name, then by size. Items with no minimum in force are never listed. */
 export async function lowStock(
   db: Database,
   options: { limit?: number } = {},
@@ -1334,20 +1345,26 @@ export async function lowStock(
     onlyLow: true,
     limit: pageSize(options.limit, MAX_PAGE),
   });
-  return rows.map((r) => ({
-    itemId: r.id,
-    code: r.code,
-    name: r.name,
-    spec: r.spec,
-    unit: r.unit,
-    quantity: Number(r.qty),
-    minQty: Number(r.min_qty),
-    state: stockState(Number(r.qty), Number(r.min_qty)),
-  }));
+  return rows.map((r) => {
+    const quantity = Number(r.qty);
+    const minQtyInForce = Number(r.min_in_force);
+    return {
+      itemId: r.id,
+      code: r.code,
+      name: r.name,
+      spec: r.spec,
+      unit: r.unit,
+      quantity,
+      minQty: r.min_qty === null ? null : Number(r.min_qty),
+      minQtyInForce,
+      state: stockState(quantity, minQtyInForce),
+    };
+  });
 }
 
-export type ReorderLine = Omit<LowStockItem, "minQty"> & {
+export type ReorderLine = Omit<LowStockItem, "minQty" | "minQtyInForce"> & {
   minQty: number | null;
+  minQtyInForce: number | null;
   supplier: {
     supplier: string;
     productName: string | null;
@@ -1358,13 +1375,13 @@ export type ReorderLine = Omit<LowStockItem, "minQty"> & {
     currency: string | null;
   } | null;
   packQty: number | null;
-  /** Null when no pack size is known; 0 when the item is above its minimum. */
+  /** Null when no pack size is known; 0 when the item is above its minimum in force. */
   packsToBuy: number | null;
 };
 
 /**
  * Reorder list: with `onlyLow` (the default) the items at or below their
- * minimum; without it every active item. Each line carries the primary supplier
+ * minimum in force; without it every active item. Each line carries the primary supplier
  * link, if any. Lines with no supplier are kept so the person can add one.
  */
 export async function reorderList(
@@ -1377,6 +1394,8 @@ export async function reorderList(
   return rows.map((r) => {
     const quantity = Number(r.qty);
     const minQty = r.min_qty === null ? null : Number(r.min_qty);
+    const minQtyInForce =
+      r.min_in_force === null ? null : Number(r.min_in_force);
     const packQty = r.p_pack_qty === null ? null : Number(r.p_pack_qty);
     return {
       itemId: r.id,
@@ -1386,7 +1405,8 @@ export async function reorderList(
       unit: r.unit,
       quantity,
       minQty,
-      state: stockState(quantity, minQty),
+      minQtyInForce,
+      state: stockState(quantity, minQtyInForce),
       supplier: r.p_url
         ? {
             supplier: r.p_supplier ?? "",
@@ -1400,7 +1420,7 @@ export async function reorderList(
           }
         : null,
       packQty,
-      packsToBuy: packsToBuy(minQty, quantity, packQty),
+      packsToBuy: packsToBuy(minQtyInForce, quantity, packQty),
     };
   });
 }

@@ -8,10 +8,15 @@ type ChipBase = { className?: string };
 export type ChipProps = ChipBase &
   (
     | {
-        /** LOW chip: "LOW · MIN 50". Amber fill, so it is a fill only, never text. */
+        /**
+         * LOW chip: "LOW · MIN 50", or "LOW · DEFAULT 10" when the minimum is
+         * the default minimum. Amber fill, so it is a fill only, never text.
+         */
         kind: "low";
-        /** The minimum quantity; leave out when none is known. */
+        /** The minimum quantity (in force); leave out when none is known. */
         min?: number;
+        /** The minimum is the default minimum: the chip says "default" in place of "min". */
+        byDefault?: boolean;
       }
     | { kind: "out" }
     | { kind: "counted" }
@@ -39,7 +44,8 @@ const SOURCE_TEXT = {
 
 /**
  * A 24 px status chip. Chips are static labels, never buttons. Every chip
- * carries its meaning in words ("LOW · MIN 50", "OUT", "COUNTED", "PRINTED"),
+ * carries its meaning in words ("LOW · MIN 50", "LOW · DEFAULT 10", "OUT",
+ * "COUNTED", "PRINTED"),
  * so state never relies on colour alone.
  */
 export function Chip(props: ChipProps) {
@@ -48,7 +54,11 @@ export function Chip(props: ChipProps) {
     case "low":
       return (
         <span className={cx(BASE, "bg-warn-fill text-on-warn-fill", className)}>
-          {props.min === undefined ? "Low" : `Low · min ${props.min}`}
+          {props.min === undefined
+            ? "Low"
+            : props.byDefault
+              ? `Low · default ${props.min}`
+              : `Low · min ${props.min}`}
         </span>
       );
     case "out":

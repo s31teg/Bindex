@@ -20,6 +20,7 @@ import { PageBody, PageHeader } from "@/components/page-header";
 import { ItemNotFoundScreen } from "@/components/status/not-found-screens";
 import { Button, Card, Skeleton } from "@/components/ui";
 import { shownCategory } from "@/lib/category";
+import { isDefaultMinimum, isLowByDefault } from "@/lib/stock-state";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { getItem } from "@/server/services/items";
@@ -109,7 +110,14 @@ async function ItemView({
     />
   );
   const reorder = (
-    <ItemReorder itemId={item.id} link={link} minimum={item.minQty} />
+    <ItemReorder
+      itemId={item.id}
+      link={link}
+      minimum={item.minQtyInForce}
+      minimumByDefault={isDefaultMinimum(item)}
+      lowByDefault={isLowByDefault(item)}
+      editHref={`/i/${address}/edit`}
+    />
   );
   // The phone's action bar: Reorder (the store page itself when it is low and
   // there is one) beside the one primary, Print label. Both say just "Reorder",
@@ -181,7 +189,8 @@ async function ItemView({
                 itemId={item.id}
                 kind={item.kind}
                 unit={item.unit}
-                minQty={item.minQty}
+                minQtyInForce={item.minQtyInForce}
+                minByDefault={isDefaultMinimum(item)}
                 packQty={packSizeOf(link)}
                 places={places}
                 destinations={destinations}

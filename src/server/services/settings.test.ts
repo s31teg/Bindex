@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { setupTestDb } from "../../../test/helpers/db";
 import { appSettings } from "../db/schema";
 import { resetEnvCache } from "../env";
@@ -224,5 +224,31 @@ describe("visionCreditProblemAt", () => {
     expect(await getSetting(t.db, "visionCreditProblemAt")).toBe(at);
     await clearSetting(t.db, "visionCreditProblemAt");
     expect(await getSetting(t.db, "visionCreditProblemAt")).toBeUndefined();
+  });
+});
+
+describe("defaultMinQty", () => {
+  afterEach(async () => {
+    await clearSetting(t.db, "defaultMinQty");
+  });
+
+  it("is unset until written, stores a number, reads it back and clears", async () => {
+    expect(await getSetting(t.db, "defaultMinQty")).toBeUndefined();
+    expect(await setSetting(t.db, "defaultMinQty", 10)).toBe(10);
+    expect(await getSetting(t.db, "defaultMinQty")).toBe(10);
+    await setSetting(t.db, "defaultMinQty", 1_000_000_000);
+    expect(await getSetting(t.db, "defaultMinQty")).toBe(1_000_000_000);
+    await clearSetting(t.db, "defaultMinQty");
+    expect(await getSetting(t.db, "defaultMinQty")).toBeUndefined();
+  });
+
+  it("refuses 0, a fraction, a number past the bound and text, and keeps the old value", async () => {
+    await setSetting(t.db, "defaultMinQty", 7);
+    for (const bad of [0, -1, 1.5, 1_000_000_001, "10"]) {
+      await expect(
+        setSetting(t.db, "defaultMinQty", bad as never),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(await getSetting(t.db, "defaultMinQty")).toBe(7);
   });
 });

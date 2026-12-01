@@ -39,6 +39,7 @@ import {
 import { Pressable } from "@/components/ui/pressable";
 import { binPlace, binSize, binSizeAndHeight } from "@/lib/bin-grid";
 import { isBinGrid, type Span } from "@/lib/grid";
+import { isDefaultMinimum } from "@/lib/stock-state";
 import { getDb } from "@/server/db/client";
 import { labelStates } from "@/server/printing/place-labels";
 import { listBags, nextBagNumberOf } from "@/server/services/bags";
@@ -548,7 +549,8 @@ export async function PlainPlaceView({
                           alignPictures={anyPartPicture(group.map(partOf))}
                           location={relative(row)}
                           quantity={row.qty}
-                          min={row.minQty}
+                          min={row.minQtyInForce}
+                          minByDefault={isDefaultMinimum(row)}
                           state={row.state}
                         />
                       ))}
@@ -583,7 +585,8 @@ export async function PlainPlaceView({
                   alignPictures={anyPartPicture(here.map(partOf))}
                   location={place.name}
                   quantity={row.qty}
-                  min={row.minQty}
+                  min={row.minQtyInForce}
+                  minByDefault={isDefaultMinimum(row)}
                   state={row.state}
                 />
               ))}

@@ -277,7 +277,7 @@ export function registerWriteTools(server: McpServer, env: ToolEnv): void {
         .max(MAX_QUANTITY)
         .optional()
         .describe(
-          "Reorder threshold: low when the total falls to this or below.",
+          "Minimum: low when the total falls to this or below. Leave it out and a part follows the default minimum, if one is set; 0 means never low.",
         ),
       supplier: z
         .object({

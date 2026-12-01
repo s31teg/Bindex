@@ -3,6 +3,7 @@
 import { takeOut, undoTakeOut } from "@/app/(app)/places/actions";
 import { PartPicture, PictureRoom } from "@/components/part-picture";
 import { Button, Chip, Qty, StockGlyph, useToast } from "@/components/ui";
+import { isDefaultMinimum } from "@/lib/stock-state";
 import { ItemLabelSheet } from "./item-label-sheet";
 import type { CompartmentItem } from "./model";
 import { FormError, useRunner } from "./use-runner";
@@ -90,7 +91,11 @@ export function ItemLine({
             <Qty value={item.qty} unit={unitOf(item)} />
           </span>
           {item.state === "low" && (
-            <Chip kind="low" min={item.minQty ?? undefined} />
+            <Chip
+              kind="low"
+              min={item.minQtyInForce ?? undefined}
+              byDefault={isDefaultMinimum(item)}
+            />
           )}
           {item.state === "out" && <Chip kind="out" />}
         </div>

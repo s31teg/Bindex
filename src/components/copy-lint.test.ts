@@ -71,4 +71,12 @@ describe("one name for each thing", () => {
       'label: "Label settings", href: "/settings/labels"',
     );
   });
+
+  it("the sidebar's Reorder is the list and the settings section is Reorder settings", () => {
+    const nav = files.find((file) => file.path === "components/nav-items.ts");
+    expect(nav?.text).toContain('label: "Reorder", href: "/reorder"');
+    expect(nav?.text).toContain(
+      'label: "Reorder settings", href: "/settings/reorder"',
+    );
+  });
 });

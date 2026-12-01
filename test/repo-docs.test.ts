@@ -2327,3 +2327,95 @@ describe("Put away is in the documents (design-spec amendment 45)", () => {
     expect(generator).toContain("5012345678900");
   });
 });
+
+describe("The default minimum is in the documents (design-spec amendment 47)", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+
+  it("has amendment 47 after amendment 45 (and after 46 when it is there), and recipe 7.39 before section 8", () => {
+    expect(spec).toMatch(
+      /^47\. \*\*A default minimum: one number, set in Settings/m,
+    );
+    expect(spec.indexOf("\n47. **A default minimum")).toBeGreaterThan(
+      spec.indexOf("\n45. **Put away"),
+    );
+    const at46 = spec.indexOf("\n46. **");
+    if (at46 !== -1) {
+      expect(spec.indexOf("\n47. **A default minimum")).toBeGreaterThan(at46);
+    }
+    expect(spec).toContain("### 7.39 Setting card with a number");
+    expect(spec.indexOf("### 7.39 Setting card with a number")).toBeGreaterThan(
+      spec.indexOf("### 7.37 Put away sheet"),
+    );
+    expect(spec.indexOf("### 7.39 Setting card with a number")).toBeLessThan(
+      spec.indexOf("## 8. Screen recipes"),
+    );
+  });
+
+  it("names the two flows and the unit test that keep it, and they exist", () => {
+    for (const file of [
+      "e2e/84-default-minimum.spec.ts",
+      "e2e/84-default-minimum-desktop.spec.ts",
+      "src/server/services/minimum.test.ts",
+    ]) {
+      expect(spec, file).toContain(file);
+      expect(existsSync(join(root, file)), file).toBe(true);
+    }
+  });
+
+  it("has M35, D11 and their sample data in screens.md, and the sentences M1, M2, M9, M10, D1 and D3 gain", () => {
+    expect(screens).toMatch(/^### M35 /m);
+    expect(screens).toMatch(/^### D11 /m);
+    expect(screens).toContain(
+      "### Sample data for the Reorder settings screens",
+    );
+    expect(screens.indexOf("### M35 ")).toBeGreaterThan(
+      screens.indexOf("### M33 "),
+    );
+    expect(screens.indexOf("### D11 ")).toBeGreaterThan(
+      screens.indexOf("### D9 "),
+    );
+    expect(screens).toContain('"Low 7" and "Out 2" with the default');
+    expect(screens).toContain(
+      'five rows: "Printer", "Label settings", "Reorder settings", "API & MCP" and "Account"',
+    );
+    expect(screens).toContain(
+      "settings sub-navigation: Printer (active), Label settings, Reorder settings, API & MCP, Account.",
+    );
+    expect(screens).toContain("Low at or below 10, the default minimum.");
+    expect(screens).toContain('"LOW · DEFAULT 10"');
+  });
+
+  it("says LOW · DEFAULT 10 in the chip's use, in tokens.json and in the type table", () => {
+    const tokens = JSON.parse(read("design/tokens.json")) as {
+      type: { chip: { use: string } };
+    };
+    expect(tokens.type.chip.use).toContain("LOW · DEFAULT 10");
+    expect(spec).toContain(
+      "Status chips: LOW · MIN 10, LOW · DEFAULT 10, OUT, COUNTED",
+    );
+  });
+
+  it("states the rule in docs/architecture.md and the README", () => {
+    const architecture = read("docs/architecture.md");
+    expect(architecture).toContain("**The minimum in force.**");
+    expect(architecture).toContain("`minQtyInForceSql`");
+    const readme = read("README.md");
+    expect(readme).toContain(
+      "A default minimum (Settings > Reorder settings) covers every part that has none of its own.",
+    );
+    expect(readme).toContain(
+      "| `low_stock` | Items at or below their minimum in force (their own, or the default minimum) | `read` |",
+    );
+  });
+
+  it("has the board low-stock.html, named in the file table and drawn from the app (no script, no address)", () => {
+    expect(existsSync(join(root, "design/boards/low-stock.html"))).toBe(true);
+    expect(spec).toContain("`boards/low-stock.html`");
+    const board = read("design/boards/low-stock.html");
+    expect(board).not.toMatch(/<script|onclick=|127\.0\.0\.1|localhost/);
+    expect(board).toContain("Low · min 20");
+    expect(board).toContain("Low · default 10");
+    expect(board).toContain("Parts are low at or below");
+  });
+});

@@ -30,6 +30,7 @@ const insert: CompartmentItem = {
   spec: "M3×5×4",
   qty: 132,
   minQty: null,
+  minQtyInForce: null,
   state: "ok",
   unit: "pcs",
   kind: "part",

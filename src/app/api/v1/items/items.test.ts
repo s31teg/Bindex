@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "@/server/db/types";
 import { createApiFixtures } from "@/server/http/test-harness";
 import { createLocation } from "@/server/services/locations";
+import { setDefaultMinQty } from "@/server/services/minimum";
+import { clearSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
 import { makeUser } from "../../../../../test/helpers/factories";
 import * as adjust from "../stock/adjust/route";
@@ -166,6 +168,51 @@ describe("GET /items", () => {
     expect(here.body.items).toHaveLength(3);
   });
 
+  it("carries minQtyInForce beside minQty, and a stored default makes a part with no minimum low", async () => {
+    const own = async () =>
+      (await api.call(collection.GET, { path: "/items" })).body.items as {
+        name: string;
+        minQty: number | null;
+        minQtyInForce: number | null;
+        state: string;
+      }[];
+    expect(await own()).toMatchObject([
+      { name: "Brass nut", minQty: 5, minQtyInForce: 5, state: "low" },
+      { name: "Hex key set", minQty: null, minQtyInForce: null, state: "ok" },
+      {
+        name: "Steel washer",
+        minQty: null,
+        minQtyInForce: null,
+        state: "ok",
+      },
+    ]);
+    try {
+      await setDefaultMinQty(t.db, 60);
+      expect(await own()).toMatchObject([
+        { name: "Brass nut", minQty: 5, minQtyInForce: 5, state: "low" },
+        // A tool never takes the default.
+        { name: "Hex key set", minQty: null, minQtyInForce: null, state: "ok" },
+        {
+          name: "Steel washer",
+          minQty: null,
+          minQtyInForce: 60,
+          state: "low",
+        },
+      ]);
+      const low = await api.call(collection.GET, { path: "/items?state=low" });
+      expect(low.body.items.map((i: { name: string }) => i.name)).toEqual([
+        "Brass nut",
+        "Steel washer",
+      ]);
+      const ok = await api.call(collection.GET, { path: "/items?state=ok" });
+      expect(ok.body.items.map((i: { name: string }) => i.name)).toEqual([
+        "Hex key set",
+      ]);
+    } finally {
+      await clearSetting(t.db, "defaultMinQty");
+    }
+  });
+
   it("filters by a place's short code as well as its id, and answers 404 for an unknown place", async () => {
     expect(shelf.code).toEqual(expect.any(String));
     const byCode = await api.call(collection.GET, {
@@ -227,6 +274,45 @@ describe("/items/{idOrCode}", () => {
       expect(answer.body.id).toBe(item.id);
       expect(answer.body.stock[0].path).toBe("Shelf A");
     }
+  });
+
+  it("carries minQtyInForce, which PATCH refuses to write", async () => {
+    const item = await createItem({
+      kind: "part",
+      name: "Washer",
+      placement: { locationId: shelf.id, quantity: 4 },
+    });
+    const params = { idOrCode: item.id };
+    expect(item).toMatchObject({ minQty: null, minQtyInForce: null });
+    try {
+      await setDefaultMinQty(t.db, 10);
+      const read = await api.call(one.GET, { path: "/x", params });
+      expect(read.body).toMatchObject({
+        minQty: null,
+        minQtyInForce: 10,
+        state: "low",
+      });
+      const patched = await api.call(one.PATCH, {
+        method: "PATCH",
+        path: "/x",
+        params,
+        body: { minQty: 3 },
+      });
+      expect(patched.body).toMatchObject({
+        minQty: 3,
+        minQtyInForce: 3,
+        state: "ok",
+      });
+    } finally {
+      await clearSetting(t.db, "defaultMinQty");
+    }
+    const refused = await api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      params,
+      body: { minQtyInForce: 5 },
+    });
+    expect(refused.status).toBe(400);
   });
 
   it("answers 404 for an unknown id or code", async () => {

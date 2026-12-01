@@ -14,7 +14,7 @@ import { RowList } from "@/components/row-list";
 import { Chip, Qty } from "@/components/ui";
 import type { ItemKind } from "@/lib/domain";
 import { partDrawing } from "@/lib/part-picture";
-import type { StockState } from "@/lib/stock-state";
+import { isDefaultMinimum, type StockState } from "@/lib/stock-state";
 import { shortPlace } from "./stock-model";
 
 /** One row of the list: what the services give for an item, as plain data. */
@@ -26,7 +26,14 @@ export type InventoryEntry = {
   spec: string | null;
   material: string | null;
   quantity: number;
+  /** The item's own minimum. */
   minQty: number | null;
+  /**
+   * The minimum the state is judged on: `minQty`, or for a part with none the
+   * default minimum. It is the default exactly when `minQty` is null and this
+   * is not.
+   */
+  minQtyInForce: number | null;
   state: StockState;
   /** The whole path of the place that holds the most of it. */
   locationPath: string | null;
@@ -80,7 +87,8 @@ export function InventoryPhoneList({
           }
           morePlaces={morePlaces(entry)}
           quantity={entry.quantity}
-          min={entry.minQty}
+          min={entry.minQtyInForce}
+          minByDefault={isDefaultMinimum(entry)}
           state={entry.state}
           selected={selected !== null && selected === entry.code}
           alignPictures={alignPictures}
@@ -375,7 +383,7 @@ export function InventoryTable({
         <span className="flex items-center gap-2">
           <StockCell
             quantity={entry.quantity}
-            min={entry.minQty}
+            min={entry.minQtyInForce}
             state={entry.state}
           />
           {entry.state === "low" && <Chip kind="low" />}
@@ -383,7 +391,18 @@ export function InventoryTable({
         </span>
       ),
       min:
-        entry.minQty === null ? dash : <Qty value={entry.minQty} size="sm" />,
+        entry.minQtyInForce === null ? (
+          dash
+        ) : isDefaultMinimum(entry) ? (
+          // The default says so in words: the number over "default", two lines
+          // (20 + 16 px) inside the 56 px row, never wider than the 68 px column.
+          <span className="flex flex-col">
+            <Qty value={entry.minQtyInForce} size="sm" />
+            <span className="type-caption text-muted">default</span>
+          </span>
+        ) : (
+          <Qty value={entry.minQtyInForce} size="sm" />
+        ),
       place: entry.locationPath ? <PlaceChip entry={entry} /> : dash,
       code: entry.code ? (
         <span className="type-code text-muted">{entry.code}</span>

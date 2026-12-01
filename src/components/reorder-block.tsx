@@ -9,8 +9,12 @@ export type ReorderBlockProps = {
   code?: string | null;
   /** How many come in a pack. */
   packSize?: number | null;
-  /** The minimum quantity that triggers a reorder. */
+  /** The minimum in force, which triggers a reorder. */
   minimum?: number | null;
+  /** The minimum is the default minimum: the Minimum row reads "10 (default)". */
+  minimumByDefault?: boolean;
+  /** Drawn as the card's first child, before the key-value list. */
+  lead?: React.ReactNode;
   /** The supplier's product page. Only http and https links are used. */
   storeUrl?: string | null;
   /** Where "Add store link" goes when there is no store page. */
@@ -33,6 +37,8 @@ export function ReorderBlock({
   code,
   packSize,
   minimum,
+  minimumByDefault = false,
+  lead,
   storeUrl,
   addLinkHref,
   primary = false,
@@ -40,6 +46,7 @@ export function ReorderBlock({
 }: ReorderBlockProps) {
   return (
     <Card eyebrow="Reorder" className={className}>
+      {lead}
       <KeyValueList>
         <KeyValue label="Supplier">{supplier}</KeyValue>
         {productName && <KeyValue label="Product">{productName}</KeyValue>}
@@ -53,7 +60,7 @@ export function ReorderBlock({
         )}
         {minimum != null && (
           <KeyValue label="Minimum" mono>
-            {minimum}
+            {minimumByDefault ? `${minimum} (default)` : minimum}
           </KeyValue>
         )}
       </KeyValueList>

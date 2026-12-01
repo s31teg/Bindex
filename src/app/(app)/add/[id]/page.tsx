@@ -17,6 +17,7 @@ import { getDefaultPrinter } from "@/server/printing/printers";
 import { getIntake } from "@/server/services/intake";
 import { findItem } from "@/server/services/items";
 import { findPlaceForNewItem, getTree } from "@/server/services/locations";
+import { getDefaultMinQty } from "@/server/services/minimum";
 import { isVisionEnabled } from "@/server/services/vision";
 
 export const metadata: Metadata = { title: "Add item" };
@@ -65,7 +66,7 @@ async function Draft({
   }
   if (view.status !== "draft") redirect("/add" as Route);
 
-  const [tree, printer, fromPlace] = await Promise.all([
+  const [tree, printer, fromPlace, defaultMinQty] = await Promise.all([
     getTree(db),
     getDefaultPrinter(db),
     // Started from a place's page: Back returns there. An unknown or archived place is ignored.
@@ -73,6 +74,7 @@ async function Draft({
       db,
       Array.isArray(placeParam) ? placeParam[0] : placeParam,
     ),
+    getDefaultMinQty(db),
   ]);
   return (
     <Shell
@@ -85,6 +87,7 @@ async function Draft({
           <IntakeEditor
             initial={toSnapshot(view)}
             places={flattenPlaces(tree)}
+            defaultMinQty={defaultMinQty}
             visionEnabled={isVisionEnabled()}
             printerName={printer?.name ?? null}
             fromPlace={

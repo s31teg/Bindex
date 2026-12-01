@@ -6,6 +6,7 @@ import {
   filledByMatch,
   followServer,
   formFromDraft,
+  intakeMinimumHelp,
   parseMinimum,
   validateForm,
 } from "./form-state";
@@ -529,5 +530,21 @@ describe("form state", () => {
   it("states a bag's quantity only when there is one", () => {
     expect(bagQuantity(20)).toBe(20);
     expect(bagQuantity(0)).toBeNull();
+  });
+});
+
+describe("intakeMinimumHelp", () => {
+  const PLAIN = "Optional. Low stock is flagged at or below this.";
+
+  it("says what empty means for a part while a default is set", () => {
+    expect(intakeMinimumHelp("part", 10)).toBe(
+      "Optional. Low stock is flagged at or below this. Empty: the default, 10. 0: never low.",
+    );
+  });
+
+  it("is today's sentence for a tool, and for anything with no default", () => {
+    expect(intakeMinimumHelp("tool", 10)).toBe(PLAIN);
+    expect(intakeMinimumHelp("part", null)).toBe(PLAIN);
+    expect(intakeMinimumHelp("tool", null)).toBe(PLAIN);
   });
 });

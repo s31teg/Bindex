@@ -39,6 +39,7 @@ const tool = (name: string): CompartmentItem => ({
   spec: null,
   qty: 1,
   minQty: null,
+  minQtyInForce: null,
   state: "ok",
   unit: "pcs",
   kind: "tool",

@@ -65,6 +65,7 @@ describe("sorts that name no locale in text the browser shares", () => {
       unit: "pcs",
       quantity: 0,
       minQty: 5,
+      minQtyInForce: 5,
       state: "out",
       supplier: {
         supplier,

@@ -1,4 +1,5 @@
 import { barcodeKey } from "@/lib/barcode";
+import { minimumHelp } from "@/lib/default-minimum";
 import type { DraftSnapshot, ItemKind } from "./snapshot";
 
 /** The fields the owner edits, as the form holds them (text stays text until it is saved). */
@@ -119,6 +120,21 @@ export function parseMinimum(
     return { error: "Enter a whole number, like 20." };
   }
   return { value: Number(trimmed) };
+}
+
+/**
+ * The Minimum field's help. A part with no minimum of its own follows the
+ * default minimum while one is set, and the help says so; a tool never takes
+ * the default, so its help is the plain sentence.
+ */
+export function intakeMinimumHelp(
+  kind: ItemKind,
+  defaultMinQty: number | null,
+): string {
+  return minimumHelp(
+    "Optional. Low stock is flagged at or below this.",
+    kind === "part" ? defaultMinQty : null,
+  );
 }
 
 /** The draft's fields for a set of changed form fields. */

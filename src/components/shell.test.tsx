@@ -99,6 +99,7 @@ describe("nav-items", () => {
     expect(sidebarForPath("/settings/api")).toBe("settings");
     expect(sidebarForPath("/more")).toBeNull();
     expect(settingsForPath("/settings/api")).toBe("api");
+    expect(settingsForPath("/settings/reorder")).toBe("reorder");
     expect(settingsForPath("/settings")).toBeNull();
   });
 
@@ -114,6 +115,7 @@ describe("nav-items", () => {
     expect(SETTINGS_ITEMS.map((i) => i.label)).toEqual([
       "Printer",
       "Label settings",
+      "Reorder settings",
       "API & MCP",
       "Account",
     ]);
@@ -338,10 +340,10 @@ describe("hideTabBarForPath", () => {
 });
 
 describe("SettingsNav", () => {
-  it("lists the four sections and marks the active one", () => {
+  it("lists the five sections and marks the active one", () => {
     const html = render(<SettingsNav active="api" />);
     expect(html).toContain("API &amp; MCP");
-    expect(html.match(/<a /g)).toHaveLength(4);
+    expect(html.match(/<a /g)).toHaveLength(5);
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
   });
 });

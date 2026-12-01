@@ -3,6 +3,7 @@ import {
   KeyRound,
   type LucideIcon,
   Printer,
+  ShoppingCart,
   Tag,
   User,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import { Pressable } from "@/components/ui/pressable";
 export const SETTINGS_ICONS: Record<SettingsKey, LucideIcon> = {
   printer: Printer,
   labels: Tag,
+  reorder: ShoppingCart,
   api: KeyRound,
   account: User,
 };
@@ -47,7 +49,7 @@ export function MoreRow({
   );
 }
 
-/** The four settings destinations as rows. /more and the phone's /settings show the same list. */
+/** The settings destinations as rows. /more and the phone's /settings show the same list. */
 export function SettingsRows({ className }: { className?: string }) {
   return (
     <RowList label="Settings sections" className={className}>

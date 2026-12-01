@@ -292,6 +292,7 @@ function PhoneColumn() {
       <Group title="Chips · status">
         <Row>
           <Chip kind="low" min={50} />
+          <Chip kind="low" min={10} byDefault />
           <Chip kind="low" />
           <Chip kind="out" />
           <Chip kind="counted" />
@@ -488,8 +489,8 @@ function PhoneColumn() {
           title="Nothing is low"
           action={<Button>Show all items</Button>}
         >
-          Every part is above its minimum. Set a minimum on an item to see it
-          here.
+          Every part is above its minimum. Set a minimum on an item, or a
+          default minimum in Reorder settings, to see it here.
         </EmptyState>
       </Group>
 

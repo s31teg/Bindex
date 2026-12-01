@@ -12,6 +12,7 @@ import { ItemHero, ItemReorder } from "@/components/inventory/item-sections";
 import { ItemStock } from "@/components/inventory/item-stock";
 import { Button, Skeleton } from "@/components/ui";
 import { shownCategory } from "@/lib/category";
+import { isDefaultMinimum, isLowByDefault } from "@/lib/stock-state";
 import { getDb } from "@/server/db/client";
 
 /** The desktop detail panel's placeholder while the item loads. */
@@ -79,14 +80,22 @@ export async function ItemPanel({
         itemId={item.id}
         kind={item.kind}
         unit={item.unit}
-        minQty={item.minQty}
+        minQtyInForce={item.minQtyInForce}
+        minByDefault={isDefaultMinimum(item)}
         packQty={packSizeOf(link)}
         places={places}
         destinations={destinations}
         editHref={`/i/${address}/edit`}
         variant="panel"
       />
-      <ItemReorder itemId={item.id} link={link} minimum={item.minQty} />
+      <ItemReorder
+        itemId={item.id}
+        link={link}
+        minimum={item.minQtyInForce}
+        minimumByDefault={isDefaultMinimum(item)}
+        lowByDefault={isLowByDefault(item)}
+        editHref={`/i/${address}/edit`}
+      />
       <Suspense fallback={<Skeleton className="h-64 w-full" />}>
         <LabelPanel target={{ itemId: item.id }} />
       </Suspense>

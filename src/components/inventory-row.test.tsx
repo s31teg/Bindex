@@ -45,6 +45,26 @@ describe("InventoryRow", () => {
     expect(html).toContain("Low · min 10");
   });
 
+  it("names the default minimum when the row follows it, and an own minimum otherwise", () => {
+    const byDefault = render(
+      <InventoryRow {...part} quantity={6} min={10} minByDefault />,
+    );
+    expect(byDefault).toContain("Low · default 10");
+    expect(byDefault).not.toContain("min 10");
+    // An out row has no minimum words either way.
+    const out = render(
+      <InventoryRow {...part} quantity={0} min={10} minByDefault />,
+    );
+    expect(out).toContain(">Out<");
+    expect(out).not.toContain("default");
+    // minByDefault false (or left out): the markup is the own-minimum row's, byte for byte.
+    expect(
+      render(
+        <InventoryRow {...part} quantity={6} min={10} minByDefault={false} />,
+      ),
+    ).toBe(render(<InventoryRow {...part} quantity={6} min={10} />));
+  });
+
   it("takes the item's state from `state`, whatever this place holds", () => {
     // 10 here, 142 in all, minimum 20: the row for this place is not low.
     const html = render(

@@ -1,4 +1,4 @@
-import type { StockState } from "@/lib/stock-state";
+import { minimumPhrase, type StockState } from "@/lib/stock-state";
 
 /** One line of the reorder list, as plain data. */
 export type ReorderEntry = {
@@ -8,7 +8,10 @@ export type ReorderEntry = {
   spec: string | null;
   unit: string;
   quantity: number;
+  /** The item's own minimum. */
   minQty: number | null;
+  /** The minimum the state is judged on: the own minimum, or for a part with none the default minimum. */
+  minQtyInForce: number | null;
   state: StockState;
   supplier: {
     supplier: string;
@@ -26,7 +29,7 @@ const NO_STORE = "No store link yet";
 
 /**
  * How many to buy, in words: "Buy 2 packs of 10 (20 pcs)", or "Not needed now"
- * above the minimum. Null when the pack size is not known.
+ * above the minimum in force. Null when the pack size is not known.
  */
 export function buyText(entry: ReorderEntry): string | null {
   if (entry.packsToBuy === null) return null;
@@ -51,9 +54,10 @@ function lineText(entry: ReorderEntry): string {
   const pack = entry.packQty ? `, pack of ${entry.packQty}` : "";
   const what =
     product && product !== itemLabel(entry) ? ` — ${itemLabel(entry)}` : "";
+  const phrase = minimumPhrase(entry);
   const left = entry.supplier
     ? ""
-    : `: ${entry.quantity} left${entry.minQty === null ? "" : `, minimum ${entry.minQty}`}`;
+    : `: ${entry.quantity} left${phrase === null ? "" : `, ${phrase}`}`;
   const lines = [`- ${count}${title}${code}${pack}${what}${left}`];
   if (entry.supplier) lines.push(`  ${entry.supplier.url}`);
   return lines.join("\n");

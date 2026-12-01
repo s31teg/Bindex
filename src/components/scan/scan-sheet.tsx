@@ -87,6 +87,7 @@ export function ScanSheet({
             photo={{ src: result.item.photoSrc }}
             quantity={result.item.quantity}
             min={result.item.min}
+            minByDefault={result.item.minByDefault}
             state={result.item.state}
             location={placeText(result.item)}
             amounts={result.item.amounts}
@@ -133,6 +134,7 @@ export function ScanSheet({
                     location={item.location}
                     quantity={item.quantity}
                     min={item.min}
+                    minByDefault={item.minByDefault}
                     state={item.state}
                     photo={{ src: item.photoSrc }}
                   />

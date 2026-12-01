@@ -3,6 +3,7 @@
 import { Merge, Split, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { BottomSheet, Button, Chip, Qty, Select } from "@/components/ui";
+import { isDefaultMinimum } from "@/lib/stock-state";
 import type { SplitPlan } from "@/server/services/locations";
 import {
   type BoxCompartment,
@@ -32,12 +33,16 @@ function PartLine({
   qty,
   low,
   min,
+  byDefault = false,
 }: {
   name: string;
   spec: string | null;
   qty: number;
   low?: boolean;
+  /** The minimum in force. */
   min?: number | null;
+  /** `min` is the default minimum: the chip says "default" in place of "min". */
+  byDefault?: boolean;
 }) {
   return (
     <>
@@ -47,7 +52,9 @@ function PartLine({
       </span>
       <span className="flex flex-none flex-col items-end gap-1">
         <Qty value={qty} minChars={3} />
-        {low && <Chip kind="low" min={min ?? undefined} />}
+        {low && (
+          <Chip kind="low" min={min ?? undefined} byDefault={byDefault} />
+        )}
       </span>
     </>
   );
@@ -118,7 +125,8 @@ export function MergeSheet({
                 spec={item.spec}
                 qty={item.qty}
                 low={item.state === "low"}
-                min={item.minQty}
+                min={item.minQtyInForce}
+                byDefault={isDefaultMinimum(item)}
               />
             </li>
           )),
@@ -271,7 +279,8 @@ export function SplitSheet({
                   spec={item?.spec ?? null}
                   qty={p.qty}
                   low={item?.state === "low"}
-                  min={item?.minQty}
+                  min={item?.minQtyInForce}
+                  byDefault={item ? isDefaultMinimum(item) : false}
                 />
               </div>
               <Select

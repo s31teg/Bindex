@@ -51,6 +51,7 @@ const item = (state: "ok" | "low" | "out", qty = 5, itemId?: string) => ({
   spec: "M3×5×4",
   qty,
   minQty: 10,
+  minQtyInForce: 10,
   state,
   unit: "pcs",
   kind: "part" as const,

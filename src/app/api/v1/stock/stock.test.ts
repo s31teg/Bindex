@@ -3,6 +3,8 @@ import type { Database } from "@/server/db/types";
 import { createApiFixtures } from "@/server/http/test-harness";
 import { createItem } from "@/server/services/items";
 import { createLocation } from "@/server/services/locations";
+import { setDefaultMinQty } from "@/server/services/minimum";
+import { clearSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
 import { makeUser } from "../../../../../test/helpers/factories";
 import * as availability from "../availability/route";
@@ -371,6 +373,52 @@ describe("GET /stock/low and /stock/reorder", () => {
       (await api.call(low.GET, { path: "/stock/low?limit=0", as: "read" }))
         .status,
     ).toBe(400);
+  });
+});
+
+describe("GET /stock/low with a default minimum", () => {
+  it("lists a part with no minimum of its own, and carries minQtyInForce", async () => {
+    const bare = await createItem(
+      t.db,
+      {
+        kind: "part",
+        name: "Washer",
+        minQty: null,
+        placement: { locationId: shelf.id, quantity: 7 },
+      },
+      "user:test",
+    );
+    const listed = async () =>
+      (await api.call(low.GET, { path: "/stock/low", as: "read" })).body
+        .items as { itemId: string }[];
+    expect((await listed()).map((i) => i.itemId)).not.toContain(bare.id);
+    try {
+      await setDefaultMinQty(t.db, 10);
+      const answer = await api.call(low.GET, {
+        path: "/stock/low",
+        as: "read",
+      });
+      expect(answer.body.items).toEqual([
+        expect.objectContaining({
+          itemId: bare.id,
+          quantity: 7,
+          minQty: null,
+          minQtyInForce: 10,
+          state: "low",
+        }),
+      ]);
+      const buy = await api.call(reorder.GET, {
+        path: "/stock/reorder",
+        as: "read",
+      });
+      expect(buy.body.items[0]).toMatchObject({
+        itemId: bare.id,
+        minQty: null,
+        minQtyInForce: 10,
+      });
+    } finally {
+      await clearSetting(t.db, "defaultMinQty");
+    }
   });
 });
 

@@ -12,7 +12,10 @@ export type ScanItem = {
   unit: string;
   /** Total across every place. */
   quantity: number;
+  /** The minimum in force: the item's own, or for a part with none the default minimum. */
   min: number | null;
+  /** `min` is the default minimum: the low chip and the toast say "default". */
+  minByDefault: boolean;
   state: StockState;
   /** The place holding the most; quick amounts and Take out act here. Null when the item has no place yet. */
   locationId: string | null;

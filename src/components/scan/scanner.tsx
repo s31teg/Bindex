@@ -31,6 +31,7 @@ import {
 import { createScanDecider, type Take } from "./decide";
 import { decodePhoto, grabFrame, loadDetector, readCodes } from "./decode";
 import { frameToView, liveCrop, type Size, scanSquare } from "./geometry";
+import { leftText } from "./left-text";
 import { ManualEntry } from "./manual-entry";
 import { PUT_AWAY_ENTRY_HELP } from "./manual-entry-logic";
 import {
@@ -113,14 +114,6 @@ type WaitState =
 
 const nameOf = (item: ScanItem) =>
   item.spec ? `${item.name} ${item.spec}` : item.name;
-
-function leftText(item: ScanItem): string {
-  if (item.quantity === 0) return "None left.";
-  if (item.state === "low") {
-    return `${item.quantity} left. Low${item.min ? `, minimum ${item.min}` : ""}.`;
-  }
-  return `${item.quantity} left.`;
-}
 
 /** How many readings in a row may fail to load the decoder before the screen says so. */
 const DECODER_FAILURES = 3;

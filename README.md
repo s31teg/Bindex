@@ -30,7 +30,7 @@ Bindex is a self-hosted inventory for a workshop: small parts in organiser boxes
 - **Filter by size.** Under the tabs on Inventory, a row of size chips (M2, M2.5, M3, M4 ...) made from what you have, with how many of each; it works together with the tabs and the search.
 - **Take out, add, move and undo** from the item page, from the scanner or from a box.
 - **Stock check:** count a box or a drawer, review what Finish will change, and finish. A count is kept on top of any stock movements recorded after it.
-- **Low-stock and reorder list:** what is low or out, with pack sizes, how many packs to buy and the store links.
+- **Low-stock and reorder list:** what is low or out, with pack sizes, how many packs to buy and the store links. A default minimum (Settings > Reorder settings) covers every part that has none of its own.
 - A **REST API and an MCP server**, so Claude can answer "what parts do I have?" and check a parts list against your stock.
 - **One Docker Compose stack:** the app, PostgreSQL and a one-shot migration job. There is no worker.
 
@@ -347,7 +347,7 @@ What Claude can do with it:
 | `list_locations` | Browse the tree of rooms, cabinets, drawers (a Gridfinity drawer with its bins, each with where it sits, its size and its height), boxes, and storage boxes with their bags | `read` |
 | `get_location_contents` | What is in one place, and its loose contents | `read` |
 | `check_availability` | Check a whole parts list against stock and say what to reorder | `read` |
-| `low_stock` | Items at or below their minimum | `read` |
+| `low_stock` | Items at or below their minimum in force (their own, or the default minimum) | `read` |
 | `reorder_list` | What to buy, with store link, pack size and packs to order | `read` |
 | `adjust_stock` | Record usage, a delivery or a correction | `write` |
 | `move_stock` | Move a quantity between places | `write` |

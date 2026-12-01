@@ -2,6 +2,7 @@ import { ExternalLink } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { Button, Chip, StockGlyph } from "@/components/ui";
+import { isDefaultMinimum, minimumPhrase } from "@/lib/stock-state";
 import { buyText, type ReorderEntry } from "./reorder-text";
 
 /** The store address as a link only when it is an http or https one. */
@@ -16,6 +17,7 @@ export function ReorderLine({ entry }: { entry: ReorderEntry }) {
   const address = entry.code ?? entry.itemId;
   const buy = buyText(entry);
   const supplier = entry.supplier;
+  const phrase = minimumPhrase(entry);
   return (
     <li className="m-0 flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:gap-6">
       <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -33,10 +35,14 @@ export function ReorderLine({ entry }: { entry: ReorderEntry }) {
           <span className="flex flex-wrap items-center gap-2">
             <span className="type-small">
               {entry.quantity} {entry.unit} left
-              {entry.minQty !== null && `, minimum ${entry.minQty}`}
+              {phrase !== null && `, ${phrase}`}
             </span>
             {entry.state === "low" && (
-              <Chip kind="low" min={entry.minQty ?? undefined} />
+              <Chip
+                kind="low"
+                min={entry.minQtyInForce ?? undefined}
+                byDefault={isDefaultMinimum(entry)}
+              />
             )}
             {entry.state === "out" && <Chip kind="out" />}
           </span>

@@ -52,6 +52,27 @@ const words = (html: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+describe("M33's chips", () => {
+  it("say DEFAULT for an item low by the default minimum, and MIN for one low by its own", () => {
+    const byDefault: ScanItem = {
+      ...m3,
+      state: "low",
+      quantity: 6,
+      min: 10,
+      minByDefault: true,
+    };
+    const own: ScanItem = { ...m4, state: "low", quantity: 6, min: 20 };
+    const html = render({
+      text: "5012345678917",
+      carried: true,
+      items: [byDefault, own],
+      total: 2,
+    });
+    expect(words(html)).toContain("Low · default 10");
+    expect(words(html)).toContain("Low · min 20");
+  });
+});
+
 describe("M33 for a barcode several items carry", () => {
   const html = render({
     text: "5012345678917",

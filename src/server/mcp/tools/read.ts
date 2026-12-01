@@ -9,6 +9,7 @@ import {
 import { formatPath, gridKind, isBinGrid } from "@/lib/grid";
 import { formatLooseDate } from "@/lib/loose";
 import { firstNoteLine } from "@/lib/place-options";
+import { minimumPhrase } from "@/lib/stock-state";
 import { NotFoundError } from "@/server/errors";
 import {
   type AvailabilityLine,
@@ -52,6 +53,8 @@ import {
   itemKindSchema,
   itemSummarySchema,
   locationKindSchema,
+  minQtyField,
+  minQtyInForceField,
   placeRefSchema,
   stockRowSchema,
   stockStateSchema,
@@ -73,6 +76,7 @@ function summaryRow(item: ItemSummary) {
     unit: item.unit,
     quantity: item.quantity,
     minQty: item.minQty,
+    minQtyInForce: item.minQtyInForce,
     state: item.state,
     location: item.locationPath,
     locationId: item.locationId,
@@ -491,7 +495,8 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       unit: z.string(),
       notes: z.string().nullable(),
       archived: z.boolean(),
-      minQty: z.number().int().nullable(),
+      minQty: minQtyField,
+      minQtyInForce: minQtyInForceField,
       quantity: z.number().int().describe("Total across every place."),
       state: stockStateSchema,
       stock: z.array(stockRowSchema),
@@ -531,6 +536,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
         notes: item.notes,
         archived: item.archivedAt !== null,
         minQty: item.minQty,
+        minQtyInForce: item.minQtyInForce,
         quantity: item.quantity,
         state: item.state,
         stock: item.stock,
@@ -559,7 +565,8 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           : data.stock
               .map((s) => `  - ${quote(s.path, 200)}: ${s.quantity}`)
               .join("\n");
-      const min = data.minQty === null ? "" : `, minimum ${data.minQty}`;
+      const phrase = minimumPhrase(data);
+      const min = phrase ? `, ${phrase}` : "";
       const lines = [
         `${data.code ? `[${data.code}] ` : ""}${quote(data.name)}${data.spec ? ` (${quote(data.spec)})` : ""} - ${data.kind}, ${data.quantity} ${quote(data.unit, 40)} in total (${data.state}${min})`,
         "Stored in:",
@@ -808,7 +815,8 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           kind: itemKindSchema,
           unit: z.string(),
           quantity: z.number().int().describe("How many are in this place."),
-          minQty: z.number().int().nullable(),
+          minQty: minQtyField,
+          minQtyInForce: minQtyInForceField,
           state: stockStateSchema,
           locationId: z.string(),
           path: z.string().describe("The exact place holding this stock."),
@@ -865,6 +873,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           unit: row.unit,
           quantity: row.qty,
           minQty: row.minQty,
+          minQtyInForce: row.minQtyInForce,
           state: row.state,
           locationId: row.locationId,
           path: at?.place ? `${row.pathText} (${at.place})` : row.pathText,
@@ -1119,7 +1128,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "low_stock",
     title: "Low and empty stock",
     description:
-      "Items at or below their minimum quantity, worst first. Use it for 'what am I running out of?'. Items with no minimum are never listed. For supplier links and pack counts use reorder_list.",
+      "Items at or below their minimum in force, worst first: their own minimum, or for a part with none the default minimum set in Settings. Use it for 'what am I running out of?'. Items with no minimum in force are never listed. For supplier links and pack counts use reorder_list.",
     scope: "read",
     inputSchema: z.object({ limit: limitField }),
     outputSchema: z.object({
@@ -1131,7 +1140,13 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           spec: z.string().nullable(),
           unit: z.string(),
           quantity: z.number().int(),
-          minQty: z.number().int(),
+          minQty: minQtyField,
+          minQtyInForce: z
+            .number()
+            .int()
+            .describe(
+              "The minimum its state is judged on: minQty, or for a part with none the default minimum when one is set in Settings.",
+            ),
           state: stockStateSchema,
         }),
       ),
@@ -1151,7 +1166,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           : `${plural(items.length, "item")} at or below minimum${truncated ? " (more exist; use reorder_list to page through all of them)" : ""}:`;
       const lines = items.map(
         (i) =>
-          `- ${quote(i.name)}${i.spec ? ` (${quote(i.spec)})` : ""}: ${i.quantity} ${quote(i.unit, 40)}, minimum ${i.minQty} (${i.state})`,
+          `- ${quote(i.name)}${i.spec ? ` (${quote(i.spec)})` : ""}: ${i.quantity} ${quote(i.unit, 40)}, ${minimumPhrase(i)} (${i.state})`,
       );
       return { data: { items, truncated }, text: [head, ...lines].join("\n") };
     },
@@ -1162,13 +1177,15 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "reorder_list",
     title: "Reorder list",
     description:
-      "What to buy: items at or below their minimum (or every item when onlyLow is false) with the primary supplier link, pack size and how many packs to order. Use it for 'what should I order?'. Lines without a supplier link are kept so they can be fixed.",
+      "What to buy: items at or below their minimum in force (their own, or for a part with none the default minimum; or every item when onlyLow is false) with the primary supplier link, pack size and how many packs to order. Use it for 'what should I order?'. Lines without a supplier link are kept so they can be fixed.",
     scope: "read",
     inputSchema: z.object({
       onlyLow: z
         .boolean()
         .optional()
-        .describe("Only items at or below their minimum. Default true."),
+        .describe(
+          "Only items at or below their minimum in force. Default true.",
+        ),
       limit: limitField,
       cursor: cursorField,
     }),
@@ -1181,14 +1198,17 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           spec: z.string().nullable(),
           unit: z.string(),
           quantity: z.number().int(),
-          minQty: z.number().int().nullable(),
+          minQty: minQtyField,
+          minQtyInForce: minQtyInForceField,
           state: stockStateSchema,
           packQty: z.number().int().nullable(),
           packsToBuy: z
             .number()
             .int()
             .nullable()
-            .describe("Null when no pack size is known; 0 when above minimum."),
+            .describe(
+              "Null when no pack size is known; 0 when above the minimum in force.",
+            ),
           supplier: supplierSchema.nullable(),
         }),
       ),
@@ -1209,7 +1229,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           : `${page.length} of ${plural(total, "line")} to reorder:`;
       const lines = page.map(
         (l) =>
-          `- ${quote(l.name)}${l.spec ? ` (${quote(l.spec)})` : ""}: ${l.quantity} ${quote(l.unit, 40)}${l.minQty === null ? "" : `, minimum ${l.minQty}`}${l.packsToBuy ? `, buy ${plural(l.packsToBuy, "pack")}` : ""}${l.supplier ? ` - ${quote(l.supplier.url, 500)}` : " - no supplier link"}`,
+          `- ${quote(l.name)}${l.spec ? ` (${quote(l.spec)})` : ""}: ${l.quantity} ${quote(l.unit, 40)}${minimumPhrase(l) ? `, ${minimumPhrase(l)}` : ""}${l.packsToBuy ? `, buy ${plural(l.packsToBuy, "pack")}` : ""}${l.supplier ? ` - ${quote(l.supplier.url, 500)}` : " - no supplier link"}`,
       );
       return {
         data: { lines: page, total, nextCursor },

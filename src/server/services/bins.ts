@@ -51,6 +51,7 @@ import {
   totalsOf,
   translateLocationError,
 } from "./locations";
+import { minQtyInForceSql } from "./minimum";
 import { sizeKey } from "./size-order";
 import { isUuid, rowsOf } from "./stock";
 
@@ -431,6 +432,7 @@ type ItemRow = {
   spec: string | null;
   qty: number;
   minQty: number | null;
+  minQtyInForce: number | null;
 };
 
 async function stockedIn(
@@ -447,6 +449,9 @@ async function stockedIn(
         spec: items.spec,
         qty: stock.qty,
         minQty: items.minQty,
+        minQtyInForce: sql<
+          number | null
+        >`${minQtyInForceSql(items.kind, items.minQty)}`,
       })
       .from(stock)
       .innerJoin(items, eq(items.id, stock.itemId))

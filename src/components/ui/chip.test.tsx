@@ -12,6 +12,23 @@ describe("Chip", () => {
     expect(html).toContain("text-on-warn-fill");
   });
 
+  it("low by the default says LOW · DEFAULT n, on the warn fill", () => {
+    const html = render(<Chip kind="low" min={10} byDefault />);
+    expect(html).toContain("Low · default 10");
+    expect(html).not.toContain("min 10");
+    const own = render(<Chip kind="low" min={10} />);
+    // The same classes as the own-minimum chip: the word tells them apart, not a colour.
+    expect(html.replace("Low · default 10", "X")).toBe(
+      own.replace("Low · min 10", "X"),
+    );
+    expect(html).toContain("bg-warn-fill");
+    expect(html).toContain("text-on-warn-fill");
+  });
+
+  it("byDefault without a minimum still says just Low", () => {
+    expect(render(<Chip kind="low" byDefault />)).toContain(">Low<");
+  });
+
   it("low without a minimum says just Low", () => {
     expect(render(<Chip kind="low" />)).toContain(">Low<");
   });

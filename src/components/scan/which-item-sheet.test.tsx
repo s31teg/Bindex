@@ -115,6 +115,20 @@ describe("M32 for a barcode nothing carries", () => {
     );
   });
 
+  it("says DEFAULT in the chip of an item low by the default minimum, and MIN for an own one", () => {
+    const byDefault: ScanItem = {
+      ...magnet,
+      state: "low",
+      quantity: 6,
+      min: 10,
+      minByDefault: true,
+    };
+    const own: ScanItem = { ...hexNut, state: "low", quantity: 6, min: 20 };
+    const html = render(unknown({ inPhotos: [byDefault], mightBe: [own] }));
+    expect(words(html)).toContain("Low · default 10");
+    expect(words(html)).toContain("Low · min 20");
+  });
+
   it("lists the items whose photos show it first, with why, as buttons, then the loose matches", () => {
     const html = render(unknown({ inPhotos: [magnet], mightBe: [hexNut] }));
     expect(html).toMatch(

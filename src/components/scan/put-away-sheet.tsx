@@ -263,7 +263,13 @@ function QuantityLine({ view, place }: { view: PutAwayView; place: PutPlace }) {
       <span className="type-small text-muted">
         {quantityLine(place).replace(/^\d+ /, "")}
       </span>
-      {state === "low" && <Chip kind="low" min={view.item.min ?? undefined} />}
+      {state === "low" && (
+        <Chip
+          kind="low"
+          min={view.item.min ?? undefined}
+          byDefault={view.item.minByDefault}
+        />
+      )}
       {state === "out" && <Chip kind="out" />}
     </div>
   );

@@ -14,6 +14,7 @@ import {
   TextField,
   Toggle,
 } from "@/components/ui";
+import { minimumHelp } from "@/lib/default-minimum";
 import type { ItemKind } from "@/lib/domain";
 import type { PlaceOption } from "@/lib/place-options";
 import { formatSpec } from "@/lib/spec";
@@ -38,6 +39,8 @@ export type ItemFormProps = {
   /** What the fields start with. */
   defaults: FormValues;
   places: PlaceOption[];
+  /** The default minimum, so the Minimum field can say what empty means. */
+  defaultMinQty: number | null;
   mode: "create" | "edit";
   /** Where Cancel goes. */
   cancelHref: string;
@@ -70,6 +73,7 @@ export function ItemForm({
   action,
   defaults,
   places,
+  defaultMinQty,
   mode,
   cancelHref,
   fromPlace,
@@ -190,7 +194,10 @@ export function ItemForm({
             inputMode="numeric"
             defaultValue={values.minQty}
             error={fieldError("minQty")}
-            help="At or below this it shows as low and joins the reorder list."
+            help={minimumHelp(
+              "At or below this it shows as low and joins the reorder list.",
+              defaultMinQty,
+            )}
             autoComplete="off"
           />
         )}

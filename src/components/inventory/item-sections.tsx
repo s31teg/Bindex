@@ -9,6 +9,7 @@ import { PhotoFrame } from "@/components/photo-frame";
 import { ReorderBlock } from "@/components/reorder-block";
 import { Card } from "@/components/ui";
 import type { ItemKind, MovementReason } from "@/lib/domain";
+import { DefaultMinimumLine } from "./default-minimum-line";
 import { ReorderTarget } from "./reorder-anchor";
 import {
   SupplierLinkSheet,
@@ -166,7 +167,18 @@ export function ItemHero({
 export type ItemReorderProps = {
   itemId: string;
   link: (SupplierLinkValues & { url: string }) | null;
+  /** The minimum in force. */
   minimum: number | null;
+  /** The minimum is the default minimum: the Minimum row reads "10 (default)". */
+  minimumByDefault?: boolean;
+  /**
+   * The server says the part is low only because of the default minimum: the
+   * card begins "Low at or below 10, the default minimum." with a link to the
+   * edit form. Never worked out from a live count.
+   */
+  lowByDefault?: boolean;
+  /** The part's edit page, where "Set its own minimum" goes. */
+  editHref?: string;
   /** Low or out and nothing else primary on the screen: the store button becomes the primary. */
   primary?: boolean;
 };
@@ -179,12 +191,20 @@ export function ItemReorder({
   itemId,
   link,
   minimum,
+  minimumByDefault = false,
+  lowByDefault = false,
+  editHref,
   primary = false,
 }: ItemReorderProps) {
+  const line =
+    lowByDefault && editHref && minimum !== null ? (
+      <DefaultMinimumLine value={minimum} editHref={editHref} />
+    ) : null;
   if (!link) {
     return (
       <Card eyebrow="Reorder">
         <ReorderTarget className="flex flex-col gap-3">
+          {line}
           <p className="type-body m-0 text-muted">
             No store link yet. Add one to reorder in a tap.
           </p>
@@ -201,6 +221,8 @@ export function ItemReorder({
         code={link.productCode}
         packSize={link.packQty}
         minimum={minimum}
+        minimumByDefault={minimumByDefault}
+        lead={line}
         storeUrl={link.url}
         primary={primary}
       />

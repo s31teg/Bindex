@@ -198,6 +198,21 @@ describe("M31 before Add", () => {
     expect(words(out)).toContain("Out");
   });
 
+  it("says DEFAULT in the quantity line's chip when the minimum is the default minimum", () => {
+    const view = putView({
+      item: {
+        ...insertItem,
+        state: "low",
+        quantity: 6,
+        min: 10,
+        minByDefault: true,
+      },
+    });
+    const html = frame({ view });
+    expect(words(html)).toContain("Low · default 10");
+    expect(words(html)).not.toContain("Low · min");
+  });
+
   it("names the closed places, archived", () => {
     const closed = frame({ view: putView({ closed: ["Garage / Box 09"] }) });
     expect(words(closed)).toContain("Also in Garage / Box 09 (archived).");

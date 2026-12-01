@@ -4,6 +4,8 @@ import { resetEnvCache } from "@/server/env";
 import { createApiFixtures } from "@/server/http/test-harness";
 import { archiveItem, createItem } from "@/server/services/items";
 import { createLocation } from "@/server/services/locations";
+import { setDefaultMinQty } from "@/server/services/minimum";
+import { clearSetting } from "@/server/services/settings";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
 import { makeUser } from "../../../../../test/helpers/factories";
 import * as exportRoute from "../export/route";
@@ -377,7 +379,7 @@ describe("GET /export", () => {
     );
     const lines = answer.text.trimEnd().split("\r\n");
     expect(lines[0]).toBe(
-      "code,name,kind,spec,material,category,brand,unit,tags,min_qty,total_quantity,state,archived,location_code,location_path,location_quantity,supplier,supplier_product_code,supplier_url,pack_qty,price_minor,currency",
+      "code,name,kind,spec,material,category,brand,unit,tags,min_qty,total_quantity,state,archived,location_code,location_path,location_quantity,supplier,supplier_product_code,supplier_url,pack_qty,price_minor,currency,min_qty_in_force",
     );
     expect(lines).toHaveLength(1 + 2 + 1 + 1);
     expect(answer.text).toContain('"Drawer, left"');
@@ -387,6 +389,54 @@ describe("GET /export", () => {
     );
     expect(answer.text).not.toMatch(/(^|,)=HYPERLINK/m);
     expect(answer.text).toContain("'=HYPERLINK");
+  });
+
+  it("ends each CSV row with the minimum in force and keeps every other column where it was", async () => {
+    await seed();
+    const plain = (
+      await api.call(exportRoute.GET, {
+        path: "/export?format=csv",
+        as: "read",
+      })
+    ).text
+      .trimEnd()
+      .split("\r\n");
+    try {
+      await setDefaultMinQty(t.db, 10);
+      const withDefault = (
+        await api.call(exportRoute.GET, {
+          path: "/export?format=csv",
+          as: "read",
+        })
+      ).text
+        .trimEnd()
+        .split("\r\n");
+      const cells = (line: string) => line.slice(line.lastIndexOf(",") + 1);
+      const withoutLast = (line: string) =>
+        line.slice(0, line.lastIndexOf(","));
+      expect(withDefault).toHaveLength(plain.length);
+      // Every column but the last is where it was: only a part that follows
+      // the default changes (its state), and its own minimum column stays empty.
+      for (const [index, line] of plain.entries()) {
+        if (index === 0) continue;
+        const now = withDefault[index] as string;
+        const own =
+          line.startsWith("Hex screw") || line.includes(",Hex screw,");
+        if (own) expect(withoutLast(now)).toBe(withoutLast(line));
+      }
+      const hex = withDefault.filter((l) => l.includes(",Hex screw,"));
+      expect(hex).toHaveLength(2);
+      expect(hex.map(cells)).toEqual(["5", "5"]);
+      const tool = withDefault.find((l) => l.includes("HYPERLINK")) as string;
+      expect(cells(tool)).toBe("");
+      const old = withDefault.find((l) => l.includes(",Old thing,")) as string;
+      expect(cells(old)).toBe("10");
+      expect(plain.find((l) => l.includes(",Old thing,"))?.endsWith(",")).toBe(
+        true,
+      );
+    } finally {
+      await clearSetting(t.db, "defaultMinQty");
+    }
   });
 
   it("validates the format and needs the read scope", async () => {

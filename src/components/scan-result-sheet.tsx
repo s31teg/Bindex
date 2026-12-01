@@ -27,8 +27,10 @@ export type ScanResultProps = {
   photo?: { src: string | null } | null;
   /** Quantity on hand. */
   quantity: number;
-  /** The minimum; with `quantity` it decides low and out. */
+  /** The minimum in force; with `quantity` it decides low and out. */
   min?: number | null;
+  /** The minimum is the default minimum: the low chip says "default" in place of "min". */
+  minByDefault?: boolean;
   /** Overrides the state worked out from quantity and minimum. */
   state?: StockState;
   /** The canonical location, for example "Box 01 / B2" (a merged compartment by its range). */
@@ -63,6 +65,7 @@ export function ScanResultPanel({
   photo,
   quantity,
   min,
+  minByDefault = false,
   state,
   location,
   amounts = DEFAULT_AMOUNTS,
@@ -106,7 +109,9 @@ export function ScanResultPanel({
         <StockGlyph state={current} size={24} />
         <Qty value={quantity} size="xl" unit="left in" />
         <Chip kind="location">{location}</Chip>
-        {current === "low" && <Chip kind="low" min={min ?? undefined} />}
+        {current === "low" && (
+          <Chip kind="low" min={min ?? undefined} byDefault={minByDefault} />
+        )}
         {current === "out" && <Chip kind="out" />}
       </div>
       <QuickAmounts amounts={amounts} current={quantity} onSelect={onAmount} />

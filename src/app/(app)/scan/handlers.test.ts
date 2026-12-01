@@ -1,13 +1,16 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { leftText } from "@/components/scan/left-text";
 import { runAction } from "@/server/actions";
 import { addGrid, arrangeBins } from "@/server/services/bins";
 import { getCodeFor } from "@/server/services/codes";
-import { createItem } from "@/server/services/items";
+import { createItem, getItem, searchItems } from "@/server/services/items";
 import {
   createBox,
   createLocation,
   mergeCompartments,
 } from "@/server/services/locations";
+import { setDefaultMinQty } from "@/server/services/minimum";
+import { clearSetting } from "@/server/services/settings";
 import { adjustStock, listMovements } from "@/server/services/stock";
 import { startCheck } from "@/server/services/stock-checks";
 import { addSupplierLink } from "@/server/services/suppliers";
@@ -16,7 +19,9 @@ import {
   adjustHandler,
   lookupHandler,
   namesHandler,
+  summaryToScanItem,
   takeOutHandler,
+  toScanItem,
   undoHandler,
 } from "./handlers";
 import {
@@ -584,5 +589,123 @@ describe("adjustHandler and undoHandler", () => {
         "delta",
         "key",
       ]);
+  });
+});
+
+describe("the minimum in force reaches the scanner (default minimum)", () => {
+  afterEach(async () => {
+    await clearSetting(t.db, "defaultMinQty");
+  });
+
+  async function parts() {
+    const { b1 } = await world();
+    const mk = (name: string, qty: number, minQty?: number) =>
+      createItem(
+        t.db,
+        {
+          kind: "part",
+          name,
+          ...(minQty === undefined ? {} : { minQty }),
+          placement: { locationId: b1.id, quantity: qty },
+        },
+        actor,
+      );
+    return {
+      follows: await mk("Spacer follows", 6),
+      own: await mk("Spacer own", 6, 20),
+      never: await mk("Spacer never", 6, 0),
+    };
+  }
+
+  it("gives min 10 and minByDefault for a part with no minimum of its own, from both builders", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const { follows } = await parts();
+    const detail = toScanItem(await getItem(t.db, follows.id));
+    expect(detail).toMatchObject({
+      min: 10,
+      minByDefault: true,
+      state: "low",
+      quantity: 6,
+    });
+    const { items } = await searchItems(t.db, { query: "Spacer follows" });
+    const summary = items.find((i) => i.id === follows.id);
+    if (!summary) throw new Error("not found");
+    expect(summaryToScanItem(summary)).toMatchObject({
+      min: 10,
+      minByDefault: true,
+      state: "low",
+    });
+  });
+
+  it("keeps an own minimum as it is: min 20, not by the default", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const { own } = await parts();
+    const detail = toScanItem(await getItem(t.db, own.id));
+    expect(detail).toMatchObject({
+      min: 20,
+      minByDefault: false,
+      state: "low",
+    });
+    const { items } = await searchItems(t.db, { query: "Spacer own" });
+    const summary = items.find((i) => i.id === own.id);
+    if (!summary) throw new Error("not found");
+    expect(summaryToScanItem(summary)).toMatchObject({
+      min: 20,
+      minByDefault: false,
+    });
+  });
+
+  it("an own minimum of 0 is never low, and never by the default", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const { never } = await parts();
+    expect(toScanItem(await getItem(t.db, never.id))).toMatchObject({
+      min: 0,
+      minByDefault: false,
+      state: "ok",
+    });
+  });
+
+  it("with no default stored a part with no minimum has min null and minByDefault false", async () => {
+    const { follows } = await parts();
+    expect(toScanItem(await getItem(t.db, follows.id))).toMatchObject({
+      min: null,
+      minByDefault: false,
+      state: "ok",
+    });
+  });
+
+  it("the Look up and Take out answers carry it, and the toast says the default minimum", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const { follows } = await parts();
+    const found = await look(String(follows.code));
+    if (found.kind !== "item") throw new Error("not an item");
+    expect(found.item).toMatchObject({ min: 10, minByDefault: true });
+
+    const taken = await takeOutHandler(
+      takeOutSchema.parse({
+        text: String(follows.code),
+        key: "take-default-01",
+      }),
+      ctx(),
+    );
+    if (taken.kind !== "taken") throw new Error("not taken");
+    expect(taken.item).toMatchObject({
+      quantity: 5,
+      min: 10,
+      minByDefault: true,
+      state: "low",
+    });
+    expect(leftText(taken.item)).toBe("5 left. Low, default minimum 10.");
+  });
+
+  it("the Take out toast of an own minimum still says minimum 20", async () => {
+    await setDefaultMinQty(t.db, 10);
+    const { own } = await parts();
+    const taken = await takeOutHandler(
+      takeOutSchema.parse({ text: String(own.code), key: "take-own-0001" }),
+      ctx(),
+    );
+    if (taken.kind !== "taken") throw new Error("not taken");
+    expect(leftText(taken.item)).toBe("5 left. Low, minimum 20.");
   });
 });

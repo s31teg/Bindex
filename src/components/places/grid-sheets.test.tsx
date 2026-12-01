@@ -17,6 +17,7 @@ const item = (
   spec,
   qty,
   minQty: low ? 20 : null,
+  minQtyInForce: low ? 20 : null,
   state: low ? "low" : "ok",
   unit: "pcs",
   kind: "part",
@@ -369,5 +370,76 @@ describe("the resize sheet", () => {
       />,
     );
     expect(footerSizes(html)).toEqual(["lg", "lg"]);
+  });
+});
+
+describe("the part lines of the merge sheet", () => {
+  it("say DEFAULT for a part that follows the default minimum and MIN for one with its own", () => {
+    const byDefault: CompartmentItem = {
+      ...item("i1", "Spacer", "M3", 4, true),
+      minQty: null,
+      minQtyInForce: 10,
+    };
+    const own = item("i2", "Washer", "M4", 4, true);
+    const html = renderToStaticMarkup(
+      <MergeSheet
+        {...open}
+        onConfirm={() => {}}
+        range="B1-B2"
+        holders={[holder("B1", 1, [byDefault]), holder("B2", 2, [own])]}
+      />,
+    );
+    expect(html).toContain("Low · default 10");
+    expect(html).toContain("Low · min 20");
+  });
+
+  it("say DEFAULT in the split sheet too", () => {
+    const byDefault: CompartmentItem = {
+      ...item("i1", "Spacer", "M3", 4, true),
+      minQty: null,
+      minQtyInForce: 10,
+    };
+    const cells = [
+      {
+        id: "t",
+        code: "T",
+        name: "B1",
+        rowIdx: 0,
+        colIdx: 1,
+        rowSpan: 1,
+        colSpan: 1,
+      },
+      {
+        id: "h",
+        code: "H",
+        name: "B2",
+        rowIdx: 0,
+        colIdx: 2,
+        rowSpan: 1,
+        colSpan: 1,
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <SplitSheet
+        {...open}
+        onConfirm={() => {}}
+        range="B1-B2"
+        compartment={{ name: "B1-B2", items: [byDefault] }}
+        plan={{
+          compartment: {
+            id: "t",
+            name: "B1-B2",
+            rowIdx: 0,
+            colIdx: 1,
+            rowSpan: 1,
+            colSpan: 2,
+          },
+          cells,
+          newCells: [],
+          parts: [{ itemId: "i1", qty: 4, cellId: "t", asBefore: null }],
+        }}
+      />,
+    );
+    expect(html).toContain("Low · default 10");
   });
 });

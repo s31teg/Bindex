@@ -41,6 +41,7 @@ const part = (id: string) => ({
   spec: "M3×5×4",
   qty: 132,
   minQty: null,
+  minQtyInForce: null,
   state: "ok" as const,
   unit: "pcs",
   kind: "part" as const,

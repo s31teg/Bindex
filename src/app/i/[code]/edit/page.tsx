@@ -7,6 +7,7 @@ import { ItemNotFoundScreen } from "@/components/status/not-found-screens";
 import { Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
+import { getDefaultMinQty } from "@/server/services/minimum";
 import { loadItemPage, resolveTarget } from "../item-data";
 import { updateItemAction } from "./actions";
 
@@ -46,10 +47,8 @@ async function EditItem({
   const db = getDb();
   const target = await resolveTarget(db, code);
   if (target?.type !== "item") return <ItemNotFoundScreen />;
-  const { item, places, destinations, link } = await loadItemPage(
-    db,
-    target.itemId,
-  );
+  const [{ item, places, destinations, link }, defaultMinQty] =
+    await Promise.all([loadItemPage(db, target.itemId), getDefaultMinQty(db)]);
   const several = places.length > 1;
   return (
     <EditShell>
@@ -63,6 +62,7 @@ async function EditItem({
           link,
         })}
         places={destinations}
+        defaultMinQty={defaultMinQty}
         cancelHref={`/i/${item.code ?? item.id}`}
         placesNote={
           several

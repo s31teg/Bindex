@@ -5,6 +5,7 @@ import {
   DENSE_FREE_COLUMN_MIN_PX,
   tableMinWidth,
 } from "@/components/data-table";
+import { Qty } from "@/components/ui";
 import {
   fullSetNeedPx,
   hasPicture,
@@ -28,6 +29,7 @@ const entry = (o: Partial<InventoryEntry> = {}): InventoryEntry => ({
   material: "Brass",
   quantity: 132,
   minQty: 20,
+  minQtyInForce: 20,
   state: "ok",
   locationPath: "Office / Shelf A / Box 01 / B2",
   ...o,
@@ -45,7 +47,13 @@ describe("InventoryPhoneList", () => {
     const html = render(
       <InventoryPhoneList
         entries={[
-          entry({ id: "2", state: "low", quantity: 6, minQty: 10 }),
+          entry({
+            id: "2",
+            state: "low",
+            quantity: 6,
+            minQty: 10,
+            minQtyInForce: 10,
+          }),
           entry({ id: "3", state: "out", quantity: 0 }),
         ]}
       />,
@@ -394,7 +402,10 @@ describe("InventoryTable", () => {
   });
 
   it("a long place moves the step the table condenses under up, and Material and Code go under it", () => {
-    const rows = [wallRack, entry({ state: "low", quantity: 6, minQty: 10 })];
+    const rows = [
+      wallRack,
+      entry({ state: "low", quantity: 6, minQty: 10, minQtyInForce: 10 }),
+    ];
     const step = inventoryCondenseStep(rows);
     expect(step).toBeGreaterThan(860);
     const html = render(<InventoryTable entries={rows} hrefFor={() => "/x"} />);
@@ -472,6 +483,7 @@ describe("InventoryTable", () => {
             state: "low",
             quantity: 6,
             minQty: 10,
+            minQtyInForce: 10,
           }),
           entry({ id: "3", code: "CCCCCC", state: "out", quantity: 0 }),
         ]}
@@ -492,6 +504,99 @@ describe("InventoryTable", () => {
     const out = quantityCell(html, "CCCCCC");
     expect(out).toContain('aria-label="Out of stock"');
     expect(out).toMatch(/>Out</);
+  });
+});
+
+describe("the minimum in force in the Inventory lists", () => {
+  const byDefault = (o: Partial<InventoryEntry> = {}) =>
+    entry({
+      id: "2",
+      code: "BBBBBB",
+      state: "low",
+      quantity: 9,
+      minQty: null,
+      minQtyInForce: 10,
+      ...o,
+    });
+  const own = (o: Partial<InventoryEntry> = {}) =>
+    entry({
+      id: "1",
+      code: "AAAAAA",
+      state: "low",
+      quantity: 6,
+      minQty: 20,
+      minQtyInForce: 20,
+      ...o,
+    });
+  const none = (o: Partial<InventoryEntry> = {}) =>
+    entry({
+      id: "3",
+      code: "CCCCCC",
+      state: "ok",
+      quantity: 5,
+      minQty: null,
+      minQtyInForce: null,
+      ...o,
+    });
+
+  /** The Minimum cell of the row holding `code`. */
+  const minimumCell = (html: string, code: string) => {
+    const row = html.split("<tr").find((r) => r.includes(`>${code}<`)) ?? "";
+    const index =
+      1 + inventoryColumns([entry()]).findIndex((c) => c.key === "min");
+    return (
+      [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1] ?? "")[
+        index
+      ] ?? ""
+    );
+  };
+
+  const table = () =>
+    render(
+      <InventoryTable
+        entries={[own(), byDefault(), none()]}
+        hrefFor={() => "/x"}
+      />,
+    );
+
+  it("the table's Minimum cell: an own minimum is the number alone", () => {
+    const cell = minimumCell(table(), "AAAAAA");
+    expect(cell).toContain(">20<");
+    expect(cell).not.toContain("default");
+    // Byte for byte what it was: one Qty span, nothing around it.
+    expect(cell).toBe(render(<Qty value={20} size="sm" />));
+  });
+
+  it("the table's Minimum cell: the default is the number over the word default, in caption and muted", () => {
+    const cell = minimumCell(table(), "BBBBBB");
+    expect(cell).toContain(">10<");
+    expect(cell).toContain(
+      '<span class="type-caption text-muted">default</span>',
+    );
+    expect(cell.indexOf(">10<")).toBeLessThan(cell.indexOf(">default<"));
+    expect(cell).toMatch(/^<span class="flex flex-col">/);
+  });
+
+  it("the table's Minimum cell: no minimum in force is the en dash", () => {
+    const cell = minimumCell(table(), "CCCCCC");
+    expect(cell).toContain("–");
+    expect(cell).not.toContain("default");
+  });
+
+  it("the table's Quantity cell keeps the short LOW chip for a default, too", () => {
+    const html = table();
+    const row = html.split("<tr").find((r) => r.includes(">BBBBBB<")) ?? "";
+    expect(row).toMatch(/>Low</);
+    expect(row).not.toContain("Low · default");
+  });
+
+  it("the phone list's rows say DEFAULT for a part low by it and MIN for an own minimum", () => {
+    const html = render(
+      <InventoryPhoneList entries={[own(), byDefault(), none()]} />,
+    );
+    expect(html).toContain("Low · default 10");
+    expect(html).toContain("Low · min 20");
+    expect(html.match(/Low · /g)).toHaveLength(2);
   });
 });
 

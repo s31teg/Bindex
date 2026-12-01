@@ -57,6 +57,39 @@ describe("ReorderBlock", () => {
     expect(html).toContain("Add store link");
   });
 
+  it("writes the Minimum row of an own minimum as the number alone", () => {
+    const html = render(<ReorderBlock {...base} />);
+    expect(html).toMatch(/<dt[^>]*>Minimum<\/dt><dd[^>]*>20<\/dd>/);
+    expect(html).not.toContain("(default)");
+  });
+
+  it("writes the Minimum row of the default minimum as '10 (default)', low or not", () => {
+    const html = render(
+      <ReorderBlock {...base} minimum={10} minimumByDefault />,
+    );
+    expect(html).toMatch(/<dt[^>]*>Minimum<\/dt><dd[^>]*>10 \(default\)<\/dd>/);
+  });
+
+  it("leaves the Minimum row out when no minimum is in force", () => {
+    const html = render(<ReorderBlock {...base} minimum={null} />);
+    expect(html).not.toContain("Minimum");
+  });
+
+  it("draws a lead before the key-value list, and nothing extra without one", () => {
+    const html = render(
+      <ReorderBlock {...base} lead={<p id="lead">Why it is low</p>} />,
+    );
+    expect(html.indexOf("Why it is low")).toBeGreaterThan(
+      html.indexOf(">Reorder<"),
+    );
+    expect(html.indexOf("Why it is low")).toBeLessThan(
+      html.indexOf("Supplier"),
+    );
+    expect(render(<ReorderBlock {...base} lead={null} />)).toBe(
+      render(<ReorderBlock {...base} />),
+    );
+  });
+
   it("without a link or an add-link target shows no button", () => {
     const html = render(<ReorderBlock {...base} storeUrl={null} />);
     expect(html).not.toContain("<a ");

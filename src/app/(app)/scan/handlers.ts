@@ -19,6 +19,7 @@ import type {
 import { barcodeKey } from "@/lib/barcode";
 import { extractCode } from "@/lib/codes";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
+import { isDefaultMinimum } from "@/lib/stock-state";
 import type { ActionContext } from "@/server/actions";
 import { transaction } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
@@ -112,7 +113,8 @@ export function toScanItem(item: ItemDetail): ScanItem {
     kind: item.kind,
     unit: item.unit,
     quantity: item.quantity,
-    min: item.minQty,
+    min: item.minQtyInForce,
+    minByDefault: isDefaultMinimum(item),
     state: item.state,
     locationId: primary?.locationId ?? null,
     location: primary ? shortPlace(primary.path) : "No place yet",
@@ -123,7 +125,7 @@ export function toScanItem(item: ItemDetail): ScanItem {
   };
 }
 
-function summaryToScanItem(item: ItemSummary): ScanItem {
+export function summaryToScanItem(item: ItemSummary): ScanItem {
   return {
     id: item.id,
     name: item.name,
@@ -132,7 +134,8 @@ function summaryToScanItem(item: ItemSummary): ScanItem {
     kind: item.kind,
     unit: item.unit,
     quantity: item.quantity,
-    min: item.minQty,
+    min: item.minQtyInForce,
+    minByDefault: isDefaultMinimum(item),
     state: item.state,
     locationId: item.locationId,
     location: item.locationPath

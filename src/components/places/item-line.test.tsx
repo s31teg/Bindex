@@ -20,6 +20,7 @@ const part: CompartmentItem = {
   spec: "M3×5×4",
   qty: 132,
   minQty: null,
+  minQtyInForce: null,
   state: "ok",
   unit: "pcs",
   kind: "part",
@@ -63,5 +64,21 @@ describe("ItemLine quantity", () => {
   it("shows a part's count with its unit", () => {
     expect(render(part)).toContain(">pcs<");
     expect(render({ ...part, unit: "m" })).toContain(">m<");
+  });
+});
+
+describe("ItemLine low chip", () => {
+  const low: CompartmentItem = { ...part, qty: 6, state: "low" };
+
+  it("says DEFAULT when the part follows the default minimum", () => {
+    const html = render({ ...low, minQtyInForce: 10 });
+    expect(html).toContain("Low · default 10");
+    expect(html).not.toContain("Low · min");
+  });
+
+  it("says MIN for an own minimum, as before", () => {
+    const html = render({ ...low, minQty: 20, minQtyInForce: 20 });
+    expect(html).toContain("Low · min 20");
+    expect(html).not.toContain("default");
   });
 });

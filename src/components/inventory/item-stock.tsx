@@ -37,7 +37,10 @@ export type ItemStockProps = {
   itemId: string;
   kind: ItemKind;
   unit: string;
-  minQty: number | null;
+  /** The minimum in force: the item's own, or for a part with none the default minimum. */
+  minQtyInForce: number | null;
+  /** The minimum in force is the default minimum: the low chip says "default" in place of "min". */
+  minByDefault: boolean;
   /** The supplier's pack size, for the "+ pack" quick amount. */
   packQty: number | null;
   places: PlaceStock[];
@@ -60,7 +63,8 @@ export function ItemStock({
   itemId,
   kind,
   unit,
-  minQty,
+  minQtyInForce,
+  minByDefault,
   packQty,
   places,
   destinations,
@@ -75,7 +79,7 @@ export function ItemStock({
   const [moving, setMoving] = useState<string | null>(null);
 
   const total = totalQuantity(shown);
-  const state = stockState(total, minQty);
+  const state = stockState(total, minQtyInForce);
   const several = shown.length > 1;
   const amounts = quickAmounts(kind, packQty);
   const unitLabel = kind === "part" ? unit : undefined;
@@ -205,7 +209,13 @@ export function ItemStock({
           <span aria-live="polite" aria-atomic="true">
             <Qty value={total} unit={unitLabel} size="xl" />
           </span>
-          {state === "low" && <Chip kind="low" min={minQty ?? undefined} />}
+          {state === "low" && (
+            <Chip
+              kind="low"
+              min={minQtyInForce ?? undefined}
+              byDefault={minByDefault}
+            />
+          )}
           {state === "out" && <Chip kind="out" />}
         </div>
         {shown.length === 0 && (
