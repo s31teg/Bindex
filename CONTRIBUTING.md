@@ -60,6 +60,8 @@ npm run build          # with no DATABASE_URL set: the build must not need a dat
 npm run build:scripts  # the bundled migration runner and CLI
 ```
 
+A change to the picture engine (`src/lib/part-picture/` or `src/server/part-pictures/`) gets a third: `sh scripts/check-pictures.sh origin/main` draws a fixed set of sample pictures (2092, covering all fourteen built-in types) from the base and from your tree and fails when a picture moved without a higher `PICTURE_VERSION`. GitHub runs it too (`.github/workflows/pictures.yml`). See "The pixel guard" in [docs/architecture.md](docs/architecture.md#the-pixel-guard-no-picture-changes-by-accident).
+
 ### Database tests on a real PostgreSQL
 
 By default the database tests run on PGlite. With `TEST_DATABASE_URL` set they run on that server instead. Run the suite both ways when you touch SQL, migrations, locking or anything PostgreSQL-specific:
@@ -151,7 +153,7 @@ Every new behaviour gets a test, next to the code as `*.test.ts` (or `.test.tsx`
 - Keep a change focused: one idea per pull request, and no unrelated clean-up or reformatting along with it.
 - Write the commit message as you would explain it to the next person: a short subject in the imperative mood ("Fold label text to ASCII until the glyph test passes"), then, when it is not obvious, a few lines on why.
 - A pull request says what changed and why, and how you checked it. Include a screenshot of any screen you changed, phone width and desktop.
-- CI runs lint, the type check, the tests (against PostgreSQL), the build, the end-to-end suite, the Docker build with a Compose smoke test, and a secret scan. All must pass. The secret scan (gitleaks-action) scans the commits of a push, from the first commit of the push to the last, so the very first push to an empty repository must be a single commit: with several, the first is a root commit with no parent and the job fails. Later pushes are not affected.
+- CI runs lint, the type check, the tests (against PostgreSQL), the build, the end-to-end suite, the Docker build with a Compose smoke test, and a secret scan. All must pass. A separate workflow, `pictures.yml`, runs the pixel guard when the picture engine changes (see above). The secret scan (gitleaks-action) scans the commits of a push, from the first commit of the push to the last, so the very first push to an empty repository must be a single commit: with several, the first is a root commit with no parent and the job fails. Later pushes are not affected.
 - Update the docs when behaviour changes: the README, `docs/` and, for a new variable, `.env.example`. Do not describe something the code does not do.
 - **The repository is public.** Never commit a secret, a real host name, an IP address, a token or any personal data. Examples and fixtures use placeholders: `bindex.example.com`, `store.example.com`, `192.0.2.10`. `.env` is git-ignored and must stay so.
 - Be kind in reviews and issues.

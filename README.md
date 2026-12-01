@@ -416,6 +416,8 @@ The dev server is on <http://localhost:3000>.
 
 **Unit tests** run on an in-memory PostgreSQL (PGlite) by default. With `TEST_DATABASE_URL` set, for example `postgres://bindex@127.0.0.1:5432/bindex_test`, the database tests run on that real server instead. CI runs them both ways; do the same when you change SQL.
 
+**The pixel guard** checks that no picture of a part changes unless `PICTURE_VERSION` is raised with it. It is not an npm script: `sh scripts/check-pictures.sh <base commit>` draws a fixed set of sample pictures (2092, covering all fourteen built-in types) from the base and from your tree and compares the pixels and the stored files; GitHub runs it when the picture engine changes (`.github/workflows/pictures.yml`). See [docs/architecture.md](docs/architecture.md#the-pixel-guard-no-picture-changes-by-accident).
+
 **End-to-end tests** drive the production build in Google Chrome, at phone and desktop sizes, against a real PostgreSQL and a simulated Zebra printer:
 
 ```sh

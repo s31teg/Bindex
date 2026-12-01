@@ -1,0 +1,94 @@
+name: Pictures
+
+# The pixel guard of the picture engine: no existing part picture changes by a
+# pixel unless PICTURE_VERSION is raised with it. It runs scripts/check-pictures.sh,
+# the same script a person runs by hand (docs/architecture.md, "Pictures of
+# parts"): it draws a fixed set of sample pictures that covers every built-in
+# type from a clean copy of the base commit and from this commit, on this
+# runner with the same Node and packages, and compares the pixels and the
+# encoded files. It is a separate workflow so that ci.yml, and the tests that
+# pin it, stay as they are.
+#
+# It runs only when something that can change a picture changes: the engine, the
+# packages (package-lock.json: a new version of the image encoder arrives
+# through it), the guard itself (the test, its helpers, the script, this file),
+# or the part library (parts/, which does not exist yet). package.json and
+# vitest.config.mts are not listed: a change there is read as code and checked
+# by hand. The two path lists below are the same; test/pictures-workflow.test.ts
+# fails when they differ.
+#
+# It runs the pull request's own copy of the workflow, the test and the script,
+# so it catches honest mistakes and is no defence against someone who edits the
+# check itself. A pull request that changes any of those files is reviewed as
+# code, and the guard is run by hand against the base before it is merged.
+#
+# It is not pull_request_target and uses no secret: a pull request from a
+# stranger gets a read-only checkout and nothing else.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "src/lib/part-picture/**"
+      - "src/server/part-pictures/**"
+      - "package-lock.json"
+      - "test/picture-baseline.test.ts"
+      - "test/helpers/picture-record.ts"
+      - "test/helpers/picture-samples.ts"
+      - "scripts/check-pictures.sh"
+      - ".github/workflows/pictures.yml"
+      - "parts/**"
+  push:
+    branches:
+      - main
+    paths:
+      - "src/lib/part-picture/**"
+      - "src/server/part-pictures/**"
+      - "package-lock.json"
+      - "test/picture-baseline.test.ts"
+      - "test/helpers/picture-record.ts"
+      - "test/helpers/picture-samples.ts"
+      - "scripts/check-pictures.sh"
+      - ".github/workflows/pictures.yml"
+      - "parts/**"
+
+# Read the code and nothing else; every job and step has it.
+permissions:
+  contents: read
+
+# A newer run of the same pull request replaces an older one. A run for a push
+# to main is never cancelled and never replaced: every push is compared with the
+# commit before it, and the next push's run compares only its own parent. A
+# group is one run at a time and a waiting run is dropped for a newer one, so a
+# push to main gets a group of its own, named by its commit.
+concurrency:
+  group: pictures-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pictures:
+    name: Pictures do not change without a new picture version
+    runs-on: ubuntu-latest
+    # Two drawings of 2092 pictures each (about three minutes for both on a busy
+    # laptop; GitHub's runner is slower) and `npm ci`. The limit, 30 minutes,
+    # stops a run that hangs, with room to grow.
+    timeout-minutes: 30
+    env:
+      # The commit to compare with: a pull request's base commit, or for a push
+      # the commit the branch pointed to before it (all zeros for a new branch,
+      # which the script says it cannot compare with, and passes).
+      BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+    steps:
+      # The whole history, so that the base commit is there to be copied; no
+      # credentials are left in the checkout for the code it runs.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Draw the base and this commit, and compare the pixels
+        # The base reaches the script through the environment, not the command line text.
+        run: sh scripts/check-pictures.sh "$BASE"
