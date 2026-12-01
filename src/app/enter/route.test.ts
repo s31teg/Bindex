@@ -771,11 +771,19 @@ describe("EA: off behind Cloudflare Access", () => {
   });
 
   it("EA6: exp 61 seconds ago is refused, 59 seconds ago opens", async () => {
-    const now = Math.floor(Date.now() / 1000);
-    await expectSignInNeeded(
-      await viaAccess(token({ claims: { exp: now - 61 } })),
-    );
-    await expectOpened(await viaAccess(token({ claims: { exp: now - 59 } })));
+    // The clock stands still for this test. On a busy machine a second can
+    // pass between signing a token and the check, and "59 seconds ago" is
+    // then 60: one second from the edge leaves no room for a real clock.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const now = Math.floor(Date.now() / 1000);
+      await expectSignInNeeded(
+        await viaAccess(token({ claims: { exp: now - 61 } })),
+      );
+      await expectOpened(await viaAccess(token({ claims: { exp: now - 59 } })));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("EA7: alg none or HS256 with the same payload is refused", async () => {
