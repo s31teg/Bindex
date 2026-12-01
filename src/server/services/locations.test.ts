@@ -23,6 +23,7 @@ import {
 import { transaction } from "../db/client";
 import {
   items,
+  labelPrintJobs,
   locations,
   looseContents,
   photos,
@@ -4602,6 +4603,22 @@ describe("loose contents when a place is deleted or its removal is described", (
     ).toHaveLength(1);
   });
 
+  it("says which of a photo and a list the place or what is under it has, for the words of a delete", async () => {
+    const { drawer, bin } = await drawerWithBin();
+    const loose = async (id: string) => (await getRemovalState(t.db, id)).loose;
+    expect(await loose(drawer.id)).toEqual({ photo: false, list: false });
+    await saveLooseLines(t.db, bin.id, { rev: 0, lines: ["Power bank"] });
+    expect(await loose(bin.id)).toEqual({ photo: false, list: true });
+    expect(await loose(drawer.id)).toEqual({ photo: false, list: true });
+    await storePlacePhoto(t.db, {
+      locationId: bin.id,
+      bytes: await picture(),
+    });
+    expect(await loose(bin.id)).toEqual({ photo: true, list: true });
+    await saveLooseLines(t.db, bin.id, { rev: 1, lines: [] });
+    expect(await loose(drawer.id)).toEqual({ photo: true, list: false });
+  });
+
   it("adds the sentence about photos and lists only when the subtree has one", async () => {
     const { drawer, bin } = await drawerWithBin();
     const plain =
@@ -4666,5 +4683,477 @@ describe("loose contents when a place is deleted or its removal is described", (
     await saveLooseLines(t.db, bin.id, { rev: 0, lines: ["Power bank"] });
     expect((await getRemovalState(t.db, bin.id)).canDelete).toBe(true);
     await expect(deleteLocation(t.db, bin.id)).resolves.toEqual({ deleted: 1 });
+  });
+});
+
+describe("storage boxes and bags: what may hold what", () => {
+  async function room() {
+    return createLocation(t.db, { kind: "room", name: "Garage" });
+  }
+  async function storageBox(parentId?: string, name = "Box 07") {
+    return createLocation(t.db, {
+      kind: "storage_box",
+      name,
+      parentId: parentId ?? null,
+    });
+  }
+  async function bagIn(parentId: string, name = "Bag 3") {
+    return createLocation(t.db, { kind: "bag", name, parentId });
+  }
+
+  it("refuses a place, a bag and an organiser box inside a bag, with its sentence", async () => {
+    const box = await storageBox();
+    const bag = await bagIn(box.id);
+    const sentence = `"Bag 3" is a bag; it holds things, not other places`;
+    for (const kind of ["shelf", "bag", "storage_box", "other"] as const) {
+      const error = await createLocation(t.db, {
+        kind,
+        name: "Inside",
+        parentId: bag.id,
+      }).catch((e) => e);
+      expect(error, kind).toBeInstanceOf(ValidationError);
+      expect(error.message).toBe(sentence);
+    }
+    const organiser = await createBox(t.db, {
+      name: "Organiser",
+      rows: 1,
+      cols: 2,
+      parentId: bag.id,
+    }).catch((e) => e);
+    expect(organiser).toBeInstanceOf(ValidationError);
+    expect(organiser.message).toBe(sentence);
+    expect(await listChildren(t.db, bag.id)).toEqual([]);
+  });
+
+  it("refuses moving a place into a bag and changes nothing", async () => {
+    const garage = await room();
+    const bag = await bagIn((await storageBox(garage.id)).id);
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+      parentId: garage.id,
+    });
+    await expect(moveLocation(t.db, shelf.id, bag.id)).rejects.toThrow(
+      `"Bag 3" is a bag; it holds things, not other places`,
+    );
+    expect(await requireParent(shelf.id)).toBe(garage.id);
+  });
+
+  async function requireParent(id: string) {
+    return (await getLocation(t.db, id))?.parentId;
+  }
+
+  it("refuses a storage box inside a storage box, by create and by move", async () => {
+    const outer = await storageBox(undefined, "Box 07");
+    const sentence = `"Box 07" is a storage box; another storage box does not go inside it`;
+    const created = await createLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 08",
+      parentId: outer.id,
+    }).catch((e) => e);
+    expect(created).toBeInstanceOf(ValidationError);
+    expect(created.message).toBe(sentence);
+    const other = await storageBox(undefined, "Box 08");
+    await expect(moveLocation(t.db, other.id, outer.id)).rejects.toThrow(
+      sentence,
+    );
+    expect((await requireParent(other.id)) ?? null).toBeNull();
+  });
+
+  it("accepts a bag on a shelf, in a drawer and at the top level, a storage box in a cabinet and an organiser box in a storage box", async () => {
+    const garage = await room();
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+      parentId: garage.id,
+    });
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 1",
+      parentId: garage.id,
+    });
+    const cabinet = await createLocation(t.db, {
+      kind: "cabinet",
+      name: "Cabinet",
+      parentId: garage.id,
+    });
+    await expect(bagIn(shelf.id, "Bag 1")).resolves.toMatchObject({
+      kind: "bag",
+    });
+    await expect(bagIn(drawer.id, "Bag 1")).resolves.toMatchObject({
+      kind: "bag",
+    });
+    await expect(
+      createLocation(t.db, { kind: "bag", name: "Bag 1" }),
+    ).resolves.toMatchObject({ kind: "bag", parentId: null });
+    await expect(storageBox(cabinet.id)).resolves.toMatchObject({
+      kind: "storage_box",
+    });
+    await expect(storageBox()).resolves.toMatchObject({ parentId: null });
+    const box = await storageBox(shelf.id, "Box 09");
+    const organiser = await createBox(t.db, {
+      name: "Organiser",
+      rows: 2,
+      cols: 2,
+      parentId: box.id,
+    });
+    expect(organiser.compartments).toHaveLength(4);
+    await expect(bagIn(box.id, "Bag 2")).resolves.toMatchObject({
+      parentId: box.id,
+    });
+  });
+
+  it("keeps today's rules: a bag may not go in an organiser box, a compartment or a bin grid's cell", async () => {
+    const organiser = await createBox(t.db, {
+      name: "Organiser",
+      rows: 1,
+      cols: 1,
+    });
+    await expect(bagIn(organiser.box.id, "Bag 1")).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    const cell = organiser.compartments[0];
+    await expect(bagIn(cell?.id as string, "Bag 1")).rejects.toThrow(
+      /is a compartment/,
+    );
+  });
+
+  it("accepts a stock row for an item in a bag", async () => {
+    const bag = await bagIn((await storageBox()).id);
+    await expect(stockIn(bag.id, 5)).resolves.toBeDefined();
+    const [row] = await t.db
+      .select()
+      .from(stock)
+      .where(eq(stock.locationId, bag.id));
+    expect(row?.qty).toBe(5);
+  });
+});
+
+describe("storage boxes: the order of what is in them", () => {
+  async function storageBox(name = "Box 07", parentId: string | null = null) {
+    return createLocation(t.db, { kind: "storage_box", name, parentId });
+  }
+  const sortOf = async (id: string) =>
+    (await getLocation(t.db, id))?.sort as number;
+
+  it("a place created in a storage box without a sort goes last; a given sort is kept", async () => {
+    const box = await storageBox();
+    const first = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+    });
+    expect(first.sort).toBe(0);
+    const second = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 2",
+      parentId: box.id,
+    });
+    expect(second.sort).toBe(1);
+    const given = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 3",
+      parentId: box.id,
+      sort: 7,
+    });
+    expect(given.sort).toBe(7);
+    const after = await createLocation(t.db, {
+      kind: "other",
+      name: "Loose tray",
+      parentId: box.id,
+    });
+    expect(after.sort).toBe(8);
+    const organiser = await createBox(t.db, {
+      name: "Organiser",
+      rows: 1,
+      cols: 1,
+      parentId: box.id,
+    });
+    expect(organiser.box.sort).toBe(9);
+    const sorted = await createBox(t.db, {
+      name: "Sorted",
+      rows: 1,
+      cols: 1,
+      parentId: box.id,
+      sort: 2,
+    });
+    expect(sorted.box.sort).toBe(2);
+  });
+
+  it("counts an archived place when it looks for the last sort", async () => {
+    const box = await storageBox();
+    const a = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+      sort: 4,
+    });
+    await archiveLocation(t.db, a.id);
+    const next = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 2",
+      parentId: box.id,
+    });
+    expect(next.sort).toBe(5);
+  });
+
+  it("a place in any other parent keeps sort 0 when none is given", async () => {
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: shelf.id,
+      sort: 5,
+    });
+    const next = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 2",
+      parentId: shelf.id,
+    });
+    expect(next.sort).toBe(0);
+  });
+
+  it("places made or moved into a storage box at the same moment each take a sort of their own", async () => {
+    const box = await storageBox();
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    const strays = await Promise.all(
+      [1, 2, 3].map((n) =>
+        createLocation(t.db, {
+          kind: "bag",
+          name: `Stray ${n}`,
+          parentId: shelf.id,
+        }),
+      ),
+    );
+    const results = await Promise.all([
+      ...[1, 2, 3].map((n) =>
+        createLocation(t.db, {
+          kind: "bag",
+          name: `Bag ${n}`,
+          parentId: box.id,
+        }),
+      ),
+      createBox(t.db, { name: "Tray 1", rows: 1, cols: 2, parentId: box.id }),
+      createBox(t.db, { name: "Tray 2", rows: 1, cols: 2, parentId: box.id }),
+      ...strays.map((stray) => moveLocation(t.db, stray.id, box.id)),
+    ]);
+    const sorts = results.map((result) =>
+      "box" in result ? result.box.sort : result.sort,
+    );
+    expect(new Set(sorts).size).toBe(8);
+    expect([...sorts].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it("a place moved into a storage box goes last there", async () => {
+    const box = await storageBox();
+    await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+      sort: 3,
+    });
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    const stray = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 12",
+      parentId: shelf.id,
+      sort: 2,
+    });
+    const moved = await moveLocation(t.db, stray.id, box.id);
+    expect(moved.sort).toBe(4);
+    // Between two storage boxes: last again, not the old value.
+    const other = await storageBox("Box 08");
+    await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: other.id,
+    });
+    expect((await moveLocation(t.db, stray.id, other.id)).sort).toBe(1);
+  });
+
+  it("a bag with sort 7 moved to a shelf takes sort 0 and sits among the shelf's places by name", async () => {
+    const box = await storageBox();
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    await createLocation(t.db, {
+      kind: "other",
+      name: "Zebra tray",
+      parentId: shelf.id,
+    });
+    await createLocation(t.db, {
+      kind: "other",
+      name: "Alpha tray",
+      parentId: shelf.id,
+    });
+    const bag = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 5",
+      parentId: box.id,
+      sort: 7,
+    });
+    const moved = await moveLocation(t.db, bag.id, shelf.id);
+    expect(moved.sort).toBe(0);
+    expect((await listChildren(t.db, shelf.id)).map((p) => p.name)).toEqual([
+      "Alpha tray",
+      "Bag 5",
+      "Zebra tray",
+    ]);
+    // To the top level, too.
+    const again = await moveLocation(t.db, bag.id, box.id);
+    expect(again.sort).toBe(0);
+    await t.db
+      .update(locations)
+      .set({ sort: 9 })
+      .where(eq(locations.id, bag.id));
+    expect((await moveLocation(t.db, bag.id, null)).sort).toBe(0);
+    expect(await sortOf(bag.id)).toBe(0);
+  });
+
+  it("a move to another parent that is not a storage box leaves sort alone", async () => {
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer",
+    });
+    const bag = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 5",
+      parentId: shelf.id,
+      sort: 6,
+    });
+    expect((await moveLocation(t.db, bag.id, drawer.id)).sort).toBe(6);
+  });
+
+  it("a move whose name is taken under the new parent is today's 409 and changes nothing", async () => {
+    const box = await storageBox();
+    await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+    });
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    const stray = await createLocation(t.db, {
+      kind: "bag",
+      name: "bag 1",
+      parentId: shelf.id,
+      sort: 3,
+    });
+    const error = await moveLocation(t.db, stray.id, box.id).catch((e) => e);
+    expect(error).toBeInstanceOf(ConflictError);
+    expect(error.message).toMatch(
+      /There is already a place called "bag 1" here/,
+    );
+    const after = await getLocation(t.db, stray.id);
+    expect(after?.parentId).toBe(shelf.id);
+    expect(after?.sort).toBe(3);
+  });
+});
+
+describe("getRemovalState: bagCount and labelSent", () => {
+  it("counts the live bags directly in a storage box, and 0 for any other place", async () => {
+    const box = await createLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+    });
+    const one = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+    });
+    await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 2",
+      parentId: box.id,
+    });
+    await createLocation(t.db, {
+      kind: "other",
+      name: "Tray",
+      parentId: box.id,
+    });
+    const archived = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 3",
+      parentId: box.id,
+    });
+    await archiveLocation(t.db, archived.id);
+    expect((await getRemovalState(t.db, box.id)).bagCount).toBe(2);
+    expect((await getRemovalState(t.db, one.id)).bagCount).toBe(0);
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: shelf.id,
+    });
+    expect((await getRemovalState(t.db, shelf.id)).bagCount).toBe(0);
+  });
+
+  it("labelSent is true for a sent or browser job on the place or on a place under it, never for failed, pending or cancelled", async () => {
+    const box = await createLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+    });
+    const bag = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+    });
+    const job = (
+      locationId: string,
+      status: "sent" | "browser" | "failed" | "pending" | "cancelled",
+    ) =>
+      t.db
+        .insert(labelPrintJobs)
+        .values({ template: "place", locationId, status });
+    expect((await getRemovalState(t.db, box.id)).labelSent).toBe(false);
+    for (const status of ["failed", "pending", "cancelled"] as const) {
+      await job(bag.id, status);
+    }
+    expect((await getRemovalState(t.db, box.id)).labelSent).toBe(false);
+    expect((await getRemovalState(t.db, bag.id)).labelSent).toBe(false);
+    await job(bag.id, "browser");
+    expect((await getRemovalState(t.db, bag.id)).labelSent).toBe(true);
+    expect((await getRemovalState(t.db, box.id)).labelSent).toBe(true);
+    await t.db.delete(labelPrintJobs);
+    await job(box.id, "sent");
+    expect((await getRemovalState(t.db, box.id)).labelSent).toBe(true);
+    expect((await getRemovalState(t.db, bag.id)).labelSent).toBe(false);
+  });
+
+  it("a printed label still blocks only a bin: a bag or a box with a sent label can be deleted", async () => {
+    const box = await createLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+    });
+    const bag = await createLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+    });
+    await t.db
+      .insert(labelPrintJobs)
+      .values({ template: "place", locationId: bag.id, status: "sent" });
+    const state = await getRemovalState(t.db, box.id);
+    expect(state.canDelete).toBe(true);
+    await expect(deleteLocation(t.db, box.id)).resolves.toEqual({ deleted: 2 });
   });
 });

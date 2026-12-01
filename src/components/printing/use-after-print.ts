@@ -20,6 +20,8 @@ export function useAfterPrint(
 ) {
   const sheet = useContext(LabelSheetContext);
   const [closing, setClosing] = useState(false);
+  // The note whose close was cancelled: a new note is not kept.
+  const [keptNote, setKeptNote] = useState<Note | null>(null);
   const latest = useRef({ sheet, region });
   latest.current = { sheet, region };
 
@@ -46,18 +48,31 @@ export function useAfterPrint(
 
   useEffect(() => () => controller.dispose(), [controller]);
 
+  const noteRef = useRef(note);
+  noteRef.current = note;
+  /** A press, a key or "Keep open" while a close is scheduled: it stays, and says so. */
+  const [cancel] = useState(() => () => {
+    if (controller.isClosing()) setKeptNote(noteRef.current);
+    controller.cancel();
+  });
+
   useEffect(() => {
     if (!closing) return;
     const dialog = region.current?.closest("dialog");
     if (!dialog) return;
-    const cancel = () => controller.cancel();
     dialog.addEventListener("click", cancel, true);
     dialog.addEventListener("keydown", cancel, true);
     return () => {
       dialog.removeEventListener("click", cancel, true);
       dialog.removeEventListener("keydown", cancel, true);
     };
-  }, [closing, controller, region]);
+  }, [closing, cancel, region]);
 
-  return { inPopup: sheet !== null, closing, keepOpen: controller.cancel };
+  return {
+    inPopup: sheet !== null,
+    closing,
+    keepOpen: cancel,
+    /** The close of this note was cancelled: the popup stays open. */
+    kept: keptNote !== null && keptNote === note,
+  };
 }

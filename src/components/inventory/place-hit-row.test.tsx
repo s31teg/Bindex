@@ -67,6 +67,17 @@ describe("PlaceHitRow", () => {
     expect(html).not.toContain("type-small-strong");
   });
 
+  it("cuts line 2 to one line, unless the row may wrap it (a bag's row), when it keeps three", () => {
+    expect(render(<PlaceHitRow {...row()} />)).not.toContain("line-clamp-3");
+    const wrapped = render(
+      <PlaceHitRow {...row({ wrapDetail: true, detailWeight: "regular" })} />,
+    );
+    expect(wrapped).toContain("line-clamp-3 break-words text-muted");
+    expect(wrapped).not.toContain("truncate text-muted");
+    // The title is still one line.
+    expect(wrapped).toMatch(/type-body-strong truncate/);
+  });
+
   it("draws no glyph, quantity or chip", () => {
     const html = render(<PlaceHitRow {...row()} />);
     for (const word of ["stock-glyph", "data-chip", "LOW", "OUT"]) {

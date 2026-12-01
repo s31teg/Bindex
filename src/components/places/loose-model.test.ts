@@ -345,6 +345,45 @@ describe("what each state offers", () => {
     }
   });
 
+  it("a card that leads its page makes Take photo the primary in the state nothing, and only there", () => {
+    const lead = controlsFor("nothing", empty, "on", { lead: true });
+    expect(lead.buttons.map((b) => `${b.id}:${b.variant}`)).toEqual([
+      "take:primary",
+      "type:secondary",
+    ]);
+    expect(lead.links).toEqual(["choose"]);
+    // Every other state is what it was.
+    expect(
+      controlsFor("photo-on", withPhoto, "on", { lead: true }).buttons.map(
+        (b) => `${b.id}:${b.variant}`,
+      ),
+    ).toEqual(["read:primary", "type:secondary"]);
+    expect(
+      controlsFor("list-only", withList, "on", { lead: true }).buttons.map(
+        (b) => b.variant,
+      ),
+    ).toEqual(["secondary", "secondary"]);
+  });
+
+  it("allSecondary (what a quiet card passes) wins over lead: no state has a primary", () => {
+    const newer = { ...both, photo: photo("2026-11-04T09:00:00.000Z") };
+    for (const [state, contents, vision] of [
+      ["nothing", empty, "on"],
+      ["photo-on", withPhoto, "on"],
+      ["photo-off", withPhoto, "off"],
+      ["photo-and-list", newer, "on"],
+    ] as [LooseState, LooseCardData, VisionState][]) {
+      const buttons = controlsFor(state, contents, vision, {
+        allSecondary: true,
+        lead: true,
+      }).buttons;
+      expect(
+        buttons.some((b) => b.variant === "primary"),
+        state,
+      ).toBe(false);
+    }
+  });
+
   it("an upload in progress shows the buttons of the state underneath", () => {
     expect(
       controlsFor("uploading", withPhoto, "on").buttons.map((b) => b.id),

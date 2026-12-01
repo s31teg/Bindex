@@ -30,7 +30,7 @@ const files = sources(root).map((path) => ({
 const RETIRED: [string, RegExp][] = [
   ["the labels queue is Labels, not Print tray", /Print tray/],
   [
-    "a place's label action is Print box label or Print place label, never named after another kind",
+    "a place's label action is Print box label, Print bin label, Print bag label, Print labels or Print place label, never named after another kind",
     /Print (drawer|shelf|room|cabinet) label/,
   ],
   [
@@ -42,6 +42,17 @@ const RETIRED: [string, RegExp][] = [
     /title="Labels"[\s\S]{0,80}settings/,
   ],
 ];
+
+describe("two meanings of bag (design-spec amendment 44)", () => {
+  it("no place screen says 'bagged': a bag is a place, a bagged part is an item", () => {
+    const found = files.filter(
+      (file) =>
+        /^(components\/places|app\/\(app\)\/places)\//.test(file.path) &&
+        /bagged/i.test(file.text),
+    );
+    expect(found.map((file) => file.path)).toEqual([]);
+  });
+});
 
 describe("one name for each thing", () => {
   it("has files to read", () => {

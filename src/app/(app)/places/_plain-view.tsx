@@ -1,12 +1,15 @@
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { DrawerOpenRow, DrawerRow } from "@/components/drawer-row";
+import { PlaceHitRow } from "@/components/inventory/place-hit-row";
 import { InventoryRow } from "@/components/inventory-row";
 import { LabelledSection } from "@/components/labelled-section";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { anyPartPicture } from "@/components/part-picture";
+import { AddBagsButton } from "@/components/places/add-bags";
 import { AddGridButton } from "@/components/places/add-grid";
 import { AddBoxButton, AddPlaceButton } from "@/components/places/add-place";
 import { BinEditor, HeightCard } from "@/components/places/bin-editor";
+import { BoxLabelsButton } from "@/components/places/box-labels-sheet";
 import { LooseContentsCard } from "@/components/places/loose-contents-card";
 import { hasLoose } from "@/components/places/loose-model";
 import {
@@ -18,6 +21,7 @@ import {
 } from "@/components/places/model";
 import {
   PLACE_ACTIONS,
+  type PlaceActionKey,
   placeActionClass,
 } from "@/components/places/place-actions";
 import { PlaceEditor } from "@/components/places/place-edit";
@@ -36,6 +40,8 @@ import { Pressable } from "@/components/ui/pressable";
 import { binPlace, binSize, binSizeAndHeight } from "@/lib/bin-grid";
 import { isBinGrid, type Span } from "@/lib/grid";
 import { getDb } from "@/server/db/client";
+import { labelStates } from "@/server/printing/place-labels";
+import { listBags, nextBagNumberOf } from "@/server/services/bags";
 import { getBinGrid } from "@/server/services/bins";
 import {
   type ContentRow,
@@ -46,21 +52,56 @@ import {
   listChildren,
 } from "@/server/services/locations";
 import { LabelPanel } from "../_components/label-panel";
-import { containerOptions, loadLoose, loadLooseMarks, loadTree } from "./_data";
+import {
+  containerOptions,
+  loadDescriptionChars,
+  loadLoose,
+  loadLooseMarks,
+  loadTree,
+} from "./_data";
 import { itemFacts } from "./_facts";
 import {
+  type BagRowFacts,
+  bagRowDetail,
+  bagRowLabel,
+  bagsHeading,
+  bagsMeta,
   barTitle,
   contentsText,
+  emptyStateAddsBags,
   firstLine,
+  labelLine,
   ownListLine,
   parentOf,
+  plainActionKeys,
 } from "./_view";
+
+/** How many live bags a storage box's node holds directly; 0 for any other place. */
+function bagsIn(node: { kind: string; children: readonly { kind: string }[] }) {
+  return node.kind === "storage_box"
+    ? node.children.filter((child) => child.kind === "bag").length
+    : 0;
+}
+
+/** The bar's "4 BAGS", kept on one line: the title beside it is what wraps. */
+function bagsCount(bags: number) {
+  const meta = bagsMeta(bags);
+  return meta === undefined ? undefined : (
+    <span className="whitespace-nowrap">{meta}</span>
+  );
+}
 
 /**
  * A cabinet, drawer, shelf, room or other place (design/screens.md M6). A bin
  * (a box without a grid whose parent is a bin grid, M21) adds where it sits, its
  * height and a link to Arrange bins; any box that has a height shows its Height
  * card in the Edit panel.
+ *
+ * A storage box (M27, D8) and a bag (M30) are plain places in variants
+ * (design-spec amendment 44): a storage box lists its bags as rows with their
+ * photos and what they hold, and its own loose contents card is quiet; a bag
+ * opens on its loose contents card, with "Take photo" the one primary when it is
+ * empty, and says in words where its label stands.
  */
 export async function PlainPlaceView({
   place,
@@ -95,13 +136,32 @@ export async function PlainPlaceView({
     ["drawer", "shelf", "other"].includes(place.kind) &&
     place.gridRows === null &&
     !place.archivedAt;
-  const [children, rows, tree, removal, loose, marks] = await Promise.all([
+  const storageBox = place.kind === "storage_box";
+  const bagPlace = place.kind === "bag";
+  const [
+    children,
+    rows,
+    tree,
+    removal,
+    loose,
+    marks,
+    bagRows,
+    nextBag,
+    labelState,
+    descriptionChars,
+  ] = await Promise.all([
     listChildren(db, place.id),
     getContents(db, place.id, { recursive: true }),
     loadTree(),
     getRemovalState(db, place.id),
     loadLoose(db, place.id),
     loadLooseMarks(),
+    storageBox ? listBags(db, place.id) : Promise.resolve([]),
+    storageBox ? nextBagNumberOf(db, place.id) : Promise.resolve(1),
+    bagPlace
+      ? labelStates(db, [place.id]).then((states) => states.get(place.id))
+      : Promise.resolve(undefined),
+    loadDescriptionChars(),
   ]);
   const facts = await itemFacts(
     db,
@@ -146,15 +206,22 @@ export async function PlainPlaceView({
   )?.id;
   const parent = parentOf(place);
   const parentHref = parent ? placeHref(parent) : "/places";
-  const options = containerOptions(tree, place.id);
+  const options = containerOptions(tree, place.id, place.kind);
   const addOptions = containerOptions(tree);
   const code = place.code ?? place.id;
   const gridCode = bin ? (bin.code ?? bin.id) : null;
   const arrangeHref = gridCode ? `/places/${gridCode}/bins` : null;
   const checkHref = `/check/start?place=${encodeURIComponent(code)}`;
   const holdsLoose = hasLoose(loose.contents);
-  const nothing = places.length === 0 && here.length === 0 && !holdsLoose;
+  const nothing =
+    !storageBox &&
+    !bagPlace &&
+    places.length === 0 &&
+    here.length === 0 &&
+    !holdsLoose;
   // Loose contents (amendment 42): near the top when there is something, just above the actions when empty.
+  // A storage box's own card is quiet (every button secondary) and sits after what the box keeps itself;
+  // a bag's leads its page, with "Take photo" the one primary when it is empty (amendment 44).
   const looseCard = (
     <LooseContentsCard
       place={{ id: place.id, code: place.code, name: place.name }}
@@ -162,8 +229,134 @@ export async function PlainPlaceView({
       vision={loose.vision}
       variant="page"
       {...(find ? { find } : {})}
+      {...(storageBox
+        ? { quiet: true, eyebrow: `Loose contents of ${place.name}` }
+        : {})}
+      {...(bagPlace ? { lead: true } : {})}
     />
   );
+  const bagFacts = (row: (typeof bagRows)[number]): BagRowFacts => ({
+    name: row.name,
+    description: row.description,
+    photo: row.photo !== null,
+    lines: row.lines,
+    itemCount: row.itemCount,
+    lowCount: row.lowCount,
+    outCount: row.outCount,
+  });
+  const actionKeys = plainActionKeys({
+    kind: place.kind,
+    archived: Boolean(place.archivedAt),
+    bin: bin !== null,
+    canAddGrid,
+  });
+  const actionButton = (key: PlaceActionKey) => {
+    switch (key) {
+      case "add-part":
+        return (
+          <Button
+            href={`/inventory/new?kind=part&place=${encodeURIComponent(code)}`}
+            icon={PLACE_ACTIONS["add-part"].icon}
+            className={placeActionClass("add-part")}
+          >
+            {PLACE_ACTIONS["add-part"].label}
+          </Button>
+        );
+      case "add-tool":
+        return (
+          <Button
+            href={`/inventory/new?kind=tool&place=${encodeURIComponent(code)}`}
+            icon={PLACE_ACTIONS["add-tool"].icon}
+            className={placeActionClass("add-tool")}
+          >
+            {PLACE_ACTIONS["add-tool"].label}
+          </Button>
+        );
+      case "add-place":
+        return (
+          <AddPlaceButton
+            options={addOptions}
+            parentId={place.id}
+            label={PLACE_ACTIONS["add-place"].label}
+            icon="map-pin"
+            descriptionChars={descriptionChars}
+            className={placeActionClass("add-place")}
+          />
+        );
+      case "add-box":
+        return (
+          <AddBoxButton
+            options={addOptions}
+            parentId={place.id}
+            label={PLACE_ACTIONS["add-box"].label}
+            icon="layout-grid"
+            className={placeActionClass("add-box")}
+          />
+        );
+      case "add-bags":
+        return (
+          <AddBagsButton
+            box={{ id: place.id, name: place.name }}
+            nextNumber={nextBag}
+            descriptionChars={descriptionChars}
+            label={PLACE_ACTIONS["add-bags"].label}
+            className={placeActionClass("add-bags")}
+          />
+        );
+      case "add-grid":
+        return (
+          <AddGridButton
+            placeId={place.id}
+            placeName={place.name}
+            className={placeActionClass("add-grid")}
+          />
+        );
+      case "check":
+        return (
+          <Button
+            href={checkHref}
+            icon={PLACE_ACTIONS.check.icon}
+            className={placeActionClass("check")}
+          >
+            {PLACE_ACTIONS.check.label}
+          </Button>
+        );
+      case "print-set":
+        return (
+          <BoxLabelsButton
+            box={{ id: place.id, name: place.name }}
+            label={PLACE_ACTIONS["print-set"].label}
+            className={placeActionClass("print-set")}
+          />
+        );
+      case "print-bag":
+        return (
+          <PrintLabelSheet
+            label={PLACE_ACTIONS["print-bag"].label}
+            title="Bag label"
+            className={placeActionClass("print-bag")}
+          >
+            <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+              <LabelPanel target={{ locationId: place.id }} primary />
+            </Suspense>
+          </PrintLabelSheet>
+        );
+      case "print":
+        return (
+          <PrintLabelSheet
+            label={bin ? "Print bin label" : PLACE_ACTIONS.print.label}
+            title={bin ? "Bin label" : "Place label"}
+            className={placeActionClass("print")}
+          >
+            <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+              <LabelPanel target={{ locationId: place.id }} primary />
+            </Suspense>
+          </PrintLabelSheet>
+        );
+      default:
+        return null;
+    }
+  };
   const lines = place.notes?.split("\n") ?? [];
   // A bin (or a box with a height) has extra sections in its Edit panel.
   const Editor = showHeight ? BinEditor : PlaceEditor;
@@ -197,11 +390,18 @@ export async function PlainPlaceView({
           />
         )}
         <InverseBar
-          meta={bin ? binSizeAndHeight(place, place.heightUnits) : undefined}
+          meta={
+            bin
+              ? binSizeAndHeight(place, place.heightUnits)
+              : storageBox
+                ? bagsCount(bagRows.filter((row) => row.kind === "bag").length)
+                : undefined
+          }
         >
           {bin ? `${place.name} · ${bin.name}` : barTitle(place)}
         </InverseBar>
-        {holdsLoose && looseCard}
+        {bagPlace && looseCard}
+        {!storageBox && !bagPlace && holdsLoose && looseCard}
         {bin && binGrid && arrangeHref && (
           <WhereItSits
             gridName={bin.name}
@@ -231,7 +431,53 @@ export async function PlainPlaceView({
           </p>
         )}
 
-        {places.length > 0 && (
+        {storageBox && bagRows.length > 0 && (
+          <LabelledSection
+            heading={bagsHeading(
+              place.name,
+              bagRows.map((row) => row.kind),
+            )}
+          >
+            <RowList>
+              {bagRows.map((row) => (
+                <PlaceHitRow
+                  key={row.id}
+                  href={placeHref(row)}
+                  photo={row.photo}
+                  tile={tileCode(row.kind, row.name)}
+                  title={row.name}
+                  detail={bagRowDetail(bagFacts(row))}
+                  label={bagRowLabel(bagFacts(row))}
+                  detailWeight="regular"
+                  wrapDetail
+                />
+              ))}
+            </RowList>
+          </LabelledSection>
+        )}
+
+        {storageBox && bagRows.length === 0 && (
+          <EmptyState
+            title="No bags yet"
+            {...(emptyStateAddsBags({ archived: Boolean(place.archivedAt) })
+              ? {
+                  action: (
+                    <AddBagsButton
+                      box={{ id: place.id, name: place.name }}
+                      nextNumber={nextBag}
+                      descriptionChars={descriptionChars}
+                      variant="primary"
+                    />
+                  ),
+                }
+              : {})}
+          >
+            Add the bags this box holds. Each gets a number and a label of its
+            own.
+          </EmptyState>
+        )}
+
+        {!storageBox && !bagPlace && places.length > 0 && (
           <LabelledSection heading={`Inside ${place.name}`}>
             <RowList>
               {places.map((child) => {
@@ -258,10 +504,16 @@ export async function PlainPlaceView({
                       kind={kindLabel(child.kind)}
                       name={child.name}
                       summary={
-                        child.kind === "box" && treeNode
+                        (child.kind === "box" ||
+                          child.kind === "storage_box") &&
+                        treeNode
                           ? `${note ? `${note} · ` : ""}${
                               ownListLine(ownList, treeNode.itemCount) ??
                               holdingText({
+                                // A storage box says how many bags, as the place tree does.
+                                ...(bagsIn(treeNode) > 0
+                                  ? { bagCount: bagsIn(treeNode) }
+                                  : {}),
                                 itemCount: treeNode.itemCount,
                                 lowCount:
                                   treeNode.lowOrOutCount - treeNode.outCount,
@@ -310,7 +562,15 @@ export async function PlainPlaceView({
         )}
 
         {here.length > 0 && (
-          <LabelledSection heading="Kept here">
+          <LabelledSection
+            heading={
+              storageBox
+                ? `Kept in ${place.name} itself`
+                : bagPlace
+                  ? `Kept in ${place.name}`
+                  : "Kept here"
+            }
+          >
             <RowList>
               {here.map(({ row, href, material }) => (
                 <InventoryRow
@@ -346,71 +606,24 @@ export async function PlainPlaceView({
           </EmptyState>
         )}
 
-        {!holdsLoose && looseCard}
+        {bagPlace && labelState && (
+          <p className="type-small m-0 text-muted">{labelLine(labelState)}</p>
+        )}
+
+        {!bagPlace && (storageBox || !holdsLoose) && looseCard}
 
         <Editor
-          actions={
-            <>
-              <Button
-                href={`/inventory/new?kind=part&place=${encodeURIComponent(code)}`}
-                icon={PLACE_ACTIONS["add-part"].icon}
-                className={placeActionClass("add-part")}
-              >
-                {PLACE_ACTIONS["add-part"].label}
-              </Button>
-              <Button
-                href={`/inventory/new?kind=tool&place=${encodeURIComponent(code)}`}
-                icon={PLACE_ACTIONS["add-tool"].icon}
-                className={placeActionClass("add-tool")}
-              >
-                {PLACE_ACTIONS["add-tool"].label}
-              </Button>
-              {!bin && (
-                <AddPlaceButton
-                  options={addOptions}
-                  parentId={place.id}
-                  label={PLACE_ACTIONS["add-place"].label}
-                  icon="map-pin"
-                  className={placeActionClass("add-place")}
-                />
-              )}
-              {!bin && place.kind !== "drawer" && (
-                <AddBoxButton
-                  options={addOptions}
-                  parentId={place.id}
-                  label={PLACE_ACTIONS["add-box"].label}
-                  icon="layout-grid"
-                  className={placeActionClass("add-box")}
-                />
-              )}
-              {canAddGrid && (
-                <AddGridButton
-                  placeId={place.id}
-                  placeName={place.name}
-                  className={placeActionClass("add-grid")}
-                />
-              )}
-              <Button
-                href={checkHref}
-                icon={PLACE_ACTIONS.check.icon}
-                className={placeActionClass("check")}
-              >
-                {PLACE_ACTIONS.check.label}
-              </Button>
-              <PrintLabelSheet
-                label={bin ? "Print bin label" : PLACE_ACTIONS.print.label}
-                title={bin ? "Bin label" : "Place label"}
-                className={placeActionClass("print")}
-              >
-                <Suspense fallback={<Skeleton className="h-40 w-full" />}>
-                  <LabelPanel target={{ locationId: place.id }} primary />
-                </Suspense>
-              </PrintLabelSheet>
-            </>
-          }
+          actions={actionKeys.map(
+            (key) =>
+              key !== "edit" && (
+                <Fragment key={key}>{actionButton(key)}</Fragment>
+              ),
+          )}
+          descriptionChars={descriptionChars}
           place={{
             id: place.id,
             name: place.name,
+            kind: place.kind,
             notes: place.notes,
             parentId: place.parentId,
             archived: Boolean(place.archivedAt),

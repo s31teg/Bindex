@@ -27,7 +27,7 @@ import {
   createPlace,
   ensurePrinter,
 } from "./support/data";
-import { putDrawnPhoto, putLooseList } from "./support/drawn";
+import { putDrawnBagPhoto, putDrawnPhoto, putLooseList } from "./support/drawn";
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import { type Api, expect, test } from "./support/test";
@@ -71,7 +71,11 @@ import { type Api, expect, test } from "./support/test";
  * picture that has them is loose-contents-phone.png (Bin 4's page, with its
  * drawn photo and its list of loose contents); it is made after every other
  * picture, because it gives Drawer 2 its grid and bins, which none of the
- * earlier ones may show.
+ * earlier ones may show. storage-box-phone.png is made just before it, on the
+ * Wall rack of the sample: Box 07 (a storage box) with four bags, two with a
+ * drawn photo and a list, in the dark theme. A storage box is in the Places
+ * tree and its bags' lists are found by a search ("SD cards"), so no picture
+ * made earlier may show it.
  *
  * Sizes: a phone picture is 780 px wide (a 390 px screen at 2x), a desktop one
  * 2880 px wide (1440 px at 2x), hero.png is 1600 x 800 and labels.png 1600 x
@@ -110,6 +114,7 @@ const HEIGHT = {
   runSizesPhone: 980,
   runPlacesPhone: 844,
   loosePhone: 1000,
+  storagePhone: 960,
   inventoryDesktop: 1612,
   placeDesktop: 1135,
   printerDesktop: 1020,
@@ -281,6 +286,8 @@ type Sample = {
   driver: { id: string };
   /** Compartment F1 of Box 02, which stays empty until the run sample. */
   box02F1: string;
+  /** The shelf "Wall rack" in the Garage, where the storage box of the last pictures goes. */
+  wallRack: { id: string };
 };
 
 const SHORT_CODE = "7K2Q9X";
@@ -366,7 +373,7 @@ async function createSample(api: Api): Promise<Sample> {
       parentId: cabinet.id,
     });
   }
-  await createPlace(api, {
+  const wallRack = await createPlace(api, {
     kind: "shelf",
     name: "Wall rack",
     parentId: garage.id,
@@ -514,6 +521,7 @@ async function createSample(api: Api): Promise<Sample> {
     },
     driver: { id: driver },
     box02F1: cell(box02, "F1").id,
+    wallRack: { id: wallRack.id },
   };
 }
 
@@ -1370,6 +1378,40 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
       await insertPicture(browser, "dark", "insert-preview-dark.png");
     }
 
+    // --- the storage box picture: Box 07 on the Wall rack, with its four bags (design/screens.md,
+    // "Sample data for the storage box screens"). Made after the pictures that show the Places tree
+    // or a search, which must not meet it, and before the loose contents picture. -----------------
+    if (wanted("storage-box-phone.png")) {
+      const storage = await createStorageSample(
+        app.page,
+        e2eEnv("E2E_APP_URL"),
+        app.api,
+        sample.wallRack,
+      );
+      await phoneShot(
+        "storage-box-phone.png",
+        HEIGHT.storagePhone,
+        `/places/${storage.box.code}`,
+        {
+          scheme: "dark",
+          before: async (shotPage) => {
+            await expect(
+              shotPage.getByRole("heading", { name: "Bags in Box 07" }),
+            ).toBeVisible();
+            // Two bags have a drawn photo, two have the code tile.
+            await expect(
+              shotPage.getByRole("link", { name: /^Bag 1, USB cables:/ }),
+            ).toBeVisible();
+            await shotPage.waitForFunction(() =>
+              [...document.images]
+                .filter((image) => image.getBoundingClientRect().width > 0)
+                .every((image) => image.complete && image.naturalWidth > 0),
+            );
+          },
+        },
+      );
+    }
+
     // --- the loose contents picture, after every other one: it gives Drawer 2 its
     // grid and bins, which the pictures above must not show --------------------------
     if (wanted("loose-contents-phone.png")) {
@@ -1412,6 +1454,53 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
     await rm(scratch, { recursive: true, force: true });
   }
 });
+
+/**
+ * The data of the storage box screens (design/screens.md, "Sample data for the
+ * storage box screens"): Box 07 "Cables and cards" on the Wall rack, with Bag 1
+ * "USB cables" (a drawn photo and a list of four), Bag 2 "Chargers" (a drawn
+ * photo and a list of two), Bag 3 "Audio leads" and a Bag 4 with no description.
+ * Every picture is drawn and says "illustration".
+ */
+async function createStorageSample(
+  page: Page,
+  base: string,
+  api: Api,
+  shelf: { id: string },
+): Promise<{ box: { code: string; id: string } }> {
+  const box = await createPlace(api, {
+    kind: "storage_box",
+    name: "Box 07",
+    notes: "Cables and cards",
+    parentId: shelf.id,
+  });
+  const made = await api.post<{ bags: { id: string }[] }>(
+    `/api/v1/locations/${box.id}/bags`,
+    {
+      bags: [
+        { description: "USB cables" },
+        { description: "Chargers" },
+        { description: "Audio leads" },
+        {},
+      ],
+    },
+  );
+  const [bag1, bag2] = made.bags;
+  expect(bag1 && bag2, "four bags were made").toBeTruthy();
+  await putDrawnBagPhoto(page, base, (bag1 as { id: string }).id, 1);
+  await putDrawnBagPhoto(page, base, (bag2 as { id: string }).id, 2);
+  await putLooseList(page, base, (bag1 as { id: string }).id, [
+    "USB-C cable",
+    "Micro-USB cable",
+    "SD cards",
+    "Card reader",
+  ]);
+  await putLooseList(page, base, (bag2 as { id: string }).id, [
+    "Phone charger",
+    "Laptop charger",
+  ]);
+  return { box: { code: box.code as string, id: box.id } };
+}
 
 /**
  * The data of the loose contents screens (design/screens.md, "Sample data for

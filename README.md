@@ -166,6 +166,12 @@ Inventory search shows the places whose list matches above the items (a row "Dra
 
 <img src="docs/screenshots/loose-contents-phone.png" alt="A bin's page on a phone in the dark theme: a drawn photo of the bin and its list of five loose things" width="390">
 
+### Storage boxes and bags
+
+A storage box holds bags of mixed things, and each bag is a place of its own, with its label, photo and list. Add the box with Add place (Kind "Storage box"), then Add bags: up to 30 at once, numbered Bag 1, Bag 2 and on, each with a short description such as "USB cables" that prints on its label under the name. Print labels on the box's page sends the box's label and every bag's label in one press when the printer holds the roll of each size: the bags on 35 × 15 mm, and the box on 50 × 40 mm when that size is turned on in Settings, Labels (otherwise on 35 × 15 mm too). With one printer and both sizes, the sheet sends one size, keeps the other waiting with the steps to swap the roll, and sends it on the next press; a label is never sent to the wrong roll. Scan a bag to see its photo and list; Inventory search and Claude find a bag by a thing on its list. A bag here is a place; a part kept in its own bag, whose label states how many pieces it holds, is set on the part.
+
+<img src="docs/screenshots/storage-box-phone.png" alt="Box 07's page on a phone in the dark theme: four bags, two with their drawn photos" width="390">
+
 ## Configuration
 
 Set these in `.env` (Compose reads it) or, for development, in `.env.local`. The file `.env.example` lists them with comments.
@@ -329,7 +335,7 @@ What Claude can do with it:
 |---|---|---|
 | `search_parts` | Find parts and tools by words, size, short code or product code, and places whose loose contents match | `read` |
 | `get_item` | One item in full: places, quantities, supplier links, recent movements | `read` |
-| `list_locations` | Browse the tree of rooms, cabinets, drawers (a Gridfinity drawer with its bins, each with where it sits, its size and its height) and boxes | `read` |
+| `list_locations` | Browse the tree of rooms, cabinets, drawers (a Gridfinity drawer with its bins, each with where it sits, its size and its height), boxes, and storage boxes with their bags | `read` |
 | `get_location_contents` | What is in one place, and its loose contents | `read` |
 | `check_availability` | Check a whole parts list against stock and say what to reorder | `read` |
 | `low_stock` | Items at or below their minimum | `read` |

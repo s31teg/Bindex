@@ -12,7 +12,7 @@ export function registerPrintTools(server: McpServer, env: ToolEnv): void {
     name: "print_label",
     title: "Print a label",
     description:
-      "Print a thermal QR label for one item or one place on the workshop label printer, so it can be stuck on a bag, box or drawer. Give exactly one of itemId or locationId. Only call it when the owner asked for a label. It physically prints, and calling it again prints again, so do not retry after a success. The default label is 35x15 (mm); use 50x40 only when the owner asked for a large label.",
+      "Print a thermal QR label for one item or one place on the workshop label printer, so it can be stuck on a bag, box or drawer. A storage box and each bag in it have labels of their own: one call prints one. Give exactly one of itemId or locationId. Only call it when the owner asked for a label. It physically prints, and calling it again prints again, so do not retry after a success. The default label is 35x15 (mm); use 50x40 only when the owner asked for a large label.",
     scope: "print",
     inputSchema: z.object({
       itemId: z

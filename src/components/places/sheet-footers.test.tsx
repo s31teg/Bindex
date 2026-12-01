@@ -2,12 +2,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import { footerSizes } from "@/components/ui/test-utils";
+import { AddBagsButton } from "./add-bags";
 import { AddBoxButton, AddPlaceButton } from "./add-place";
 import { PutHere } from "./put-here";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
   usePathname: () => "/places",
+}));
+vi.mock("@/app/(app)/places/bags-actions", () => ({
+  addBagsAction: async () => ({ ok: false }),
+  undoAddBagsAction: async () => ({ ok: false }),
 }));
 vi.mock("@/app/(app)/places/actions", () => ({
   createBox: async () => ({ ok: false }),
@@ -31,6 +36,14 @@ describe("the places' sheet footers", () => {
   it("Add organiser box: Cancel and Add box are both 52 px", () => {
     const html = render(<AddBoxButton options={[]} />);
     expect(html).toContain(">Add box</button>");
+    expect(footerSizes(html)).toEqual(["lg", "lg"]);
+  });
+
+  it("Add bags: Cancel and Add 1 bag are both 52 px", () => {
+    const html = render(
+      <AddBagsButton box={{ id: "b", name: "Box 07" }} nextNumber={1} />,
+    );
+    expect(html).toContain(">Add 1 bag</button>");
     expect(footerSizes(html)).toEqual(["lg", "lg"]);
   });
 

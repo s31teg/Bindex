@@ -12,6 +12,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
+import { isBagOrBox } from "@/lib/bags";
 import {
   binLabelAdvice,
   binLabelFull,
@@ -28,6 +29,7 @@ import {
   fitLabel,
   fitLargeLabel,
   fitWarnings,
+  foldLabelLine,
   getTemplate,
   jobTemplate,
   LABEL_SIZES,
@@ -47,8 +49,10 @@ import {
   renderLabelSvg,
   sizeWords,
   type TemplateKind,
+  tidy,
   toolLabel,
 } from "@/lib/labels";
+import { firstNoteLine } from "@/lib/place-options";
 import {
   items,
   labelPrintJobs,
@@ -147,6 +151,8 @@ const PLACE_KIND_TEXT: Record<LocationKind, string> = {
   box: "BOX",
   compartment: "COMPARTMENT",
   other: "",
+  storage_box: "STORAGE BOX",
+  bag: "BAG",
 };
 
 /** How much of a place's path is shown on its label, nearest parents first. */
@@ -320,10 +326,23 @@ export async function labelDataFor(
     location.gridRows === null &&
     parent !== undefined &&
     isBinGrid(parent);
+  // A storage box or a bag with a description prints it on the second line and
+  // leaves the third empty; every other place, and one of these two without a
+  // description, prints its path tail and its kind as ever. A description of
+  // only characters the label cannot print (emoji, CJK) is no description:
+  // its line would print blank and take the path and the kind with it.
+  const written = isBagOrBox(location.kind)
+    ? firstNoteLine(location.notes)
+    : null;
+  const description =
+    written !== null && tidy(foldLabelLine(written)) !== "" ? written : null;
   const text = placeLabel({
     name: location.name,
-    pathTail: pathTail(location.ancestors.map((node) => node.name)),
-    kindText: placeKindText(location, parent ?? null, { compact: true }),
+    pathTail:
+      description ?? pathTail(location.ancestors.map((node) => node.name)),
+    kindText: description
+      ? ""
+      : placeKindText(location, parent ?? null, { compact: true }),
   });
   return {
     kind: "place",

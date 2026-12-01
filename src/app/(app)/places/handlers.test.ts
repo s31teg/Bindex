@@ -3,7 +3,11 @@ import { partDrawing } from "@/lib/part-picture";
 import { type ActionContext, runAction } from "@/server/actions";
 import { ConflictError, ValidationError } from "@/server/errors";
 import { addGrid, arrangeBins } from "@/server/services/bins";
-import { createLocation, getRemovalState } from "@/server/services/locations";
+import {
+  createLocation,
+  getLocation,
+  getRemovalState,
+} from "@/server/services/locations";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
 import { makeItem, makeMovement } from "../../../../test/helpers/factories";
 import {
@@ -68,7 +72,7 @@ describe("createPlaceHandler", () => {
     await expect(room()).rejects.toThrow(/already a place called "Garage"/);
   });
 
-  it("the schema accepts only the five kinds of the form", () => {
+  it("the schema accepts only the kinds of the form", () => {
     expect(
       createPlaceSchema.safeParse({ kind: "box", name: "x" }).success,
     ).toBe(false);
@@ -76,6 +80,106 @@ describe("createPlaceHandler", () => {
       createPlaceSchema.safeParse({ kind: "shelf", name: "x", parentId: null })
         .success,
     ).toBe(true);
+    for (const kind of ["storage_box", "bag"]) {
+      expect(createPlaceSchema.safeParse({ kind, name: "x" }).success).toBe(
+        true,
+      );
+    }
+  });
+
+  it("answers the kind it made", async () => {
+    const shelf = await createPlaceHandler(
+      { kind: "shelf", name: "Wall rack" },
+      ctx(),
+    );
+    expect(shelf.kind).toBe("shelf");
+    const box = await createPlaceHandler(
+      { kind: "storage_box", name: "Box 07", parentId: shelf.id },
+      ctx(),
+    );
+    expect(box.kind).toBe("storage_box");
+  });
+
+  it("stores a storage box's description as its notes, cleaned", async () => {
+    const shelf = await createPlaceHandler(
+      { kind: "shelf", name: "Wall rack" },
+      ctx(),
+    );
+    const box = await createPlaceHandler(
+      {
+        kind: "storage_box",
+        name: "Box 07",
+        parentId: shelf.id,
+        description: "  Cables \t and   cards ",
+      },
+      ctx(),
+    );
+    expect((await getLocation(t.db, box.id))?.notes).toBe("Cables and cards");
+    const bag = await createPlaceHandler(
+      {
+        kind: "bag",
+        name: "Bag 1",
+        parentId: box.id,
+        description: "USB cables",
+      },
+      ctx(),
+    );
+    expect((await getLocation(t.db, bag.id))?.notes).toBe("USB cables");
+    const blank = await createPlaceHandler(
+      { kind: "bag", name: "Bag 2", parentId: box.id, description: "   " },
+      ctx(),
+    );
+    expect((await getLocation(t.db, blank.id))?.notes).toBeNull();
+  });
+
+  it("ignores a description given with any other kind", async () => {
+    const room = await createPlaceHandler(
+      { kind: "room", name: "Garage", description: "Tools" },
+      ctx(),
+    );
+    expect((await getLocation(t.db, room.id))?.notes).toBeNull();
+  });
+
+  it("refuses a description of more than 60 characters, naming the field", () => {
+    const parsed = createPlaceSchema.safeParse({
+      kind: "bag",
+      name: "Bag 1",
+      description: "x".repeat(61),
+    });
+    expect(parsed.success).toBe(false);
+    expect(parsed.error?.issues[0]?.path).toEqual(["description"]);
+    expect(parsed.error?.issues[0]?.message).toBe(
+      "A description can be at most 60 characters.",
+    );
+  });
+
+  it("refuses a place inside a bag and a storage box inside a storage box, in the service's words", async () => {
+    const shelf = await createPlaceHandler(
+      { kind: "shelf", name: "Wall rack" },
+      ctx(),
+    );
+    const box = await createPlaceHandler(
+      { kind: "storage_box", name: "Box 07", parentId: shelf.id },
+      ctx(),
+    );
+    const bag = await createPlaceHandler(
+      { kind: "bag", name: "Bag 1", parentId: box.id },
+      ctx(),
+    );
+    await expect(
+      createPlaceHandler(
+        { kind: "other", name: "Tray", parentId: bag.id },
+        ctx(),
+      ),
+    ).rejects.toThrow(/is a bag; it holds things, not other places/);
+    await expect(
+      createPlaceHandler(
+        { kind: "storage_box", name: "Box 08", parentId: box.id },
+        ctx(),
+      ),
+    ).rejects.toThrow(
+      /is a storage box; another storage box does not go inside it/,
+    );
   });
 });
 

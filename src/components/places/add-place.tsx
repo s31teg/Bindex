@@ -13,9 +13,19 @@ import {
   TextField,
   useToast,
 } from "@/components/ui";
+import { DESCRIPTION_MAX } from "@/lib/bags";
 import { GRID_LIMITS } from "@/lib/grid";
 import type { PlaceOption } from "@/lib/place-options";
+import { DEFAULT_KIND, KIND_HELP, namePlaceholder } from "./add-place-model";
+import {
+  cutHint,
+  DEFAULT_DESCRIPTION_CHARS,
+  DESCRIPTION_PLACEHOLDER,
+  descriptionHelp,
+} from "./description";
+import { focusHeadingOf } from "./focus-heading";
 import { clampSize, GridPreview } from "./grid-preview";
+import { holdingOptions } from "./holding-options";
 import { kindLabel, PLACE_KINDS, type PlaceKind, placeHref } from "./model";
 import { PlacePicker } from "./place-picker";
 import { FormError, useRunner } from "./use-runner";
@@ -24,6 +34,8 @@ const ICONS = { plus: Plus, "map-pin": MapPin, "layout-grid": LayoutGrid };
 export type AddIcon = keyof typeof ICONS;
 
 type AddProps = {
+  /** How many characters of a description fit on the default printer's 35 × 15 mm label (17 or 18). */
+  descriptionChars?: number;
   /** Where things can go: no compartments, no boxes with a grid. */
   options: readonly PlaceOption[];
   /** Preselects the place it goes inside. */
@@ -40,15 +52,6 @@ type AddProps = {
   className?: string;
 };
 
-const DEFAULT_KIND: Record<string, PlaceKind> = {
-  room: "shelf",
-  cabinet: "drawer",
-  drawer: "other",
-  shelf: "other",
-  box: "other",
-  other: "other",
-};
-
 /** A button that opens the "Add place" sheet: kind, name, and where it goes. */
 export function AddPlaceButton({
   options,
@@ -56,6 +59,7 @@ export function AddPlaceButton({
   variant = "secondary",
   label = "Add place",
   icon = "plus",
+  descriptionChars = DEFAULT_DESCRIPTION_CHARS,
   className,
 }: AddProps) {
   const [open, setOpen] = useState(false);
@@ -65,6 +69,13 @@ export function AddPlaceButton({
   const { run, pending, failure, clear } = useRunner();
   const parent = options.find((option) => option.id === parentId);
   const [kind, setKind] = useState<PlaceKind>("room");
+  const [description, setDescription] = useState("");
+  const hasDescription = kind === "storage_box" || kind === "bag";
+  // Nothing goes inside a bag, and a storage box does not go inside another one.
+  const shown = holdingOptions(options, kind);
+  const inside =
+    parent && shown.some((o) => o.id === parent.id) ? parentId : null;
+  const cut = hasDescription ? cutHint(description, descriptionChars) : null;
 
   function close() {
     setOpen(false);
@@ -79,6 +90,7 @@ export function AddPlaceButton({
         className={className}
         onClick={() => {
           setKind(parent ? (DEFAULT_KIND[parent.kind] ?? "other") : "room");
+          setDescription("");
           setOpen(true);
         }}
       >
@@ -119,9 +131,19 @@ export function AddPlaceButton({
                     kind: data.get("kind"),
                     name: String(data.get("name") ?? ""),
                     parentId: String(data.get("parentId") ?? "") || null,
+                    ...(hasDescription
+                      ? { description: String(data.get("description") ?? "") }
+                      : {}),
                   }),
                 (made) => {
                   setOpen(false);
+                  if (made.kind === "storage_box") {
+                    // A new storage box is opened at once: its empty state asks for its bags.
+                    router.push(placeHref(made) as Route);
+                    focusHeadingOf(made.name);
+                    toast.show({ message: `Added ${made.name}.` });
+                    return;
+                  }
                   toast.show({
                     message: `Added ${made.name}.`,
                     action: {
@@ -138,6 +160,7 @@ export function AddPlaceButton({
               label="Kind"
               value={kind}
               onChange={(event) => setKind(event.target.value as PlaceKind)}
+              help={KIND_HELP[kind]}
             >
               {PLACE_KINDS.map((k) => (
                 <option key={k} value={k}>
@@ -148,23 +171,49 @@ export function AddPlaceButton({
             <TextField
               name="name"
               label="Name"
-              placeholder="Garage, Tool cabinet, Drawer 5"
+              placeholder={namePlaceholder(kind)}
               required
               maxLength={120}
               autoComplete="off"
               error={failure?.fields.name}
             />
+            {(kind === "storage_box" || kind === "bag") && (
+              <div className="flex flex-col">
+                <TextField
+                  name="description"
+                  label="Description"
+                  placeholder={DESCRIPTION_PLACEHOLDER[kind]}
+                  maxLength={DESCRIPTION_MAX}
+                  autoComplete="off"
+                  value={description}
+                  onChange={(event) => setDescription(event.target.value)}
+                  help={descriptionHelp(descriptionChars)}
+                  error={failure?.fields.description}
+                />
+                <p
+                  aria-live="polite"
+                  data-cut-hint=""
+                  className={`type-caption m-0 text-muted ${cut ? "mt-2" : ""}`}
+                >
+                  {cut}
+                </p>
+              </div>
+            )}
             <PlacePicker
+              key={kind === "storage_box" ? "no-storage-box" : "any"}
               name="parentId"
               label="Inside"
-              places={options}
-              defaultValue={parentId ?? undefined}
+              places={shown}
+              defaultValue={inside ?? undefined}
               help="Leave it empty for a room at the top level."
               error={failure?.fields.parentId}
             />
             <FormError
               failure={
-                failure && !failure.fields.name && !failure.fields.parentId
+                failure &&
+                !failure.fields.name &&
+                !failure.fields.parentId &&
+                !failure.fields.description
                   ? failure
                   : null
               }

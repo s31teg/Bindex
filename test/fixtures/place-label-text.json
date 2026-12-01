@@ -1,0 +1,910 @@
+{
+  "Workshop (room)": {
+    "text35": ["WORKSHOP", "", "ROOM"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["WORKSHOP", "", "ROOM"]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["WORKSHOP", "", "ROOM"]
+      }
+    },
+    "large": {
+      "hero": "WORKSHOP",
+      "pieces": [
+        {
+          "text": "ROOM",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["WORKSHOP", "ROOM", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["WORKSHOP", "ROOM", "", "", ""]
+      }
+    }
+  },
+  "Shelf A (shelf)": {
+    "text35": ["SHELF A", "WORKSHOP", "SHELF"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["SHELF A", "WORKSHOP", "SHELF"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["SHELF A", "WORKSHOP", "SHELF"]
+      }
+    },
+    "large": {
+      "hero": "SHELF A",
+      "pieces": [
+        {
+          "text": "WORKSHOP",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["SHELF A", "WORKSHOP", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["SHELF A", "WORKSHOP", "", "", ""]
+      }
+    }
+  },
+  "Tool cabinet (cabinet)": {
+    "text35": ["TOOL CABINET", "WORKSHOP", "CABINET"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "C",
+        "lines": ["TOOL CABINET", "WORKSHOP", "CABINET"]
+      },
+      "0.6": {
+        "tier": "C",
+        "lines": ["TOOL CABINET", "WORKSHOP", "CABINET"]
+      }
+    },
+    "large": {
+      "hero": "TOOL CABINET",
+      "pieces": [
+        {
+          "text": "WORKSHOP",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP"]
+        },
+        {
+          "text": "CABINET",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["TOOL CABINET", "WORKSHOP", "CABINET", "", ""]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["TOOL CABINET", "WORKSHOP", "CABINET", "", ""]
+      }
+    }
+  },
+  "Drawer 2 (drawer)": {
+    "text35": ["DRAWER 2", "TOOL CABINET", "DRAWER"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["DRAWER 2", "TOOL CABINET", "DRAWER"]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["DRAWER 2", "TOOL CABINET", "DRAWER"]
+      }
+    },
+    "large": {
+      "hero": "DRAWER 2",
+      "pieces": [
+        {
+          "text": "WORKSHOP / TOOL CABINET",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "TOOL CABINET"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["DRAWER 2", "WORKSHOP / TOOL CABINET", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["DRAWER 2", "WORKSHOP / TOOL CABINET", "", "", ""]
+      }
+    }
+  },
+  "Crate (other)": {
+    "text35": ["CRATE", "WORKSHOP", ""],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["CRATE", "WORKSHOP", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["CRATE", "WORKSHOP", ""]
+      }
+    },
+    "large": {
+      "hero": "CRATE",
+      "pieces": [
+        {
+          "text": "WORKSHOP",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["CRATE", "WORKSHOP", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["CRATE", "WORKSHOP", "", "", ""]
+      }
+    }
+  },
+  "Box 9 (box)": {
+    "text35": ["BOX 9", "WORKSHOP / SHELF A", "BOX"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 9", "WORKSHOP / SHELF A", "BOX"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 9", "WORKSHOP / SHEL..", "BOX"]
+      }
+    },
+    "large": {
+      "hero": "BOX 9",
+      "pieces": [
+        {
+          "text": "WORKSHOP / SHELF A",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "SHELF A"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 9", "WORKSHOP / SHELF A", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 9", "WORKSHOP / SHELF A", "", "", ""]
+      }
+    }
+  },
+  "Box 01 (box)": {
+    "text35": ["BOX 01", "WORKSHOP / SHELF A", "ORGANISER 6×4"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 01", "WORKSHOP / SHELF A", "ORGANISER 6x4"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 01", "WORKSHOP / SHEL..", "ORGANISER 6x4"]
+      }
+    },
+    "large": {
+      "hero": "BOX 01",
+      "pieces": [
+        {
+          "text": "WORKSHOP / SHELF A",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "SHELF A"]
+        },
+        {
+          "text": "ORGANISER 6×4",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 01", "WORKSHOP / SHELF A", "ORGANISER 6x4", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 01", "WORKSHOP / SHELF A", "ORGANISER 6x4", "", ""]
+      }
+    }
+  },
+  "A1 (compartment)": {
+    "text35": ["A1", "SHELF A / BOX 01", "COMPARTMENT"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["A1", "SHELF A / BOX 01", "COMPARTMENT"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["A1", "SHELF A / BOX 01", "COMPARTMENT"]
+      }
+    },
+    "large": {
+      "hero": "A1",
+      "pieces": [
+        {
+          "text": "WORKSHOP / SHELF A / BOX 01",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "SHELF A", "BOX 01"]
+        },
+        {
+          "text": "COMPARTMENT",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["A1", "WORKSHOP / SHELF A / BOX 01", "COMPARTMENT", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["A1", "WORKSHOP / SHELF A / BOX 01", "COMPARTMENT", "", ""]
+      }
+    }
+  },
+  "Drawer 5 (drawer)": {
+    "text35": ["DRAWER 5", "TOOL CABINET", "GRID 9×6"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["DRAWER 5", "TOOL CABINET", "GRID 9x6"]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["DRAWER 5", "TOOL CABINET", "GRID 9x6"]
+      }
+    },
+    "large": {
+      "hero": "DRAWER 5",
+      "pieces": [
+        {
+          "text": "WORKSHOP / TOOL CABINET",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "TOOL CABINET"]
+        },
+        {
+          "text": "GRID 9×6",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["DRAWER 5", "WORKSHOP / TOOL CABINET", "GRID 9x6", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["DRAWER 5", "WORKSHOP / TOOL CABINET", "GRID 9x6", "", ""]
+      }
+    }
+  },
+  "Bin 1 (box)": {
+    "text35": ["BIN 1", "DRAWER 5", "BIN 1×5 6U"],
+    "advice": "Stick it on the bin's label tab, where you see it from above, or on the front wall of a bin 3U or taller.",
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BIN 1", "DRAWER 5", "BIN 1x5 6U"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BIN 1", "DRAWER 5", "BIN 1x5 6U"]
+      }
+    },
+    "large": {
+      "hero": "BIN 1",
+      "pieces": [
+        {
+          "text": "WORKSHOP / TOOL CABINET / DRAWER 5",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "TOOL CABINET", "DRAWER 5"]
+        },
+        {
+          "text": "BIN 1×5 6U",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": [
+          "BIN 1",
+          "WORKSHOP / TOOL CABINET /",
+          "DRAWER 5",
+          "BIN 1x5 6U",
+          ""
+        ]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": [
+          "BIN 1",
+          "WORKSHOP / TOOL CABINET /",
+          "DRAWER 5",
+          "BIN 1x5 6U",
+          ""
+        ]
+      }
+    }
+  },
+  "Loft (other)": {
+    "text35": ["LOFT", "", ""],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["LOFT", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["LOFT", "", ""]
+      }
+    },
+    "large": {
+      "hero": "LOFT",
+      "pieces": []
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["LOFT", "", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["LOFT", "", "", "", ""]
+      }
+    }
+  },
+  "Workshop (room) with notes": {
+    "text35": ["WORKSHOP", "", "ROOM"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["WORKSHOP", "", "ROOM"]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["WORKSHOP", "", "ROOM"]
+      }
+    },
+    "large": {
+      "hero": "WORKSHOP",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "ROOM",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["WORKSHOP", "HEX & TORX", "ROOM", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["WORKSHOP", "HEX & TORX", "ROOM", "", ""]
+      }
+    }
+  },
+  "Shelf A (shelf) with notes": {
+    "text35": ["SHELF A", "WORKSHOP", "SHELF"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["SHELF A", "WORKSHOP", "SHELF"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["SHELF A", "WORKSHOP", "SHELF"]
+      }
+    },
+    "large": {
+      "hero": "SHELF A",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["SHELF A", "HEX & TORX", "WORKSHOP", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["SHELF A", "HEX & TORX", "WORKSHOP", "", ""]
+      }
+    }
+  },
+  "Tool cabinet (cabinet) with notes": {
+    "text35": ["TOOL CABINET", "WORKSHOP", "CABINET"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "C",
+        "lines": ["TOOL CABINET", "WORKSHOP", "CABINET"]
+      },
+      "0.6": {
+        "tier": "C",
+        "lines": ["TOOL CABINET", "WORKSHOP", "CABINET"]
+      }
+    },
+    "large": {
+      "hero": "TOOL CABINET",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP"]
+        },
+        {
+          "text": "CABINET",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["TOOL CABINET", "HEX & TORX", "WORKSHOP", "CABINET", ""]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["TOOL CABINET", "HEX & TORX", "WORKSHOP", "CABINET", ""]
+      }
+    }
+  },
+  "Drawer 2 (drawer) with notes": {
+    "text35": ["DRAWER 2", "TOOL CABINET", "DRAWER"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["DRAWER 2", "TOOL CABINET", "DRAWER"]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["DRAWER 2", "TOOL CABINET", "DRAWER"]
+      }
+    },
+    "large": {
+      "hero": "DRAWER 2",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP / TOOL CABINET",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "TOOL CABINET"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["DRAWER 2", "HEX & TORX", "WORKSHOP /", "TOOL CABINET", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["DRAWER 2", "HEX & TORX", "WORKSHOP /", "TOOL CABINET", ""]
+      }
+    }
+  },
+  "Crate (other) with notes": {
+    "text35": ["CRATE", "WORKSHOP", ""],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["CRATE", "WORKSHOP", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["CRATE", "WORKSHOP", ""]
+      }
+    },
+    "large": {
+      "hero": "CRATE",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["CRATE", "HEX & TORX", "WORKSHOP", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["CRATE", "HEX & TORX", "WORKSHOP", "", ""]
+      }
+    }
+  },
+  "Box 9 (box) with notes": {
+    "text35": ["BOX 9", "WORKSHOP / SHELF A", "BOX"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 9", "WORKSHOP / SHELF A", "BOX"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 9", "WORKSHOP / SHEL..", "BOX"]
+      }
+    },
+    "large": {
+      "hero": "BOX 9",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP / SHELF A",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "SHELF A"]
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 9", "HEX & TORX", "WORKSHOP /", "SHELF A", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 9", "HEX & TORX", "WORKSHOP /", "SHELF A", ""]
+      }
+    }
+  },
+  "Box 01 (box) with notes": {
+    "text35": ["BOX 01", "WORKSHOP / SHELF A", "ORGANISER 6×4"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BOX 01", "WORKSHOP / SHELF A", "ORGANISER 6x4"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BOX 01", "WORKSHOP / SHEL..", "ORGANISER 6x4"]
+      }
+    },
+    "large": {
+      "hero": "BOX 01",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP / SHELF A",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "SHELF A"]
+        },
+        {
+          "text": "ORGANISER 6×4",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": [
+          "BOX 01",
+          "HEX & TORX",
+          "WORKSHOP /",
+          "SHELF A",
+          "ORGANISER 6x4"
+        ]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": [
+          "BOX 01",
+          "HEX & TORX",
+          "WORKSHOP /",
+          "SHELF A",
+          "ORGANISER 6x4"
+        ]
+      }
+    }
+  },
+  "A1 (compartment) with notes": {
+    "text35": ["A1", "SHELF A / BOX 01", "COMPARTMENT"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["A1", "SHELF A / BOX 01", "COMPARTMENT"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["A1", "SHELF A / BOX 01", "COMPARTMENT"]
+      }
+    },
+    "large": {
+      "hero": "A1",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP / SHELF A / BOX 01",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "SHELF A", "BOX 01"]
+        },
+        {
+          "text": "COMPARTMENT",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["A1", "HEX & TORX", "WORKSHOP /", "SHELF A /", "BOX 01"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["A1", "HEX & TORX", "WORKSHOP /", "SHELF A /", "BOX 01"]
+      }
+    }
+  },
+  "Drawer 5 (drawer) with notes": {
+    "text35": ["DRAWER 5", "TOOL CABINET", "GRID 9×6"],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "B",
+        "lines": ["DRAWER 5", "TOOL CABINET", "GRID 9x6"]
+      },
+      "0.6": {
+        "tier": "B",
+        "lines": ["DRAWER 5", "TOOL CABINET", "GRID 9x6"]
+      }
+    },
+    "large": {
+      "hero": "DRAWER 5",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP / TOOL CABINET",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "TOOL CABINET"]
+        },
+        {
+          "text": "GRID 9×6",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": [
+          "DRAWER 5",
+          "HEX & TORX",
+          "WORKSHOP /",
+          "TOOL CABINET",
+          "GRID 9x6"
+        ]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": [
+          "DRAWER 5",
+          "HEX & TORX",
+          "WORKSHOP /",
+          "TOOL CABINET",
+          "GRID 9x6"
+        ]
+      }
+    }
+  },
+  "Bin 1 (box) with notes": {
+    "text35": ["BIN 1", "DRAWER 5", "BIN 1×5 6U"],
+    "advice": "Stick it on the bin's label tab, where you see it from above, or on the front wall of a bin 3U or taller.",
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["BIN 1", "DRAWER 5", "BIN 1x5 6U"]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["BIN 1", "DRAWER 5", "BIN 1x5 6U"]
+      }
+    },
+    "large": {
+      "hero": "BIN 1",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        },
+        {
+          "text": "WORKSHOP / TOOL CABINET / DRAWER 5",
+          "maxLines": 3,
+          "required": true,
+          "path": ["WORKSHOP", "TOOL CABINET", "DRAWER 5"]
+        },
+        {
+          "text": "BIN 1×5 6U",
+          "maxLines": 1,
+          "required": false
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": [
+          "BIN 1",
+          "HEX & TORX",
+          "WORKSHOP /",
+          "TOOL CABINET /",
+          "DRAWER 5"
+        ]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": [
+          "BIN 1",
+          "HEX & TORX",
+          "WORKSHOP /",
+          "TOOL CABINET /",
+          "DRAWER 5"
+        ]
+      }
+    }
+  },
+  "Loft (other) with notes": {
+    "text35": ["LOFT", "", ""],
+    "advice": null,
+    "fit35": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["LOFT", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["LOFT", "", ""]
+      }
+    },
+    "large": {
+      "hero": "LOFT",
+      "pieces": [
+        {
+          "text": "HEX & TORX",
+          "maxLines": 3,
+          "required": true
+        }
+      ]
+    },
+    "fit50": {
+      "0.56": {
+        "tier": "A",
+        "lines": ["LOFT", "HEX & TORX", "", "", ""]
+      },
+      "0.6": {
+        "tier": "A",
+        "lines": ["LOFT", "HEX & TORX", "", "", ""]
+      }
+    }
+  }
+}

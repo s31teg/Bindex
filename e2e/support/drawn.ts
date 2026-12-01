@@ -86,6 +86,77 @@ export async function drawnDrawerBytes(
     .toBuffer();
 }
 
+/**
+ * A drawn picture of an open bag with what it holds, for the specs and the
+ * README picture that give a bag (a place of kind `bag`) a photo (design-spec
+ * amendment 44). Never a photograph: variant 1 is coiled cables, an SD card and
+ * a card reader; variant 2 is two chargers and a cable. The two differ in
+ * bytes, as the server refuses one picture for two places. It carries the word
+ * "illustration". The shapes alone, without the `<svg>` around them, are
+ * `bagInner` (the boards draw them as the stand-in of a photo).
+ */
+export function bagInner(variant: 1 | 2 = 1): string {
+  const coil = (cx: number, cy: number, r: number, color: string) =>
+    [r, r * 0.74, r * 0.48, r * 0.24]
+      .map(
+        (radius) =>
+          `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="none" stroke="${color}" stroke-width="14"/>`,
+      )
+      .join("");
+  const bag = `<rect width="1200" height="900" fill="${variant === 1 ? "#d9d6cf" : "#d2d6d9"}"/>
+<path d="M170 150 H1030 L1070 800 Q600 850 130 800 Z" fill="#f4f6f8" stroke="#9aa3ad" stroke-width="6"/>
+<path d="M170 215 H1030" stroke="#c4cad1" stroke-width="4" stroke-dasharray="18 12"/>
+<rect x="210" y="160" width="780" height="34" fill="#e6eaee"/>`;
+  const things =
+    variant === 1
+      ? `${coil(380, 470, 120, "#3a4350")}${coil(640, 560, 100, "#2f6f9f")}
+<rect x="800" y="330" width="150" height="190" rx="12" fill="#2a2f36"/><rect x="822" y="350" width="106" height="14" fill="#c98f6b"/><rect x="830" y="380" width="22" height="40" fill="#e9c46a"/><rect x="866" y="380" width="22" height="40" fill="#e9c46a"/><rect x="902" y="380" width="22" height="40" fill="#e9c46a"/>
+<path d="M740 620 h170 v110 h-120 l-50 -50 z" fill="#5b6572"/><rect x="765" y="650" width="120" height="24" fill="#9fb0c4"/>`
+      : `<rect x="250" y="330" width="260" height="190" rx="22" fill="#3a4350"/><rect x="280" y="360" width="110" height="16" rx="8" fill="#9fb0c4"/><rect x="510" y="400" width="90" height="26" fill="#9fb0c4"/>
+<rect x="640" y="400" width="300" height="220" rx="22" fill="#5b6572"/><rect x="680" y="440" width="150" height="16" rx="8" fill="#c9d3de"/><rect x="940" y="480" width="70" height="24" fill="#c9d3de"/>
+<path d="M300 700 Q500 620 700 710 T980 690" fill="none" stroke="#2f6f9f" stroke-width="16"/>`;
+  return `${bag}${things}<text x="1130" y="880" font-family="Helvetica, Arial, sans-serif" font-size="30" fill="#4b525c" text-anchor="end">illustration</text>`;
+}
+
+/** The drawing of an open bag as bytes (a JPEG, 1200 x 900). */
+export async function drawnBagBytes(variant: 1 | 2 = 1): Promise<Buffer> {
+  return sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">${bagInner(variant)}</svg>`,
+    ),
+  )
+    .jpeg({ quality: 88 })
+    .toBuffer();
+}
+
+/** Makes the drawing of an open bag the photo of a place (as `putDrawnPhoto` does for a drawer). */
+export async function putDrawnBagPhoto(
+  page: PageApi,
+  baseURL: string,
+  locationId: string,
+  variant: 1 | 2 = 1,
+): Promise<string> {
+  const response = await page.request.post("/api/v1/photos", {
+    multipart: {
+      file: {
+        name: "bag.jpg",
+        mimeType: "image/jpeg",
+        buffer: await drawnBagBytes(variant),
+      },
+      kind: "location",
+      locationId,
+      replace: "true",
+    },
+    headers: { origin: baseURL },
+  });
+  if (!response.ok()) {
+    throw new Error(
+      `POST /api/v1/photos: ${response.status()} ${await response.text()}`,
+    );
+  }
+  return ((await response.json()) as { id: string }).id;
+}
+
 // -- giving a place its loose contents through the API -------------------------------------
 
 /**

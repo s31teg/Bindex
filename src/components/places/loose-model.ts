@@ -200,6 +200,12 @@ export function controlsFor(
   vision: VisionState,
   options: {
     allSecondary?: boolean;
+    /**
+     * The card leads its page and is empty (a bag's page, amendment 44): "Take
+     * photo" is the page's one primary in the state `nothing`. Other states are
+     * as they were; `allSecondary` still wins.
+     */
+    lead?: boolean;
     transient?: Transient;
   } = {},
 ): Controls {
@@ -214,7 +220,10 @@ export function controlsFor(
   switch (state) {
     case "nothing":
       return {
-        buttons: [make("take", "secondary"), make("type", "secondary")],
+        buttons: [
+          make("take", options.lead ? "primary" : "secondary"),
+          make("type", "secondary"),
+        ],
         links: ["choose"],
       };
     case "uploading": {

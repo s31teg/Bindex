@@ -140,6 +140,118 @@ describe("POST /locations", () => {
   });
 });
 
+describe("POST /locations: storage boxes and bags", () => {
+  const create = (body: unknown) =>
+    api.call(collection.POST, { method: "POST", path: "/locations", body });
+
+  it("takes the kinds storage_box and bag, and a bag goes in a storage box", async () => {
+    const room = await makeRoom();
+    const box = await create({
+      parentId: room.id,
+      kind: "storage_box",
+      name: "Box 07",
+      notes: "Cables and cards",
+    });
+    expect(box.status, JSON.stringify(box.body)).toBe(201);
+    expect(box.body).toMatchObject({
+      kind: "storage_box",
+      parentId: room.id,
+      notes: "Cables and cards",
+      code: expect.stringMatching(/^[0-9A-Z]{6}$/),
+    });
+    const bag = await create({
+      parentId: box.body.code,
+      kind: "bag",
+      name: "Bag 1",
+    });
+    expect(bag.status, JSON.stringify(bag.body)).toBe(201);
+    expect(bag.body).toMatchObject({
+      kind: "bag",
+      parentId: box.body.id,
+      sort: 0,
+    });
+    const next = await create({
+      parentId: box.body.id,
+      kind: "bag",
+      name: "Bag 2",
+    });
+    expect(next.body.sort).toBe(1);
+    const given = await create({
+      parentId: box.body.id,
+      kind: "bag",
+      name: "Bag 3",
+      sort: 9,
+    });
+    expect(given.body.sort).toBe(9);
+  });
+
+  it("refuses a place in a bag and a storage box in a storage box, with the sentences", async () => {
+    const box = await create({ kind: "storage_box", name: "Box 07" });
+    const bag = await create({
+      parentId: box.body.id,
+      kind: "bag",
+      name: "Bag 3",
+    });
+    const inBag = await create({
+      parentId: bag.body.id,
+      kind: "shelf",
+      name: "Shelf A",
+    });
+    expect(inBag.status).toBe(400);
+    expect(inBag.body.error.message).toBe(
+      '"Bag 3" is a bag; it holds things, not other places',
+    );
+    const boxInBox = await create({
+      parentId: box.body.code,
+      kind: "storage_box",
+      name: "Box 08",
+    });
+    expect(boxInBox.status).toBe(400);
+    expect(boxInBox.body.error.message).toBe(
+      '"Box 07" is a storage box; another storage box does not go inside it',
+    );
+    const organiserInBag = await api.call(boxes.POST, {
+      method: "POST",
+      path: "/locations/boxes",
+      body: { parentId: bag.body.id, name: "Organiser", rows: 1, cols: 1 },
+    });
+    expect(organiserInBag.status).toBe(400);
+    expect(organiserInBag.body.error.message).toBe(
+      '"Bag 3" is a bag; it holds things, not other places',
+    );
+  });
+
+  it("a move into a storage box answers the place with the last sort, and a move out takes sort 0", async () => {
+    const box = await create({ kind: "storage_box", name: "Box 07" });
+    await create({ parentId: box.body.id, kind: "bag", name: "Bag 1" });
+    await create({ parentId: box.body.id, kind: "bag", name: "Bag 2" });
+    const shelf = await create({ kind: "shelf", name: "Shelf A" });
+    const stray = await create({
+      parentId: shelf.body.id,
+      kind: "bag",
+      name: "Bag 9",
+      sort: 4,
+    });
+    const moved = await post(move.POST, stray.body.id, {
+      parentId: box.body.id,
+    });
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+    expect(moved.body).toMatchObject({ parentId: box.body.id, sort: 2 });
+    const out = await post(move.POST, stray.body.code, {
+      parentId: shelf.body.code,
+    });
+    expect(out.body).toMatchObject({ parentId: shelf.body.id, sort: 0 });
+    const other = await create({ kind: "shelf", name: "Shelf B" });
+    const refused = await post(move.POST, other.body.id, {
+      parentId: stray.body.id,
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toBe(
+      '"Bag 9" is a bag; it holds things, not other places',
+    );
+  });
+});
+
 describe("POST /locations/boxes", () => {
   it("creates a box with one compartment per cell", async () => {
     const room = await makeRoom();

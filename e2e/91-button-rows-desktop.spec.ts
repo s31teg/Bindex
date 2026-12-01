@@ -4,6 +4,7 @@ import {
   archiveOrDelete,
   arrangeBins,
   ButtonRows,
+  bagPage,
   begin,
   binDelete,
   binPage,
@@ -25,6 +26,7 @@ import {
   runDrawer,
   scanTyped,
   severalPrinters,
+  storageBox,
   wayForwardScreens,
 } from "./support/button-rows-states";
 import { expect, test } from "./support/test";
@@ -89,6 +91,11 @@ const groups = [
     looseDrawer,
   ],
   ["Inventory with a place found by its Loose contents", looseInventory],
+  [
+    "a storage box: its page, Add bags, and Labels for the box with large labels off and on",
+    storageBox,
+  ],
+  ["a bag's page: Take photo, its label sheet, Edit and Delete", bagPage],
 ] as const;
 
 for (const [name, states] of groups as readonly Group[]) {

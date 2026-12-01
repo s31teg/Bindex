@@ -1,3 +1,4 @@
+import { Printer, ShoppingBag } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
@@ -33,6 +34,24 @@ describe("place actions", () => {
     expect(PLACE_ACTIONS["print-box"].label).toBe("Print box label");
     expect(PLACE_ACTIONS["add-grid"].label).toBe("Add a grid");
     expect(PLACE_ACTIONS.print.label).toBe("Print place label");
+  });
+
+  it("has the three actions of a storage box and a bag, each with its icon and its measured fit", () => {
+    expect(PLACE_ACTIONS["add-bags"].label).toBe("Add bags");
+    expect(PLACE_ACTIONS["add-bags"].icon).toBe(ShoppingBag);
+    expect(PLACE_ACTIONS["print-set"].label).toBe("Print labels");
+    expect(PLACE_ACTIONS["print-set"].icon).toBe(Printer);
+    expect(PLACE_ACTIONS["print-bag"].label).toBe("Print bag label");
+    expect(PLACE_ACTIONS["print-bag"].icon).toBe(Printer);
+    // Measured in the real page (the comment above the fits says how): "Add bags"
+    // fits one column at 320 px, "Print labels" needs a 360 px phone's column and
+    // "Print bag label" spans both, as "Print box label" does.
+    expect(PLACE_ACTIONS["add-bags"].fit).toBe("half");
+    expect(PLACE_ACTIONS["print-set"].fit).toBe("wide");
+    expect(PLACE_ACTIONS["print-bag"].fit).toBe("full");
+    expect(placeActionClass("add-bags")).not.toContain("col-span-2");
+    expect(placeActionClass("print-set")).toContain("max-[359px]:col-span-2");
+    expect(placeActionClass("print-bag")).toMatch(/(^| )col-span-2/);
   });
 
   it("is a two-column grid on a phone and a wrapping row from 640 px", () => {

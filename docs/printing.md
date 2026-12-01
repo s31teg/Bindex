@@ -13,6 +13,7 @@ Bindex prints a 35 x 15 mm label for an item or a place on a Zebra ZD420d (and, 
 - [What Bindex sends](#what-bindex-sends)
 - [Stored formats](#stored-formats)
 - [Two label sizes](#two-label-sizes)
+- [A storage box and its bags](#a-storage-box-and-its-bags)
 - [The control panel, button by button](#the-control-panel-button-by-button)
 - [Characters and the glyph test](#characters-and-the-glyph-test)
 - [Printing from the browser](#printing-from-the-browser)
@@ -37,6 +38,8 @@ The three text lines, all upper case:
 | Part | Spec, for example `M3×5×4`. A part with no spec shows its name here. | Name | Material, then the quantity for a bagged part: `BRASS  20 PCS` |
 | Place | Name, for example `BOX 03` | The tail of its path, for example `OFFICE / SHELF A` | What it is: `ORGANISER 6×4` for a box (columns × rows), `GRID 9×6` for a drawer, shelf or other place with a Gridfinity grid (units across × front to back, `GRID 9.5×6` with a half unit), `BIN 1×5 6U` for a bin (its size, then its height when one is recorded), or `CABINET`, `DRAWER`, `SHELF` and so on. A bin's third line holds 13 characters: when `BIN <size> <height>` is longer, `BIN ` is left out, and then the height. The 50 × 40 mm label prints the whole text. A `×` prints as `x` unless the printer is set to print `×`, as every size on a label does |
 | Tool | Name, wrapped over two lines at a word boundary | (second half of the name) | The spec, else the brand, else the category (the spec tells two calipers or wrenches apart) |
+
+A storage box's or a bag's 35 x 15 mm label prints its description (the first line of its notes) on the second line and leaves the third empty: `BAG 1` / `USB CABLES`. With no description it prints like any place: its path and `STORAGE BOX` or `BAG`. Every other place's label is unchanged.
 
 **A quantity appears only on a bagged part.** A part kept in a bag is bought and stored as a pack, so the label can honestly say "20 pcs". A part kept loose in a compartment changes quantity every time you take one out, so a number printed on its label would soon be wrong. The label states a quantity only when the item has a bag quantity set (the toggle "In a bag: print quantity on label" on the item and in the add flow). The bag quantity is its own value, not the stock level.
 
@@ -188,6 +191,30 @@ The roll line above the print buttons ("ZD420-203dpi has the 35 × 15 mm roll in
 7. **How many labels does a calibration feed on your ZD420?** The refusal says "a few".
 8. **Does printing in the browser at 50 × 40 mm** through the printer's driver come out at the right size?
 
+## A storage box and its bags
+
+A storage box is a place that holds bags, and a bag is a place of its own with a label, a photo and a list. (A bag here is a place. It has nothing to do with a bagged part, the item whose label states how many pieces its bag holds.) The box and every bag have a short code and a QR code like any place. The small label of a bag with a description is its name, the QR code and that one line: `BAG 1` / `USB CABLES`. A description with no character the label can print (only emoji or Chinese, say) counts as no description: the label prints the path and the kind word as a bag without one does. The box's label is 50 × 40 mm while large labels are on and 35 × 15 mm otherwise. A bag's label is always 35 × 15 mm.
+
+**One sheet for the box and its bags.** **Print labels** on a storage box's page opens the sheet "Labels for Box 07". It lists the box's own label and the label of every bag in it, in the order of the page, with the exact text each will print and what the print history says of it: *No label yet*, *Sent 30 Nov 2026*, *Printed from the browser 30 Nov 2026*, or, for a label that failed or was not confirmed, *Not sent: waiting in Labels* or *Not confirmed: waiting in Labels*. A row is ticked when it has no label yet. A label that was sent can be ticked to print it again. A label with a job waiting in Labels has no checkbox, even when a newer job of it was sent (a label printed from the bag's own page after a failed press): it is sent from Labels with Retry or Retry all. Labels claims a waiting job before it sends it, so Retry and Retry all never send the same waiting label twice. The sheet cannot stop two devices pressing it at the same moment: each press prints its ticked labels, so a label ticked on both is printed twice. The sheet never changes, cancels or retries a label that is in the queue. A single bag is printed from its own page with **Print bag label**, the same label popup as any place.
+
+Opening the sheet, reloading it or leaving it open sends nothing. Only the print button in its footer does: **Print 5 labels**. One press prints one copy of every ticked label, whatever the "Copies" default of the device is.
+
+**Sizes and rolls.** The rows are in a section for each size, 35 × 15 mm first, and one press makes one write per size. A label is only ever sent to a printer whose roll is its size, exactly as for every other label (see [Two label sizes](#two-label-sizes)), and the sheet asks the printer's roll again when you press, not when it opened:
+
+- **One printer with the 35 × 15 mm roll in (large labels on).** The bags go. The box's label waits in its own section: *This label waits: Workshop Zebra has the 35 × 15 mm roll in.* with the three steps and the two buttons of the roll refusal, and **Print it at 35 × 15 mm instead**. A label that waits is not recorded and not sent, so nothing is left in Labels for it. Swap the roll, calibrate, press **The 50 × 40 mm roll is in**, and press **Print 1 label**. The bags that went are no longer ticked; the sheet reads them as sent.
+- **One printer with the 50 × 40 mm roll in.** The box goes and the bags wait, the other way round. There is no "instead": a bag is never printed large from this sheet.
+- **Two printers, one for each size.** One press makes two writes, one to each printer, 35 × 15 mm first, and says so in one sentence: *5 labels sent: 4 of 35 × 15 mm to Workshop Zebra, 1 of 50 × 40 mm to Bench Zebra.* Nothing is swapped.
+- **Two printers, neither with the roll a size needs.** That size waits with the link to Printer settings, as everywhere else.
+- **Large labels off (the default).** The box prints small too: the sheet says *50 × 40 mm labels are turned off in Settings, Labels, so Box 07's label is 35 × 15 mm too.* and links to the switch. All five labels go in one write.
+
+If the roll or the setting changed on another device between opening the sheet and pressing print, the press does not send that size: it says *1 label of 50 × 40 mm not sent: Workshop Zebra has the 35 × 15 mm roll in.* (or *50 × 40 mm labels are turned off*), records nothing for it and still sends the other size. The sheet then loads again and shows what is true now.
+
+**The printer is off, or the connection drops.** The write fails and every label of that write is recorded as failed, as any batch is. The sheet shows the printer's own reason (*Printer at 192.0.2.10:9100 did not answer*), says the unsent labels are waiting and that nothing is sent again by itself, links to the waiting labels in Labels, and, when more than one label was in the write, adds *If some came out before it stopped, cancel those in Labels, then retry the rest.* A connection that drops half way can leave some labels printed, and only you can see the paper. The sheet reloads, the rows read *Not sent: waiting in Labels* and have no checkbox. When the printer is on again, open Labels and press Retry all (or Retry on one label). The sheet never makes a second job for a waiting label.
+
+**The roll runs out half way.** A printer that runs out of labels in the middle of a write has already taken the whole write over the connection, and port 9100 gives no acknowledgement, so Bindex records every label as sent. The sheet says so and closes. You will see fewer labels than the note says and the printer showing that it is out of labels. **This has not been seen on a real printer yet** (step 24 of the [hardware validation checklist](#hardware-validation-checklist) is how to find out on yours). The sentence below says what a printer is expected to do, not what yours does. Load a new roll and watch: the label being printed when the roll ran out may come out half printed or not at all; the printer may need a press of PAUSE or FEED after the new roll before it prints the rest; and count the labels before you press print again, so you do not print the ones that did come out. If the rest never come out, or the printer was switched off meanwhile, those labels are lost: open the sheet, tick the missing rows (a row that was sent has a checkbox) and print again. Every green note of a press of more than one label carries this as a detail line: *If fewer came out, load a new roll: the printer prints the rest. If it was switched off meanwhile, tick the missing ones and print again.* With "After printing" on "Close the popup" (the default) the sheet shows the short note first and the detail line appears when you press **Keep open** or touch the sheet before it closes.
+
+**Limits.** At most 200 ticked labels of one size per press, one copy of each. A label's text is cut to its line as every label's is: a description on the 35 × 15 mm label holds 17 characters on a printer with the glyph ratio 0.60 and 18 at 0.56 (a new printer's default), and a longer one ends in `..`. The label address must be set and a printer must be set up for the sheet to send anything: with no printer the rows show their text and state and have no checkbox, and each label can be printed from the browser from its own page.
+
 ## The control panel, button by button
 
 Settings > Printer, from the top. Everything below that talks to the printer needs the printer to be reachable.
@@ -298,5 +325,7 @@ First check that the printer has the Ethernet or Wi-Fi option. A ZD420d with USB
 22. **Browser print.** Print a label from the browser to the same printer through its driver. Pass: the same size, with no scaling surprises.
 
 23. **The first 50 × 40 mm label.** Only if you use that size. Turn on Print 50 × 40 mm labels too, load the 50 × 40 mm roll, calibrate, say the roll is in, and print a part, a box and a tool label. Work through the eight points under [Not proven on a real printer](#two-label-sizes). Pass: every label is whole inside the label, the QR scans from a hand-span, and the name is the top line. Note offsets that the large label would need.
+
+24. **A roll that runs out in the middle of a batch.** Print a storage box's labels on a roll with fewer labels left than the batch. Load a new roll and note whether the printer then prints the labels it still holds by itself, after a press of PAUSE or FEED, or not at all. Pass: the rest come out. If they do not, the line a storage box's sheet shows after a print ("If fewer came out, load a new roll …", see [A storage box and its bags](#a-storage-box-and-its-bags)) is wrong: open an issue.
 
 Finish by writing down the settings that worked (offsets, nudge, darkness, whether the character switch is on) so you can restore them on a new printer.

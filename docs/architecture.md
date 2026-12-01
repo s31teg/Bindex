@@ -98,10 +98,11 @@ src/
     db/                  schema.ts, client (pool, transaction), types
     auth/                passwords, sessions, API tokens, guards, rate limits, first-run setup, client address,
                          sign-in off (sign-in.ts, request-addresses.ts, cloudflare-access.ts, owner-password.ts)
-    services/            items, stock, locations, bins, codes, suppliers, intake, media, vision,
-                         stock-checks, availability, settings, health, store/ (supplier adapter)
+    services/            items, stock, locations, bins, bags (a storage box's bags), codes, suppliers, intake,
+                         media, vision, stock-checks, availability, settings, health, store/ (supplier adapter)
     printing/            zpl.ts (ZPL builders), zebra-client.ts (TCP), zebra-parsers.ts,
-                         printers.ts (printer rows, status, formats), status.ts, jobs.ts (print jobs)
+                         printers.ts (printer rows, status, formats), status.ts, jobs.ts (print jobs),
+                         place-labels.ts (a storage box's labels: their states, the plan and the press)
     http/                the route() wrapper, strict zod parsing, views, CSV, errors for REST
     mcp/                 server.ts, handler.ts (auth, origin, rate limit), tools/ (read, write, print)
     part-pictures/       the picture engine: models, renderer, queue, disk and memory cache (see "Pictures of parts")
@@ -247,6 +248,10 @@ Every item and location has a six-character **short code** (Crockford base32, no
 ### Loose contents
 
 A place other than a compartment can keep loose contents (design-spec amendment 42). Its photo is `locations.photo_id`, as before; its list is the row of `loose_contents` for the place: `lines` in the owner's order, `rev` for saves from two devices, the waiting suggestion of the last reading and the claim of a running one. They are not stock: nothing writes `stock` or `stock_movements` for them, so a stock check never has a line for them, and no label prints them. The services are `src/server/services/loose-contents.ts` (the list, the photo, the search, making a line an item) and `loose-reading.ts` (Read the photo). A reading is started only by `POST /locations/{id}/loose-contents/read`, which waits for the model; it is a route handler and not a server action because the client runs server actions one at a time, and a minute's reading would hold up every other action on the page. The model call is not given the request's abort signal, so a phone that locks still finds the suggestion when it comes back. The search is its own query beside `searchItems`, whose callers are unchanged; Inventory shows its places above the items.
+
+### Storage boxes and bags
+
+A storage box (kind `storage_box`) is a box with no compartments that holds bags, and a bag (kind `bag`) is a place of mixed things with its own label, photo and list (design-spec amendment 44). Both are plain places in the tree; the only new rules are that a bag holds no places and a storage box never goes inside another storage box or a bag (`assertCanContain`). A bag's number is in its name: `addBags` (`src/server/services/bags.ts`) names new bags `Bag <n>` from one more than the highest such name in the box and in the same request, under the box's row lock, and puts them last by `sort`, so every list that orders by `sort` shows them in number order; a place that leaves a storage box gets `sort` 0. Their description is the first line of the notes, as for every place; on their 35 × 15 mm label it takes the second line and the third is left empty (`labelDataFor`). `src/server/printing/place-labels.ts` reads a place's label state from `label_print_jobs` (no column records it), prints a box's labels with one `printLabels` call per size, so a size no printer holds is never recorded or sent, and never changes a row it did not create: a waiting label is sent from Labels. The press answers `recorded`, the places it recorded a job for (sent or failed, not "really came out"), and the sheet unticks them. The only schema change is the kind's check (0006).
 
 ### Categories
 

@@ -501,6 +501,34 @@ describe("the drawer's own card", () => {
   });
 });
 
+describe("a card that leads its page, and a quiet one (a bag's page, a storage box's page)", () => {
+  it("lead: an empty card has Take photo as its one primary", () => {
+    const html = render(empty, "on", { lead: true });
+    expect(buttonNames(html)).toEqual(["Take photo", "Type a list"]);
+    expect(primaries(html)).toBe(1);
+    expect(html).toMatch(
+      /border-accent bg-accent text-on-accent[^>]*>(?:<[^>]+>)*[^<]*(?:<[^>]+>)*Take photo/,
+    );
+  });
+
+  it("lead does not change a card that holds something", () => {
+    expect(primaries(render(withPhoto, "on", { lead: true }))).toBe(
+      primaries(render(withPhoto)),
+    );
+  });
+
+  it("quiet: every button is secondary, whatever the state, and it wins over lead", () => {
+    expect(primaries(render(empty, "on", { quiet: true }))).toBe(0);
+    expect(primaries(render(empty, "on", { quiet: true, lead: true }))).toBe(0);
+    expect(primaries(render(withPhoto, "on", { quiet: true }))).toBe(0);
+    expect(primaries(render(withPhoto, "off", { quiet: true }))).toBe(0);
+  });
+
+  it("without either, an empty card has no primary, as before", () => {
+    expect(primaries(render(empty))).toBe(0);
+  });
+});
+
 describe("the bin-card variant", () => {
   const bin = (contents: LooseCardData, vision: VisionState = "on") =>
     render(contents, vision, { variant: "bin-card" });

@@ -6,7 +6,9 @@ import {
   calibrateForRollHandler,
   cancelJobHandler,
   finishJobsHandler,
+  loadBoxLabelsHandler,
   loadLabelBlockHandler,
+  printBoxLabelsHandler,
   printLabelHandler,
   recordBrowserPrintHandler,
   retryAllHandler,
@@ -18,7 +20,9 @@ import {
   calibrateForRollSchema,
   finishJobsSchema,
   jobIdSchema,
+  loadBoxLabelsSchema,
   loadLabelBlockSchema,
+  printBoxLabelsSchema,
   printLabelSchema,
   recordBrowserPrintSchema,
   retryAllSchema,
@@ -81,4 +85,19 @@ export async function setRollAction(input: unknown) {
 /** Calibrate (~JC) from the roll refusal in a label popup. */
 export async function calibrateForRollAction(input: unknown) {
   return runAction(calibrateForRollSchema, input, calibrateForRollHandler);
+}
+
+/**
+ * The plan of the sheet "Labels for Box 07". Sends nothing and records
+ * nothing (a place with no short code is given one, as a preview does).
+ */
+export async function loadBoxLabelsAction(input: unknown) {
+  return runAction(loadBoxLabelsSchema, input, loadBoxLabelsHandler);
+}
+
+/** "Print N labels" in the sheet: the ticked labels of a storage box and its places. */
+export async function printBoxLabelsAction(input: unknown) {
+  return changed(
+    await runAction(printBoxLabelsSchema, input, printBoxLabelsHandler),
+  );
 }

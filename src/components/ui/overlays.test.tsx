@@ -78,6 +78,33 @@ describe("BottomSheet", () => {
     expect(withFooter).toContain('data-modal-footer=""');
   });
 
+  it("keeps its footer in view only when asked: sticky to the bottom edge, with room under what is scrolled to", () => {
+    const footer = <button type="button">Cancel</button>;
+    const plain = render(
+      <BottomSheet
+        open={false}
+        onClose={() => {}}
+        title="Found it"
+        footer={footer}
+      />,
+    );
+    expect(plain).not.toContain("sticky");
+    expect(plain).not.toContain("scroll-pb-28");
+    const sticky = render(
+      <BottomSheet
+        open={false}
+        onClose={() => {}}
+        title="Found it"
+        footer={footer}
+        stickyFooter
+      />,
+    );
+    expect(sticky).toMatch(
+      /data-modal-footer="" class="[^"]*\bsticky bottom-0\b/,
+    );
+    expect(sticky).toContain("scroll-pb-28");
+  });
+
   it("has a Close button of 44 px and pads for the safe area", () => {
     expect(html).toContain('aria-label="Close"');
     expect(html).toContain("size-11");

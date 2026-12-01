@@ -35,6 +35,46 @@ Migrations are numbered files in `drizzle/` plus a journal and one snapshot per 
 
 There is no index beyond the key and no generated column on purpose. A search reads at most a few hundred rows of at most 50 short lines, and a match must be decided line by line (a place whose "Power drill" and "Bank cards" are on two lines is not a "power bank"), which no index over the whole list can answer. If one is ever needed, an expression index can be added in a migration of its own, on a table that is then still small.
 
+## Widening a list of values (0006)
+
+`0006_storage_boxes_and_bags.sql` allows two more kinds of place, `storage_box` and `bag` (design-spec amendment 44). `locations.kind` is text with a check built from `LOCATION_KINDS` (`src/lib/domain.ts`), so a new kind is a new check and no column. The file is two statements:
+
+```sql
+ALTER TABLE "locations" DROP CONSTRAINT "locations_kind_check";--> statement-breakpoint
+ALTER TABLE "locations" ADD CONSTRAINT "locations_kind_check" CHECK ("locations"."kind" in ('room', 'cabinet', 'drawer', 'shelf', 'box', 'compartment', 'other', 'storage_box', 'bag'));
+```
+
+It is made by appending the kinds to `LOCATION_KINDS`, running `npm run db:generate -- --name=storage_boxes_and_bags`, reading the SQL, running `npx biome format --write drizzle` (drizzle-kit writes `drizzle/meta/_journal.json` and the new snapshot without a final newline, and Biome fails on them) and running `npm run db:generate` again, which must say "No schema changes". `src/server/db/schema.ts` does not change: it builds the check from the list. Add the next widened list the same way.
+
+It is safe to apply to a database that holds data, for these reasons:
+
+- The new list contains the old one, so every existing row passes the new check, and it does not need `NOT VALID` (that is for a check that existing rows could fail, as "Adding a column to a live table" says).
+- No column, no default, no rewrite and no backfill. Both statements take an `ACCESS EXCLUSIVE` lock on `locations`, held to the end of the migration's transaction; the second validates every row with one scan of the table, which holds a few hundred or a few thousand rows.
+- It was checked by hand on PostgreSQL 14.24, as follows. A database was migrated with the `drizzle` folder as it was before 0006 and filled with the demo data (`seed-demo`) and one row each of `loose_contents` and `photos`. Then this folder's migrate said "applied 1 migration(s)", between two log lines 8 ms apart. The counts were the same before and after (69 places, 12 items, 12 stock rows, 13 stock movements, 1 photo, 1 loose contents), `relfilenode` of `locations` was the same (no rewrite), the check was `convalidated`, an insert of kind `bag` under a room worked and one of kind `sack` was refused by `locations_kind_check`. The older folder's migrate then said "nothing to apply: the database is up to date" and exited 0. An earlier run of the two statements on a database with rows took 5 ms. No test repeats the by-hand run; `src/server/db/constraints.test.ts` holds the check itself, on PGlite and on a real server.
+- The `migrate` service runs before the app starts (`condition: service_completed_successfully` in `docker-compose.yml`), so no request waits on the lock, and Drizzle's migrator applies every pending migration in one transaction: between the two statements nobody can write, and a failure leaves the old check in place.
+- Both statements exist on PostgreSQL 14 and on PGlite.
+- Take a backup first, as `docs/deployment.md` says for every update.
+
+### What an older image does on the upgraded database
+
+Its `migrate` says "nothing to apply" and exits 0, the app starts and `/api/health` answers. Until a storage box or a bag exists nothing differs. Once one exists:
+
+- the Places screen, every place page (on a phone as on a desktop: a place page's Move picker and the desktop tree draw every kind, so every place has the error page, not only the storage box and its bags), every place picker, and scanning or opening a place's code (`/i/<code>`) show the error page "Something went wrong", because the image has no icon for the kind;
+- Inventory, items, scanning an item, Labels and stock checks keep working; Inventory still lists a bag, by a line of its list (Loose contents), and names its place as "Box 07 / Bag 1";
+- MCP `list_locations` fails as a whole, and `get_location_contents` and `search_parts` fail whenever their answer names a new kind, because outputs are checked against the closed list of kinds;
+- `POST /locations` refuses the new kinds (400);
+- a storage box's or a bag's 35 × 15 mm label prints its path on the second line (not its description) and nothing on the third.
+
+### The way back
+
+Take a backup, then, before starting the older image, change the two kinds to the one the older image knows:
+
+```sql
+UPDATE locations SET kind = 'other' WHERE kind IN ('storage_box', 'bag');
+```
+
+The widened check accepts `other`, the older image draws these places as "Place", and nothing else is lost: names, codes, printed labels, photos, lists and stock. Going forward again later needs nothing undone; the places stay "Place" and can be made again as storage boxes and bags (a place's kind never changes).
+
 ## The stock ledger
 
 `0002_ledger_trigger_and_drift_view.sql` holds the trigger that keeps `stock` equal to the sum of `stock_movements`:
@@ -47,6 +87,7 @@ There is no index beyond the key and no generated column on purpose. A search re
 ## Constraints a service must still enforce
 
 - `locations`: cell indices are non-negative and a compartment must have a parent (database checks). An organiser box counts compartments, one cell each. The same columns serve a second kind of grid: a drawer, shelf or other place with a grid (a bin grid, made by `addGrid` in `src/server/services/bins.ts`) counts its grid and the positions and spans of its children in cells of 21 mm, half a Gridfinity unit, so a 9 × 6 drawer stores 18 × 12. The database cannot tell the two apart: `cellsPerUnit` in `src/lib/grid.ts` decides by kind, and a place's kind never changes. Whether a cell lies inside its box's grid and whether spans overlap are for the locations service to check, and for a bin grid the bins service (`arrangeBins`, which checks every bin inside the grid and no two over one cell after all its changes, under the tree lock; `locations_compartment_cell_uq` is only the last guard and a violation there is answered "That place on the grid is taken now; try again."); so is that `row_idx` and `col_idx` are set together (the database checks that only for compartments: every bin service writes both or neither, and a test reads them back). `height_units` is checked by the database (a box only, 1 to 30). A merge hides compartments with `archived_at` set to the database's `now()`, the same time as the merge's stock movements; nothing else archives a compartment, because a split finds a merge's cells by that time.
+- `locations` of kind `storage_box` and `bag` (migration 0006): the database holds only the list of kinds. The services hold the rest. A bag holds no places, and a storage box never goes inside a storage box or a bag (`assertCanContain` in `src/server/services/locations.ts`, for create, `createBox` and move alike). A storage box and a bag never get a grid (`FLAT_KINDS` in `src/server/services/bins.ts` leaves them out) or a height (`locations_height_units_check` allows a height only on `box`). A place's kind never changes. A place created in or moved into a storage box without a given `sort` takes one more than the highest `sort` among that box's places, and a place moved out of a storage box into a place that is not one (or to the top level) takes `sort` 0. A storage box's or a bag's description is the first line of its notes, at most 60 characters when typed in the add sheets.
 - `loose_contents` (the loose contents of a place, `src/server/services/loose-contents.ts`): the database holds only the counts (at most 50 `lines`, at most 25 `suggested`), the three notes and `rev >= 0`. The service holds the rest: each line is cleaned (`cleanLooseLine` in `src/lib/loose.ts`) and is 1 to 80 characters; no two lines are equal by `looseKey` (JavaScript lower case after NFKC, never SQL `lower()`, which follows `LC_CTYPE`: the reason `bindex_spec_norm` lower-cases ASCII only); a compartment has no row; an archived place and a place inside an archived one are not changed; and `rev` is bumped under the row's lock by every change of `lines`. A stale `rev` is refused, not merged. The waiting suggestion is never the list: it is not searched and not counted, and it is shown only while `suggested_photo_id` is the place's photo.
 - `supplier_links.is_primary` defaults to `false`, and at most one link per item may be primary. The suppliers service makes an item's first link primary and moves the flag when asked; it must never rely on the default.
 - `api_tokens.scopes` must be a non-empty subset of `read`, `write`, `print`, `admin`.

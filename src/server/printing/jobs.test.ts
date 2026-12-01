@@ -13,6 +13,8 @@ import {
 import {
   buildLabelUrl,
   fitLabel,
+  fitLargeLabel,
+  type LargeContent,
   PART_TEMPLATE,
   partLabel,
 } from "@/lib/labels";
@@ -2971,5 +2973,315 @@ describe("the labels of a drawer's grid and its bins", () => {
     const { PLACE_TEMPLATE } = await import("@/lib/labels");
     const meta = PLACE_TEMPLATE.fields.find((field) => field.id === "meta");
     expect(meta?.sizes[0]?.maxChars).toBe(13);
+  });
+});
+
+describe("the label of a storage box and of a bag", () => {
+  const RATIOS = [0.56, 0.6] as const;
+
+  async function garage() {
+    const room = await makeLocation(t.db, { kind: "room", name: "Garage" });
+    const rack = await makeLocation(t.db, {
+      kind: "shelf",
+      name: "Wall rack",
+      parentId: room.id,
+    });
+    return { room, rack };
+  }
+  async function box(
+    parentId: string,
+    name: string,
+    notes: string | null = null,
+  ) {
+    return makeLocation(t.db, { kind: "storage_box", name, parentId, notes });
+  }
+  async function bag(
+    parentId: string,
+    name: string,
+    notes: string | null = null,
+  ) {
+    return makeLocation(t.db, { kind: "bag", name, parentId, notes });
+  }
+
+  /** The fitted lines of the 35 x 15 mm label at one glyph ratio. */
+  async function small(locationId: string, ratio: number) {
+    const source = await labelDataFor(t.db, { locationId }, { size: "35x15" });
+    const fitted = fitLabel({
+      template: source.template,
+      text: source.text,
+      qrPayload: source.qrPayload,
+      options: { glyphWidthRatio: ratio },
+    });
+    return { tier: fitted.tier, lines: [...fitted.lines] };
+  }
+  /** The fitted lines of the 50 x 40 mm label without its code line. */
+  async function large(locationId: string, ratio: number) {
+    const source = await labelDataFor(t.db, { locationId }, { size: "50x40" });
+    const fitted = fitLargeLabel({
+      template: source.template,
+      content: source.large as LargeContent,
+      qrPayload: source.qrPayload,
+      options: { glyphWidthRatio: ratio },
+    });
+    return { tier: fitted.tier, lines: fitted.lines.slice(0, -1) };
+  }
+
+  type Row = {
+    title: string;
+    make: () => Promise<string>;
+    at56: { tier: string; lines: string[] };
+    at60?: { tier: string; lines: string[] };
+  };
+  const rows35: Row[] = [
+    {
+      title: 'Bag 1, "USB cables", in Box 07',
+      make: async () => {
+        const { rack } = await garage();
+        const parent = await box(rack.id, "Box 07", "Cables and cards");
+        return (await bag(parent.id, "Bag 1", "USB cables")).id;
+      },
+      at56: { tier: "A", lines: ["BAG 1", "USB CABLES", ""] },
+    },
+    {
+      title: 'Bag 12, "USB cables and adapters", in Box 07',
+      make: async () => {
+        const { rack } = await garage();
+        const parent = await box(rack.id, "Box 07", "Cables and cards");
+        return (await bag(parent.id, "Bag 12", "USB cables and adapters")).id;
+      },
+      at56: { tier: "A", lines: ["BAG 12", "USB CABLES AND A..", ""] },
+      at60: { tier: "A", lines: ["BAG 12", "USB CABLES AND..", ""] },
+    },
+    {
+      title: "Bag 4, no description, in Garage / Wall rack / Box 07",
+      make: async () => {
+        const { rack } = await garage();
+        const parent = await box(rack.id, "Box 07", "Cables and cards");
+        return (await bag(parent.id, "Bag 4")).id;
+      },
+      at56: { tier: "A", lines: ["BAG 4", "WALL RACK / BOX 07", "BAG"] },
+      at60: { tier: "A", lines: ["BAG 4", "WALL RACK / BOX..", "BAG"] },
+    },
+    {
+      title: 'Bag 3, "Chargers", in a storage box named "Storage box 12"',
+      make: async () => {
+        const { rack } = await garage();
+        const parent = await box(rack.id, "Storage box 12");
+        return (await bag(parent.id, "Bag 3", "Chargers")).id;
+      },
+      at56: { tier: "A", lines: ["BAG 3", "CHARGERS", ""] },
+    },
+    {
+      title: 'Box 07, "Cables and cards", on Wall rack',
+      make: async () => {
+        const { rack } = await garage();
+        return (await box(rack.id, "Box 07", "Cables and cards")).id;
+      },
+      at56: { tier: "A", lines: ["BOX 07", "CABLES AND CARDS", ""] },
+    },
+    {
+      title: "Box 07, no description",
+      make: async () => {
+        const { rack } = await garage();
+        return (await box(rack.id, "Box 07")).id;
+      },
+      at56: {
+        tier: "A",
+        lines: ["BOX 07", "GARAGE / WALL RACK", "STORAGE BOX"],
+      },
+      at60: {
+        tier: "A",
+        lines: ["BOX 07", "GARAGE / WALL R..", "STORAGE BOX"],
+      },
+    },
+    {
+      title: 'A storage box "Storage box 12", no description',
+      make: async () => {
+        const { rack } = await garage();
+        return (await box(rack.id, "Storage box 12")).id;
+      },
+      at56: {
+        tier: "C",
+        lines: ["STORAGE BOX..", "GARAGE / WALL RACK", "STORAGE BOX"],
+      },
+      at60: {
+        tier: "C",
+        lines: ["STORAGE BOX..", "GARAGE / WALL R..", "STORAGE BOX"],
+      },
+    },
+  ];
+
+  it.each(rows35)("35 × 15 mm, $title: $at56.lines", async (row) => {
+    const id = await row.make();
+    expect(await small(id, 0.56)).toEqual(row.at56);
+    expect(await small(id, 0.6)).toEqual(row.at60 ?? row.at56);
+  });
+
+  type LargeRow = {
+    title: string;
+    make: () => Promise<string>;
+    lines: string[];
+  };
+  const rows50: LargeRow[] = [
+    {
+      title: 'Box 07, "Cables and cards"',
+      make: async () => {
+        const { rack } = await garage();
+        return (await box(rack.id, "Box 07", "Cables and cards")).id;
+      },
+      lines: [
+        "BOX 07",
+        "CABLES AND CARDS",
+        "GARAGE /",
+        "WALL RACK",
+        "STORAGE BOX",
+      ],
+    },
+    {
+      title: "Box 07, no description",
+      make: async () => {
+        const { rack } = await garage();
+        return (await box(rack.id, "Box 07")).id;
+      },
+      lines: ["BOX 07", "GARAGE / WALL RACK", "STORAGE BOX", "", ""],
+    },
+    {
+      title: 'Bag 1, "USB cables"',
+      make: async () => {
+        const { rack } = await garage();
+        const parent = await box(rack.id, "Box 07", "Cables and cards");
+        return (await bag(parent.id, "Bag 1", "USB cables")).id;
+      },
+      lines: ["BAG 1", "USB CABLES", "GARAGE /", "WALL RACK /", "BOX 07"],
+    },
+  ];
+
+  it.each(
+    rows50,
+  )("50 × 40 mm, $title is unchanged code: $lines", async (row) => {
+    const id = await row.make();
+    for (const ratio of RATIOS) {
+      const fitted = await large(id, ratio);
+      expect(fitted.tier).toBe("A");
+      expect(fitted.lines).toEqual(row.lines);
+    }
+  });
+
+  it("the same lines at 12 dots/mm, in the preview of a printer that has them", async () => {
+    const zebra = await fake();
+    await printerFor(zebra, { dpmm: 12 });
+    const { rack } = await garage();
+    const parent = await box(rack.id, "Box 07", "Cables and cards");
+    const one = await bag(parent.id, "Bag 1", "USB cables");
+    const twelve = await bag(parent.id, "Bag 12", "USB cables and adapters");
+    const undescribed = await bag(parent.id, "Bag 4");
+    expect((await previewFor(t.db, { locationId: one.id })).lines).toEqual([
+      "BAG 1",
+      "USB CABLES",
+      "",
+    ]);
+    expect((await previewFor(t.db, { locationId: twelve.id })).lines).toEqual([
+      "BAG 12",
+      "USB CABLES AND A..",
+      "",
+    ]);
+    expect(
+      (await previewFor(t.db, { locationId: undescribed.id })).lines,
+    ).toEqual(["BAG 4", "WALL RACK / BOX 07", "BAG"]);
+    const preview = await previewFor(t.db, { locationId: one.id });
+    expect(preview.dpmm).toBe(12);
+  });
+
+  it("a description is the first line of the notes, trimmed; a place that is not a storage box or a bag does not print it on the second line", async () => {
+    const { rack } = await garage();
+    const parent = await box(rack.id, "Box 07");
+    const tidy = await bag(parent.id, "Bag 2", "  Chargers \nSecond line");
+    expect((await small(tidy.id, 0.56)).lines).toEqual([
+      "BAG 2",
+      "CHARGERS",
+      "",
+    ]);
+    const drawer = await makeLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 1",
+      parentId: rack.id,
+      notes: "Chargers",
+    });
+    expect((await small(drawer.id, 0.56)).lines).toEqual([
+      "DRAWER 1",
+      "GARAGE / WALL RACK",
+      "DRAWER",
+    ]);
+    const blank = await bag(parent.id, "Bag 3", "   \nSecond line");
+    expect((await small(blank.id, 0.56)).lines).toEqual([
+      "BAG 3",
+      "WALL RACK / BOX 07",
+      "BAG",
+    ]);
+  });
+
+  it("the job template stays place / place-50x40, and a bag's label never states a quantity", async () => {
+    await setLargeLabels(t.db, true);
+    const zebra = await fake();
+    const printer = await printerFor(zebra);
+    const { rack } = await garage();
+    const parent = await box(rack.id, "Box 07", "Cables and cards");
+    const one = await bag(parent.id, "Bag 1", "USB cables");
+    const small35 = await printLabels(t.db, {
+      targets: [{ locationId: one.id }],
+      size: "35x15",
+      actor: ACTOR,
+    });
+    expect(small35.jobs.map((job) => job.template)).toEqual(["place"]);
+    await setRoll(t.db, printer.id, "50x40");
+    const big = await printLabels(t.db, {
+      targets: [{ locationId: parent.id }],
+      size: "50x40",
+      actor: ACTOR,
+    });
+    expect(big.jobs.map((job) => job.template)).toEqual(["place-50x40"]);
+    const source = await labelDataFor(t.db, { locationId: one.id });
+    expect(source.kind).toBe("place");
+    expect(source.text.lines.join(" ")).not.toMatch(/PCS/);
+  });
+});
+
+describe("a storage box or a bag whose description has nothing the label can print", () => {
+  it("is labelled as one with no description: the path and the kind word, not a blank line", async () => {
+    const room = await makeLocation(t.db, { kind: "room", name: "Workshop" });
+    const box = await makeLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+      notes: "\u{1F50C}\u{1F50B}",
+      parentId: room.id,
+    });
+    const cjk = await makeLocation(t.db, {
+      kind: "bag",
+      name: "Bag 6",
+      notes: "\u7535\u7EBF",
+      parentId: box.id,
+    });
+    const mixed = await makeLocation(t.db, {
+      kind: "bag",
+      name: "Bag 7",
+      notes: "\u7535\u7EBF cables",
+      parentId: box.id,
+    });
+    const linesOf = async (id: string) =>
+      (await labelDataFor(t.db, { locationId: id }, { size: "35x15" })).text
+        .lines;
+    expect(await linesOf(box.id)).toEqual([
+      "BOX 07",
+      "WORKSHOP",
+      "STORAGE BOX",
+    ]);
+    expect(await linesOf(cjk.id)).toEqual([
+      "BAG 6",
+      "WORKSHOP / BOX 07",
+      "BAG",
+    ]);
+    // A description that has some printable text keeps it, as before.
+    expect((await linesOf(mixed.id))[1]).toContain("CABLES");
+    expect((await linesOf(mixed.id))[2]).toBe("");
   });
 });

@@ -43,6 +43,13 @@
       "when": 1796029696675,
       "tag": "0005_loose_contents",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796061480256,
+      "tag": "0006_storage_boxes_and_bags",
+      "breakpoints": true
     }
   ]
 }

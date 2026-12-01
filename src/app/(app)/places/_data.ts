@@ -1,6 +1,8 @@
 import "server-only";
 import { cache } from "react";
 import type { BinGridData } from "@/components/places/bin-model";
+import { descriptionChars } from "@/components/places/description";
+import { holdingOptions } from "@/components/places/holding-options";
 import type {
   LooseCardData,
   VisionState,
@@ -11,11 +13,13 @@ import {
   itemHref,
   type PlaceTreeNode,
 } from "@/components/places/model";
+import type { LocationKind } from "@/lib/domain";
 import { gridKind, isBinGrid } from "@/lib/grid";
 import { formatLooseDate } from "@/lib/loose";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import { getDb } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
+import { getDefaultPrinter } from "@/server/printing/printers";
 import type { BinGrid, BinView } from "@/server/services/bins";
 import {
   type BoxGrid,
@@ -48,6 +52,18 @@ export function isBinNode(node: TreeNode, parent: TreeNode | null): boolean {
   );
 }
 
+/**
+ * How many characters of a description fit on the default printer's 35 × 15 mm
+ * label: 17 at glyph ratio 0.60, 18 at a new printer's 0.56. The add sheets and
+ * Edit say it and show the cut. Read once per request.
+ */
+export const loadDescriptionChars = cache(async (): Promise<number> => {
+  const printer = await getDefaultPrinter(getDb());
+  return descriptionChars(
+    printer ? Number(printer.glyphWidthRatio) : undefined,
+  );
+});
+
 const NO_PLACES: ReadonlySet<string> = new Set();
 
 /**
@@ -66,6 +82,10 @@ export function toPlaceTree(
       const bins = node.children.filter((child) =>
         isBinNode(child, node),
       ).length;
+      const bags =
+        node.kind === "storage_box"
+          ? node.children.filter((child) => child.kind === "bag").length
+          : 0;
       return {
         id: node.id,
         code: node.code,
@@ -77,6 +97,7 @@ export function toPlaceTree(
         outCount: node.outCount,
         gridKind: gridKind(node),
         ...(bins > 0 ? { binCount: bins } : {}),
+        ...(bags > 0 ? { bagCount: bags } : {}),
         ...(holders.has(node.id) ? { hasLoose: true } : {}),
         children: toPlaceTree(node.children, node, holders),
       };
@@ -87,10 +108,13 @@ export function toPlaceTree(
  * Where something can be put: every place except compartments and organiser
  * boxes (a box with a grid holds its compartments only). A drawer, shelf or
  * other place with a Gridfinity grid takes places and items like any other.
+ * Never a bag (it holds no places), and with `moving` a storage box, no
+ * storage box either (amendment 44).
  */
 export function containerOptions(
   tree: readonly TreeNode[],
   excludeSubtreeOf?: string,
+  moving?: LocationKind,
 ): PlaceOption[] {
   const blocked = new Set<string>();
   const walk = (node: TreeNode, inside: boolean) => {
@@ -101,7 +125,10 @@ export function containerOptions(
     for (const child of node.children) walk(child, skip);
   };
   for (const node of tree) walk(node, false);
-  return flattenPlaces(tree).filter((option) => !blocked.has(option.id));
+  return holdingOptions(
+    flattenPlaces(tree).filter((option) => !blocked.has(option.id)),
+    moving,
+  );
 }
 
 export type BoxView = {

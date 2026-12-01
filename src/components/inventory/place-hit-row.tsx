@@ -24,6 +24,11 @@ export type PlaceHitRowProps = {
   label: string;
   /** `detail` in smallStrong (the lines a search matched, the default) or in small. */
   detailWeight?: "strong" | "regular";
+  /**
+   * Line 2 may wrap, up to three lines, where it is cut to one by default: a
+   * bag's description and what it holds are what the row is for.
+   */
+  wrapDetail?: boolean;
 };
 
 /**
@@ -42,6 +47,7 @@ export function PlaceHitRow({
   moreJoin = " \u00b7 ",
   label,
   detailWeight = "strong",
+  wrapDetail = false,
 }: PlaceHitRowProps) {
   return (
     <li className="m-0 flex">
@@ -68,7 +74,7 @@ export function PlaceHitRow({
           <span className="flex min-w-0 type-small">
             <span
               className={cx(
-                "truncate",
+                wrapDetail ? "line-clamp-3 break-words" : "truncate",
                 detailWeight === "strong" ? "type-small-strong" : "text-muted",
               )}
             >

@@ -94,6 +94,32 @@ describe("locations", () => {
     await makeLocation(t.db, { parentId: other.id, name: "Drawer A" });
   });
 
+  it("takes the kinds storage_box and bag, and refuses any other kind (locations_kind_check, 23514)", async () => {
+    const room = await makeLocation(t.db, { kind: "room", name: "Kinds room" });
+    const box = await makeLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+      parentId: room.id,
+    });
+    const bag = await makeLocation(t.db, {
+      kind: "bag",
+      name: "Bag 1",
+      parentId: box.id,
+    });
+    const [stored] = await t.db
+      .select({ kind: locations.kind })
+      .from(locations)
+      .where(eq(locations.id, bag.id));
+    expect(stored?.kind).toBe("bag");
+    const error = await expectConstraint(
+      t.db.execute(
+        sql`insert into locations (kind, name, parent_id) values ('sack', 'Sack 1', ${room.id})`,
+      ),
+      "locations_kind_check",
+    );
+    expect(pgErrorInfo(error)?.code).toBe("23514");
+  });
+
   it("makes top-level names unique case-insensitively too (parent_id null)", async () => {
     await makeLocation(t.db, { kind: "room", name: "Workshop" });
     await expectConstraint(

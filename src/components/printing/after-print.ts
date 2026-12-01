@@ -25,13 +25,16 @@ export function isSentNote(
 
 /**
  * Whether the notice shows its short sentence and "Keep open" (a popup that
- * closes by itself), or today's sentence and detail (everywhere else).
+ * closes by itself), or today's sentence and detail (everywhere else). Once
+ * the close was cancelled (`kept`) the popup stays, so the notice shows its
+ * whole text, detail lines included.
  */
 export function showsShortSentence(
   mode: AfterPrint,
   inPopup: boolean,
+  kept = false,
 ): boolean {
-  return mode === "close" && inPopup;
+  return mode === "close" && inPopup && !kept;
 }
 
 /**

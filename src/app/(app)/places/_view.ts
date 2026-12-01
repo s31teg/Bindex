@@ -1,5 +1,7 @@
 import { holdingText, placeHref } from "@/components/places/model";
+import type { PlaceActionKey } from "@/components/places/place-actions";
 import type { BreadcrumbItem } from "@/components/ui";
+import type { LabelState } from "@/lib/bags";
 import { looseSummary } from "@/lib/loose";
 import { firstNoteLine } from "@/lib/place-options";
 import type {
@@ -102,4 +104,121 @@ export function ownListLine(
 ): string | null {
   if (itemCount !== 0 || !lines || lines.length === 0) return null;
   return looseSummary(lines, 2);
+}
+
+// --- A storage box and its bags (design-spec amendment 44) ----------------------------------------
+
+/** What one place in a storage box's page needs for its row. */
+export type BagRowFacts = {
+  name: string;
+  description: string | null;
+  photo: boolean;
+  /** The place's own list, in order. */
+  lines: readonly string[];
+  itemCount: number;
+  lowCount: number;
+  outCount: number;
+};
+
+/**
+ * What a place in a storage box holds, in words: counted items ("3 items · 1
+ * low"), else its list's first two names, else "Photo, no list yet", else
+ * "Empty". Words, never a quantity of the place itself.
+ */
+export function bagHolds(row: BagRowFacts): string {
+  if (row.itemCount > 0) {
+    return holdingText({
+      itemCount: row.itemCount,
+      lowCount: row.lowCount,
+      outCount: row.outCount,
+    });
+  }
+  if (row.lines.length > 0) return looseSummary(row.lines, 2);
+  return row.photo ? "Photo, no list yet" : "Empty";
+}
+
+/** Line 2 of a bag's row: the description, " · ", then what it holds; what it holds alone with no description. */
+export function bagRowDetail(row: BagRowFacts): string {
+  const holds = bagHolds(row);
+  return row.description ? `${row.description} · ${holds}` : holds;
+}
+
+/** The row's spoken name: "Bag 1, USB cables: USB-C cable, Micro-USB cable and 2 more". */
+export function bagRowLabel(row: BagRowFacts): string {
+  return `${row.name}${row.description ? `, ${row.description}` : ""}: ${bagHolds(row)}`;
+}
+
+/** The meta at the right of a storage box's bar: "4 BAGS", "1 BAG", nothing without a bag. */
+export function bagsMeta(bagCount: number): string | undefined {
+  if (bagCount === 0) return undefined;
+  return `${bagCount} ${bagCount === 1 ? "BAG" : "BAGS"}`;
+}
+
+/** The heading over a storage box's rows: "Bags in Box 07", or "Inside Box 07" when a place that is not a bag is in it too. */
+export function bagsHeading(box: string, kinds: readonly string[]): string {
+  return kinds.every((kind) => kind === "bag")
+    ? `Bags in ${box}`
+    : `Inside ${box}`;
+}
+
+/**
+ * The action buttons of a plain place page, in amendment 20's order. A storage
+ * box leaves out Add place inside, Add organiser box here and Add a grid; "Add
+ * bags" takes the slot of Add place inside, and "Print labels" the label
+ * action's slot. A bag leaves out the same, and prints with "Print bag label".
+ * An archived storage box offers no Add bags. A bin leaves out the add actions
+ * a grid owns.
+ */
+export function plainActionKeys(page: {
+  kind: string;
+  archived: boolean;
+  bin: boolean;
+  canAddGrid: boolean;
+}): PlaceActionKey[] {
+  if (page.kind === "storage_box") {
+    return [
+      "add-part",
+      "add-tool",
+      ...(page.archived ? [] : (["add-bags"] as const)),
+      "check",
+      "print-set",
+      "edit",
+    ];
+  }
+  if (page.kind === "bag") {
+    return ["add-part", "add-tool", "check", "print-bag", "edit"];
+  }
+  return [
+    "add-part",
+    "add-tool",
+    ...(page.bin ? [] : (["add-place"] as const)),
+    ...(page.bin || page.kind === "drawer" ? [] : (["add-box"] as const)),
+    ...(page.canAddGrid ? (["add-grid"] as const) : []),
+    "check",
+    "print",
+    "edit",
+  ];
+}
+
+/** Whether an empty storage box's empty state has its "Add bags" button: not on an archived box. */
+export function emptyStateAddsBags(box: { archived: boolean }): boolean {
+  return !box.archived;
+}
+
+/** The line under a bag's loose contents card, in words ("Label: sent 30 Nov 2026."). */
+export function labelLine(state: LabelState): string {
+  switch (state.state) {
+    case "none":
+      return "Label: none printed yet.";
+    case "sent":
+      return state.on ? `Label: sent ${state.on}.` : "Label: sent.";
+    case "browser":
+      return state.on
+        ? `Label: printed from the browser ${state.on}.`
+        : "Label: printed from the browser.";
+    case "failed":
+      return "Label: not sent. It is waiting in Labels.";
+    case "pending":
+      return "Label: not confirmed. It is waiting in Labels.";
+  }
 }

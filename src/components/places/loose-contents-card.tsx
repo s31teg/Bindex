@@ -110,6 +110,16 @@ export type LooseContentsCardProps = {
   find?: string;
   /** "Loose contents of Drawer 2" on a drawer's own card. */
   eyebrow?: string;
+  /**
+   * Every button secondary, in every state: the card of a storage box, whose page
+   * has no primary once it holds a place (amendment 44).
+   */
+  quiet?: boolean;
+  /**
+   * The card leads its page: when it is empty "Take photo" is the page's one
+   * primary (a bag's page). Ignored with `quiet`.
+   */
+  lead?: boolean;
   /** What the browser does for the card (uploads, the reading). Tests hand one in; the card makes its own otherwise. */
   controller?: LooseController;
 };
@@ -223,6 +233,8 @@ export function LooseContentsCard({
   variant,
   find,
   eyebrow,
+  quiet = false,
+  lead: leadsPage = false,
   controller: given,
 }: LooseContentsCardProps) {
   const router = useRouter();
@@ -383,7 +395,8 @@ export function LooseContentsCard({
   const state: LooseState = looseState(contents, vision, transient);
   const binVariant = variant === "bin-card";
   const controls: Controls = controlsFor(state, contents, vision, {
-    allSecondary: binVariant,
+    allSecondary: binVariant || quiet,
+    lead: leadsPage,
     transient,
   });
   const uploading = transient.kind === "uploading";

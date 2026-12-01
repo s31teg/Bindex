@@ -50,6 +50,8 @@ const CONTRACT: Record<string, Need> = {
   "locations/[idOrCode] GET": "read",
   "locations/[idOrCode] PATCH": "write",
   "locations/[idOrCode]/archive POST": "write",
+  "locations/[idOrCode]/bags POST": "write",
+  "locations/[idOrCode]/bags/undo POST": "write",
   "locations/[idOrCode]/bins POST": "write",
   "locations/[idOrCode]/compartments POST": "write",
   "locations/[idOrCode]/contents GET": "read",

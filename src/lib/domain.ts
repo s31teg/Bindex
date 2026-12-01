@@ -12,6 +12,8 @@ export const LOCATION_KINDS = [
   "box",
   "compartment",
   "other",
+  "storage_box",
+  "bag",
 ] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
 

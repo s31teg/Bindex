@@ -68,3 +68,19 @@ export const recordBrowserPrintSchema = z.object({
 export const finishJobsSchema = z.object({
   jobIds: z.array(jobId).min(1).max(200),
 });
+
+/** The sheet "Labels for Box 07" opens: the box's plan. */
+export const loadBoxLabelsSchema = z.strictObject({ boxId: z.uuid() });
+
+/**
+ * One press of the sheet's print button: the ticked labels, each with its
+ * size. The service holds the other limits (200 of one size, and the labels
+ * that are the box's own), so the words come from there.
+ */
+export const printBoxLabelsSchema = z.strictObject({
+  boxId: z.uuid(),
+  targets: z
+    .array(z.strictObject({ locationId: z.uuid(), size }))
+    .min(1, "Tick a label to print it.")
+    .max(400),
+});

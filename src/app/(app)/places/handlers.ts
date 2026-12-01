@@ -2,6 +2,8 @@ import "server-only";
 import { z } from "zod";
 import { toBinMap } from "@/components/places/bin-model";
 import { PLACE_KINDS, toMapCompartments } from "@/components/places/model";
+import { cleanDescription, DESCRIPTION_MAX, isBagOrBox } from "@/lib/bags";
+import type { LocationKind } from "@/lib/domain";
 import { isBinGrid, type Span } from "@/lib/grid";
 import type { ActionContext } from "@/server/actions";
 import { getBinGrid } from "@/server/services/bins";
@@ -60,19 +62,34 @@ export const createPlaceSchema = z.object({
   kind: z.enum(PLACE_KINDS),
   name,
   parentId,
+  /** One line, 60 characters: kept only for a storage box or a bag (it prints on their label). */
+  description: z
+    .string()
+    .max(
+      DESCRIPTION_MAX,
+      `A description can be at most ${DESCRIPTION_MAX} characters.`,
+    )
+    .optional(),
 });
+
+/** What Add place needs back: the place and its kind (a new storage box is opened, any other place is offered). */
+export type MadePlace = Made & { kind: LocationKind };
 
 export async function createPlaceHandler(
   data: z.output<typeof createPlaceSchema>,
   { db }: ActionContext,
-): Promise<Made> {
-  return made(
-    await createLocation(db, {
-      kind: data.kind,
-      name: data.name,
-      parentId: data.parentId ?? null,
-    }),
-  );
+): Promise<MadePlace> {
+  const notes =
+    isBagOrBox(data.kind) && data.description !== undefined
+      ? cleanDescription(data.description)
+      : null;
+  const place = await createLocation(db, {
+    kind: data.kind,
+    name: data.name,
+    parentId: data.parentId ?? null,
+    ...(notes === null ? {} : { notes }),
+  });
+  return { ...made(place), kind: place.kind };
 }
 
 export const createBoxSchema = z.object({

@@ -108,8 +108,8 @@ describe("the icon set of design/icons", () => {
     expect(unused).toEqual([]);
   });
 
-  it("holds exactly 60 icons", () => {
-    expect(iconFiles).toHaveLength(60);
+  it("holds exactly 62 icons", () => {
+    expect(iconFiles).toHaveLength(62);
   });
 
   it.each(

@@ -13,6 +13,7 @@ import {
 import { putDrawnPhoto, putLooseList } from "./drawn";
 import { e2eEnv } from "./env";
 import { fakePrinter } from "./printer-control";
+import { setLargeLabels } from "./settings";
 import { type App, expect } from "./test";
 
 /**
@@ -1150,6 +1151,148 @@ export async function looseInventory(run: Run): Promise<void> {
     page.locator("#loose:visible").getByRole("button", { name: line }),
   ).toHaveAttribute("aria-current", "true");
   await rows.look(page, "a bin's card with the found line marked");
+}
+
+type StorageMade = {
+  /** A storage box with three bags: two described, one not. */
+  box: Place;
+  /** A storage box with no bag: its empty state has the primary "Add bags". */
+  empty: Place;
+  /** A bag with nothing in it: its card is empty and "Take photo" is the page's primary. */
+  bag: Place;
+};
+
+let storage: StorageMade | undefined;
+
+/** The data of the storage box and bag states, made once (the desktop's twin looks at two widths). */
+async function storageScene(run: Run): Promise<StorageMade> {
+  if (storage) return storage;
+  const { app, scene } = run;
+  const id = tag();
+  const box = await createPlace(app.api, {
+    kind: "storage_box",
+    name: `Box ${id}`,
+    notes: "Cables and cards",
+    parentId: scene.room.id,
+  });
+  await app.api.post(`/api/v1/locations/${box.id}/bags`, {
+    bags: [{ description: "USB cables" }, { description: "Chargers" }, {}],
+  });
+  const empty = await createPlace(app.api, {
+    kind: "storage_box",
+    name: `Empty box ${id}`,
+    parentId: scene.room.id,
+  });
+  const bag = await createPlace(app.api, {
+    kind: "bag",
+    name: `Spare bag ${id}`,
+    parentId: scene.room.id,
+  });
+  storage = { box, empty, bag };
+  return storage;
+}
+
+/**
+ * 18. A storage box (design-spec amendment 44): its page with its bags and
+ * actions, the empty box with the primary "Add bags", the sheet "Add bags"
+ * with three fields, and the sheet "Labels for Box" with 50 x 40 mm labels off
+ * and then on (a waiting section with "Calibrate" and the roll button). Large
+ * labels go back off at the end, which also puts the roll back.
+ */
+export async function storageBox(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const { box, empty } = await storageScene(run);
+
+  await app.visit(`/places/${empty.code}`);
+  await app.hydrated();
+  await expect(page.getByText("No bags yet")).toBeVisible();
+  await rows.look(page, "an empty storage box: the primary Add bags");
+
+  await app.visit(`/places/${box.code}`);
+  await app.hydrated();
+  await expect(
+    page.getByRole("heading", { name: `Bags in ${box.name}` }),
+  ).toBeVisible();
+  await rows.look(page, "a storage box at rest: its bags and its actions");
+  await openAndLook(
+    run,
+    async () => {
+      await page.getByRole("button", { name: "Add bags" }).click();
+      const sheet = page.getByRole("dialog", {
+        name: `Add bags to ${box.name}`,
+      });
+      await sheet.getByRole("button", { name: "One bag more" }).click();
+      await sheet.getByRole("button", { name: "One bag more" }).click();
+      await expect(sheet.getByLabel("Bag 6", { exact: true })).toBeVisible();
+    },
+    "Add bags with three fields",
+  );
+
+  const opener = () => page.getByRole("button", { name: "Print labels" });
+  const loaded = () =>
+    expect(
+      page.locator("dialog[open] section[data-labels-size]").first(),
+    ).toBeVisible();
+  try {
+    await setLargeLabels(page, false);
+    await app.visit(`/places/${box.code}`);
+    await app.hydrated();
+    await openAndLook(
+      run,
+      async () => {
+        await opener().click();
+        await loaded();
+      },
+      "Labels for the box, 50 × 40 mm labels off",
+    );
+    await setLargeLabels(page, true);
+    await app.visit(`/places/${box.code}`);
+    await app.hydrated();
+    await openAndLook(
+      run,
+      async () => {
+        await opener().click();
+        await loaded();
+        await expect(
+          page.getByRole("button", { name: "The 50 × 40 mm roll is in" }),
+        ).toBeVisible();
+      },
+      "Labels for the box, 50 × 40 mm on and the 35 × 15 mm roll in: a waiting size",
+    );
+  } finally {
+    await setLargeLabels(page, false);
+  }
+}
+
+/**
+ * 19. A bag's page: the empty card with "Take photo" as the page's one primary,
+ * its label sheet, its Edit panel and the confirmation of its delete.
+ */
+export async function bagPage(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const { bag } = await storageScene(run);
+  await app.visit(`/places/${bag.code}`);
+  await app.hydrated();
+  const card = page.locator("#loose:visible");
+  await expect(card.getByRole("button", { name: "Take photo" })).toBeVisible();
+  await rows.look(page, "a bag's page: an empty card, Take photo the primary");
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Print bag label" }).click(),
+    "a bag's label sheet",
+  );
+  await page.getByRole("button", { name: "Edit place" }).click();
+  await expect(
+    page.getByRole("button", { name: "Done editing" }),
+  ).toBeVisible();
+  await rows.look(page, "a bag's Edit panel");
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Delete", exact: true }).click(),
+    "a bag's Delete confirmation",
+  );
 }
 
 export { ButtonRows };

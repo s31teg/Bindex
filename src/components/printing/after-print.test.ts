@@ -137,6 +137,12 @@ describe("what the notice says", () => {
     expect(showsShortSentence("close", false)).toBe(false);
     expect(showsShortSentence("stay", false)).toBe(false);
   });
+
+  it("shows the whole note, detail lines included, once the close was cancelled", () => {
+    expect(showsShortSentence("close", true, false)).toBe(true);
+    expect(showsShortSentence("close", true, true)).toBe(false);
+    expect(showsShortSentence("stay", true, true)).toBe(false);
+  });
 });
 
 describe("where the notice is scrolled to", () => {

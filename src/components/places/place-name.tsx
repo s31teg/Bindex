@@ -1,6 +1,6 @@
 import { cx } from "@/components/ui/cx";
 import type { LocationKind } from "@/lib/domain";
-import { optionKindLabel } from "./model";
+import { spokenKind } from "./model";
 
 /**
  * A place's name with its description after it: "Box 01 – Screws & Nuts".
@@ -12,7 +12,8 @@ import { optionKindLabel } from "./model";
  * least 6rem is left for it, and is cut there with an ellipsis; with less
  * room it drops to a line of its own under the name (the dash stays at the
  * end of the name's line), where it is cut only if it is longer than the row.
- * The kind is said to screen readers before the name.
+ * The kind is said to screen readers before the name, except for a storage box
+ * or a bag whose name already begins with it ("Bag 1" is not heard as "Bag Bag 1").
  */
 export function PlaceName({
   kind,
@@ -28,13 +29,14 @@ export function PlaceName({
   description?: string | null;
   className?: string;
 }) {
+  const kindWord = spokenKind({ kind, name, ...(bin ? { bin } : {}) });
   return (
     <span
       className={cx("flex min-w-0 flex-wrap items-baseline gap-x-1", className)}
     >
       <span className="type-body-strong flex max-w-full min-w-0 flex-none items-baseline">
         <span className="max-w-full min-w-0 flex-none truncate">
-          <span className="sr-only">{optionKindLabel({ kind, bin })} </span>
+          {kindWord && <span className="sr-only">{kindWord} </span>}
           {name}
         </span>
         {description && (

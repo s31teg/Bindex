@@ -4,8 +4,6 @@ import type { LabelBlockData } from "@/components/printing/label-block";
 import {
   DEFAULT_PRINTER_GLYPH_WIDTH_RATIO,
   getTemplate,
-  type LabelSize,
-  sizeWords,
   type TierLetter,
 } from "@/lib/labels";
 import type { Database } from "@/server/db/types";
@@ -16,16 +14,15 @@ import {
   previewFor,
 } from "@/server/printing/jobs";
 import { getDefaultPrinter } from "@/server/printing/printers";
-import {
-  loadRollState,
-  type RollState,
-  rollOf,
-} from "@/server/printing/roll-state";
+import { loadRollState, rollLine } from "@/server/printing/roll-state";
 import { printersInOrder } from "@/server/printing/rolls";
 import { getItem } from "@/server/services/items";
 import { getSetting } from "@/server/services/settings";
 import { COPIES_COOKIE, readCopies } from "../settings/labels/copies";
 import { labelBaseUrl } from "./base-url";
+
+/** `rollLine` lives with the roll rules in `@/server/printing/roll-state`; the page keeps its old name for it. */
+export { rollLine };
 
 /**
  * The glyph ratio the preview is drawn with: the one the label text was fitted
@@ -38,39 +35,6 @@ export function previewGlyphRatio(
   return printer
     ? Number(printer.glyphWidthRatio)
     : DEFAULT_PRINTER_GLYPH_WIDTH_RATIO;
-}
-
-/**
- * The roll line above the print buttons, and which size is the primary button.
- * One printer: "ZD420-203dpi has the 35 × 15 mm roll in." Several: for each
- * size the printer it goes to, or that none has the roll. Null with no printer.
- * Each size goes to the first printer holding its roll, the default first.
- */
-export function rollLine(
-  state: RollState,
-  printers: readonly { id: string; name: string }[],
-): { line: string; primary: LabelSize } | null {
-  const [first] = printers;
-  if (!first) return null;
-  const primary = rollOf(state, first);
-  if (printers.length === 1) {
-    return {
-      line: `${first.name} has the ${sizeWords(primary)} roll in.`,
-      primary,
-    };
-  }
-  const sizes: LabelSize[] = ["35x15", "50x40"];
-  const line = sizes
-    .map((size) => {
-      const printer = printers.find(
-        (candidate) => rollOf(state, candidate) === size,
-      );
-      return printer
-        ? `${sizeWords(size)} prints on ${printer.name}.`
-        : `No printer has the ${sizeWords(size)} roll in.`;
-    })
-    .join(" ");
-  return { line, primary };
 }
 
 /**

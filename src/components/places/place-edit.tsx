@@ -20,8 +20,16 @@ import {
   TextField,
   useToast,
 } from "@/components/ui";
+import type { LocationKind } from "@/lib/domain";
 import { type PlaceOption, withoutBins } from "@/lib/place-options";
 import type { RemovalState } from "@/server/services/locations";
+import { deleteWords } from "./delete-words";
+import {
+  cutHint,
+  DEFAULT_DESCRIPTION_CHARS,
+  firstLineOf,
+  notesHelp,
+} from "./description";
 import { PlaceActions, PlaceEditButton } from "./place-actions";
 import { PlacePicker } from "./place-picker";
 import { archiveWouldWork, removalRefusal } from "./refusals";
@@ -43,6 +51,11 @@ import {
 export type EditablePlace = {
   id: string;
   name: string;
+  /**
+   * Its kind, when the page says: a storage box and a bag get a help line under
+   * Notes (the first line is their description) and their own delete words.
+   */
+  kind?: LocationKind;
   notes: string | null;
   parentId: string | null;
   archived: boolean;
@@ -66,6 +79,8 @@ export type PlaceEditPanelProps = {
    * offered as a place to move to, and no map of a drawer's bins opens to tap.
    */
   moveAsBin?: boolean;
+  /** How many characters of a description fit on the default printer's 35 × 15 mm label. */
+  descriptionChars?: number;
 };
 
 function DeleteButton({
@@ -110,6 +125,7 @@ export function PlaceEditPanel({
   moveOptions,
   children,
   moveAsBin,
+  descriptionChars = DEFAULT_DESCRIPTION_CHARS,
 }: PlaceEditPanelProps) {
   const router = useRouter();
   const toast = useToast();
@@ -120,6 +136,11 @@ export function PlaceEditPanel({
   const archive = useRunner();
   const remove = useRunner();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [notes, setNotes] = useState(place.notes ?? "");
+  const described = place.kind === "storage_box" || place.kind === "bag";
+  const cut = described
+    ? cutHint(firstLineOf(notes).trim(), descriptionChars)
+    : null;
   // The warning a button opened because it cannot do its job.
   const [warning, setWarning] = useState<"archive" | "delete" | null>(null);
   // The button whose press is being answered, and why no answer came.
@@ -133,6 +154,9 @@ export function PlaceEditPanel({
   const [asked, setAsked] = useState<RemovalState | null>(null);
   const removal = place.removal;
   const warnings = removalWarnings(asked ?? removal);
+  // The confirmation's words for a storage box or a bag (how many bags, whether
+  // a label was sent) come from the same answer, for the same reason.
+  const words = deleteWords(place, asked ?? removal);
   const closeWarning = () => {
     setWarning(null);
     archive.clear();
@@ -208,14 +232,40 @@ export function PlaceEditPanel({
             autoComplete="off"
             error={rename.failure?.fields.name}
           />
-          <TextArea
-            name="notes"
-            label="Notes"
-            defaultValue={place.notes ?? ""}
-            rows={3}
-            help="What it is for, for example Hex & Torx. The first line shows beside the name in the place list."
-            error={rename.failure?.fields.notes}
-          />
+          {described ? (
+            // A storage box and a bag: the first line of the notes is their
+            // description, so the field is watched for the label's cut hint.
+            <div className="flex flex-col">
+              <TextArea
+                name="notes"
+                label="Notes"
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                rows={3}
+                help={notesHelp(
+                  place.kind as "storage_box" | "bag",
+                  descriptionChars,
+                )}
+                error={rename.failure?.fields.notes}
+              />
+              <p
+                aria-live="polite"
+                data-cut-hint=""
+                className={`type-caption m-0 text-muted ${cut ? "mt-2" : ""}`}
+              >
+                {cut}
+              </p>
+            </div>
+          ) : (
+            <TextArea
+              name="notes"
+              label="Notes"
+              defaultValue={place.notes ?? ""}
+              rows={3}
+              help="What it is for, for example Hex & Torx. The first line shows beside the name in the place list."
+              error={rename.failure?.fields.notes}
+            />
+          )}
           <FormError
             failure={
               rename.failure &&
@@ -369,8 +419,8 @@ export function PlaceEditPanel({
           setConfirmDelete(false);
           remove.clear();
         }}
-        title={`Delete ${place.name}?`}
-        description="This removes it and every place inside it. It cannot be undone."
+        title={words.title}
+        description={words.description}
         footer={
           <>
             <Button

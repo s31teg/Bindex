@@ -21,6 +21,8 @@ export const PLACE_KINDS = [
   "cabinet",
   "drawer",
   "shelf",
+  "storage_box",
+  "bag",
   "other",
 ] as const satisfies readonly LocationKind[];
 export type PlaceKind = (typeof PLACE_KINDS)[number];
@@ -33,6 +35,8 @@ const KIND_LABEL: Record<LocationKind, string> = {
   box: "Organiser box",
   compartment: "Compartment",
   other: "Place",
+  storage_box: "Storage box",
+  bag: "Bag",
 };
 
 /**
@@ -46,6 +50,26 @@ export function keepTogether(code: string): string {
 
 export function kindLabel(kind: LocationKind): string {
   return KIND_LABEL[kind];
+}
+
+/**
+ * The kind word a screen reader hears before a place's name: "Drawer Drawer 2",
+ * "Storage box Box 07". A storage box or a bag whose name already begins with its
+ * kind word ("Bag 1") is not said twice. Empty when the name says it.
+ */
+export function spokenKind(option: {
+  kind: LocationKind;
+  bin?: boolean;
+  name: string;
+}): string {
+  const word = optionKindLabel(option);
+  if (option.kind === "storage_box" || option.kind === "bag") {
+    const name = option.name.trim().toLowerCase();
+    const lead = word.toLowerCase();
+    if (name === lead || name.startsWith(`${lead} `)) return "";
+    if (name.startsWith(lead) && /^\d/.test(name.slice(lead.length))) return "";
+  }
+  return word;
 }
 
 /** What a screen reader hears for a place option's kind: "Bin" for a bin, else its kind's word. */
@@ -68,6 +92,8 @@ export type PlaceTreeNode = {
   gridKind?: "organiser" | "bins" | null;
   /** How many bins stand in it, on its grid or off it; they are not rows of the tree. Left out when none. */
   binCount?: number;
+  /** How many bags a storage box holds (live places of kind bag directly in it). Left out when none. */
+  bagCount?: number;
   /** Distinct items held in it or anything inside it. */
   itemCount: number;
   /** Of those, how many are low (above 0, at or under their minimum). */
@@ -87,6 +113,8 @@ export function itemsPhrase(count: number, noun = "item"): string {
 /**
  * "Empty", "9 items", "9 items · 1 low · 2 out": words first, never colour.
  * A place with bins leads with them: "12 bins · 9 items · 1 low", "12 bins · no items".
+ * A storage box leads with its bags the same way: "4 bags · 3 items · 1 low",
+ * "1 bag · no items", "4 bags · loose contents".
  * With no counted item, a place that holds loose contents (itself or in a place
  * inside it) reads "Loose contents" where it read "Empty" and "12 bins · loose
  * contents" where it read "12 bins · no items"; with counted items nothing changes.
@@ -96,15 +124,19 @@ export function holdingText(node: {
   lowCount: number;
   outCount: number;
   binCount?: number;
+  bagCount?: number;
   hasLoose?: boolean;
 }): string {
-  const bins = node.binCount ? [itemsPhrase(node.binCount, "bin")] : [];
+  const lead = [
+    ...(node.bagCount ? [itemsPhrase(node.bagCount, "bag")] : []),
+    ...(node.binCount ? [itemsPhrase(node.binCount, "bin")] : []),
+  ];
   if (node.itemCount === 0) {
     const none = node.hasLoose ? "loose contents" : "no items";
-    if (bins.length) return `${bins[0]} · ${none}`;
+    if (lead.length) return `${lead.join(" · ")} · ${none}`;
     return node.hasLoose ? "Loose contents" : "Empty";
   }
-  const parts = [...bins, itemsPhrase(node.itemCount)];
+  const parts = [...lead, itemsPhrase(node.itemCount)];
   if (node.lowCount > 0) parts.push(`${node.lowCount} low`);
   if (node.outCount > 0) parts.push(`${node.outCount} out`);
   return parts.join(" · ");

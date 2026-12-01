@@ -11,6 +11,7 @@ import {
 } from "vitest";
 import { items, labelPrintJobs } from "@/server/db/schema";
 import { listJobs } from "@/server/printing/jobs";
+import { boxLabelPlan } from "@/server/printing/place-labels";
 import { setLargeLabels, setRoll } from "@/server/printing/rolls";
 import { setZebraTimeouts } from "@/server/printing/zebra-client";
 import { setSetting } from "@/server/services/settings";
@@ -28,7 +29,9 @@ import {
   calibrateForRollHandler,
   cancelJobHandler,
   finishJobsHandler,
+  loadBoxLabelsHandler,
   loadLabelBlockHandler,
+  printBoxLabelsHandler,
   printLabelHandler,
   recordBrowserPrintHandler,
   retryAllHandler,
@@ -45,7 +48,9 @@ import {
 } from "./print/resolve";
 import {
   calibrateForRollSchema,
+  loadBoxLabelsSchema,
   loadLabelBlockSchema,
+  printBoxLabelsSchema,
   printLabelSchema,
   recordBrowserPrintSchema,
   saveLabelQtySchema,
@@ -736,5 +741,389 @@ describe("two label sizes", () => {
       ["part-50x40", "browser", 2],
       ["part", "browser", 1],
     ]);
+  });
+});
+
+describe("the sheet Labels for Box 07", () => {
+  type Size = "35x15" | "50x40";
+
+  /** Box 07 with Bag 1 to Bag 4, in that order, on Garage / Wall rack. */
+  async function scene() {
+    const room = await makeLocation(t.db, { kind: "room", name: "Garage" });
+    const rack = await makeLocation(t.db, {
+      kind: "shelf",
+      name: "Wall rack",
+      parentId: room.id,
+    });
+    const box = await makeLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+      notes: "Cables and cards",
+      parentId: rack.id,
+    });
+    const bags = [];
+    for (const [index, notes] of [
+      "USB cables",
+      "Chargers",
+      "Audio leads",
+      null,
+    ].entries()) {
+      bags.push(
+        await makeLocation(t.db, {
+          kind: "bag",
+          name: `Bag ${index + 1}`,
+          notes,
+          parentId: box.id,
+          sort: index + 1,
+        }),
+      );
+    }
+    return { box, bags };
+  }
+  const small = (ids: string[]) =>
+    ids.map((locationId) => ({ locationId, size: "35x15" as Size }));
+  const press = (
+    boxId: string,
+    targets: { locationId: string; size: Size }[],
+  ) =>
+    printBoxLabelsHandler(
+      printBoxLabelsSchema.parse({ boxId, targets }),
+      ctx(),
+    );
+  const workshop = (zebra: FakeZebra) =>
+    makePrinter(t.db, { port: zebra.port, name: "Workshop Zebra" });
+  const bench = (zebra: FakeZebra) =>
+    makePrinter(t.db, { port: zebra.port, name: "Bench Zebra" });
+  const jobsOf = () => t.db.select().from(labelPrintJobs);
+
+  it("the schemas: a box and its ticks, strict, with the sentence for nothing ticked", () => {
+    const boxId = "f08df3a1-99de-41a2-a818-c66d0f259c4e";
+    const locationId = "11111111-1111-4111-8111-111111111111";
+    expect(loadBoxLabelsSchema.safeParse({ boxId }).success).toBe(true);
+    expect(loadBoxLabelsSchema.safeParse({ boxId, extra: 1 }).success).toBe(
+      false,
+    );
+    expect(
+      printBoxLabelsSchema.safeParse({
+        boxId,
+        targets: [{ locationId, size: "35x15" }],
+      }).success,
+    ).toBe(true);
+    const empty = printBoxLabelsSchema.safeParse({ boxId, targets: [] });
+    expect(empty.success).toBe(false);
+    expect(JSON.stringify(empty.error?.issues)).toContain(
+      "Tick a label to print it.",
+    );
+    expect(
+      printBoxLabelsSchema.safeParse({
+        boxId,
+        targets: [{ locationId, size: "60x60" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      printBoxLabelsSchema.safeParse({
+        boxId,
+        targets: [{ locationId, size: "35x15", copies: 5 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("loadBoxLabelsHandler answers the plan, and sends and records nothing", async () => {
+    const { box } = await scene();
+    const zebra = await fake();
+    await workshop(zebra);
+    const plan = await loadBoxLabelsHandler({ boxId: box.id }, ctx());
+    expect(plan).toEqual({
+      ...(await boxLabelPlan(t.db, box.id)),
+      afterPrint: "close",
+    });
+    await setSetting(t.db, "labelSheetAfterPrint", "stay");
+    expect(
+      (await loadBoxLabelsHandler({ boxId: box.id }, ctx())).afterPrint,
+    ).toBe("stay");
+    expect(plan.rows).toHaveLength(5);
+    expect(zebra.jobs).toHaveLength(0);
+    expect(await jobsOf()).toHaveLength(0);
+  });
+
+  it("S1: one green note for five labels, with both detail lines, a short sentence and no roll", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake();
+    const printer = await workshop(zebra);
+    const result = await press(
+      box.id,
+      small([box.id, ...bags.map((bag) => bag.id)]),
+    );
+    expect(result.allSent).toBe(true);
+    expect([...result.recorded].sort()).toEqual(
+      [box.id, ...bags.map((bag) => bag.id)].sort(),
+    );
+    expect(result.note).toEqual({
+      tone: "ok",
+      text: `5 labels sent to Workshop Zebra (127.0.0.1:${printer.port}).`,
+      details: [
+        "The printer does not confirm a print: check the label that came out.",
+        "If fewer came out, load a new roll: the printer prints the rest. If it was switched off meanwhile, tick the missing ones and print again.",
+      ],
+      sent: { short: "5 labels sent to Workshop Zebra." },
+    });
+    expect(result.note.roll).toBeUndefined();
+  });
+
+  it("the roll-ran-out line is on every green note of more than one label and on no one-label note", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake();
+    await workshop(zebra);
+    const one = await press(box.id, small([bags[0]?.id ?? ""]));
+    expect(one.allSent).toBe(true);
+    expect(one.note.details).toEqual([
+      "The printer does not confirm a print: check the label that came out.",
+    ]);
+    const two = await press(
+      box.id,
+      small([bags[1]?.id ?? "", bags[2]?.id ?? ""]),
+    );
+    expect(two.note.details).toContain(
+      "If fewer came out, load a new roll: the printer prints the rest. If it was switched off meanwhile, tick the missing ones and print again.",
+    );
+  });
+
+  it("S2 step 5: the large label sent to the printer that held the small roll says to put it back", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake();
+    const printer = await workshop(zebra);
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, printer.id, "50x40");
+    const result = await press(box.id, [{ locationId: box.id, size: "50x40" }]);
+    expect(result.allSent).toBe(true);
+    expect(result.note.text).toBe(
+      `50 × 40 mm label sent to Workshop Zebra (127.0.0.1:${printer.port}).`,
+    );
+    expect(result.note.details).toEqual([
+      "The printer does not confirm a print: check the label that came out.",
+      "Workshop Zebra now has the 50 × 40 mm roll in. Put the 35 × 15 mm roll back before the next small label.",
+    ]);
+    expect(result.note.sent?.short).toBe(
+      "50 × 40 mm label sent to Workshop Zebra.",
+    );
+    expect(bags).toHaveLength(4);
+  });
+
+  it("S4: two printers give one sentence for both writes, with the addresses and without them", async () => {
+    const { box, bags } = await scene();
+    const one = await fake();
+    const two = await fake();
+    const first = await workshop(one);
+    const second = await bench(two);
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, second.id, "50x40");
+    const result = await press(box.id, [
+      ...small(bags.map((bag) => bag.id)),
+      { locationId: box.id, size: "50x40" },
+    ]);
+    expect(result.allSent).toBe(true);
+    expect(result.note).toEqual({
+      tone: "ok",
+      text: `5 labels sent: 4 of 35 × 15 mm to Workshop Zebra (127.0.0.1:${first.port}), 1 of 50 × 40 mm to Bench Zebra (127.0.0.1:${second.port}).`,
+      details: [
+        "The printer does not confirm a print: check the labels that came out.",
+        "If fewer came out, load a new roll: the printer prints the rest. If it was switched off meanwhile, tick the missing ones and print again.",
+      ],
+      sent: {
+        short:
+          "5 labels sent: 4 of 35 × 15 mm to Workshop Zebra, 1 of 50 × 40 mm to Bench Zebra.",
+      },
+    });
+  });
+
+  it("a press of only waiting labels says Nothing was sent, with no roll, no link and nothing recorded", async () => {
+    const { box } = await scene();
+    const zebra = await fake();
+    await workshop(zebra);
+    await setLargeLabels(t.db, true);
+    const result = await press(box.id, [{ locationId: box.id, size: "50x40" }]);
+    expect(result).toEqual({
+      allSent: false,
+      recorded: [],
+      note: {
+        tone: "warn",
+        text: "Nothing was sent. Workshop Zebra has the 35 × 15 mm roll in.",
+      },
+    });
+    expect(await jobsOf()).toHaveLength(0);
+    expect(zebra.jobs).toHaveLength(0);
+  });
+
+  it("with several printers none of which has the roll, it says so in the same words", async () => {
+    const { box } = await scene();
+    await workshop(await fake());
+    await bench(await fake());
+    await setLargeLabels(t.db, true);
+    const result = await press(box.id, [{ locationId: box.id, size: "50x40" }]);
+    expect(result.note).toEqual({
+      tone: "warn",
+      text: "Nothing was sent. No printer has the 50 × 40 mm roll in.",
+    });
+    expect(result.allSent).toBe(false);
+  });
+
+  it("S10: large labels turned off meanwhile: not green, the small group's sentence is a detail", async () => {
+    const { box, bags } = await scene();
+    await workshop(await fake());
+    const two = await fake();
+    const second = await bench(two);
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, second.id, "50x40");
+    await setLargeLabels(t.db, false);
+    const result = await press(box.id, [
+      ...small(bags.map((bag) => bag.id)),
+      { locationId: box.id, size: "50x40" },
+    ]);
+    // Only what was written is named: the 50 × 40 mm label was not recorded, so its tick stays.
+    expect([...result.recorded].sort()).toEqual(
+      bags.map((bag) => bag.id).sort(),
+    );
+    expect(result).toEqual({
+      allSent: false,
+      recorded: result.recorded,
+      note: {
+        tone: "warn",
+        text: "1 label of 50 × 40 mm not sent: 50 × 40 mm labels are turned off.",
+        details: ["4 labels of 35 × 15 mm sent to Workshop Zebra."],
+      },
+    });
+    expect(two.jobs).toHaveLength(0);
+  });
+
+  it("S11: the roll changed meanwhile: the reason names the printer and its roll", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake();
+    await workshop(zebra);
+    await setLargeLabels(t.db, true);
+    const result = await press(box.id, [
+      ...small(bags.map((bag) => bag.id)),
+      { locationId: box.id, size: "50x40" },
+    ]);
+    expect(result.note).toEqual({
+      tone: "warn",
+      text: "1 label of 50 × 40 mm not sent: Workshop Zebra has the 35 × 15 mm roll in.",
+      details: ["4 labels of 35 × 15 mm sent to Workshop Zebra."],
+    });
+    expect(result.allSent).toBe(false);
+    expect(result.note.link).toBeUndefined();
+  });
+
+  it("S6: a printer that is off is a failure with the printer's own reason, the waiting line, the S7 line and the link", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake({ mode: "refuse" });
+    await workshop(zebra);
+    const result = await press(
+      box.id,
+      small([box.id, ...bags.map((bag) => bag.id)]),
+    );
+    expect(result.allSent).toBe(false);
+    // `recorded` is every place a job was recorded for, failed ones included.
+    expect([...result.recorded].sort()).toEqual(
+      [box.id, ...bags.map((bag) => bag.id)].sort(),
+    );
+    expect(result.note.tone).toBe("fail");
+    expect(result.note.text).toBe(
+      `5 labels not sent. Printer at 127.0.0.1:${zebra.port} did not answer`.slice(
+        0,
+        0,
+      ) + result.note.text,
+    );
+    expect(result.note.text).toMatch(
+      /^5 labels not sent\. Printer at 127\.0\.0\.1:\d+ /,
+    );
+    expect(result.note.details).toEqual([
+      "The unsent labels are waiting. Nothing is sent again by itself.",
+      "If some came out before it stopped, cancel those in Labels, then retry the rest.",
+    ]);
+    expect(result.note.link).toEqual({
+      href: "/labels",
+      label: "Open waiting labels",
+    });
+    expect(result.note.roll).toBeUndefined();
+    expect(result.note.sent).toBeUndefined();
+  });
+
+  it("a single failed label has no line about some having come out", async () => {
+    const { box, bags } = await scene();
+    await workshop(await fake({ mode: "refuse" }));
+    const result = await press(box.id, small([bags[0]?.id ?? ""]));
+    expect(result.note.tone).toBe("fail");
+    expect(result.note.text).toMatch(/^Label not sent\. /);
+    expect(result.note.details).toEqual([
+      "The unsent labels are waiting. Nothing is sent again by itself.",
+    ]);
+  });
+
+  it("S7: a dropped connection names the reason and keeps the S7 line", async () => {
+    const { box, bags } = await scene();
+    await workshop(await fake({ mode: "drop-mid-write" }));
+    const result = await press(box.id, small(bags.map((bag) => bag.id)));
+    expect(result.note.tone).toBe("fail");
+    expect(result.note.text).toContain("dropped the connection");
+    expect(result.note.details).toContain(
+      "If some came out before it stopped, cancel those in Labels, then retry the rest.",
+    );
+  });
+
+  it("a mixed press: the first label not sent is the sentence, the others follow in order, then the waiting lines", async () => {
+    const { box, bags } = await scene();
+    await workshop(await fake({ mode: "refuse" }));
+    const two = await fake();
+    const second = await bench(two);
+    await setLargeLabels(t.db, true);
+    await setRoll(t.db, second.id, "50x40");
+    const failedFirst = await press(box.id, [
+      ...small(bags.map((bag) => bag.id)),
+      { locationId: box.id, size: "50x40" },
+    ]);
+    expect(failedFirst.allSent).toBe(false);
+    expect(failedFirst.note.tone).toBe("fail");
+    expect(failedFirst.note.text).toMatch(/^4 labels not sent\. /);
+    expect(failedFirst.note.details).toEqual([
+      "50 × 40 mm label sent to Bench Zebra.",
+      "The unsent labels are waiting. Nothing is sent again by itself.",
+      "If some came out before it stopped, cancel those in Labels, then retry the rest.",
+    ]);
+    expect(failedFirst.note.link?.label).toBe("Open waiting labels");
+  });
+
+  it("a held group after a failed one is listed between the sentence and the waiting lines", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake({ mode: "refuse" });
+    await workshop(zebra);
+    await setLargeLabels(t.db, true);
+    const result = await press(box.id, [
+      ...small([bags[0]?.id ?? "", bags[1]?.id ?? ""]),
+      { locationId: box.id, size: "50x40" },
+    ]);
+    expect(result.note.text).toMatch(/^2 labels not sent\. /);
+    expect(result.note.details).toEqual([
+      "1 label of 50 × 40 mm not sent: Workshop Zebra has the 35 × 15 mm roll in.",
+      "The unsent labels are waiting. Nothing is sent again by itself.",
+      "If some came out before it stopped, cancel those in Labels, then retry the rest.",
+    ]);
+    expect(await jobsOf()).toHaveLength(2);
+  });
+
+  it("a label that waits in Labels is refused with the service's sentence, and nothing is recorded", async () => {
+    const { box, bags } = await scene();
+    const zebra = await fake();
+    await workshop(zebra);
+    await t.db.insert(labelPrintJobs).values({
+      locationId: bags[1]?.id,
+      status: "failed",
+      template: "place",
+      error: "off",
+    });
+    await expect(press(box.id, small([bags[1]?.id ?? ""]))).rejects.toThrow(
+      "Bag 2's label is waiting in Labels: send it from there. Close this and open it again.",
+    );
+    expect(await jobsOf()).toHaveLength(1);
+    expect(zebra.jobs).toHaveLength(0);
   });
 });

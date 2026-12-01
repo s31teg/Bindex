@@ -22,6 +22,12 @@ export type ModalShellProps = {
   footer?: ReactNode;
   /** Layout: a centred dialog, or a sheet that attaches to the bottom on phones. */
   variant: "dialog" | "sheet";
+  /**
+   * A sheet whose content can be longer than the screen keeps its footer in
+   * view: it sticks to the bottom edge while the content scrolls under it.
+   * Off by default; only the sheets that grow with what they hold set it.
+   */
+  stickyFooter?: boolean;
   /** Close when the scrim is clicked. Defaults to true. */
   dismissOnBackdrop?: boolean;
   className?: string;
@@ -43,6 +49,7 @@ export function ModalShell({
   footer,
   variant,
   dismissOnBackdrop = true,
+  stickyFooter = false,
   className,
 }: ModalShellProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -110,6 +117,8 @@ export function ModalShell({
         sheet
           ? "m-0 mt-auto w-full max-w-none rounded-t-lg border-b-0 open:animate-sheet-in md:m-auto md:w-[calc(100%-32px)] md:max-w-110 md:rounded-lg md:border-b md:open:animate-fade-in"
           : "m-auto w-[calc(100%-32px)] max-w-110 rounded-lg open:animate-fade-in",
+        // Room under a scrolled-to element for the sticky footer.
+        stickyFooter && "scroll-pb-28",
         className,
       )}
     >
@@ -158,7 +167,11 @@ export function ModalShell({
         {footer && (
           <div
             data-modal-footer=""
-            className="flex flex-wrap justify-end gap-2"
+            className={cx(
+              "flex flex-wrap justify-end gap-2",
+              stickyFooter &&
+                "sticky bottom-0 z-10 -mb-[calc(16px+env(safe-area-inset-bottom))] border-line border-t bg-surface pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:-mb-6 md:pb-6",
+            )}
           >
             {footer}
           </div>

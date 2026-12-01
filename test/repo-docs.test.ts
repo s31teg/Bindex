@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { LOCATION_KINDS } from "../src/lib/domain";
 import { INSERT_PICTURES, README_PICTURES } from "./helpers/readme-pictures";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -2087,5 +2088,122 @@ describe("loose contents (design-spec amendment 42)", () => {
       expect(screens, id).toMatch(new RegExp(`^### ${id} `, "m"));
     }
     expect(screens).toContain("### Sample data for the loose contents screens");
+  });
+});
+
+describe("storage boxes and bags are in the documents (design-spec amendment 44)", () => {
+  it("states the kinds once in docs/api.md, from the code's own list, and documents both routes", () => {
+    const api = read("docs/api.md");
+    const quoted = LOCATION_KINDS.map((kind) => `\`${kind}\``);
+    const list = `${quoted.slice(0, -1).join(", ")} and ${quoted.at(-1)}`;
+    const sentence = `A place's \`kind\` is one of ${list}.`;
+    expect(api.split(sentence).length - 1, "the kinds sentence").toBe(1);
+    // The sentence that listed seven kinds is gone.
+    expect(api).not.toContain("`box`, `compartment`, `other`. A storage box");
+    expect(api).toContain("### `POST /locations/{idOrCode}/bags` (write)");
+    expect(api).toContain("### `POST /locations/{idOrCode}/bags/undo` (write)");
+    expect(api).toContain("A bag is not a bagged part");
+    expect(api).toContain("send one call per size");
+  });
+
+  it("says in docs/mcp.md how Claude finds and names a bag", () => {
+    const mcp = read("docs/mcp.md");
+    expect(mcp).toContain("storage boxes and bags");
+    expect(mcp).toContain("A hit may be a bag (kind `bag`)");
+    expect(mcp).toContain("Which bag are the SD cards in?");
+  });
+
+  it("has the section of a storage box's labels in docs/printing.md, and the hardware step that checks a roll that runs out", () => {
+    const printing = read("docs/printing.md");
+    expect(printing).toContain("\n## A storage box and its bags\n");
+    expect(printing).toContain("(#a-storage-box-and-its-bags)");
+    expect(printing).toContain("A roll that runs out in the middle of a batch");
+    expect(printing).toContain("If fewer came out, load a new roll");
+  });
+
+  it("gives the way back from the new kinds as one UPDATE in docs/migrations.md", () => {
+    const migrations = read("docs/migrations.md");
+    expect(migrations).toContain(
+      "UPDATE locations SET kind = 'other' WHERE kind IN ('storage_box', 'bag');",
+    );
+    expect(migrations).toContain("### The way back");
+  });
+
+  it("has the README's section after Loose contents, with its drawn picture", () => {
+    const readme = read("README.md");
+    const loose = readme.indexOf("### Loose contents");
+    const storage = readme.indexOf("### Storage boxes and bags");
+    expect(loose).toBeGreaterThan(-1);
+    expect(storage).toBeGreaterThan(loose);
+    expect(storage).toBeLessThan(readme.indexOf("\n## Configuration"));
+    const section = readme.slice(storage, readme.indexOf("\n## ", storage));
+    expect(section).toContain("docs/screenshots/storage-box-phone.png");
+    expect(section).toContain("Add bags");
+    expect(section).toContain("a label is never sent to the wrong roll");
+    expect(section).toContain("A bag here is a place");
+    expect(readme).toContain("and storage boxes with their bags");
+    // The picture is the last of the generator's phone pictures, after the loose contents one.
+    expect(README_PICTURES.indexOf("storage-box-phone.png")).toBe(
+      README_PICTURES.indexOf("loose-contents-phone.png") + 1,
+    );
+  });
+
+  it("has amendment 44 after amendment 43, with recipe 7.36 and the widened 7.34", () => {
+    const spec = read("design/design-spec.md");
+    expect(spec).toMatch(
+      /^44\. \*\*Storage boxes and bags: two kinds of place, bags added and numbered in one go, a description printed on the small label, and a box's labels printed from one sheet\.\*\*/m,
+    );
+    expect(spec.indexOf("\n44. **Storage boxes and bags")).toBeGreaterThan(
+      spec.indexOf("\n43. **"),
+    );
+    expect(spec).toMatch(
+      /^#{3,4} 7\.34 Place row \(Inventory search, Loose in the bins, Bags in a storage box\)/m,
+    );
+    expect(spec).toMatch(/^#{3,4} 7\.36 Labels for a box/m);
+    expect(spec.indexOf("### 7.36 Labels for a box")).toBeGreaterThan(
+      spec.indexOf("### 7.35 Checklist with Save"),
+    );
+    expect(spec.indexOf("### 7.36 Labels for a box")).toBeLessThan(
+      spec.indexOf("## 8. Screen recipes"),
+    );
+  });
+
+  it("has the storage box screens and their sample data in screens.md", () => {
+    const screens = read("design/screens.md");
+    for (const id of ["M27", "M28", "M29", "M30", "D8"]) {
+      expect(screens, id).toMatch(new RegExp(`^### ${id} `, "m"));
+    }
+    expect(screens).toContain("### Sample data for the storage box screens");
+    expect(screens).toContain("short code `4F7HQX`");
+    expect(screens).toContain("storage-box-phone.png");
+    // M6 and D2 point to the new pages.
+    expect(screens).toContain('"Storage box" and "Bag" (M27, M30');
+    expect(screens).toContain("A storage box's page on a desktop is D8.");
+  });
+
+  it("names the end-to-end flows that keep it, and they exist", () => {
+    const spec = read("design/design-spec.md");
+    for (const file of [
+      "e2e/96-storage-boxes.spec.ts",
+      "e2e/96-storage-boxes-desktop.spec.ts",
+    ]) {
+      expect(spec, file).toContain(file);
+      expect(existsSync(join(root, file)), file).toBe(true);
+    }
+    // The two states of flow 91 and the label pin it names are in the tree.
+    const states = read("e2e/support/button-rows-states.ts");
+    expect(states).toContain("export async function storageBox(");
+    expect(states).toContain("export async function bagPage(");
+    expect(
+      existsSync(join(root, "src/server/printing/place-label-text.test.ts")),
+    ).toBe(true);
+  });
+
+  it("describes the sheet and the service in docs/architecture.md", () => {
+    const architecture = read("docs/architecture.md");
+    expect(architecture).toContain("### Storage boxes and bags");
+    expect(architecture).toContain("`addBags` (`src/server/services/bags.ts`)");
+    expect(architecture).toContain("`src/server/printing/place-labels.ts`");
+    expect(architecture).toContain("one `printLabels` call per size");
   });
 });

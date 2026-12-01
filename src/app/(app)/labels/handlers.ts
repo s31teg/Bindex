@@ -1,5 +1,9 @@
 import "server-only";
 import type { z } from "zod";
+import type {
+  BoxLabelsData,
+  PressAnswer,
+} from "@/components/places/box-labels-model";
 import type { LabelBlockData } from "@/components/printing/label-block";
 import type { Note } from "@/components/printing/note";
 import { type LabelSize, parseJobTemplate, sizeWords } from "@/lib/labels";
@@ -15,17 +19,29 @@ import {
   retryJob,
   retryPending,
 } from "@/server/printing/jobs";
+import {
+  type BoxGroupResult,
+  boxLabelPlan,
+  printPlaceLabels,
+} from "@/server/printing/place-labels";
 import { calibrate, getPrinter } from "@/server/printing/printers";
-import { loadRollState } from "@/server/printing/roll-state";
-import { LargeLabelsOffError, setRoll } from "@/server/printing/rolls";
+import { loadRollState, rollOf } from "@/server/printing/roll-state";
+import {
+  LargeLabelsOffError,
+  printersInOrder,
+  setRoll,
+} from "@/server/printing/rolls";
 import { addressText } from "@/server/printing/zebra-client";
 import { getItem, updateItem } from "@/server/services/items";
+import { getSetting } from "@/server/services/settings";
 import { loadLabelBlock } from "./block";
 import type {
   calibrateForRollSchema,
   finishJobsSchema,
   jobIdSchema,
+  loadBoxLabelsSchema,
   loadLabelBlockSchema,
+  printBoxLabelsSchema,
   printLabelSchema,
   recordBrowserPrintSchema,
   retryAllSchema,
@@ -211,6 +227,198 @@ export async function printLabelHandler(
     throw error;
   }
   return describeJobs(db, result.jobs, result.printerId);
+}
+
+// --- The sheet "Labels for Box 07" ----------------------------------------------
+
+/**
+ * What the sheet loads when it opens, and again after every press or roll
+ * change: the plan and the "After printing" setting the sheet closes by.
+ * Sends nothing.
+ */
+export async function loadBoxLabelsHandler(
+  data: In<typeof loadBoxLabelsSchema>,
+  { db }: Ctx,
+): Promise<BoxLabelsData> {
+  const plan = await boxLabelPlan(db, data.boxId);
+  const afterPrint = await getSetting(db, "labelSheetAfterPrint");
+  return { ...plan, afterPrint: afterPrint ?? "close" };
+}
+
+const FEWER_CAME_OUT =
+  "If fewer came out, load a new roll: the printer prints the rest. If it was switched off meanwhile, tick the missing ones and print again.";
+const SOME_CAME_OUT =
+  "If some came out before it stopped, cancel those in Labels, then retry the rest.";
+const UNSENT_WAIT =
+  "The unsent labels are waiting. Nothing is sent again by itself.";
+
+const labelsWords = (count: number, size: LabelSize): string =>
+  `${count} ${count === 1 ? "label" : "labels"} of ${sizeWords(size)}`;
+
+/** Why a group that was held or off was not sent, in the words of the press's note. */
+function whyNotSent(group: BoxGroupResult): string {
+  if (group.outcome === "off") {
+    return `${sizeWords(group.size)} labels are turned off.`;
+  }
+  const held = group.held;
+  if (held?.printerName && held.roll) {
+    return `${held.printerName} has the ${sizeWords(held.roll)} roll in.`;
+  }
+  return `no printer has the ${sizeWords(group.size)} roll in.`;
+}
+
+/** What a press that sent nothing says: the refusal's words, without its steps and buttons. */
+function nothingSent(group: BoxGroupResult): string {
+  const why = whyNotSent(group);
+  return `Nothing was sent. ${why.charAt(0).toUpperCase()}${why.slice(1)}`;
+}
+
+/**
+ * The one note for a whole press of the sheet. It never carries a `roll`:
+ * the steps and buttons of a size that waits are in that size's section, once.
+ */
+async function describePress(
+  db: Ctx["db"],
+  groups: readonly BoxGroupResult[],
+): Promise<{ note: Note; allSent: boolean }> {
+  const allSent = groups.every((group) => group.outcome === "sent");
+  const total = groups.reduce((sum, group) => sum + group.count, 0);
+
+  if (allSent) {
+    const rolls = await loadRollState(db);
+    const printerList = await printersInOrder(db);
+    const extra: string[] = [];
+    if (total > 1) extra.push(FEWER_CAME_OUT);
+    const large = groups.find((group) => group.size === "50x40");
+    if (
+      large &&
+      rolls.enabled &&
+      printerList.length > 0 &&
+      !printerList.some((printer) => rollOf(rolls, printer) === "35x15")
+    ) {
+      const { name } = await printerWhere(db, large.printerId);
+      extra.push(
+        `${name} now has the ${sizeWords("50x40")} roll in. Put the ${sizeWords("35x15")} roll back before the next small label.`,
+      );
+    }
+    const [only] = groups;
+    if (groups.length === 1 && only) {
+      const described = await describeJobs(db, only.jobs, only.printerId ?? "");
+      return {
+        note: {
+          ...described,
+          details: [...(described.details ?? []), ...extra],
+        },
+        allSent: true,
+      };
+    }
+    const full: string[] = [];
+    const short: string[] = [];
+    for (const group of groups) {
+      const { name, where } = await printerWhere(db, group.printerId);
+      full.push(`${group.count} of ${sizeWords(group.size)} to ${where}`);
+      short.push(`${group.count} of ${sizeWords(group.size)} to ${name}`);
+    }
+    return {
+      note: {
+        tone: "ok",
+        text: `${total} labels sent: ${full.join(", ")}.`,
+        details: [
+          "The printer does not confirm a print: check the labels that came out.",
+          ...extra,
+        ],
+        sent: { short: `${total} labels sent: ${short.join(", ")}.` },
+      },
+      allSent: true,
+    };
+  }
+
+  const waitingOnly = groups.every(
+    (group) => group.outcome === "held" || group.outcome === "off",
+  );
+  if (waitingOnly) {
+    const [first, ...rest] = groups;
+    return {
+      note: {
+        tone: "warn",
+        text: first ? nothingSent(first) : "Nothing was sent.",
+        ...(rest.length > 0 && {
+          details: rest.map(
+            (group) =>
+              `${labelsWords(group.count, group.size)} not sent: ${whyNotSent(group)}`,
+          ),
+        }),
+      },
+      allSent: false,
+    };
+  }
+
+  // A mixed press: the first label group that was not sent is the sentence.
+  const sentences: { group: BoxGroupResult; text: string }[] = [];
+  for (const group of groups) {
+    let text: string;
+    switch (group.outcome) {
+      case "sent": {
+        const { name } = await printerWhere(db, group.printerId);
+        text = sentWords(group.count, name, group.size);
+        break;
+      }
+      case "failed":
+      case "partial":
+        text = (await describeJobs(db, group.jobs, group.printerId ?? "")).text;
+        break;
+      case "error":
+        text =
+          `${labelsWords(group.count, group.size)} not sent. ${group.error?.message ?? ""}`.trim();
+        break;
+      default:
+        text = `${labelsWords(group.count, group.size)} not sent: ${whyNotSent(group)}`;
+    }
+    sentences.push({ group, text });
+  }
+  const lead = sentences.find(({ group }) => group.outcome !== "sent");
+  const bad = groups.filter(
+    (group) =>
+      group.outcome === "failed" ||
+      group.outcome === "partial" ||
+      group.outcome === "error",
+  );
+  const waiting = groups.filter(
+    (group) => group.outcome === "failed" || group.outcome === "partial",
+  );
+  const details = sentences
+    .filter((entry) => entry !== lead)
+    .map((entry) => entry.text);
+  if (waiting.length > 0) details.push(UNSENT_WAIT);
+  if (waiting.some((group) => group.count > 1)) details.push(SOME_CAME_OUT);
+  return {
+    note: {
+      tone: bad.length > 0 ? "fail" : "warn",
+      text: lead?.text ?? "Nothing was sent.",
+      ...(details.length > 0 && { details }),
+      ...(waiting.length > 0 && { link: WAITING }),
+    },
+    allSent: false,
+  };
+}
+
+/**
+ * One press of the sheet's print button. One note for the whole press, and
+ * whether every group was sent (the only case that lets the sheet close).
+ */
+export async function printBoxLabelsHandler(
+  data: In<typeof printBoxLabelsSchema>,
+  { db, actor }: Ctx,
+): Promise<PressAnswer> {
+  const { groups } = await printPlaceLabels(db, {
+    boxId: data.boxId,
+    targets: data.targets,
+    actor,
+  });
+  const recorded = groups.flatMap((group) =>
+    group.jobs.flatMap((job) => (job.locationId ? [job.locationId] : [])),
+  );
+  return { ...(await describePress(db, groups)), recorded };
 }
 
 /** The owner says which roll a printer holds, from a label popup. Nothing prints. */

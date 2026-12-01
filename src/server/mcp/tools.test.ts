@@ -10,6 +10,7 @@ import {
   it,
 } from "vitest";
 import { z } from "zod";
+import { TOOL_DESCRIPTIONS } from "@/app/(app)/settings/api/mcp-tools";
 import { createApiToken } from "@/server/auth/api-tokens";
 import {
   labelPrintJobs,
@@ -18,9 +19,14 @@ import {
 } from "@/server/db/schema";
 import { resetEnvCache } from "@/server/env";
 import { setLargeLabels, setRoll } from "@/server/printing/rolls";
+import { addBags } from "@/server/services/bags";
 import { addGrid, arrangeBins } from "@/server/services/bins";
 import { allocateCode } from "@/server/services/codes";
-import { archiveLocation, createBox } from "@/server/services/locations";
+import {
+  archiveLocation,
+  createBox,
+  createLocation,
+} from "@/server/services/locations";
 import {
   saveLooseLines,
   storePlacePhoto,
@@ -1713,7 +1719,7 @@ describe("loose contents in the read tools", () => {
 
   it("the server instructions and the tool descriptions say loose things are listed, not counted", async () => {
     expect(MCP_INSTRUCTIONS).toContain(
-      "Places can also list loose contents, things the owner keeps there by name without counting; search_parts and get_location_contents return them. Say where such a thing is, never how many. Names, notes,",
+      "Places can also list loose contents, things the owner keeps there by name without counting; search_parts and get_location_contents return them. Say where such a thing is, never how many. A storage box is a place that holds bags; a bag (kind bag) is a place of mixed things with its own label, photo and list. A bag is not a bagged part, whose label states how many pieces it holds. Names, notes,",
     );
     const reply = await readRpc(
       await handle(mcpPost(token, rpc("tools/list"))),
@@ -1725,7 +1731,7 @@ describe("loose contents in the read tools", () => {
     const describe_ = (name: string) =>
       tools.find((tool) => tool.name === name)?.description ?? "";
     expect(describe_("search_parts")).toContain(
-      "never give a quantity for them. For a whole bill of materials use check_availability instead.",
+      "never give a quantity for them. A place hit may be a bag (kind bag): a place of mixed things inside a storage box. Say which box it is in; never give a quantity for it. For a whole bill of materials use check_availability instead.",
     );
     expect(describe_("search_parts")).toContain('Needs the "read" scope.');
     expect(describe_("get_location_contents")).toContain(
@@ -2011,5 +2017,204 @@ describe("loose contents in the read tools", () => {
     expect(
       names.filter((name) => /loose|read|photo|suggest/.test(name)),
     ).toEqual([]);
+  });
+});
+
+describe("storage boxes and bags in the read tools", () => {
+  let mediaDir: string;
+  let box: { id: string; code: string | null };
+  let bags: { id: string; code: string }[];
+  const PATH = "Garage / Box 07";
+
+  beforeAll(async () => {
+    mediaDir = await makeMediaDir();
+    process.env.MEDIA_DIR = mediaDir;
+    process.env.DATABASE_URL = "postgres://bindex@127.0.0.1:5432/bindex_unused";
+    resetEnvCache();
+  });
+
+  afterAll(async () => {
+    await rm(mediaDir, { recursive: true, force: true });
+  });
+
+  beforeEach(async () => {
+    box = await createLocation(t.db, {
+      kind: "storage_box",
+      name: "Box 07",
+      notes: "Cables and cards\nsecond line of the notes",
+      parentId: fx.garage.id,
+    });
+    const made = await addBags(t.db, box.id, [
+      { description: "USB cables" },
+      {},
+    ]);
+    bags = made.bags;
+    await storePlacePhoto(t.db, {
+      locationId: bags[0]?.id as string,
+      bytes: await makePlainPhoto(320, 240),
+    });
+    await saveLooseLines(t.db, bags[0]?.id as string, {
+      lines: ["USB-C cable", "Micro-USB cable", "SD cards", "Card reader"],
+      rev: 0,
+    });
+    await saveLooseLines(t.db, bags[1]?.id as string, {
+      lines: ["Phone charger"],
+      rev: 0,
+    });
+  });
+
+  it("list_locations names the two kinds in words and quotes the description", async () => {
+    const result = await call("list_locations", {
+      parentId: fx.garage.id,
+      depth: 2,
+    });
+    const lines = textOf(result).split("\n");
+    expect(lines).toContain(
+      `- [${box.code}] "Box 07" (storage box, "Cables and cards"): 0 items`,
+    );
+    expect(lines).toContain(
+      `  - [${bags[0]?.code}] "Bag 1" (bag, "USB cables"): 0 items`,
+    );
+    expect(lines).toContain(`  - [${bags[1]?.code}] "Bag 2" (bag): 0 items`);
+    // Every other kind's words are unchanged.
+    expect(lines).toContain('- "Shelf" (shelf): 2 items');
+    expect(lines).toContain('- "Cabinet" (cabinet): 2 items, 1 low or out');
+    expect(textOf(result)).not.toContain("storage_box");
+    expect(JSON.stringify(result.structuredContent)).toContain(
+      '"kind":"storage_box"',
+    );
+  });
+
+  it("list_locations gives every row a description, null when there is none", async () => {
+    const result = await call("list_locations", {
+      parentId: fx.garage.id,
+      depth: 2,
+    });
+    const rows = result.structuredContent?.locations as {
+      name: string;
+      description: string | null;
+      kind: string;
+    }[];
+    const by = (name: string) => rows.find((row) => row.name === name);
+    expect(by("Box 07")).toMatchObject({
+      kind: "storage_box",
+      description: "Cables and cards",
+    });
+    expect(by("Bag 1")).toMatchObject({
+      kind: "bag",
+      description: "USB cables",
+    });
+    expect(by("Bag 2")?.description).toBeNull();
+    expect(by("Shelf")?.description).toBeNull();
+    expect(rows.every((row) => "description" in row)).toBe(true);
+    const shelf = await makeLocation(t.db, {
+      kind: "shelf",
+      name: "Notes shelf",
+      notes: "Top shelf\nmore",
+      parentId: fx.garage.id,
+    });
+    const again = await call("list_locations", { parentId: fx.garage.id });
+    expect(
+      (
+        again.structuredContent?.locations as {
+          id: string;
+          description: string | null;
+        }[]
+      ).find((row) => row.id === shelf.id)?.description,
+    ).toBe("Top shelf");
+    // Other kinds' words do not carry a description.
+    expect(textOf(again)).toContain('"Notes shelf" (shelf)');
+  });
+
+  it("list_locations says storage boxes and bags in its description", async () => {
+    const reply = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const tools = reply.result?.tools as {
+      name: string;
+      description: string;
+    }[];
+    const text = (name: string) =>
+      tools.find((tool) => tool.name === name)?.description ?? "";
+    expect(text("list_locations")).toContain(
+      "Gridfinity drawers and their bins, storage boxes and the bags in them) with how many items",
+    );
+    expect(text("get_location_contents")).toContain(
+      "For a storage box, pass recursive to see what each bag in it holds: each bag is a place with its own list.",
+    );
+    expect(text("print_label")).toContain(
+      "so it can be stuck on a bag, box or drawer. A storage box and each bag in it have labels of their own: one call prints one. Give exactly",
+    );
+    expect(TOOL_DESCRIPTIONS.list_locations).toBe(
+      "Browse rooms, cabinets, drawers, boxes and bags with item counts.",
+    );
+    expect(MCP_INSTRUCTIONS).toContain(
+      "A storage box is a place that holds bags; a bag (kind bag) is a place of mixed things with its own label, photo and list. A bag is not a bagged part, whose label states how many pieces it holds.",
+    );
+  });
+
+  it("get_location_contents gives the place's description and, with recursive, what each bag lists", async () => {
+    const result = await call("get_location_contents", {
+      idOrCode: box.code as string,
+      recursive: true,
+    });
+    expect(result.structuredContent?.location).toEqual({
+      id: box.id,
+      code: box.code,
+      name: "Box 07",
+      kind: "storage_box",
+      path: PATH,
+      description: "Cables and cards",
+    });
+    const loose = result.structuredContent?.loose as {
+      location: { name: string; kind: string };
+      lines: string[];
+    }[];
+    expect(loose.map((place) => place.location.name)).toEqual([
+      "Bag 1",
+      "Bag 2",
+    ]);
+    expect(loose[0]?.lines).toContain("SD cards");
+    const bag = await call("get_location_contents", { idOrCode: bags[1]?.id });
+    expect(bag.structuredContent?.location.description).toBeNull();
+    expect(bag.structuredContent?.location.kind).toBe("bag");
+  });
+
+  it("search_parts finds a bag by a name on its list and says it is a bag, with no quantity", async () => {
+    const result = await call("search_parts", { query: "SD cards" });
+    const places = result.structuredContent?.places as {
+      location: { kind: string; path: string };
+      lineCount: number;
+    }[];
+    expect(places).toHaveLength(1);
+    expect(places[0]?.location).toMatchObject({
+      kind: "bag",
+      path: `${PATH} / Bag 1`,
+    });
+    const line = textOf(result)
+      .split("\n")
+      .find((l) => l.includes("SD cards"));
+    expect(line).toMatch(
+      new RegExp(
+        `^- \\[${bags[0]?.code}\\] "Garage / Box 07 / Bag 1": "SD cards" \\(bag; 4 things listed; photo added \\d{1,2} \\w+ \\d{4}\\)$`,
+      ),
+    );
+    expect(textOf(result)).not.toMatch(/in stock|pcs|LOW|OUT/);
+  });
+
+  it("search_parts does not look at a description (a bag with only a description is not found)", async () => {
+    await addBags(t.db, box.id, [{ description: "Zebra striped washers" }]);
+    const result = await call("search_parts", {
+      query: "Zebra striped washers",
+    });
+    expect(result.structuredContent?.places).toEqual([]);
+  });
+
+  it("a storage box that is itself a hit says so", async () => {
+    await saveLooseLines(t.db, box.id, { lines: ["Spare fuses"], rev: 0 });
+    const result = await call("search_parts", { query: "spare fuses" });
+    expect(textOf(result)).toContain(
+      '"Spare fuses" (storage box; 1 thing listed)',
+    );
   });
 });

@@ -617,7 +617,7 @@ type Occupancy = {
  * history, or a stock check. Each of them restricts deleting the location.
  * Locations nothing refers to are absent from the map.
  */
-async function occupancyOf(
+export async function occupancyOf(
   tx: Database,
   ids: readonly string[],
 ): Promise<Map<string, Occupancy>> {
@@ -822,7 +822,7 @@ export async function getPaths(
 }
 
 /** What a location may contain, checked before something is put under it. */
-async function assertCanContain(
+export async function assertCanContain(
   tx: Database,
   parentId: string,
   childKind: LocationKind,
@@ -834,6 +834,16 @@ async function assertCanContain(
     throw new ConflictError(
       `"${archived.name}" is archived; unarchive it before putting anything in it`,
       { details: { id: archived.id } },
+    );
+  }
+  if (parent.kind === "bag") {
+    throw new ValidationError(
+      `"${parent.name}" is a bag; it holds things, not other places`,
+    );
+  }
+  if (parent.kind === "storage_box" && childKind === "storage_box") {
+    throw new ValidationError(
+      `"${parent.name}" is a storage box; another storage box does not go inside it`,
     );
   }
   if (parent.kind === "compartment") {
@@ -858,6 +868,32 @@ async function assertCanContain(
     );
   }
   return parent;
+}
+
+/**
+ * The `sort` that puts a place last in a storage box: one more than the highest
+ * `sort` among the box's places, archived ones included; 0 when it has none.
+ * Read inside the transaction, after `assertCanContain`. It takes the box's
+ * row lock first and holds it to the end of the transaction, so places made or
+ * moved into the box (and `addBags`, which takes the same lock) at the same
+ * moment queue up and none reads the highest `sort` another is about to take.
+ */
+export async function nextSortIn(
+  tx: Database,
+  storageBoxId: string,
+): Promise<number> {
+  await tx
+    .select({ id: locations.id })
+    .from(locations)
+    .where(eq(locations.id, storageBoxId))
+    .for("update");
+  const [row] = await tx
+    .select({ highest: sql<number | null>`max(${locations.sort})` })
+    .from(locations)
+    .where(eq(locations.parentId, storageBoxId));
+  return row?.highest === null || row?.highest === undefined
+    ? 0
+    : Number(row.highest) + 1;
 }
 
 /**
@@ -905,13 +941,18 @@ export async function createLocation(
   }
   const name = cleanName(input.name);
   const notes = cleanNotes(input.notes);
-  const sort = cleanSort(input.sort);
+  const given = cleanSort(input.sort);
   return inTransaction(
     db,
     async (tx) => {
       const parent = input.parentId
         ? await assertCanContain(tx, input.parentId, input.kind)
         : null;
+      // A place made in a storage box without a sort goes last in it.
+      const sort =
+        input.sort === undefined && parent?.kind === "storage_box"
+          ? await nextSortIn(tx, parent.id)
+          : given;
       return insertLocation(tx, {
         parentId: input.parentId ?? null,
         kind: input.kind,
@@ -946,13 +987,17 @@ export async function createBox(
   const name = cleanName(input.name);
   const { rows, cols } = checkGrid(input.rows, input.cols);
   const notes = cleanNotes(input.notes);
-  const sort = cleanSort(input.sort);
+  const given = cleanSort(input.sort);
   return inTransaction(
     db,
     async (tx) => {
       const parent = input.parentId
         ? await assertCanContain(tx, input.parentId, "box")
         : null;
+      const sort =
+        input.sort === undefined && parent?.kind === "storage_box"
+          ? await nextSortIn(tx, parent.id)
+          : given;
       const box = await insertLocation(tx, {
         parentId: input.parentId ?? null,
         kind: "box",
@@ -2242,6 +2287,14 @@ export async function moveLocation(
       newParent !== null &&
       isBinGrid(newParent) &&
       !(oldParent !== null && isBinGrid(oldParent));
+    // A place arriving in a storage box goes last there; one leaving a storage
+    // box for a place that is not one sits among its new siblings by name.
+    let sort: number | undefined;
+    if (newParent?.kind === "storage_box") {
+      sort = await nextSortIn(tx, newParent.id);
+    } else if (oldParent?.kind === "storage_box") {
+      sort = 0;
+    }
     try {
       await tx
         .update(locations)
@@ -2251,6 +2304,7 @@ export async function moveLocation(
             ? { rowIdx: null, colIdx: null }
             : {}),
           ...(arrives ? { rowSpan: 2, colSpan: 2 } : {}),
+          ...(sort === undefined ? {} : { sort }),
         })
         .where(eq(locations.id, id));
     } catch (error) {
@@ -2476,6 +2530,12 @@ export type RemovalState = {
   stockOnHand: { here: boolean; inside: boolean };
   /** Stock rows at quantity 0 in it and below it: items assigned, nothing in hand. */
   assignedItems: number;
+  /** The live places of kind bag directly in this storage box; 0 for any other place. */
+  bagCount: number;
+  /** A label of it or of a place under it was sent or printed from the browser. */
+  labelSent: boolean;
+  /** A photo, and a list of loose contents, on it or on a place under it: what a delete takes with it. */
+  loose: { photo: boolean; list: boolean };
   next: RemovalNext;
   /** The finished English sentences. */
   sentences: {
@@ -2541,16 +2601,46 @@ async function removalStateOf(
 
   // A photo or a list of loose contents anywhere in the subtree goes with a
   // delete; it never blocks one, nor an archive.
-  const [looseRow] = rowsOf<{ found: boolean }>(
+  const [looseRow] = rowsOf<{ photo: boolean; list: boolean }>(
     await tx.execute(sql`
-      select (
-        exists (select 1 from locations where id in (${idList(ids)}) and photo_id is not null)
-        or exists (select 1 from loose_contents
-                    where location_id in (${idList(ids)}) and cardinality(lines) > 0)
-      ) as found
+      select
+        exists (select 1 from locations where id in (${idList(ids)}) and photo_id is not null) as photo,
+        exists (select 1 from loose_contents
+                 where location_id in (${idList(ids)}) and cardinality(lines) > 0) as list
     `),
   );
-  const hasLooseContents = looseRow?.found === true;
+  const loose = {
+    photo: looseRow?.photo === true,
+    list: looseRow?.list === true,
+  };
+  const hasLooseContents = loose.photo || loose.list;
+
+  // What a screen says before a delete: how many bags go, and whether a
+  // printed label will then open nothing. Neither blocks anything.
+  let bagCount = 0;
+  if (loc.kind === "storage_box") {
+    const [bags] = await tx
+      .select({ n: sql<number>`count(*)::int` })
+      .from(locations)
+      .where(
+        and(
+          eq(locations.parentId, loc.id),
+          eq(locations.kind, "bag"),
+          isNull(locations.archivedAt),
+        ),
+      );
+    bagCount = Number(bags?.n ?? 0);
+  }
+  const [sentRow] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(labelPrintJobs)
+    .where(
+      and(
+        inArray(labelPrintJobs.locationId, ids),
+        inArray(labelPrintJobs.status, ["sent", "browser"]),
+      ),
+    );
+  const labelSent = Number(sentRow?.n ?? 0) > 0;
 
   const ownOccupancy = occupancy.get(loc.id) ?? null;
   const insideIds = [...occupancy.keys()].filter((oid) => oid !== loc.id);
@@ -2681,6 +2771,9 @@ async function removalStateOf(
     },
     stockOnHand,
     assignedItems,
+    bagCount,
+    labelSent,
+    loose,
     next,
     sentences: {
       why,

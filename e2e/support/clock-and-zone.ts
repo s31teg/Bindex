@@ -33,6 +33,8 @@ type Screens = {
   path: string;
   /** What the screen says about a time, that a visit must not lose. */
   says?: RegExp;
+  /** A step after the visit and the check (open a sheet), looked at for the same errors. */
+  afterwards?: (app: App) => Promise<void>;
 }[];
 
 async function arrange(
@@ -105,6 +107,24 @@ async function arrange(
   await putDrawnPhoto(app.page, base, bin.id);
   await putLooseList(app.page, base, bin.id, [looseName, "Clock cables"]);
 
+  // A storage box with three bags (amendment 44), and the label of one bag sent: the bag's page says
+  // "Label: sent 3 Nov 2026." and the box's sheet "Labels for Box" has a row "Sent 3 Nov 2026". Both
+  // dates are written by the server, in its own zone, and sent as text.
+  const storageBox = await createPlace(app.api, {
+    kind: "storage_box",
+    name: `Clock storage box ${id}`,
+    notes: "Cables and cards",
+  });
+  const bags = await app.api.post<{ bags: { id: string; code: string }[] }>(
+    `/api/v1/locations/${storageBox.id}/bags`,
+    { bags: [{ description: "USB cables" }, { description: "Chargers" }, {}] },
+  );
+  const sentBag = bags.bags[0];
+  if (!sentBag) throw new Error("no bag was made");
+  await app.api.post("/api/v1/labels/print", {
+    targets: [{ locationId: sentBag.id }],
+  });
+
   const screens: Screens = [
     {
       path: "/settings/printer",
@@ -133,6 +153,28 @@ async function arrange(
       path: `/inventory?q=${encodeURIComponent(looseName)}`,
       says: new RegExp(`Loose contents[\\s\\S]*${looseName}`),
     },
+    // Storage boxes and bags: the bag's label line, and the sheet that lists every label's state.
+    {
+      path: `/places/${sentBag.code}`,
+      says: /Label: sent \d{1,2} [A-Z][a-z]{2} \d{4}\./,
+    },
+    {
+      path: `/places/${storageBox.code}`,
+      says: /Bags in Clock storage box/,
+      afterwards: async ({ page }) => {
+        await page.getByRole("button", { name: "Print labels" }).click();
+        const sheet = page.getByRole("dialog", {
+          name: `Labels for ${storageBox.name}`,
+        });
+        await expect(sheet).toBeVisible();
+        await expect(
+          sheet.getByText(/^Sent \d{1,2} [A-Z][a-z]{2} \d{4}$/),
+        ).toHaveCount(1);
+        await expect(
+          sheet.getByText("No label yet", { exact: true }),
+        ).toHaveCount(3);
+      },
+    },
     { path: "/add", says: /Clock draft/ },
     { path: "/settings/api", says: /Clock token/ },
     { path: "/settings/account" },
@@ -159,6 +201,10 @@ async function openAll(app: App, screens: Screens): Promise<string[]> {
       await app.check();
       if (screen.says) {
         await expect(app.page.locator("main")).toContainText(screen.says);
+      }
+      if (screen.afterwards) {
+        await screen.afterwards(app);
+        await app.check();
       }
     } catch (error) {
       failures.push(`${screen.path}: ${(error as Error).message}`);

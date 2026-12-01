@@ -5,6 +5,7 @@ import { cx } from "@/components/ui/cx";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import {
   containerOptions,
+  loadDescriptionChars,
   loadLooseMarks,
   loadTree,
   toPlaceTree,
@@ -30,12 +31,20 @@ export async function TreeWithActions({
   className?: string;
 }) {
   await requireUserOrRedirect();
-  const [tree, marks] = await Promise.all([loadTree(), loadLooseMarks()]);
+  const [tree, marks, descriptionChars] = await Promise.all([
+    loadTree(),
+    loadLooseMarks(),
+    loadDescriptionChars(),
+  ]);
   const options = containerOptions(tree);
   return (
     <div className={cx("flex flex-col gap-4", className)}>
       <div className={cx("flex gap-2", stacked ? "flex-col" : "flex-wrap")}>
-        <AddPlaceButton options={options} variant="primary" />
+        <AddPlaceButton
+          options={options}
+          variant="primary"
+          descriptionChars={descriptionChars}
+        />
         <AddBoxButton options={options} />
       </div>
       <PlaceTree nodes={toPlaceTree(tree, null, marks.holders)} />

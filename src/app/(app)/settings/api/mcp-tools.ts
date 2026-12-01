@@ -14,7 +14,8 @@ export const TOOL_DESCRIPTIONS: Record<string, string> = {
     "Find parts and tools by words, size, short code or product code, and places whose loose contents match.",
   get_item:
     "One item in full: every place, supplier links and recent movements.",
-  list_locations: "Browse rooms, cabinets, drawers and boxes with item counts.",
+  list_locations:
+    "Browse rooms, cabinets, drawers, boxes and bags with item counts.",
   get_location_contents: "What is in one place, its loose contents too.",
   check_availability:
     "Check a parts list against stock and say what to reorder.",

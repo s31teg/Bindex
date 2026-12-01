@@ -15,9 +15,11 @@ import {
   itemHref,
   itemLabel,
   keepTogether,
+  kindLabel,
   mergedFromText,
   mergeToast,
   namesWithMore,
+  PLACE_KINDS,
   placeHref,
   RESIZE_HELP,
   type ResizeSheetPlan,
@@ -73,6 +75,27 @@ const cell = (
   items,
 });
 
+describe("the kinds Add place offers", () => {
+  it("are Room, Cabinet, Drawer, Shelf, Storage box, Bag, Place in that order", () => {
+    expect(PLACE_KINDS).toEqual([
+      "room",
+      "cabinet",
+      "drawer",
+      "shelf",
+      "storage_box",
+      "bag",
+      "other",
+    ]);
+    expect(kindLabel("storage_box")).toBe("Storage box");
+    expect(kindLabel("bag")).toBe("Bag");
+  });
+
+  it("tiles a bag and a storage box by the first letter and the number", () => {
+    expect(tileCode("bag", "Bag 3")).toBe("B3");
+    expect(tileCode("storage_box", "Box 07")).toBe("B07");
+  });
+});
+
 describe("holdingText with bins", () => {
   it("leads with the bins, then the items", () => {
     expect(
@@ -93,6 +116,35 @@ describe("holdingText with bins", () => {
     expect(holdingText({ itemCount: 2, lowCount: 0, outCount: 1 })).toBe(
       "2 items · 1 out",
     );
+  });
+});
+
+describe("holdingText with bags", () => {
+  it("leads with a storage box's bags: '4 bags · 3 items · 1 low', '1 bag · no items'", () => {
+    expect(
+      holdingText({ itemCount: 3, lowCount: 1, outCount: 0, bagCount: 4 }),
+    ).toBe("4 bags · 3 items · 1 low");
+    expect(
+      holdingText({ itemCount: 0, lowCount: 0, outCount: 0, bagCount: 1 }),
+    ).toBe("1 bag · no items");
+  });
+
+  it("says loose contents after the bags when there are no counted items", () => {
+    expect(
+      holdingText({
+        itemCount: 0,
+        lowCount: 0,
+        outCount: 0,
+        bagCount: 4,
+        hasLoose: true,
+      }),
+    ).toBe("4 bags · loose contents");
+  });
+
+  it("is what it was with no bag", () => {
+    expect(
+      holdingText({ itemCount: 0, lowCount: 0, outCount: 0, bagCount: 0 }),
+    ).toBe("Empty");
   });
 });
 
@@ -141,6 +193,15 @@ describe("holdingText with loose contents", () => {
         hasLoose: true,
       }),
     ).toBe("2 bins · 3 items");
+  });
+});
+
+describe("the word for a kind of place", () => {
+  it("says Storage box and Bag for the two kinds of amendment 44, and the old words as before", () => {
+    expect(kindLabel("storage_box")).toBe("Storage box");
+    expect(kindLabel("bag")).toBe("Bag");
+    expect(kindLabel("box")).toBe("Organiser box");
+    expect(kindLabel("other")).toBe("Place");
   });
 });
 

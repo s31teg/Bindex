@@ -8,6 +8,7 @@ import {
 } from "@/lib/bin-grid";
 import { formatPath, gridKind, isBinGrid } from "@/lib/grid";
 import { formatLooseDate } from "@/lib/loose";
+import { firstNoteLine } from "@/lib/place-options";
 import { NotFoundError } from "@/server/errors";
 import {
   type AvailabilityLine,
@@ -125,10 +126,29 @@ function placeHit(hit: LooseHit) {
   };
 }
 
-/** `- [B4K9QX] "<path>": "Power bank" (5 things listed; photo added 3 Nov 2026)` */
+/** A storage box and a bag are named in words, not by their stored value. */
+const KIND_WORDS: Partial<Record<TreeNode["kind"], string>> = {
+  storage_box: "storage box",
+  bag: "bag",
+};
+
+/** The description of a place, as every answer gives it: the first line of its notes. */
+const DESCRIPTION_FIELD = z
+  .string()
+  .nullable()
+  .describe(
+    "The first line of the place's notes; on a storage box or a bag it is printed on its label.",
+  );
+
+/**
+ * `- [B4K9QX] "<path>": "Power bank" (5 things listed; photo added 3 Nov 2026)`;
+ * for a bag or a storage box the notes begin with the kind word:
+ * `- [7K2Q9X] "<path>": "SD cards" (bag; 4 things listed; photo added 30 Nov 2026)`
+ */
 function placeHitLine(hit: LooseHit): string {
   const code = hit.location.code ? `[${hit.location.code}] ` : "";
   const notes = [
+    KIND_WORDS[hit.location.kind] ?? null,
     `${plural(hit.lineCount, "thing")} listed`,
     photoNote(hit.photo?.addedAt ?? null),
   ].filter((note) => note !== null);
@@ -332,7 +352,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "search_parts",
     title: "Search parts and tools",
     description:
-      "Find parts and tools in the workshop inventory by name, size (e.g. 'M3 x 8'), material, short code or supplier product code. Use it first to answer 'do I have ...?' or 'where is ...?'. Returns how many are on hand and where. It also returns places whose loose contents match: things the owner keeps in a place and lists by name without counting, such as a power bank in a bin. For those, say where they are and that they are not counted; never give a quantity for them. For a whole bill of materials use check_availability instead.",
+      "Find parts and tools in the workshop inventory by name, size (e.g. 'M3 x 8'), material, short code or supplier product code. Use it first to answer 'do I have ...?' or 'where is ...?'. Returns how many are on hand and where. It also returns places whose loose contents match: things the owner keeps in a place and lists by name without counting, such as a power bank in a bin. For those, say where they are and that they are not counted; never give a quantity for them. A place hit may be a bag (kind bag): a place of mixed things inside a storage box. Say which box it is in; never give a quantity for it. For a whole bill of materials use check_availability instead.",
     scope: "read",
     inputSchema: z.object({
       query: z
@@ -557,7 +577,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "list_locations",
     title: "List places",
     description:
-      "Browse the tree of places (rooms, cabinets, drawers, shelves, organiser boxes and their compartments, Gridfinity drawers and their bins) with how many items and how much stock each holds. Use it to find a place id or to see how the workshop is organised. Start with no arguments for the top level, then pass parentId to go deeper.",
+      "Browse the tree of places (rooms, cabinets, drawers, shelves, organiser boxes and their compartments, Gridfinity drawers and their bins, storage boxes and the bags in them) with how many items and how much stock each holds. Use it to find a place id or to see how the workshop is organised. Start with no arguments for the top level, then pass parentId to go deeper.",
     scope: "read",
     inputSchema: z.object({
       parentId: z
@@ -586,6 +606,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           name: z.string(),
           kind: locationKindSchema,
           path: z.string(),
+          description: DESCRIPTION_FIELD,
           depth: z.number().int().describe("1 = directly beneath the start."),
           childCount: z.number().int(),
           itemCount: z
@@ -685,23 +706,32 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
               : `${node.gridRows}x${node.gridCols}`
             : null,
         heightUnits: node.heightUnits,
+        description: firstNoteLine(node.notes),
         // Words for the text: what the place is, beyond its kind.
-        words: isBin(node, above)
-          ? binDescription(
-              node.rowIdx === null || node.colIdx === null
-                ? null
-                : {
-                    rowIdx: node.rowIdx,
-                    colIdx: node.colIdx,
-                    rowSpan: node.rowSpan,
-                    colSpan: node.colSpan,
-                  },
-              node,
-              node.heightUnits,
-            )
-          : isBinGrid(node) && node.gridRows !== null && node.gridCols !== null
-            ? `${node.kind}, ${gridDescription(node.gridRows, node.gridCols)}`
-            : node.kind,
+        words: KIND_WORDS[node.kind]
+          ? `${KIND_WORDS[node.kind]}${
+              firstNoteLine(node.notes)
+                ? `, ${quote(firstNoteLine(node.notes) as string)}`
+                : ""
+            }`
+          : isBin(node, above)
+            ? binDescription(
+                node.rowIdx === null || node.colIdx === null
+                  ? null
+                  : {
+                      rowIdx: node.rowIdx,
+                      colIdx: node.colIdx,
+                      rowSpan: node.rowSpan,
+                      colSpan: node.colSpan,
+                    },
+                node,
+                node.heightUnits,
+              )
+            : isBinGrid(node) &&
+                node.gridRows !== null &&
+                node.gridCols !== null
+              ? `${node.kind}, ${gridDescription(node.gridRows, node.gridCols)}`
+              : node.kind,
       }));
       const head =
         locations.length === 0
@@ -738,7 +768,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "get_location_contents",
     title: "What is in a place",
     description:
-      "List the items stored in one place (a box, compartment, drawer, cabinet ...) with quantities. Use it to answer 'what is in Box 01?' or 'what is in the garage cabinet?'. It also lists the loose contents kept there: things listed by name, not counted. Set recursive to include everything in the places beneath it.",
+      "List the items stored in one place (a box, compartment, drawer, cabinet ...) with quantities. Use it to answer 'what is in Box 01?' or 'what is in the garage cabinet?'. It also lists the loose contents kept there: things listed by name, not counted. Set recursive to include everything in the places beneath it. For a storage box, pass recursive to see what each bag in it holds: each bag is a place with its own list.",
     scope: "read",
     inputSchema: z.object({
       idOrCode: z
@@ -758,7 +788,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       cursor: cursorField,
     }),
     outputSchema: z.object({
-      location: placeRefSchema,
+      location: placeRefSchema.extend({ description: DESCRIPTION_FIELD }),
       items: z.array(
         z.object({
           itemId: z.string(),
@@ -847,6 +877,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
             name: place.name,
             kind: place.kind,
             path: place.pathText,
+            description: firstNoteLine(place.notes),
           },
           items,
           total,
