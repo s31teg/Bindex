@@ -44,6 +44,23 @@ describe("isPublicPath", () => {
     }
   });
 
+  it("lets the scanner's decoder under /wasm/ through, and nothing near it", () => {
+    for (const path of ["/wasm/zxing_reader.wasm", "/wasm/LICENSE", "/wasm/"]) {
+      expect(isPublicPath(path), path).toBe(true);
+    }
+    for (const path of [
+      "/wasm",
+      "/wasmx/zxing_reader.wasm",
+      "/wasmx",
+      "/Wasm/zxing_reader.wasm",
+      "/foo/wasm/zxing_reader.wasm",
+      "/zxing_reader.wasm",
+      "/media/wasm/zxing_reader.wasm",
+    ]) {
+      expect(isPublicPath(path), path).toBe(false);
+    }
+  });
+
   it("lets static assets, icons, manifest and favicon through", () => {
     for (const path of [
       "/_next/static/chunks/app.js",

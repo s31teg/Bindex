@@ -28,6 +28,36 @@ import {
  * but well-formed token is re-issued too until the person lands on /login and
  * signs in again, which replaces it; the pages it reaches redirect there.
  *
+ * A response that sets or deletes the session cookie is never one a shared
+ * cache may store, whatever the route under it says. A prerendered route (the
+ * home address "/" is one, and answers "Cache-Control: s-maxage=31536000"), a
+ * file from public/ and Next's own redirects are answered by Next with their
+ * own Cache-Control, which would let a cache in front of the app keep the
+ * response together with the visitor's token and hand it to the next person,
+ * or keep a deletion and sign other people out. So the two places that write
+ * the cookie (setSessionCookie and dropCookie) also write
+ * "Cache-Control: private, no-store" on that response. Measured on a
+ * production build (and pinned by e2e/89-cookie-and-caches.spec.ts), Next sends
+ * the proxy's value in place of the route's own on pages, prerendered routes,
+ * route handlers, files from public/, redirects and client navigations. On its
+ * own not-found and error answers (a path no route owns, a 500) it writes its
+ * own dynamic value instead ("private, no-cache, no-store, max-age=0,
+ * must-revalidate"), which contains "private" and "no-store" too. The gate
+ * adds no cookie to a server action call: an action's own answer carries
+ * Next's "no-cache, no-store, max-age=0, must-revalidate", and an action that
+ * redirects inside the app (setup, sign-in) answers with "private, no-store".
+ * Either way the rule holds: the Cache-Control of a response that carries the
+ * cookie contains "private" or "no-store". A response without the cookie, and
+ * a server action call, keep what Next gives them.
+ *
+ * A public path never gets the cookie re-issued, so the files under public/
+ * that are public (icons, logo files, the scanner's decoder in public/wasm)
+ * keep Next's own Cache-Control and the browser can keep and revalidate them.
+ * A malformed cookie is still deleted there, with "private, no-store". A file
+ * added to public/ that needs a session would be fetched afresh each time
+ * while the visitor is signed in (today only the empty placeholder
+ * public/.gitkeep needs one, and nothing fetches it).
+ *
  * Every forwarded request carries RETURN_TO_HEADER (the client's own value is
  * discarded) so that a page guard can build the /login redirect.
  *
@@ -68,13 +98,7 @@ export function proxy(request: NextRequest): NextResponse {
 
   forwarded.set(RETURN_TO_HEADER, `${pathname}${search}`);
   const response = NextResponse.next({ request: { headers: forwarded } });
-  if (!isServerAction(request)) {
-    response.cookies.set(
-      SESSION_COOKIE_NAME,
-      token,
-      sessionCookieOptions(secure),
-    );
-  }
+  if (!isServerAction(request)) setSessionCookie(response, token, secure);
   return response;
 }
 
@@ -85,11 +109,31 @@ function isServerAction(request: NextRequest): boolean {
   return request.headers.has(NEXT_ACTION_HEADER);
 }
 
+/**
+ * What a response that carries the session cookie says to caches: only the
+ * browser that asked may keep it. Written only together with the cookie.
+ */
+const COOKIE_CACHE_CONTROL = "private, no-store";
+
+function setSessionCookie(
+  response: NextResponse,
+  token: string,
+  secure: boolean,
+): void {
+  response.cookies.set(
+    SESSION_COOKIE_NAME,
+    token,
+    sessionCookieOptions(secure),
+  );
+  response.headers.set("Cache-Control", COOKIE_CACHE_CONTROL);
+}
+
 function dropCookie(response: NextResponse, secure: boolean): void {
   response.cookies.set(SESSION_COOKIE_NAME, "", {
     ...sessionCookieOptions(secure),
     maxAge: 0,
   });
+  response.headers.set("Cache-Control", COOKIE_CACHE_CONTROL);
 }
 
 export const config = {

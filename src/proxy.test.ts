@@ -145,6 +145,8 @@ describe("proxy without a session cookie", () => {
       "/manifest.webmanifest",
       "/icon.png",
       "/apple-icon.png",
+      "/wasm/zxing_reader.wasm",
+      "/wasm/LICENSE",
       "/.well-known/oauth-protected-resource",
       "/.well-known/oauth-protected-resource/mcp",
       "/.well-known/oauth-authorization-server",
@@ -158,6 +160,51 @@ describe("proxy without a session cookie", () => {
   it("does not let a dot segment turn /.well-known/ into a way past the gate", () => {
     // The URL parser collapses the segments before the gate sees the path.
     const response = call("/.well-known/../inventory");
+    expect(response.status).toBe(307);
+    expect(target(response)).toBe("/login?next=%2Finventory");
+  });
+});
+
+describe("proxy and the scanner's decoder (/wasm/)", () => {
+  const decoder = "/wasm/zxing_reader.wasm";
+
+  it("passes a live session through without touching the cookie or Cache-Control, so the browser can keep the file", () => {
+    for (const path of [decoder, "/wasm/LICENSE"]) {
+      const response = call(path, { cookie: SESSION });
+      expect(passes(response), path).toBe(true);
+      expect(response.headers.get("set-cookie"), path).toBeNull();
+      expect(response.headers.get("cache-control"), path).toBeNull();
+    }
+  });
+
+  it("passes a request with no cookie through, with no redirect", () => {
+    const response = call(decoder);
+    expect(passes(response)).toBe(true);
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(response.headers.get("cache-control")).toBeNull();
+  });
+
+  it("still deletes a malformed cookie there, as private, no-store", () => {
+    const response = call(decoder, { cookie: "bindex_session=garbage" });
+    expect(passes(response)).toBe(true);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("does not make the neighbours public", () => {
+    for (const path of ["/wasm", "/wasmx/zxing_reader.wasm", "/Wasm/x.wasm"]) {
+      const response = call(path);
+      expect(response.status, path).toBe(307);
+      expect(target(response), path).toBe(
+        `/login?next=${encodeURIComponent(path)}`,
+      );
+    }
+  });
+
+  it("does not let a dot segment turn /wasm/ into a way past the gate", () => {
+    // The URL parser collapses the segments before the gate sees the path.
+    const response = call("/wasm/../inventory");
     expect(response.status).toBe(307);
     expect(target(response)).toBe("/login?next=%2Finventory");
   });
@@ -364,5 +411,137 @@ describe("proxy matcher", () => {
   it("redirects a path the old matcher let skip the proxy", () => {
     expect(runs("/favicon.icoX/secret")).toBe(true);
     expect(call("/favicon.icoX/secret").status).toBe(307);
+  });
+});
+
+describe("proxy and shared caches", () => {
+  // A response that sets or deletes the session cookie must never be one a
+  // shared cache may store: Next answers a prerendered route ("/"), a file
+  // from public/ and its own 404 with their own Cache-Control, and the proxy's
+  // value replaces it (measured on the production build: e2e/89).
+  const cacheControl = (response: Response) =>
+    response.headers.get("cache-control");
+  const setsSessionCookie = (response: Response) =>
+    (response.headers.get("set-cookie") ?? "").includes("bindex_session=");
+
+  it("marks the re-issued cookie private, no-store, on a page, on the home address and on a file", () => {
+    for (const path of [
+      "/inventory",
+      "/",
+      "/?x=1",
+      "/media/a.jpg",
+      "/nope",
+      "/places/ABC123",
+      "/I/ABC123",
+    ]) {
+      const response = call(path, { cookie: SESSION });
+      expect(setsSessionCookie(response), path).toBe(true);
+      expect(cacheControl(response), path).toBe("private, no-store");
+    }
+  });
+
+  it("marks the re-issued cookie private, no-store on a client navigation and a prefetch too", () => {
+    const requests: Record<string, string>[] = [
+      { rsc: "1" },
+      { rsc: "1", "next-router-prefetch": "1" },
+    ];
+    for (const headers of requests) {
+      const response = call("/", { cookie: SESSION, headers });
+      expect(setsSessionCookie(response)).toBe(true);
+      expect(cacheControl(response), JSON.stringify(headers)).toBe(
+        "private, no-store",
+      );
+    }
+  });
+
+  it("marks the deletion of a malformed cookie private, no-store: on a public path, on a file and on the redirect to /login", () => {
+    for (const path of [
+      "/login",
+      "/setup",
+      "/api/health",
+      "/icons/icon-192.png",
+      "/icon.svg",
+      "/inventory",
+      "/",
+    ]) {
+      const response = call(path, { cookie: "bindex_session=garbage" });
+      expect(response.headers.get("set-cookie"), path).toContain("Max-Age=0");
+      expect(cacheControl(response), path).toBe("private, no-store");
+    }
+  });
+
+  it("leaves Cache-Control alone when it does not touch the cookie, so the route's own value stands", () => {
+    const untouched: [string, Parameters<typeof call>[1]][] = [
+      ["/login", { cookie: SESSION }],
+      ["/login", {}],
+      ["/api/health", {}],
+      ["/inventory", {}],
+      ["/", {}],
+      ["/inventory", { cookie: "bindex_session=" }],
+      ["/inventory", { cookie: "theme=dark" }],
+      [
+        "/places/ABC123",
+        { cookie: SESSION, headers: { "next-action": "40abc" } },
+      ],
+    ];
+    for (const [path, init] of untouched) {
+      const response = call(path, init);
+      expect(response.headers.get("set-cookie"), path).toBeNull();
+      expect(cacheControl(response), path).toBeNull();
+    }
+  });
+
+  it("never lets a response that sets or deletes the cookie go without private or no-store", () => {
+    const paths = [
+      "/",
+      "/?x=1",
+      "/inventory",
+      "/places/ABC123/grid",
+      "/i/ABC123",
+      "/I/ABC123",
+      "/wasm/zxing_reader.wasm",
+      "/_not-found",
+      "/dev/ui",
+      "/login",
+      "/setup",
+      "/enter",
+      "/api/health",
+      "/api/v1/items",
+      "/mcp",
+      "/icons/icon-192.png",
+      "/brand/lockup.svg",
+      "/media/a/full.jpg",
+      "/media/a.jpg",
+      "/favicon.icoX/secret",
+    ];
+    const cookies = [
+      undefined,
+      "bindex_session=",
+      "bindex_session=garbage",
+      SESSION,
+    ];
+    const headerSets: Record<string, string>[] = [
+      {},
+      { rsc: "1" },
+      { rsc: "1", "next-router-prefetch": "1" },
+      { "next-action": "40abc" },
+      { "x-forwarded-proto": "https" },
+    ];
+    let seen = 0;
+    for (const path of paths) {
+      for (const cookie of cookies) {
+        for (const headers of headerSets) {
+          const response = call(path, { cookie, headers });
+          if (!setsSessionCookie(response)) continue;
+          seen += 1;
+          const label = `${path} ${cookie ?? "no cookie"} ${JSON.stringify(headers)}`;
+          expect(cacheControl(response), label).toMatch(
+            /(?:^|[\s,])(?:private|no-store)(?:[\s,]|$)/,
+          );
+        }
+      }
+    }
+    // The matrix is not vacuous: it did reach both kinds of response.
+    expect(seen).toBeGreaterThan(100);
   });
 });

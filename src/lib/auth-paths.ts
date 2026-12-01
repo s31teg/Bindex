@@ -91,6 +91,16 @@ const PUBLIC_PREFIXES = [
   // App icons and logo files shipped in public/.
   "/icons/",
   "/brand/",
+  // The scanner's barcode and QR decoder (zxing_reader.wasm and its licence),
+  // copied from the open-source zxing-wasm package. Nothing of the owner's
+  // lives here, exactly like the icons and logo files above. It is public so
+  // the gate does not re-issue the session cookie on it (a malformed cookie is
+  // still deleted): a response that re-issues the cookie must say
+  // "private, no-store" (src/proxy.ts), and the browser would then download
+  // the 946 KB decoder afresh on every cold load of the scanner. Public,
+  // Next's own header for a file from public/ stands and the browser keeps
+  // the file and revalidates it.
+  "/wasm/",
   // Discovery files (OAuth metadata and the like). Bindex has none, and a
   // client that probes for them after a 401 from /mcp must get the app's own
   // 404, not a redirect to the HTML sign-in page. Nothing private lives here.

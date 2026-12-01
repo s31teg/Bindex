@@ -150,6 +150,7 @@ Whatever proxy you use must:
 - **Set `X-Forwarded-Proto: https`.** The app serves HTTP, so this header is how it knows the request was secure. Without it the session cookie is not marked `Secure`.
 - **Append the client's address to `X-Forwarded-For`.** Login throttling by address keys on it.
 - Allow request bodies of at least 15 MB, for photo uploads (many proxies default to 1 MB).
+- Not cache Bindex's answers. Nothing needs it, and a response that sets or deletes the session cookie always has a `Cache-Control` that contains `private` or `no-store`, so a cache which honours the header never keeps it; a cache that ignores `Cache-Control` could still hand one visitor's page to another.
 
 Then set **`TRUSTED_PROXY_HOPS`** in `.env` to the number of proxies between the client and the app, and run `docker compose up -d` again. The app believes the entry that many places from the right of `X-Forwarded-For`; anything further left was written by the client and is ignored.
 
