@@ -61,10 +61,26 @@ jobs:
       - run: npm run build:scripts
 
   e2e:
-    name: End-to-end tests (production build, PostgreSQL, fake printer)
-    # The suite runs with one worker on one database and takes about 19 minutes
-    # on this runner. The limit stops a run that hangs, with room to grow.
-    timeout-minutes: 45
+    name: End-to-end tests, part ${{ matrix.shard }} of 3 (production build, PostgreSQL, fake printer)
+    # The suite runs in three parts at the same time, each a job of its own with
+    # its own PostgreSQL service and its own database. Playwright's --shard=k/3
+    # hands each part whole spec files (never the tests of one file to two
+    # parts), in the order of the projects, a third of the tests each. The
+    # parts are not equal in time: the third holds the last phone specs, the
+    # desktop specs and the camera specs, which are the slowest, so by an
+    # estimate from local runs the tests take about 7, 7 and 14 minutes on this
+    # runner (27 for the whole suite in one job), and the third job about 18
+    # minutes with the build.
+    # The limit stops a run that hangs, with room to grow.
+    # The total (3) is written in the matrix and in the command below;
+    # test/ci-workflow.test.ts fails when they disagree, because a part that no
+    # job runs would silently stop its tests from running.
+    timeout-minutes: 30
+    strategy:
+      # One part failing must not cancel the others: all three results are wanted.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -94,12 +110,13 @@ jobs:
       - run: npm run build
       # The suite drives the Google Chrome channel, not a bundled Chromium.
       - run: npx playwright install --with-deps chrome
-      - run: npm run e2e
+      - run: npm run e2e -- --shard=${{ matrix.shard }}/3
       - name: Upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          # Three jobs upload one each, and artifact names must differ.
+          name: playwright-report-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/

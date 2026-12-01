@@ -416,6 +416,8 @@ E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e npm run e2e
 
 The database is wiped on every run, so its name must end in `_e2e`.
 
+GitHub runs the suite in three parts at the same time, each on its own database. To run one part by hand, add `-- --shard=2/3` (or `1/3`, `3/3`) to the command. A part takes whole spec files, and which files go to which part changes as tests are added, so every spec file must pass when it is run alone on an empty database.
+
 The source tree, briefly:
 
 ```
