@@ -33,6 +33,13 @@ export type QuantityStepperProps = {
   stepLabels?: { down: string; up: string };
   /** Upper bound; unbounded when omitted. */
   max?: number;
+  /**
+   * Given, a typed number above `max` is kept as typed instead of clamped:
+   * the input is `aria-invalid`, `onChange` is not called with a clamped value,
+   * and this is called with true (false once the number is back in range or
+   * the field is left). Without it the stepper clamps, as it always did.
+   */
+  onOverMax?: (over: boolean) => void;
   disabled?: boolean;
   className?: string;
 };
@@ -56,6 +63,7 @@ export function QuantityStepper({
   step = 1,
   stepLabels,
   max = Number.MAX_SAFE_INTEGER,
+  onOverMax,
   disabled = false,
   className,
 }: QuantityStepperProps) {
@@ -63,6 +71,8 @@ export function QuantityStepper({
   const [inner, setInner] = useState(() => clean(defaultValue, max));
   // While typing, the input shows what was typed (it may be empty).
   const [draft, setDraft] = useState<string | null>(null);
+  // Only with `onOverMax`: the typed number is above `max` and is being kept as typed.
+  const [over, setOver] = useState(false);
   const controlled = value !== undefined;
   const current = clean(controlled ? value : inner, max);
 
@@ -75,9 +85,16 @@ export function QuantityStepper({
   const atMin = !canMove(current, -1, max);
   const atMax = !canMove(current, 1, max);
 
+  function clearOver() {
+    if (!over) return;
+    setOver(false);
+    onOverMax?.(false);
+  }
+
   function press(delta: number) {
     if (!canMove(current, delta, max)) return;
     setDraft(null);
+    clearOver();
     commit(current + delta);
   }
 
@@ -113,14 +130,24 @@ export function QuantityStepper({
         aria-valuemin={MIN_QUANTITY}
         aria-valuemax={max === Number.MAX_SAFE_INTEGER ? undefined : max}
         aria-valuenow={current}
+        aria-invalid={over || undefined}
         inputMode="numeric"
         pattern="[0-9]*"
         autoComplete="off"
         disabled={disabled}
         value={draft ?? String(current)}
         onChange={(event) => {
-          const typed = readDraft(event.target.value, max);
+          const typed = readDraft(
+            event.target.value,
+            max,
+            onOverMax !== undefined,
+          );
           setDraft(typed.draft);
+          const nowOver = typed.over === true;
+          if (onOverMax && nowOver !== over) {
+            setOver(nowOver);
+            onOverMax(nowOver);
+          }
           if (typed.value !== null) commit(typed.value);
         }}
         onKeyDown={(event) => {
@@ -129,7 +156,10 @@ export function QuantityStepper({
           event.preventDefault();
           press(delta);
         }}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          setDraft(null);
+          clearOver();
+        }}
         onFocus={(event) => event.target.select()}
         className="type-qty h-[50px] min-w-0 flex-1 bg-transparent p-0 text-center text-ink outline-none disabled:text-muted"
       />

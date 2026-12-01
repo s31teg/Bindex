@@ -11,9 +11,13 @@ import {
   findStoreLinkSchema,
   findStoreTextHandler,
   findStoreTextSchema,
+  forgetBarcodeHandler,
+  forgetBarcodeSchema,
   itemIdSchema,
   moveHandler,
   moveSchema,
+  rememberBarcodeHandler,
+  rememberBarcodeSchema,
   setCountHandler,
   setCountSchema,
   supplierLinkHandler,
@@ -78,5 +82,19 @@ export async function findStoreLinkAction(input: unknown) {
 export async function findStoreTextAction(input: unknown) {
   return runAction(findStoreTextSchema, input, (data, context) =>
     findStoreTextHandler(data, context),
+  );
+}
+
+/** Remembers a barcode on the item's page. The Barcodes card draws from the answer, which carries its rows. */
+export async function rememberBarcodeAction(input: unknown) {
+  return refreshed(
+    await runAction(rememberBarcodeSchema, input, rememberBarcodeHandler),
+  );
+}
+
+/** Removes a barcode from the item. The answer carries the removed row for the Undo. */
+export async function forgetBarcodeAction(input: unknown) {
+  return refreshed(
+    await runAction(forgetBarcodeSchema, input, forgetBarcodeHandler),
   );
 }

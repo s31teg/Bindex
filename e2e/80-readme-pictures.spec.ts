@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import {
   createServer,
   type IncomingMessage,
@@ -75,7 +75,12 @@ import { type Api, expect, test } from "./support/test";
  * Wall rack of the sample: Box 07 (a storage box) with four bags, two with a
  * drawn photo and a list, in the dark theme. A storage box is in the Places
  * tree and its bags' lists are found by a search ("SD cards"), so no picture
- * made earlier may show it.
+ * made earlier may show it. put-away-phone.png is made after every other one:
+ * it keeps the heat-set insert in bags of 20 (a bagged part, which the earlier
+ * pictures of its page and label must not show) and remembers the made-up
+ * barcode 5012345678900 for it, and a camera that plays a drawn packet with
+ * that number (and the word "illustration") reads it in Put away, so the sheet
+ * is the one a scan opens.
  *
  * Sizes: a phone picture is 780 px wide (a 390 px screen at 2x), a desktop one
  * 2880 px wide (1440 px at 2x), hero.png is 1600 x 800 and labels.png 1600 x
@@ -115,6 +120,7 @@ const HEIGHT = {
   runPlacesPhone: 844,
   loosePhone: 1000,
   storagePhone: 960,
+  putAwayPhone: 960,
   inventoryDesktop: 1612,
   placeDesktop: 1135,
   printerDesktop: 1020,
@@ -781,6 +787,64 @@ async function cameraClip(
   }
 }
 
+// -- the drawn packet of the Put away picture ------------------------------------------------------
+
+/** The made-up barcode the Put away picture shows: an EAN-13 that stands for no product. */
+const PACKET_BARCODE = "5012345678900";
+
+/**
+ * A short clip of a drawn packet, for the camera of the Put away picture: a bag on a bench with three copper
+ * circles, an EAN-13 of PACKET_BARCODE drawn with zxing-wasm's writer, and the word "illustration". Never a
+ * photograph.
+ */
+async function packetClip(directory: string): Promise<string> {
+  const writer = await import("zxing-wasm/writer");
+  const wasm = await readFile(
+    join(
+      process.cwd(),
+      "node_modules/zxing-wasm/dist/writer/zxing_writer.wasm",
+    ),
+  );
+  writer.prepareZXingModule({
+    overrides: {
+      wasmBinary: wasm.buffer.slice(
+        wasm.byteOffset,
+        wasm.byteOffset + wasm.byteLength,
+      ) as ArrayBuffer,
+      locateFile: (name: string, prefix: string) => prefix + name,
+    },
+  });
+  const written = await writer.writeBarcode(PACKET_BARCODE, {
+    format: "EAN13",
+    scale: 3,
+    addQuietZones: true,
+  });
+  if (!written.image) throw new Error(`could not draw ${PACKET_BARCODE}`);
+  const symbol = await sharp(Buffer.from(await written.image.arrayBuffer()))
+    .flatten({ background: "#fff" })
+    .png()
+    .toBuffer();
+  const meta = await sharp(symbol).metadata();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="540" height="1080" viewBox="0 0 540 1080">
+<defs><linearGradient id="bench" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3f47"/><stop offset="1" stop-color="#23262b"/></linearGradient></defs>
+<rect width="540" height="1080" fill="url(#bench)"/>
+<rect x="90" y="280" width="360" height="500" rx="20" fill="#d9d6cf" stroke="#9a9fa6" stroke-width="3"/>
+<rect x="90" y="280" width="360" height="96" rx="20" fill="#4a5361"/>
+<rect x="124" y="316" width="190" height="16" fill="#e8ebee"/><rect x="124" y="342" width="120" height="10" fill="#c3c8ce"/>
+<circle cx="190" cy="440" r="28" fill="#c98f6b"/><circle cx="270" cy="440" r="28" fill="#c98f6b"/><circle cx="350" cy="440" r="28" fill="#c98f6b"/>
+<text x="430" y="760" font-family="Helvetica, Arial, sans-serif" font-size="18" fill="#5b6168" text-anchor="end">illustration</text>
+</svg>`;
+  const left = Math.round((540 - (meta.width ?? 339)) / 2);
+  const top = Math.round(540 - (meta.height ?? 165) / 2);
+  const frame = await sharp(Buffer.from(svg))
+    .composite([{ input: symbol, left, top }])
+    .jpeg({ quality: 92, chromaSubsampling: "4:2:0" })
+    .toBuffer();
+  const file = join(directory, "packet.mjpeg");
+  await writeFile(file, Buffer.concat(Array.from({ length: 12 }, () => frame)));
+  return file;
+}
+
 // -- the packaging photo of the add-from-photo picture --------------------------------------------------
 
 /** A drawn stand-in for a bag with its label: never a photograph of a real bag. */
@@ -1439,6 +1503,66 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
           },
         },
       );
+    }
+
+    // --- the Put away picture, after every other one (see the header) -------------------------------
+    if (wanted("put-away-phone.png")) {
+      // The insert is kept in bags of 20 and its packet's barcode is remembered. The numbers are made up.
+      await app.api.patch(`/api/v1/items/${sample.insert.id}`, {
+        labelQty: 20,
+      });
+      await app.api.post(`/api/v1/items/${sample.insert.id}/barcodes`, {
+        text: PACKET_BARCODE,
+      });
+      const clipBrowser = await chromium.launch({ channel: "chrome" });
+      try {
+        const clip = await packetClip(scratch);
+        const cameraBrowser = await chromium.launch({
+          channel: "chrome",
+          args: [
+            "--use-fake-device-for-media-stream",
+            "--use-fake-ui-for-media-stream",
+            `--use-file-for-fake-video-capture=${clip}`,
+          ],
+        });
+        try {
+          const opened = await openContext(cameraBrowser, session, {
+            width: 390,
+            height: HEIGHT.putAwayPhone,
+            phone: true,
+            scheme: "dark",
+            camera: true,
+          });
+          try {
+            await go(opened.page, "/scan?mode=put-away");
+            const sheet = opened.page.getByRole("dialog", { name: "Put away" });
+            await expect(sheet).toBeVisible({ timeout: 60 * SECOND });
+            await expect(
+              sheet.getByText(`Found by its barcode ${PACKET_BARCODE}`),
+            ).toBeVisible();
+            await expect(
+              sheet.getByRole("button", { name: "Add 20 to Box 01 / B2" }),
+            ).toBeVisible();
+            await expect(
+              sheet.getByText(
+                "Kept in bags of 20, so each new bag needs a label.",
+              ),
+            ).toBeVisible();
+            await settle(opened.page, 1);
+            await save("put-away-phone.png", await shoot(opened.page), {
+              width: 780,
+              height: HEIGHT.putAwayPhone * 2,
+            });
+            expect(opened.problems).toEqual([]);
+          } finally {
+            await opened.context.close();
+          }
+        } finally {
+          await cameraBrowser.close();
+        }
+      } finally {
+        await clipBrowser.close();
+      }
     }
 
     // Every picture the README uses was written, unless a subset was asked for.

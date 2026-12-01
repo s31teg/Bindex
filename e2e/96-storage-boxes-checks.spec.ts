@@ -8,6 +8,7 @@ import {
   releaseAll,
   waitUntilHeld,
 } from "./support/flight-hold";
+import { expectGutterShadow, tabThroughContent } from "./support/footer-focus";
 import { fakePrinter } from "./support/printer-control";
 import { setAfterPrint, setLargeLabels } from "./support/settings";
 import { type App, expect, test } from "./support/test";
@@ -265,6 +266,46 @@ test("the footer of a long sheet stays in view: Add 30 bags, and Print 31 labels
   await expect(
     sheet.getByRole("button", { name: "Close" }).last(),
   ).toBeInViewport({ ratio: 1 });
+});
+
+test("T1: Tab through Add bags and through Labels for a box never leaves the focused control under the footer", async ({
+  app,
+  page,
+}) => {
+  const m = await arrange(app);
+  await app.visit(`/places/${m.box.code}`);
+  await app.hydrated();
+  await action(page, "Add bags").click();
+  const add = sheetOf(page, `Add bags to ${m.box.name}`);
+  const count = add.getByRole("spinbutton", { name: "How many bags" });
+  await count.fill("30");
+  await expect(add.getByLabel("Bag 30", { exact: true })).toBeAttached();
+  await count.focus();
+  const adding = await tabThroughContent(page, add, "Add bags");
+  expect(
+    adding.names.length,
+    "it went through the bags' fields",
+  ).toBeGreaterThan(25);
+  expect(adding.scrolled, "the sheet scrolled on the way").toBe(true);
+  // T2: nothing shows beside the footer; its shadow is the surface colour in each scheme.
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expectGutterShadow(add, `Add bags, ${scheme}`);
+  }
+  await add.getByRole("button", { name: "Cancel" }).click();
+
+  await app.api.post(`/api/v1/locations/${m.box.id}/bags`, {
+    bags: Array.from({ length: 30 }, () => ({})),
+  });
+  const sheet = await openLabels(app, m.box);
+  await sheet.getByRole("checkbox").first().focus();
+  const labels = await tabThroughContent(page, sheet, "Labels for the box");
+  expect(labels.names.length, "it went through the boxes").toBeGreaterThan(25);
+  expect(labels.scrolled, "the sheet scrolled on the way").toBe(true);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expectGutterShadow(sheet, `Labels for the box, ${scheme}`);
+  }
 });
 
 test("after a press that leaves nothing ticked, keyboard focus stays on the print button, a key keeps the sheet open and Keep open shows the detail line", async ({

@@ -2,6 +2,7 @@
 
 import { useActionState, useRef, useState } from "react";
 import { ActionBar } from "@/components/action-bar";
+import { carriedBarcodeSentence } from "@/components/intake/place-links";
 import { PlacePicker } from "@/components/places/place-picker";
 import {
   Button,
@@ -52,6 +53,12 @@ export type ItemFormProps = {
    * sentence, because moving stock between places is done from the item page.
    */
   placesNote?: string;
+  /**
+   * "scan" when the form was opened from Put away's "Add it to Bindex": the
+   * save then goes back to the scanner. The packet's barcode is in the
+   * `barcode` field of `defaults`, and the form says so above its fields.
+   */
+  back?: "scan";
 };
 
 /**
@@ -68,6 +75,7 @@ export function ItemForm({
   fromPlace,
   fromLoose,
   placesNote,
+  back,
 }: ItemFormProps) {
   const [state, formAction, pending] = useActionState(action, IDLE);
   const error = state.status === "error" ? state : null;
@@ -101,6 +109,25 @@ export function ItemForm({
       )}
       <input type="hidden" name="kind" value={kind} />
       {fromPlace && <input type="hidden" name="fromPlace" value={fromPlace} />}
+      {back === "scan" && <input type="hidden" name="back" value="scan" />}
+      {mode === "create" && values.barcode && (
+        <>
+          <input type="hidden" name="barcode" value={values.barcode} />
+          <div className="flex flex-col gap-2">
+            <p className="type-body m-0">
+              {carriedBarcodeSentence(values.barcode)}
+            </p>
+            {fieldError("barcode") && (
+              <p
+                role="alert"
+                className="type-caption m-0 flex items-center gap-1 font-semibold text-danger-text"
+              >
+                {fieldError("barcode")}
+              </p>
+            )}
+          </div>
+        </>
+      )}
       {fromLoose && (
         <>
           <input

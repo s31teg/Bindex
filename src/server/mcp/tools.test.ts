@@ -20,6 +20,7 @@ import {
 import { resetEnvCache } from "@/server/env";
 import { setLargeLabels, setRoll } from "@/server/printing/rolls";
 import { addBags } from "@/server/services/bags";
+import { rememberBarcode } from "@/server/services/barcodes";
 import { addGrid, arrangeBins } from "@/server/services/bins";
 import { allocateCode } from "@/server/services/codes";
 import {
@@ -2216,5 +2217,111 @@ describe("storage boxes and bags in the read tools", () => {
     expect(textOf(result)).toContain(
       '"Spare fuses" (storage box; 1 thing listed)',
     );
+  });
+});
+
+describe("barcodes the owner paired with an item (design-spec amendment 45)", () => {
+  it("search_parts finds an item by a remembered barcode, in either written form, and its description says so", async () => {
+    await rememberBarcode(t.db, {
+      itemId: fx.screw.id,
+      text: "012345678905",
+      source: "scan",
+    });
+    for (const query of ["012345678905", "0012345678905"]) {
+      const result = await call("search_parts", { query });
+      expect(result.structuredContent?.items, query).toHaveLength(1);
+      expect(result.structuredContent?.items[0].id, query).toBe(fx.screw.id);
+    }
+    const listed = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const search = (
+      listed.result?.tools as { name: string; description: string }[]
+    ).find((tool) => tool.name === "search_parts");
+    expect(search?.description).toMatch(
+      /^Find parts and tools in the workshop inventory by name, size \(e\.g\. 'M3 x 8'\), material, short code, supplier product code or a barcode number from a packet that the owner has paired with an item \(a UPC-A and its 13-digit form are one barcode\)\. /,
+    );
+  });
+
+  it("get_item returns the barcodes' texts oldest first, passes its schema, and its text has the line", async () => {
+    await rememberBarcode(t.db, {
+      itemId: fx.screw.id,
+      text: "5012345678900",
+      source: "scan",
+    });
+    await rememberBarcode(t.db, {
+      itemId: fx.screw.id,
+      text: "012345678905",
+      source: "typed",
+    });
+    const result = await call("get_item", { idOrCode: fx.screwCode });
+    expect(result.structuredContent?.barcodes).toEqual([
+      "5012345678900",
+      "012345678905",
+    ]);
+    expect(textOf(result)).toContain(
+      'Barcodes: "5012345678900", "012345678905".',
+    );
+    const listed = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const getItem = (
+      listed.result?.tools as { name: string; description: string }[]
+    ).find((tool) => tool.name === "get_item");
+    expect(getItem?.description).toContain(
+      "and the barcodes remembered for it",
+    );
+  });
+
+  it("get_item has an empty list and no Barcodes line for an item with none", async () => {
+    const result = await call("get_item", { idOrCode: fx.insert.id });
+    expect(result.structuredContent?.barcodes).toEqual([]);
+    expect(textOf(result)).not.toContain("Barcodes:");
+  });
+
+  it("check_availability resolves a line that is a barcode one item carries, as a product code is", async () => {
+    await rememberBarcode(t.db, {
+      itemId: fx.screw.id,
+      text: "5012345678900",
+      source: "scan",
+    });
+    const result = await call("check_availability", {
+      lines: [{ query: "5012345678900", quantity: 50 }],
+    });
+    const { lines } = result.structuredContent as { lines: AvailabilityRow[] };
+    expect(lines[0]).toMatchObject({
+      status: "ok",
+      itemId: fx.screw.id,
+      have: 120,
+    });
+  });
+
+  it("check_availability says ambiguous, several matches, for a barcode two items carry", async () => {
+    for (const itemId of [fx.screw.id, fx.insert.id]) {
+      await rememberBarcode(t.db, {
+        itemId,
+        text: "5012345678917",
+        source: "scan",
+      });
+    }
+    const result = await call("check_availability", {
+      lines: [{ query: "5012345678917", quantity: 1 }],
+    });
+    const { lines } = result.structuredContent as { lines: AvailabilityRow[] };
+    expect(lines[0].status).toBe("ambiguous");
+    expect(lines[0].reason?.kind).toBe("several_matches");
+    expect(lines[0].candidates.map((c) => c.itemId).sort()).toEqual(
+      [fx.screw.id, fx.insert.id].sort(),
+    );
+  });
+
+  it("no tool remembers or forgets a barcode: the tool list is unchanged by this feature", async () => {
+    const listed = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const names = (listed.result?.tools as { name: string }[]).map(
+      (x) => x.name,
+    );
+    expect(names.filter((name) => /barcode/i.test(name))).toEqual([]);
   });
 });

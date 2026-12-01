@@ -20,6 +20,53 @@ const linkItems = items.map((item) => ({
 }));
 
 describe("SegmentedControl", () => {
+  it("passes dense to its segments (4 px at the sides), and is not dense without it", () => {
+    const dense = render(
+      <SegmentedControl
+        items={items}
+        value="all"
+        label="Filter"
+        onChange={noop}
+        dense
+      />,
+    );
+    expect(dense.match(/px-1 /g)).toHaveLength(4);
+    expect(dense).not.toContain(" px-2 ");
+    const plain = render(
+      <SegmentedControl
+        items={items}
+        value="all"
+        label="Filter"
+        onChange={noop}
+      />,
+    );
+    expect(plain.match(/ px-2 /g)).toHaveLength(4);
+  });
+
+  it("keeps each label whole with nowrap, and lets it wrap without it", () => {
+    const plain = render(
+      <SegmentedControl
+        items={items}
+        value="all"
+        label="Filter"
+        onChange={noop}
+      />,
+    );
+    expect(plain.match(/whitespace-normal/g)).toHaveLength(4);
+    expect(plain).not.toContain("whitespace-nowrap");
+    const whole = render(
+      <SegmentedControl
+        items={items}
+        value="all"
+        label="Filter"
+        onChange={noop}
+        nowrap
+      />,
+    );
+    expect(whole.match(/whitespace-nowrap/g)).toHaveLength(4);
+    expect(whole).not.toContain("whitespace-normal");
+  });
+
   it("is a named group of buttons with exactly one pressed", () => {
     const html = render(
       <SegmentedControl

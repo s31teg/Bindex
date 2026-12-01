@@ -33,6 +33,10 @@ export type MovementReason = (typeof MOVEMENT_REASONS)[number];
 export const STOCK_CHECK_STATUSES = ["open", "committed", "abandoned"] as const;
 export type StockCheckStatus = (typeof STOCK_CHECK_STATUSES)[number];
 
+/** How a barcode came to be remembered for an item (design-spec amendment 45). */
+export const BARCODE_SOURCES = ["scan", "photo", "typed", "api"] as const;
+export type BarcodeSource = (typeof BARCODE_SOURCES)[number];
+
 export const PHOTO_KINDS = ["packaging", "item", "location", "other"] as const;
 export type PhotoKind = (typeof PHOTO_KINDS)[number];
 

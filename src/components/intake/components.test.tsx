@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { CodesList } from "./codes-list";
+import { CodesList, TICKS_NOTE } from "./codes-list";
 import { DraftList, photoCountText } from "./draft-list";
+import { withBarcodeTick } from "./form-state";
 import { PhotoStrip, type UploadItem, uploadLabel } from "./photo-strip";
 import { ReadingStatus, type ReadingView } from "./reading-status";
 import type { PhotoSnapshot } from "./snapshot";
@@ -185,6 +186,108 @@ describe("CodesList", () => {
     expect(html).toContain("Found a QR code:");
     expect(html).toContain("Found a barcode (EAN-13):");
     expect(html).toContain("4006381333931");
+  });
+});
+
+describe("CodesList with ticks (Remember for this item)", () => {
+  const EAN = { format: "EAN_13", text: "5012345678900" };
+  const CODE128 = { format: "CODE_128", text: "BX-4417-M3" };
+  const QR = { format: "QRCode", text: "https://bindex.example.com/p" };
+  const LABEL = {
+    format: "QRCode",
+    text: "https://bindex.example.com/i/7K2Q9X",
+  };
+  const render = (props: Partial<Parameters<typeof CodesList>[0]> = {}) =>
+    renderToStaticMarkup(
+      <CodesList codes={[EAN, CODE128, QR]} onChoose={noop} {...props} />,
+    );
+  /** The checkbox of the row that shows `text`: checked or not. */
+  const ticked = (html: string, text: string) => {
+    const row = html
+      .split("<li")
+      .find((part) => part.includes(text) && part.includes("checkbox"));
+    if (!row) return undefined;
+    return /<input[^>]*checked=""/.test(row);
+  };
+
+  it("shows each carried barcode first, ticked, as a barcode from Put away", () => {
+    const html = render({ carried: ["5012345678924"] });
+    expect(html).toContain("Barcodes carried from Put away");
+    expect(html).toContain("Barcode");
+    expect(html).toContain("5012345678924");
+    expect(html).toContain("from Put away");
+    expect(html.indexOf("5012345678924")).toBeLessThan(
+      html.indexOf("5012345678900"),
+    );
+    expect(ticked(html, "5012345678924")).toBe(true);
+  });
+
+  it("ticks a retail number and a carried barcode by default, and offers any other code unticked", () => {
+    const html = render({ carried: ["5012345678924"] });
+    expect(ticked(html, "5012345678900")).toBe(true);
+    expect(ticked(html, "BX-4417-M3")).toBe(false);
+    // The words of today's line stay, and each tick names its barcode for a screen reader.
+    expect(html).toContain("Found a barcode (EAN-13):");
+    expect(html).toContain("Found a barcode (CODE-128):");
+    expect(html).toContain("Remember for this item");
+    expect(html).toContain("(BX-4417-M3)");
+  });
+
+  it("says in one sentence that a shop's own code is offered unticked, and that nothing is looked up", () => {
+    const html = render();
+    expect(html).toContain(
+      "Ticked barcodes are remembered for the new item, so a scan of its packet finds it. A shop&#x27;s own code, such as a Code 128, is offered unticked because it often changes with each delivery: tick it to remember it. Bindex never looks a barcode up anywhere.",
+    );
+    expect(TICKS_NOTE).toContain("Bindex never looks a barcode up anywhere.");
+  });
+
+  it("gives a web address and a Bindex label their line and no tick", () => {
+    const html = render({ codes: [QR, LABEL] });
+    expect(html).toContain("Found a QR code:");
+    expect(html).not.toContain("checkbox");
+    expect(html).not.toContain("Remember for this item");
+    expect(html).not.toContain(TICKS_NOTE.slice(0, 20));
+  });
+
+  it("takes the owner's own ticks over the defaults, whatever form they are written in", () => {
+    const html = render({
+      choices: { "05012345678900": false, "bx-4417-m3": true },
+    });
+    expect(ticked(html, "5012345678900")).toBe(false);
+    expect(ticked(html, "BX-4417-M3")).toBe(true);
+  });
+
+  it("shows a photo added after a change with its retail number ticked, whatever was changed before", () => {
+    const choices = { "BX-4417-M3": true };
+    const later = { format: "EAN_13", text: "5012345678917" };
+    const html = render({ codes: [CODE128, later], choices });
+    expect(ticked(html, "BX-4417-M3")).toBe(true);
+    expect(ticked(html, "5012345678917")).toBe(true);
+  });
+
+  it("draws one row for a barcode that is both carried and read from a photo", () => {
+    const html = render({ codes: [EAN], carried: ["5 012345 678900"] });
+    expect(html.match(/type="checkbox"/g)).toHaveLength(1);
+  });
+
+  it("offers no ticks without a handler, as it always did", () => {
+    const html = renderToStaticMarkup(<CodesList codes={[EAN, CODE128]} />);
+    expect(html).not.toContain("checkbox");
+    expect(html).toContain("Found a barcode (EAN-13):");
+  });
+
+  it("saves the whole map on a change, one answer per barcode", () => {
+    let choices = withBarcodeTick({}, "05012345678900", false);
+    expect(choices).toEqual({ "05012345678900": false });
+    choices = withBarcodeTick(choices, "BX-4417-M3", true);
+    expect(choices).toEqual({ "05012345678900": false, "BX-4417-M3": true });
+    // Changing a barcode written in another form replaces it rather than adding a second answer.
+    choices = withBarcodeTick(
+      { "5012345678900": false, "BX-4417-M3": true },
+      "05012345678900",
+      true,
+    );
+    expect(choices).toEqual({ "BX-4417-M3": true, "05012345678900": true });
   });
 });
 

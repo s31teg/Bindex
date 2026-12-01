@@ -1483,7 +1483,7 @@ describe("the scanner: what the documents say is what the code does", () => {
       "tap it after a moment, or take it out of the picture for 4 seconds and bring it back",
     );
     expect(readme).toContain(
-      "only a Bindex label or a product code that exactly one part carries is taken without a press",
+      "only a Bindex label, or a product code or remembered barcode that exactly one part carries, is taken without a press",
     );
     expect(readme).not.toContain("a second and a half");
     expect(readme).not.toContain("a shop's address");
@@ -2205,5 +2205,125 @@ describe("storage boxes and bags are in the documents (design-spec amendment 44)
     expect(architecture).toContain("`addBags` (`src/server/services/bags.ts`)");
     expect(architecture).toContain("`src/server/printing/place-labels.ts`");
     expect(architecture).toContain("one `printLabels` call per size");
+  });
+});
+
+describe("Put away is in the documents (design-spec amendment 45)", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+  const readme = read("README.md");
+
+  it("has amendment 45 after amendment 44, with recipe 7.37 and the edits of 7.4, 7.24 and the display row", () => {
+    expect(spec).toMatch(
+      /^45\. \*\*Put away: a fourth scan mode for stock coming in, barcodes an item remembers, where it goes in large type, one press that adds what arrived, and a label line that says only what Bindex recorded\.\*\*/m,
+    );
+    expect(spec.indexOf("\n45. **Put away")).toBeGreaterThan(
+      spec.indexOf("\n44. **Storage boxes and bags"),
+    );
+    expect(spec).toMatch(/^#{3,4} 7\.37 Put away sheet/m);
+    expect(spec.indexOf("### 7.37 Put away sheet")).toBeGreaterThan(
+      spec.indexOf("### 7.36 Labels for a box"),
+    );
+    expect(spec.indexOf("### 7.37 Put away sheet")).toBeLessThan(
+      spec.indexOf("## 8. Screen recipes"),
+    );
+    // 7.4, 7.24 and the display row say what is true now.
+    expect(spec).toContain(
+      "The scanner's switch has four (Look up, Take out, Count, Put away): under 480 px it takes its own full-width row",
+    );
+    expect(spec).toContain(
+      "- **Put away.** In Put away the item's sheet is M31 (recipe 7.37)",
+    );
+    const use =
+      "On a phone: only the place's own name in the Put away sheet (amendment 45), read at arm's length. The scan result title is h2";
+    expect(spec).toContain(use);
+    expect(spec).not.toContain("Never on phone; the scan result title is h2");
+    expect(spec).not.toContain("`display` is desktop-only");
+    const tokens = JSON.parse(read("design/tokens.json")) as {
+      type: { display: { use: string } };
+    };
+    expect(tokens.type.display.use).toContain(use);
+  });
+
+  it("names the end-to-end flows and the unit test that keep it, and they exist", () => {
+    for (const file of [
+      "e2e/97-put-away.spec.ts",
+      "e2e/97-put-away-learn.spec.ts",
+      "e2e/97-put-away-desktop.spec.ts",
+      "e2e/98-scan-barcode.spec.ts",
+      "src/app/(app)/scan/handlers.barcode.test.ts",
+    ]) {
+      expect(spec, file).toContain(file);
+      expect(existsSync(join(root, file)), file).toBe(true);
+    }
+    const states = read("e2e/support/button-rows-states.ts");
+    for (const state of ["putAway", "whichSheets", "itemBarcodes"]) {
+      expect(spec, state).toContain(`\`${state}\``);
+      expect(states, state).toContain(`export async function ${state}(`);
+    }
+  });
+
+  it("has M31 to M33, D9 and their sample data in screens.md, and the lines M2, M3 and M4 gain", () => {
+    for (const id of ["M31", "M32", "M33", "D9"]) {
+      expect(screens, id).toMatch(new RegExp(`^### ${id} `, "m"));
+    }
+    expect(screens).toContain("### Sample data for the Put away screens");
+    expect(screens).toContain("put-away-phone.png");
+    expect(screens).toContain("5012345678900");
+    expect(screens.indexOf("### M31 ")).toBeGreaterThan(
+      screens.indexOf("### M30 "),
+    );
+    expect(screens.indexOf("### D9 ")).toBeGreaterThan(
+      screens.indexOf("### D8 "),
+    );
+    expect(screens).toContain("the card Barcodes (design-spec amendment 45)");
+    expect(screens).toContain(
+      "The new item will remember the barcode 5012345678924. The quantity you save is what arrived, so do not add this packet again in Put away.",
+    );
+    expect(screens).toContain(
+      "Look up (selected), Take out, Count, Put away; under 480 px it has its own row",
+    );
+  });
+
+  it("says in docs/api.md and docs/mcp.md that a barcode is remembered, found, and never looked up", () => {
+    const api = read("docs/api.md");
+    expect(api).toContain("### Barcodes");
+    expect(api).toContain("`barcode`");
+    expect(api).toContain('match: "barcode"');
+    const mcp = read("docs/mcp.md");
+    expect(mcp).toContain("Bindex never looks a barcode up anywhere");
+    // The one-line summary of search_parts in Settings, API & MCP, and the README's table, name it.
+    const tools = read("src/app/(app)/settings/api/mcp-tools.ts");
+    expect(tools).toContain("short code, product code or a remembered barcode");
+    expect(readme).toContain(
+      "| `search_parts` | Find parts and tools by words, size, short code, product code or a remembered barcode,",
+    );
+  });
+
+  it("has the README's Put away bullet and section, with the one drawn picture, after the storage box picture in the generator's list", () => {
+    expect(readme).toContain(
+      "- **Puts a delivery away.** Switch the scanner to Put away",
+    );
+    expect(readme).toContain("Print is a button; nothing prints by itself.");
+    expect(readme).toContain(
+      "Bindex never sends a barcode anywhere to find out what it is.",
+    );
+    const section = readme.indexOf("### Putting a delivery away");
+    expect(section).toBeGreaterThan(
+      readme.indexOf("### Storage boxes and bags"),
+    );
+    expect(section).toBeLessThan(readme.indexOf("\n## Configuration"));
+    expect(
+      readme.slice(section, readme.indexOf("\n## Configuration")),
+    ).toContain("docs/screenshots/put-away-phone.png");
+    expect(readme).toContain("(#putting-a-delivery-away)");
+    expect(README_PICTURES.indexOf("put-away-phone.png")).toBe(
+      README_PICTURES.indexOf("storage-box-phone.png") + 1,
+    );
+    // The picture is drawn: the generator draws the packet the camera sees, with the word "illustration".
+    const generator = read("e2e/80-readme-pictures.spec.ts");
+    expect(generator).toContain('"put-away-phone.png"');
+    expect(generator).toContain("illustration");
+    expect(generator).toContain("5012345678900");
   });
 });

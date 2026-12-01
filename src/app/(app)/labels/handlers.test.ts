@@ -28,6 +28,7 @@ import {
 import {
   calibrateForRollHandler,
   cancelJobHandler,
+  describeJobs,
   finishJobsHandler,
   loadBoxLabelsHandler,
   loadLabelBlockHandler,
@@ -113,10 +114,60 @@ describe("print label", () => {
       ctx(),
     );
     expect(note.tone).toBe("ok");
-    expect(note.text).toMatch(/^Label sent to Workshop Zebra/);
+    // One job of 2 copies is 2 labels: the sentence counts labels, not jobs.
+    expect(note.text).toMatch(/^2 labels sent to Workshop Zebra/);
+    expect(note.sent?.short).toBe("2 labels sent to Workshop Zebra.");
     expect(zebra.labelBlocks().join("")).toContain("^PQ2");
     const { jobs } = await listJobs(t.db);
     expect(jobs[0]).toMatchObject({ status: "sent", copies: 2 });
+  });
+
+  it("one failed job of 2 copies says 2 labels not sent, one of 1 copy still says Label not sent", async () => {
+    const { item } = await setup({ mode: "refuse" });
+    const two = await printLabelHandler(
+      printLabelSchema.parse({ target: { itemId: item.id }, copies: 2 }),
+      ctx(),
+    );
+    expect(two.tone).toBe("fail");
+    expect(two.text).toMatch(/^2 labels not sent\. /);
+    const one = await printLabelHandler(
+      printLabelSchema.parse({ target: { itemId: item.id }, copies: 1 }),
+      ctx(),
+    );
+    expect(one.text).toMatch(/^Label not sent\. /);
+    const { jobs } = await listJobs(t.db, { status: "failed" });
+    expect(jobs.map((job) => job.copies).sort()).toEqual([1, 2]);
+  });
+
+  it("describeJobs counts copies: a mixed batch says how many labels were sent and how many were not", async () => {
+    const { printer, item } = await setup();
+    const other = await makeItem(t.db, { name: "Other part" });
+    await printLabelHandler(
+      printLabelSchema.parse({ target: { itemId: item.id }, copies: 3 }),
+      ctx(),
+    );
+    await printLabelHandler(
+      printLabelSchema.parse({ target: { itemId: other.id }, copies: 2 }),
+      ctx(),
+    );
+    const { jobs } = await listJobs(t.db);
+    const [newest, older] = jobs;
+    if (!newest || !older) throw new Error("two jobs expected");
+    const failed = { ...newest, status: "failed" as const, error: "off" };
+    const sent = { ...older, status: "sent" as const };
+    const mixed = await describeJobs(t.db, [sent, failed], printer.id);
+    expect(mixed.tone).toBe("fail");
+    expect(mixed.text).toBe(
+      `${older.copies} sent, ${newest.copies} not sent. off`,
+    );
+    const allSent = await describeJobs(
+      t.db,
+      [sent, { ...failed, status: "sent" as const }],
+      printer.id,
+    );
+    expect(allSent.text).toBe(
+      `5 labels sent to Workshop Zebra (127.0.0.1:${printer.port}).`,
+    );
   });
 
   it("a refused printer is a failure that links to the waiting labels", async () => {

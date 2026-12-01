@@ -1,4 +1,8 @@
 import "server-only";
+import {
+  type BarcodeRow,
+  cameWords,
+} from "@/components/inventory/item-barcodes-logic";
 import type { MovementSummary } from "@/components/inventory/item-sections";
 import {
   countedQuantities,
@@ -7,8 +11,10 @@ import {
   shortPlace,
 } from "@/components/inventory/stock-model";
 import { extractCode } from "@/lib/codes";
+import { formatLooseDate } from "@/lib/loose";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import type { Database } from "@/server/db/types";
+import { listBarcodes } from "@/server/services/barcodes";
 import { resolveCode } from "@/server/services/codes";
 import {
   getItem,
@@ -60,6 +66,8 @@ export type ItemPageData = {
   destinations: PlaceOption[];
   /** The primary store link. */
   link: SupplierLink | null;
+  /** The Barcodes card's rows, every word and date written here on the server. */
+  barcodes: BarcodeRow[];
 };
 
 /** The primary link's pack size, if it has one. */
@@ -67,17 +75,41 @@ export function packSizeOf(link: SupplierLink | null): number | null {
   return link?.packQty ?? null;
 }
 
+/**
+ * An item's remembered barcodes as the Barcodes card shows them: how each came
+ * and when (the date written here, in the server's time zone, and sent as text:
+ * docs/architecture.md, "A time or a date on a screen"), and the other live
+ * items that carry the same barcode, each with its page's address.
+ */
+export async function barcodeRows(
+  db: Database,
+  itemId: string,
+): Promise<BarcodeRow[]> {
+  const rows = await listBarcodes(db, itemId);
+  return rows.map((row) => ({
+    id: row.id,
+    text: row.text,
+    source: row.source,
+    came: cameWords(row.source, formatLooseDate(row.createdAt)),
+    alsoOn: row.alsoOn.map((other) => ({
+      name: other.spec ? `${other.name} ${other.spec}` : other.name,
+      href: `/i/${other.code ?? other.id}`,
+    })),
+  }));
+}
+
 export async function loadItemPage(
   db: Database,
   itemId: string,
 ): Promise<ItemPageData> {
   const item = await getItem(db, itemId);
-  const [paths, tree] = await Promise.all([
+  const [paths, tree, barcodes] = await Promise.all([
     getPaths(
       db,
       item.stock.map((row) => row.locationId),
     ),
     getTree(db),
+    barcodeRows(db, itemId),
   ]);
   const places: PlaceStock[] = item.stock.map((row) => {
     const steps = paths.get(row.locationId) ?? [];
@@ -99,6 +131,7 @@ export async function loadItemPage(
     places,
     destinations: flattenPlaces(tree),
     link: item.supplierLinks[0] ?? null,
+    barcodes,
   };
 }
 

@@ -16,9 +16,18 @@ describe("web app manifest", () => {
     expect(m.description).toBeTruthy();
   });
 
-  it("offers Home Screen shortcuts that open the scanner in Take out and Count", () => {
-    const urls = (m.shortcuts ?? []).map((s) => s.url);
-    expect(urls).toEqual(["/scan?mode=take-out", "/scan?mode=count"]);
+  it("offers Home Screen shortcuts that open the scanner in Take out, Count and Put away, in that order", () => {
+    const shortcuts = m.shortcuts ?? [];
+    expect(shortcuts.map((s) => s.name)).toEqual([
+      "Take out",
+      "Count",
+      "Put away",
+    ]);
+    expect(shortcuts.map((s) => s.url)).toEqual([
+      "/scan?mode=take-out",
+      "/scan?mode=count",
+      "/scan?mode=put-away",
+    ]);
   });
 
   it("takes its colours from the light bg token", () => {

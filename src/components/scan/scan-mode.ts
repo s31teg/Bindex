@@ -9,6 +9,8 @@ const PARAM_MODES: Record<string, ScanMode> = {
   "take-out": "take",
   take: "take",
   count: "count",
+  "put-away": "put",
+  put: "put",
 };
 
 /** The mode a `?mode=` value stands for, or null when it is missing or unknown. */
@@ -20,7 +22,9 @@ export function modeFromParam(
 }
 
 function isMode(value: unknown): value is ScanMode {
-  return value === "look" || value === "take" || value === "count";
+  return (
+    value === "look" || value === "take" || value === "count" || value === "put"
+  );
 }
 
 /** The mode used last on this device. Storage can be missing or refuse: then null. */

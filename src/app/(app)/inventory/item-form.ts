@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ITEM_KINDS } from "@/lib/domain";
 import { formatSpec } from "@/lib/spec";
 import type { ActionContext } from "@/server/actions";
-import { NotFoundError } from "@/server/errors";
+import { isAppError, NotFoundError, ValidationError } from "@/server/errors";
 import {
   createItem,
   getItem,
@@ -90,6 +90,8 @@ export const itemFormSchema = z
     productName: text(500),
     productCode: text(100),
     packQty: whole(1),
+    /** A new item only: the barcode of the packet Put away did not know. */
+    barcode: text(200),
   })
   .superRefine((data, ctx) => {
     const issue = (path: string, message: string) =>
@@ -179,7 +181,23 @@ export async function createItemHandler(
   };
   const item = options.looseLine
     ? await promoteLooseLine(db, input, options.looseLine, actor)
-    : await createItem(db, input, actor);
+    : await createItem(
+        db,
+        input,
+        actor,
+        data.barcode ? { barcodes: [data.barcode], barcodeSource: "scan" } : {},
+      ).catch((error: unknown) => {
+        // A barcode that is refused is the form's own error, in the sentence the service gave.
+        if (isAppError(error) && error.details?.field === "barcodes") {
+          throw new ValidationError(error.message, {
+            details: {
+              field: "barcode",
+              issues: [{ path: "barcode", message: error.message }],
+            },
+          });
+        }
+        throw error;
+      });
   return { id: item.id, code: item.code };
 }
 

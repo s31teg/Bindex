@@ -2,6 +2,7 @@
 
 import type { Route } from "next";
 import { redirect } from "next/navigation";
+import { SCAN_PUT_AWAY_HREF } from "@/components/intake/place-links";
 import {
   errorState,
   type ItemFormState,
@@ -25,6 +26,8 @@ export async function createItemAction(
     createItemHandler(data, context, looseLine ? { looseLine } : {}),
   );
   if (!result.ok) return errorState(result.error, values);
+  // Added from Put away's "Add it to Bindex": back to the scanner, to put the next packet away.
+  if (formData.get("back") === "scan") redirect(SCAN_PUT_AWAY_HREF as Route);
   const address = result.data.code ?? result.data.id;
   // Added from a place's page: the item page's Back returns there, and it
   // offers to add another (see SavedToast).

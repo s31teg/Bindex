@@ -1,9 +1,14 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import {
+  barcodeKey,
+  barcodeRefusalText,
+  ITEM_BARCODES_MAX,
+} from "@/lib/barcode";
 import type { CategoryFact } from "@/lib/category-chips";
 import { parseCode } from "@/lib/codes";
-import { ITEM_KINDS, type ItemKind } from "@/lib/domain";
+import { type BarcodeSource, ITEM_KINDS, type ItemKind } from "@/lib/domain";
 import {
   formatSpec,
   looseSpecKey as looseSpecKeyOf,
@@ -27,6 +32,7 @@ import {
   ValidationError,
   validationFromZod,
 } from "@/server/errors";
+import { barcodesOf, type ItemBarcode, rememberBarcode } from "./barcodes";
 import { allocateCode, getCodeFor, resolveCode } from "./codes";
 import { sizeKey, sizeKeyParam } from "./size-order";
 import {
@@ -191,6 +197,8 @@ export type ItemDetail = {
   photos: string[];
   /** The 10 most recent movements, newest first. */
   recentMovements: MovementView[];
+  /** Barcodes the owner paired with this item (amendment 45), oldest first. */
+  barcodes: Omit<ItemBarcode, "alsoOn" | "itemId">[];
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -303,6 +311,7 @@ export async function findItem(
       asc(photos.id),
     );
   const { movements } = await listMovements(db, { itemId: id, limit: 10 });
+  const remembered = (await barcodesOf(db, [id])).get(id) ?? [];
 
   return {
     id: row.id,
@@ -329,6 +338,14 @@ export async function findItem(
     supplierLinks: links,
     photos: photoRows.map((p) => p.id),
     recentMovements: movements,
+    barcodes: remembered.map((b) => ({
+      id: b.id,
+      text: b.text,
+      key: b.key,
+      gtin: b.gtin,
+      source: b.source,
+      createdAt: b.createdAt,
+    })),
   };
 }
 
@@ -355,6 +372,11 @@ export async function createItem(
   db: Database,
   input: CreateItemInput,
   actor: string,
+  options: {
+    /** Barcodes to remember with the new item (the by-hand form opened from Put away); at most 20. */
+    barcodes?: readonly string[];
+    barcodeSource?: BarcodeSource;
+  } = {},
 ): Promise<ItemDetail> {
   const data = parseWith(createItemInputSchema, input);
   if (data.labelQty != null && data.kind === "tool") {
@@ -362,12 +384,47 @@ export async function createItem(
       details: { field: "labelQty" },
     });
   }
+  const barcodes = checkedBarcodes(options.barcodes ?? []);
+  const source = options.barcodeSource ?? "scan";
   const id = await db
-    .transaction(async (tx) => (await insertItem(tx, data, actor)).id)
+    .transaction(async (tx) => {
+      const { id: itemId } = await insertItem(tx, data, actor);
+      for (const text of barcodes) {
+        await rememberBarcode(tx, { itemId, text, source });
+      }
+      return itemId;
+    })
     .catch((error) => {
       throw translateServiceError(error);
     });
   return getItem(db, id);
+}
+
+/**
+ * The texts to remember with a new item: each must be a barcode (the first
+ * that is not refuses the whole create), and two forms of one barcode are one.
+ */
+function checkedBarcodes(texts: readonly string[]): string[] {
+  if (texts.length > ITEM_BARCODES_MAX) {
+    throw new ValidationError(
+      `An item keeps at most ${ITEM_BARCODES_MAX} barcodes.`,
+      { details: { field: "barcodes", limit: ITEM_BARCODES_MAX } },
+    );
+  }
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const [index, text] of texts.entries()) {
+    const parsed = barcodeKey(text);
+    if (!parsed.ok) {
+      throw new ValidationError(barcodeRefusalText(parsed.reason), {
+        details: { field: "barcodes", index, reason: parsed.reason },
+      });
+    }
+    if (seen.has(parsed.key)) continue;
+    seen.add(parsed.key);
+    kept.push(text);
+  }
+  return kept;
 }
 
 /**
@@ -534,6 +591,7 @@ export async function deleteItem(db: Database, itemId: string): Promise<void> {
 export const MATCH_KINDS = [
   "code",
   "product_code",
+  "barcode",
   "spec",
   "text",
   "similar",
@@ -618,6 +676,7 @@ type SearchRow = {
   archived: boolean;
   qty: number;
   tier: number;
+  hit_bc: boolean;
   neg_score: string;
   name_key: string;
   size_key: string;
@@ -837,6 +896,8 @@ async function runSearch(
   const query = input.query?.trim() ?? "";
   const hasQuery = query.length > 0;
   const code = hasQuery ? parseCode(query) : null;
+  // The same barcode is the same key (src/lib/barcode.ts), computed here, never in SQL.
+  const barcode = hasQuery ? barcodeKey(query) : null;
   const specKey = hasQuery ? normaliseSpec(query) : "";
   const looseSpecKey = hasQuery ? looseSpecKeyOf(query) : "";
   const threads = hasQuery ? queryThreadTokens(query) : [];
@@ -873,8 +934,11 @@ async function runSearch(
         // on its first two trigrams; several words must agree more closely, or
         // "brass nut" would match every name ending in "nut".
         sql`((similarity(i.name, ${query}) >= ${SIMILARITY_MIN}::real or ${wordMatch}) and not ${contradictsThread})`,
+        barcode?.ok
+          ? sql`exists (select 1 from item_barcodes bc where bc.item_id = i.id and bc.key = ${barcode.key})`
+          : sql`false`,
       ]
-    : [sql`false`, sql`false`, sql`false`, sql`false`, sql`false`];
+    : [sql`false`, sql`false`, sql`false`, sql`false`, sql`false`, sql`false`];
   const rankFts = tsq
     ? sql`ts_rank(i.search, to_tsquery('simple', ${tsq}))::numeric`
     : sql`0::numeric`;
@@ -942,7 +1006,7 @@ async function runSearch(
                order by ph.created_at, ph.id limit 1
              )) as photo_id,
              ${flags[0]} as hit_code, ${flags[1]} as hit_pc, ${flags[2]} as hit_spec,
-             ${flags[3]} as hit_fts, ${flags[4]} as hit_sim,
+             ${flags[3]} as hit_fts, ${flags[4]} as hit_sim, ${flags[5]} as hit_bc,
              ${rankFts} as rank_fts, ${rankSim} as rank_sim,
              nullif(trim_scale(substring(i.spec_norm from ${THREAD_SIZE_PATTERN}::text)::numeric), 0) as thread
       from items i
@@ -953,7 +1017,7 @@ async function runSearch(
       select b.*,
              ${
                hasQuery
-                 ? sql`case when b.hit_code then 1 when b.hit_pc then 2 when b.hit_spec then 3
+                 ? sql`case when b.hit_code then 1 when b.hit_pc or b.hit_bc then 2 when b.hit_spec then 3
                         when b.hit_fts then 4 when b.hit_sim then 5 end`
                  : sql`0`
              } as tier
@@ -1040,7 +1104,7 @@ async function runSearch(
     )
     select p.id, p.code, p.kind, p.name, p.spec, p.material, p.category, p.tags,
            p.unit, p.min_qty, p.label_qty, p.brand, p.archived, p.qty,
-           p.tier, p.neg_score::text as neg_score, p.name_key, p.size_key, p.total,
+           p.tier, p.hit_bc, p.neg_score::text as neg_score, p.name_key, p.size_key, p.total,
            p.photo_id, ml.location_id, paths.path,
            (select sl.product_code from supplier_links sl where sl.item_id = p.id
             order by sl.is_primary desc, sl.created_at, sl.id limit 1) as product_code
@@ -1086,7 +1150,11 @@ async function runSearch(
         locationPath: row.path,
         productCode: row.product_code,
         primaryPhotoId: row.photo_id,
-        match: hasQuery ? (TIER_MATCH[Number(row.tier)] ?? null) : null,
+        match: hasQuery
+          ? Number(row.tier) === 2 && row.hit_bc
+            ? "barcode"
+            : (TIER_MATCH[Number(row.tier)] ?? null)
+          : null,
       };
     }),
     nextCursor: hasMore && last ? encodeCursor(last) : null,

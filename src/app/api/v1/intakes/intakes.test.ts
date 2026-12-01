@@ -1,5 +1,6 @@
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -9,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { photos } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { resetEnvCache } from "@/server/env";
 import { createApiFixtures } from "@/server/http/test-harness";
@@ -694,5 +696,95 @@ describe("POST /intakes/{id}/commit and DELETE /intakes/{id}", () => {
         })
       ).status,
     ).toBe(403);
+  });
+});
+
+describe("barcodes in a draft (design-spec amendment 45)", () => {
+  const patch = (draftId: string, body: unknown) =>
+    api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      ...id(draftId),
+      body,
+    });
+
+  it("takes barcodes and barcodeChoices on POST and PATCH, and a patch replaces the whole map", async () => {
+    const draft = await create({ barcodes: ["5012345678900"] });
+    expect(draft.draft).toMatchObject({
+      barcodes: ["5012345678900"],
+      barcodeChoices: {},
+    });
+    const first = await patch(draft.id, {
+      barcodeChoices: { "012345678905": false, "BX-4417-M3": true },
+    });
+    expect(first.status).toBe(200);
+    expect(first.body.draft.barcodeChoices).toEqual({
+      "00012345678905": false,
+      "BX-4417-M3": true,
+    });
+    const second = await patch(draft.id, { barcodeChoices: {} });
+    expect(second.body.draft.barcodeChoices).toEqual({});
+    expect(second.body.draft.barcodes).toEqual(["5012345678900"]);
+  });
+
+  it("refuses a barcode that cannot be one, with its sentence", async () => {
+    const draft = await create();
+    const carried = await patch(draft.id, { barcodes: ["7K2Q9X"] });
+    expect(carried.status).toBe(400);
+    expect(JSON.stringify(carried.body.error.details)).toContain(
+      "That reads as a Bindex code",
+    );
+    const choice = await patch(draft.id, {
+      barcodeChoices: { "heat insert": true },
+    });
+    expect(choice.status).toBe(400);
+    expect(JSON.stringify(choice.body.error.details)).toContain(
+      "That reads as words, not a barcode.",
+    );
+  });
+
+  it("commit remembers the carried barcode with source api, in the commit's transaction", async () => {
+    const draft = await create({
+      name: "M3 screw",
+      kind: "part",
+      quantity: 40,
+      locationId: shelf.id,
+      barcodes: ["5012345678900"],
+    });
+    const done = await api.call(commit.POST, {
+      method: "POST",
+      path: "/x",
+      ...id(draft.id),
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(201);
+    expect(done.body.barcodes).toEqual([
+      expect.objectContaining({ text: "5012345678900", source: "api" }),
+    ]);
+  });
+
+  it("commit refuses more than 20 ticked, with the sentence, and saves nothing", async () => {
+    const draft = await create({
+      name: "M3 screw",
+      kind: "part",
+      quantity: 40,
+      locationId: shelf.id,
+      barcodes: Array.from({ length: 20 }, (_, i) => `PK-${1000 + i}-X`),
+    });
+    const photo = await addPhoto(draft.id);
+    await t.db
+      .update(photos)
+      .set({ decoded: [{ format: "EAN13", text: "5012345678917" }] })
+      .where(eq(photos.id, photo.id));
+    const answer = await api.call(commit.POST, {
+      method: "POST",
+      path: "/x",
+      ...id(draft.id),
+    });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error.message).toBe(
+      "An item keeps at most 20 barcodes. Untick some before saving.",
+    );
+    const read = await api.call(one.GET, { path: "/x", ...id(draft.id) });
+    expect(read.body.status).toBe("draft");
   });
 });

@@ -35,6 +35,7 @@ import {
   Toggle,
   useToast,
 } from "@/components/ui";
+import type { BarcodeTick } from "@/lib/barcode";
 import type { PlaceOption } from "@/lib/place-options";
 import { filledByStoreLine } from "@/lib/product-code";
 import { formatSpec } from "@/lib/spec";
@@ -52,11 +53,12 @@ import {
   followServer,
   formFromDraft,
   validateForm,
+  withBarcodeTick,
 } from "./form-state";
 import { itemPath } from "./item-path";
 import { holdRefusal, takeFiles } from "./pending-files";
 import { PhotoStrip, type UploadItem } from "./photo-strip";
-import { addHref, type PlaceRef } from "./place-links";
+import { addHref, type PlaceRef, SCAN_PUT_AWAY_HREF } from "./place-links";
 import { ReadingStatus, type ReadingView } from "./reading-status";
 import { reduceImage } from "./reduce-image";
 import { type BatchOutcome, refusedStart } from "./refusal";
@@ -87,6 +89,8 @@ export type IntakeEditorProps = {
   printerName: string | null;
   /** The place the draft was started from (a place's page, "Put something here"): the way back to /add keeps it. */
   fromPlace?: PlaceRef | null;
+  /** "scan" when the draft was started from Put away's "Add it to Bindex": a save goes back to the scanner. */
+  back?: "scan" | null;
 };
 
 // --- Small pieces --------------------------------------------------------------------------
@@ -145,12 +149,18 @@ export function IntakeEditor({
   visionEnabled,
   printerName,
   fromPlace = null,
+  back = null,
 }: IntakeEditorProps) {
   const id = initial.id;
   const placeId = fromPlace?.id ?? null;
   const placeCode = fromPlace?.code ?? null;
   // What /add is called when the flow goes back to it: the place stays.
-  const addAddress = addHref(placeId ? { id: placeId, code: placeCode } : null);
+  const addAddress = addHref(
+    placeId ? { id: placeId, code: placeCode } : null,
+    {
+      back,
+    },
+  );
   const router = useRouter();
   const toast = useToast();
   const saver = useDraftSaver(id);
@@ -161,6 +171,11 @@ export function IntakeEditor({
   );
   const formRef = useRef(form);
   const touched = useRef(new Set<FieldKey>());
+  // The owner's own ticks on the barcodes offered, by key: the draft saves the whole map.
+  const [choices, setChoices] = useState<Record<string, boolean>>(
+    () => initial.draft.barcodeChoices,
+  );
+  const choicesRef = useRef(choices);
   const [errors, setErrors] = useState<FormErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -235,6 +250,17 @@ export function IntakeEditor({
         return cleared;
       });
       saver.queue(fieldsFor(next, keys), options);
+    },
+    [saver],
+  );
+
+  /** A tick or an untick on a barcode: kept in full and saved to the draft at once. */
+  const chooseBarcode = useCallback(
+    (tick: BarcodeTick, ticked: boolean) => {
+      const next = withBarcodeTick(choicesRef.current, tick.key, ticked);
+      choicesRef.current = next;
+      setChoices(next);
+      saver.queue({ barcodeChoices: next }, { immediate: true });
     },
     [saver],
   );
@@ -556,7 +582,8 @@ export function IntakeEditor({
     const result = await saveDraft({
       id,
       print,
-      fields: allFields(current),
+      // The ticks as the screen shows them, so a save never depends on the last autosave.
+      fields: { ...allFields(current), barcodeChoices: choicesRef.current },
     });
     if (!result.ok) {
       setSaving(false);
@@ -577,8 +604,14 @@ export function IntakeEditor({
           : "info",
       durationMs: 8000,
     });
+    // From Put away the save goes back to the scanner; the toast is the same.
     router.push(
-      itemPath({ id: result.data.itemId, code: result.data.code }) as Route,
+      back === "scan"
+        ? (SCAN_PUT_AWAY_HREF as Route)
+        : (itemPath({
+            id: result.data.itemId,
+            code: result.data.code,
+          }) as Route),
     );
   };
 
@@ -695,7 +728,12 @@ export function IntakeEditor({
             onDismiss={dismissUpload}
             onAdd={() => chooser.current?.click()}
           />
-          <CodesList codes={codes} />
+          <CodesList
+            codes={codes}
+            carried={snapshot.draft.barcodes}
+            choices={choices}
+            onChoose={chooseBarcode}
+          />
           {view && (
             <ReadingStatus
               view={view}

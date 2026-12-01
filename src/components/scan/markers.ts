@@ -484,11 +484,26 @@ export function captionFor(
     Marker,
     "role" | "label" | "candidate" | "after" | "held"
   >[],
-  state: { starting?: boolean; busy?: boolean; mode?: ScanMode } = {},
+  state: {
+    starting?: boolean;
+    busy?: boolean;
+    mode?: ScanMode;
+    /** A wait of Put away (see `waitCaption`): it replaces the idle caption while it lasts. */
+    waiting?: PutWait | null;
+  } = {},
 ): string {
   if (state.starting) return "Starting the camera";
   if (state.busy) return "Looking up";
   const mode = state.mode ?? "take";
+  // While Put away waits for a label, a code that is not one (the packet that is still in view) says nothing
+  // new: its "looked up" sentence would tell the owner to tap it, which would send it as the label.
+  if (
+    state.waiting &&
+    markers.length > 0 &&
+    markers.every((marker) => marker.label === null)
+  ) {
+    return waitCaption(state.waiting);
+  }
   const found = markers.find((marker) => marker.role === "found");
   // Several in the square are counted by what can be taken: a barcode beside a label is not one of them.
   const inSquare = markers.filter(
@@ -524,7 +539,20 @@ export function captionFor(
   if (outside.length > 1) {
     return `${plural(outside.length, nounFor(outside))} outside the square. Move one into the square, or tap the one you want.`;
   }
-  return "Point at a Bindex label";
+  if (state.waiting) return waitCaption(state.waiting);
+  return mode === "put"
+    ? "Point at a packet's barcode or a Bindex label"
+    : "Point at a Bindex label";
+}
+
+/** What Put away waits for after "Scan where it goes" (a place's label) or "Scan its Bindex label". */
+export type PutWait = { kind: "place"; itemName: string } | { kind: "label" };
+
+/** The caption while Put away waits (design-spec amendment 45). */
+export function waitCaption(wait: PutWait): string {
+  return wait.kind === "place"
+    ? `Scan the label of the place where ${wait.itemName} goes.`
+    : "Scan the Bindex label of the item, or of the place it lives in.";
 }
 
 /**

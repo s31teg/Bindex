@@ -1,10 +1,14 @@
+import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { itemBarcodes } from "@/server/db/schema";
+import { rememberBarcode } from "@/server/services/barcodes";
 import { createItem } from "@/server/services/items";
 import { createLocation } from "@/server/services/locations";
 import { adjustStock, listMovements, setCount } from "@/server/services/stock";
 import { setupTestDb } from "../../../../test/helpers/db";
 import {
   backToList,
+  barcodeRows,
   loadItemPage,
   resolveTarget,
   summariseMovements,
@@ -122,6 +126,61 @@ describe("loadItemPage", () => {
       `${room.name} / Shelf A / Box 01`,
     ]);
     expect(page.link).toMatchObject({ productCode: "AB012", packQty: 20 });
+  });
+});
+
+describe("the Barcodes card's rows", () => {
+  const noon = (day: number) => new Date(Date.UTC(2026, 10, day, 12));
+
+  it("are empty for an item with no barcodes", async () => {
+    const { item } = await world();
+    expect(await barcodeRows(t.db, item.id)).toEqual([]);
+    expect((await loadItemPage(t.db, item.id)).barcodes).toEqual([]);
+  });
+
+  it("write how each came and the date as text, oldest first, with the other items that carry it", async () => {
+    const { item } = await world();
+    const other = await createItem(
+      t.db,
+      { kind: "part", name: "Hex nut", spec: "M4" },
+      "user:test",
+    );
+    const dated = async (
+      text: string,
+      source: "scan" | "photo",
+      day: number,
+    ) => {
+      const { barcode } = await rememberBarcode(t.db, {
+        itemId: item.id,
+        text,
+        source,
+      });
+      await t.db
+        .update(itemBarcodes)
+        .set({ createdAt: noon(day) })
+        .where(eq(itemBarcodes.id, barcode.id));
+    };
+    await dated("5012345678900", "scan", 30);
+    await dated("0012345678905", "photo", 12);
+    await rememberBarcode(t.db, {
+      itemId: other.id,
+      text: "5012345678900",
+      source: "typed",
+    });
+    // Oldest first by the time it was remembered: the photo one (12 Nov) is older.
+    const rows = (await loadItemPage(t.db, item.id)).barcodes;
+    expect(rows.map((r) => [r.text, r.source, r.came])).toEqual([
+      [
+        "0012345678905",
+        "photo",
+        "Read from its photo when it was added, 12 Nov 2026",
+      ],
+      ["5012345678900", "scan", "Remembered in Put away, 30 Nov 2026"],
+    ]);
+    expect(rows[0]?.alsoOn).toEqual([]);
+    expect(rows[1]?.alsoOn).toEqual([
+      { name: "Hex nut M4", href: `/i/${other.code}` },
+    ]);
   });
 });
 

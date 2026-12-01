@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { formatLooseDate } from "@/lib/loose";
 import type { ActionContext } from "@/server/actions";
 import { runAction } from "@/server/actions";
 import { items } from "@/server/db/schema";
+import { listBarcodes } from "@/server/services/barcodes";
 import { getItem } from "@/server/services/items";
 import { setSetting } from "@/server/services/settings";
 import { resetStoreIndexState } from "@/server/services/store/products";
@@ -21,9 +24,13 @@ import {
   findStoreLinkSchema,
   findStoreTextHandler,
   findStoreTextSchema,
+  forgetBarcodeHandler,
+  forgetBarcodeSchema,
   itemIdSchema,
   moveHandler,
   moveSchema,
+  rememberBarcodeHandler,
+  rememberBarcodeSchema,
   setCountHandler,
   setCountSchema,
   supplierLinkHandler,
@@ -708,5 +715,177 @@ describe("findStoreLinkHandler", () => {
     it("refuses an empty question", () => {
       expect(findStoreTextSchema.safeParse({ query: " " }).success).toBe(false);
     });
+  });
+});
+
+describe("the Barcodes card's actions", () => {
+  const remember = (input: Record<string, unknown>) =>
+    runAction(rememberBarcodeSchema, input, rememberBarcodeHandler, signedIn());
+  const forget = (input: Record<string, unknown>) =>
+    runAction(forgetBarcodeSchema, input, forgetBarcodeHandler, signedIn());
+  const named = () =>
+    makeItem(t.db, { name: "Heat-set insert", spec: "M3×5×4" });
+
+  it("remembers a typed barcode with source typed, and answers with the card's rows", async () => {
+    const item = await named();
+    const result = await remember({
+      itemId: item.id,
+      text: " 5 012345 678917 ",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data).toMatchObject({
+      added: true,
+      text: "5012345678917",
+      name: "Heat-set insert M3×5×4",
+    });
+    const [stored] = await listBarcodes(t.db, item.id);
+    expect(stored).toMatchObject({ text: "5012345678917", source: "typed" });
+    expect(result.data.rows).toEqual([
+      {
+        id: stored?.id,
+        text: "5012345678917",
+        source: "typed",
+        // The date is written here, on the server, as text.
+        came: `Typed in, ${formatLooseDate(stored?.createdAt as Date)}`,
+        alsoOn: [],
+      },
+    ]);
+  });
+
+  it("keeps the source it is given, so an Undo gives a removed photo barcode its source back", async () => {
+    const item = await named();
+    const first = await remember({
+      itemId: item.id,
+      text: "0012345678905",
+      source: "photo",
+    });
+    expect(first.ok && first.data.rows[0]?.source).toBe("photo");
+    expect(first.ok && first.data.rows[0]?.came).toMatch(
+      /^Read from its photo when it was added, /,
+    );
+    const removed = await forget({
+      itemId: item.id,
+      barcodeId: first.ok ? first.data.barcodeId : "",
+    });
+    expect(removed).toMatchObject({
+      ok: true,
+      data: {
+        removed: { text: "0012345678905", source: "photo" },
+        name: "Heat-set insert M3×5×4",
+        rows: [],
+      },
+    });
+    expect(await listBarcodes(t.db, item.id)).toEqual([]);
+    const back = await remember({
+      itemId: item.id,
+      text: "0012345678905",
+      source: removed.ok ? removed.data.removed.source : "typed",
+    });
+    expect(back.ok && back.data.added).toBe(true);
+    expect((await listBarcodes(t.db, item.id))[0]?.source).toBe("photo");
+  });
+
+  it("says the item already has it, with no second row", async () => {
+    const item = await named();
+    await remember({ itemId: item.id, text: "5012345678924" });
+    const again = await remember({
+      itemId: item.id,
+      text: "5012345678924",
+      source: "scan",
+    });
+    expect(again).toMatchObject({ ok: true, data: { added: false } });
+    expect(await listBarcodes(t.db, item.id)).toHaveLength(1);
+  });
+
+  it("shows the other items that carry the same barcode, by name and page", async () => {
+    const one = await named();
+    const two = await makeItem(t.db, { name: "Hex nut", spec: "M4" });
+    await remember({ itemId: two.id, text: "BX-4417-M3" });
+    const result = await remember({ itemId: one.id, text: "bx-4417-m3" });
+    expect(result.ok && result.data.rows[0]?.alsoOn).toEqual([
+      { name: "Hex nut M4", href: `/i/${two.id}` },
+    ]);
+  });
+
+  it("refuses with the sentence: words, a Bindex code, an archived item, the 21st", async () => {
+    const item = await named();
+    expect(
+      await remember({ itemId: item.id, text: "heat insert" }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        message:
+          "That reads as words, not a barcode. Type the digits under the bars, or scan them.",
+      },
+    });
+    expect(await remember({ itemId: item.id, text: "7K2Q9X" })).toMatchObject({
+      ok: false,
+      error: { code: "validation_error" },
+    });
+    for (let i = 0; i < 20; i += 1) {
+      await remember({ itemId: item.id, text: `PK-4417-${i}` });
+    }
+    expect(
+      await remember({ itemId: item.id, text: "PK-4417-X" }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        message:
+          "Heat-set insert M3×5×4 already has 20 barcodes. Remove one before adding another.",
+      },
+    });
+    const archived = await makeItem(t.db, {
+      name: "Old insert",
+      archivedAt: new Date(),
+    });
+    expect(
+      await remember({ itemId: archived.id, text: "PK-4417-Y" }),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        message: "Old insert is archived. Restore it before adding a barcode.",
+      },
+    });
+  });
+
+  it("lets an archived item's barcode be removed", async () => {
+    const item = await named();
+    const made = await remember({ itemId: item.id, text: "PK-4418-A" });
+    await t.db
+      .update(items)
+      .set({ archivedAt: new Date() })
+      .where(eq(items.id, item.id));
+    const result = await forget({
+      itemId: item.id,
+      barcodeId: made.ok ? made.data.barcodeId : "",
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("says the barcode is no longer there for one removed already or one of another item", async () => {
+    const one = await named();
+    const two = await named();
+    const made = await remember({ itemId: one.id, text: "PK-4419-A" });
+    const id = made.ok ? made.data.barcodeId : "";
+    const wrongItem = await forget({ itemId: two.id, barcodeId: id });
+    expect(wrongItem).toMatchObject({
+      ok: false,
+      error: { message: "That barcode is no longer on this item." },
+    });
+    expect((await forget({ itemId: one.id, barcodeId: id })).ok).toBe(true);
+    expect(await forget({ itemId: one.id, barcodeId: id })).toMatchObject({
+      ok: false,
+      error: { code: "not_found" },
+    });
+  });
+
+  it("refuses an item that does not exist", async () => {
+    expect(
+      await remember({
+        itemId: "5d328c92-88bb-416d-9a55-84637d251381",
+        text: "PK-4419-B",
+      }),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 });

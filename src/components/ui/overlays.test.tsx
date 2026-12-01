@@ -105,6 +105,51 @@ describe("BottomSheet", () => {
     expect(sticky).toContain("scroll-pb-28");
   });
 
+  it("T2: a sticky footer paints the sheet's surface colour into the gutter on each side, from the theme's token, and a plain footer does not", () => {
+    const footer = <button type="button">Cancel</button>;
+    const footerClass = (
+      variant: "sheet" | "dialog",
+      stickyFooter: boolean,
+    ) => {
+      const Shell = variant === "sheet" ? BottomSheet : Dialog;
+      return (
+        /data-modal-footer="" class="([^"]*)"/.exec(
+          render(
+            <Shell
+              open={false}
+              onClose={() => {}}
+              title="Found it"
+              footer={footer}
+              stickyFooter={stickyFooter}
+            />,
+          ),
+        )?.[1] ?? ""
+      );
+    };
+    const surface = "var(--color-surface)";
+    // A phone's sheet is square at the bottom: one flat shadow a side, 1.5rem wide, no blur and no spread.
+    const phone = `[box-shadow:calc(-1*max(1.5rem,env(safe-area-inset-left)))_0_0_0_${surface},max(1.5rem,env(safe-area-inset-right))_0_0_0_${surface}]`;
+    // A rounded dialog leaves its 10 px bottom corner alone, so its anti-aliased border arc is not painted over.
+    const round = `[box-shadow:-14px_0_0_0_${surface},-29px_-5px_0_-5px_${surface},14px_0_0_0_${surface},29px_-5px_0_-5px_${surface}]`;
+    const sheet = footerClass("sheet", true);
+    expect(sheet).toContain(phone);
+    expect(sheet).toContain(`md:${round}`);
+    expect(footerClass("dialog", true)).toContain(round);
+    expect(footerClass("dialog", true)).not.toContain(phone);
+    // The colour is the token, never a literal.
+    for (const html of [sheet, footerClass("dialog", true)]) {
+      expect(html).not.toMatch(/#[0-9a-f]{3,8}|rgb\(/i);
+      // The footer's own box is as it was: the same position, padding, rule and margins.
+      expect(html).toContain("sticky bottom-0 z-10");
+      expect(html).toContain("border-line border-t bg-surface pt-3");
+    }
+    for (const variant of ["sheet", "dialog"] as const) {
+      const plain = footerClass(variant, false);
+      expect(plain).not.toContain("box-shadow");
+      expect(plain).not.toContain("sticky");
+    }
+  });
+
   it("has a Close button of 44 px and pads for the safe area", () => {
     expect(html).toContain('aria-label="Close"');
     expect(html).toContain("size-11");

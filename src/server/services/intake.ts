@@ -3,6 +3,13 @@ import { readFile } from "node:fs/promises";
 import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
+  BARCODE_TEXT_MAX,
+  barcodeKey,
+  barcodeRefusalText,
+  barcodeTicks,
+  ITEM_BARCODES_MAX,
+} from "@/lib/barcode";
+import {
   type ExtractionStatus,
   type IntakeStatus,
   ITEM_KINDS,
@@ -25,6 +32,7 @@ import {
   ValidationError,
   validationFromZod,
 } from "@/server/errors";
+import { rememberBarcode } from "./barcodes";
 import { createItem, getItem, type ItemDetail } from "./items";
 import { findPlaceForNewItem } from "./locations";
 import {
@@ -98,6 +106,60 @@ const supplierDraftSchema = z
   })
   .partial();
 
+/** The most ticks a draft keeps (a photo shows a handful of codes). */
+const MAX_BARCODE_CHOICES = 40;
+
+/** A barcode as the draft carries it: any text `barcodeKey` accepts, with its sentence when it does not. */
+const barcodeText = z
+  .string()
+  .trim()
+  .min(1)
+  .max(BARCODE_TEXT_MAX)
+  .superRefine((value, ctx) => {
+    const parsed = barcodeKey(value);
+    if (!parsed.ok) {
+      ctx.addIssue({
+        code: "custom",
+        message: barcodeRefusalText(parsed.reason),
+      });
+    }
+  });
+
+/**
+ * The owner's own ticks: a barcode in any written form to remember it or not,
+ * stored under its key. Each key is checked here, not as the record's key
+ * schema, so that a refused one gives its own sentence.
+ */
+const barcodeChoicesSchema = z
+  .record(z.string().trim().min(1).max(BARCODE_TEXT_MAX), z.boolean())
+  .superRefine((choices, ctx) => {
+    const written = Object.keys(choices);
+    if (written.length > MAX_BARCODE_CHOICES) {
+      ctx.addIssue({
+        code: "custom",
+        message: `Keep at most ${MAX_BARCODE_CHOICES} barcode ticks.`,
+      });
+    }
+    for (const text of written) {
+      const parsed = barcodeKey(text);
+      if (!parsed.ok) {
+        ctx.addIssue({
+          code: "custom",
+          path: [text],
+          message: barcodeRefusalText(parsed.reason),
+        });
+      }
+    }
+  })
+  .transform((choices) => {
+    const byKey: Record<string, boolean> = {};
+    for (const [written, ticked] of Object.entries(choices)) {
+      const parsed = barcodeKey(written);
+      if (parsed.ok) byKey[parsed.key] = ticked;
+    }
+    return byKey;
+  });
+
 /** What the owner (or a reading) may set. Every field is optional; a draft saves with only some of them. */
 export const intakeDraftPatchSchema = z
   .object({
@@ -115,6 +177,10 @@ export const intakeDraftPatchSchema = z
     /** One of the intake's photos; the first photo when unset. */
     primaryPhotoId: z.uuid().nullable(),
     supplier: supplierDraftSchema.nullable(),
+    /** Barcodes carried to the draft (from Put away): remembered for the new item when it is saved. */
+    barcodes: z.array(barcodeText).max(ITEM_BARCODES_MAX),
+    /** The owner's own ticks on the barcodes offered; a patch replaces the whole map. */
+    barcodeChoices: barcodeChoicesSchema,
   })
   .partial();
 
@@ -136,6 +202,10 @@ export type IntakeDraft = {
   locationId: string | null;
   primaryPhotoId: string | null;
   supplier: SupplierDraft | null;
+  /** Barcodes carried to the draft, as written. */
+  barcodes: string[];
+  /** The owner's own ticks, by barcode key. A barcode with no entry takes its default (see `barcodeTicks`). */
+  barcodeChoices: Record<string, boolean>;
 };
 
 type StoredDraft = Partial<
@@ -244,6 +314,8 @@ function fullDraft(stored: StoredDraft): IntakeDraft {
     locationId: stored.locationId ?? null,
     primaryPhotoId: stored.primaryPhotoId ?? null,
     supplier: stored.supplier ?? null,
+    barcodes: stored.barcodes ?? [],
+    barcodeChoices: stored.barcodeChoices ?? {},
   };
 }
 
@@ -1093,12 +1165,27 @@ export async function commitIntake(
   db: Database,
   id: string,
   actor: string,
+  options: { carriedSource?: "scan" | "api" } = {},
 ): Promise<ItemDetail> {
+  const carriedSource = options.carriedSource ?? "api";
   const itemId = await transact(db, async (tx) => {
     const row = await lockRow(tx, id);
     requireDraft(row);
     const draft = await currentDraft(tx, readStored(row.prefill));
     validateForCommit(draft);
+    // The barcodes the screen's ticks show, from the same function: carried ones first, then the photos'.
+    const draftPhotos = await listPhotos(tx, { intakeId: id });
+    const toRemember = barcodeTicks(
+      draft.barcodes,
+      draftPhotos.flatMap((photo) => photo.decoded),
+      draft.barcodeChoices,
+    ).filter((tick) => tick.ticked);
+    if (toRemember.length > ITEM_BARCODES_MAX) {
+      throw new ValidationError(
+        `An item keeps at most ${ITEM_BARCODES_MAX} barcodes. Untick some before saving.`,
+        { details: { field: "barcodes", limit: ITEM_BARCODES_MAX } },
+      );
+    }
 
     const created = await createItem(
       tx,
@@ -1131,6 +1218,14 @@ export async function commitIntake(
       attachable.find((photo) => photo.id === draft.primaryPhotoId) ??
       attachable[0];
     if (primary) await setPrimaryPhoto(tx, created.id, primary.id);
+
+    for (const tick of toRemember) {
+      await rememberBarcode(tx, {
+        itemId: created.id,
+        text: tick.text,
+        source: tick.carried ? carriedSource : "photo",
+      });
+    }
 
     await tx
       .update(intakes)

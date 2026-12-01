@@ -82,3 +82,47 @@ describe("the item form made from a line of loose contents", () => {
     expect(html).toContain('name="fromPlace"');
   });
 });
+
+describe("the item form opened from Put away", () => {
+  const renderCarried = (
+    over: Partial<Parameters<typeof ItemForm>[0]> = {},
+    values = { ...emptyForm("part"), barcode: "5012345678924" },
+  ) =>
+    renderToStaticMarkup(
+      <ItemForm
+        action={async () => ({ status: "idle" })}
+        defaults={values}
+        places={[]}
+        mode="create"
+        cancelHref="/scan?mode=put-away"
+        back="scan"
+        {...over}
+      />,
+    );
+
+  it("says which barcode the new item will remember and what the quantity means, and posts both", () => {
+    const html = renderCarried();
+    expect(html).toContain(
+      "The new item will remember the barcode 5012345678924. The quantity you save is what arrived, so do not add this packet again in Put away.",
+    );
+    expect(html).toContain('name="barcode" value="5012345678924"');
+    expect(html).toContain('name="back" value="scan"');
+    // The sentence comes before the first card.
+    expect(html.indexOf("will remember the barcode")).toBeLessThan(
+      html.indexOf(">Item</h2>"),
+    );
+    expect(html).toContain('href="/scan?mode=put-away"');
+  });
+
+  it("says nothing and posts nothing when no barcode was carried", () => {
+    const html = renderCarried({ back: undefined }, emptyForm("part"));
+    expect(html).not.toContain("will remember the barcode");
+    expect(html).not.toContain('name="barcode"');
+    expect(html).not.toContain('name="back"');
+  });
+
+  it("does not offer the barcode when editing", () => {
+    const html = renderCarried({ mode: "edit", back: undefined });
+    expect(html).not.toContain('name="barcode"');
+  });
+});

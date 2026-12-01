@@ -5,26 +5,42 @@ import { shortPlace } from "@/components/scan/place-label";
 import type {
   AdjustedItem,
   CodeName,
+  FoundBy,
+  Paired,
+  PairedByLabel,
+  PutAdded,
+  PutAwayView,
   ScanItem,
   ScanLookup,
   ScanPlace,
   StartPlace,
   TakenOut,
 } from "@/components/scan/types";
+import { barcodeKey } from "@/lib/barcode";
 import { extractCode } from "@/lib/codes";
+import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import type { ActionContext } from "@/server/actions";
 import { transaction } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
+import { ConflictError, NotFoundError } from "@/server/errors";
+import {
+  forgetBarcode,
+  itemsWithBarcodeInPhotos,
+  rememberBarcode,
+} from "@/server/services/barcodes";
 import { resolveCode } from "@/server/services/codes";
 import {
   getItem,
+  getItemSummaries,
   type ItemDetail,
   type ItemSummary,
   searchItems,
 } from "@/server/services/items";
 import {
+  getContents,
   getLocation,
   getPaths,
+  getTree,
   type LocationDetail,
 } from "@/server/services/locations";
 import {
@@ -33,10 +49,18 @@ import {
   undoMovement,
 } from "@/server/services/stock";
 import { getCheck, listChecks } from "@/server/services/stock-checks";
+import { putAwayView } from "./put-away-view";
 import type {
   adjustSchema,
+  findToPairSchema,
+  forgetPairingSchema,
   lookupSchema,
   namesSchema,
+  pairByLabelSchema,
+  pairSchema,
+  putPlacesSchema,
+  putStockSchema,
+  putViewSchema,
   takeOutSchema,
   undoSchema,
 } from "./schemas";
@@ -152,16 +176,26 @@ type Found =
       kind: "item";
       itemId: string;
       /**
-       * Whether the text is the item's identity: a Bindex code, or a product
-       * code that exactly one item carries. A text that only resembles one
-       * item (its name, its size, a shop address that holds its name) is not.
+       * Whether the text is the item's identity: a Bindex code, or a store
+       * code or a remembered barcode that exactly one item carries. A text that
+       * only resembles one item (its name, its size, a shop address that holds
+       * its name) is not.
        */
       exact: boolean;
+      /** How the text found it: a Bindex label, a store code, a remembered barcode, or only its name. */
+      via: FoundBy["by"];
       /** The item as a search found it, for a text that is not its identity. */
       summary: ItemSummary | null;
     }
   | { kind: "place"; place: LocationDetail }
-  | { kind: "matches"; query: string; items: ItemSummary[]; total: number }
+  | {
+      kind: "matches";
+      query: string;
+      items: ItemSummary[];
+      total: number;
+      /** Every one of these carries the text (a store code or a barcode that several items carry). */
+      carried: boolean;
+    }
   | { kind: "unknown-label"; code: string };
 
 /**
@@ -169,8 +203,9 @@ type Found =
  * code) finds an item or a place. Anything else, such as a shop barcode or a
  * product code, searches the inventory; a code that more than one item carries
  * is never resolved to one of them. A find is `exact` only for an identity (a
- * Bindex code, a product code one item carries); one item that merely matches
- * the text is found but not exact, and Take out never takes it by itself.
+ * Bindex code, a store code or a remembered barcode that exactly one item
+ * carries); one item that merely matches the text is found but not exact, and
+ * Take out never takes it by itself.
  */
 async function resolveText(db: Database, text: string): Promise<Found> {
   const code = extractCode(text);
@@ -181,6 +216,7 @@ async function resolveText(db: Database, text: string): Promise<Found> {
         kind: "item",
         itemId: resolved.itemId,
         exact: true,
+        via: "label",
         summary: null,
       };
     }
@@ -192,11 +228,12 @@ async function resolveText(db: Database, text: string): Promise<Found> {
   }
   const found = await searchItems(db, { query: text, limit: SEARCH_LIMIT });
   const first = found.items[0];
-  if (first?.match === "product_code") {
-    // A product code that several parts carry (the same supplier product on two items) names none of
-    // them: never resolve it to the first. The scan answers with the matches to choose from.
+  if (first?.match === "product_code" || first?.match === "barcode") {
+    // A store code or a barcode that several parts carry (the same supplier product on two items, one
+    // packet used for two sizes) names none of them: never resolve it to the first. The scan answers
+    // with the matches to choose from.
     const carriers = found.items.filter(
-      (item) => item.match === "product_code",
+      (item) => item.match === "product_code" || item.match === "barcode",
     );
     if (carriers.length > 1) {
       return {
@@ -204,14 +241,37 @@ async function resolveText(db: Database, text: string): Promise<Found> {
         query: text,
         items: carriers.slice(0, MATCHES_SHOWN),
         total: carriers.length < SEARCH_LIMIT ? carriers.length : found.total,
+        carried: true,
       };
     }
   }
-  if (first && (first.match === "code" || first.match === "product_code")) {
-    return { kind: "item", itemId: first.id, exact: true, summary: first };
+  if (
+    first &&
+    (first.match === "code" ||
+      first.match === "product_code" ||
+      first.match === "barcode")
+  ) {
+    return {
+      kind: "item",
+      itemId: first.id,
+      exact: true,
+      via:
+        first.match === "code"
+          ? "label"
+          : first.match === "barcode"
+            ? "barcode"
+            : "store-code",
+      summary: first,
+    };
   }
   if (found.items.length === 1 && first) {
-    return { kind: "item", itemId: first.id, exact: false, summary: first };
+    return {
+      kind: "item",
+      itemId: first.id,
+      exact: false,
+      via: "name",
+      summary: first,
+    };
   }
   // Looks like a Bindex code (typed, or read from a label) and matches nothing at all.
   if (code && found.items.length === 0) return { kind: "unknown-label", code };
@@ -220,6 +280,7 @@ async function resolveText(db: Database, text: string): Promise<Found> {
     query: text,
     items: found.items.slice(0, MATCHES_SHOWN),
     total: found.total,
+    carried: false,
   };
 }
 
@@ -307,6 +368,7 @@ export async function lookupHandler(
   { db }: Context,
 ): Promise<ScanLookup> {
   const found = await resolveText(db, text);
+  if (mode === "put") return putLookup(db, text, found);
   switch (found.kind) {
     case "item": {
       const detail = await getItem(db, found.itemId);
@@ -326,6 +388,109 @@ export async function lookupHandler(
       };
     case "unknown-label":
       return found;
+  }
+}
+
+// --- Put away: what a scan answers ----------------------------------------------------------
+
+/** How the screen found the item, for the sheet's "Found by ..." line. */
+function foundByFor(
+  via: FoundBy["by"],
+  text: string,
+): NonNullable<PutAwayView["foundBy"]> {
+  switch (via) {
+    case "label":
+      return { by: "label", text: extractCode(text) ?? text };
+    case "barcode":
+      return { by: "barcode", text };
+    case "store-code":
+      return { by: "store-code", text };
+    case "name":
+      return { by: "name" };
+  }
+}
+
+/**
+ * A barcode nothing carries: "Which item is this?". The items whose own photos
+ * show it come first, then the search's loose hits, five of them together at
+ * most. Nothing is remembered here.
+ */
+async function putUnknown(
+  db: Database,
+  text: string,
+  hits: readonly ItemSummary[],
+): Promise<ScanLookup> {
+  const parsed = barcodeKey(text);
+  const photoIds = parsed.ok
+    ? await itemsWithBarcodeInPhotos(db, parsed.key, { limit: MATCHES_SHOWN })
+    : [];
+  const byId = new Map(
+    (await getItemSummaries(db, photoIds)).map((item) => [item.id, item]),
+  );
+  const inPhotos = photoIds.flatMap((id) => {
+    const summary = byId.get(id);
+    return summary ? [summaryToScanItem(summary)] : [];
+  });
+  const mightBe = hits
+    .filter((hit) => !photoIds.includes(hit.id))
+    .slice(0, MATCHES_SHOWN - inPhotos.length)
+    .map(summaryToScanItem);
+  return { kind: "put-unknown", text, inPhotos, mightBe, rememberable: true };
+}
+
+/** Put away's answers to what resolveText found (design-spec amendment 45, section 6.2). */
+async function putLookup(
+  db: Database,
+  text: string,
+  found: Found,
+): Promise<ScanLookup> {
+  const isBarcode = barcodeKey(text).ok;
+  switch (found.kind) {
+    case "item": {
+      if (!found.exact && isBarcode && found.summary) {
+        return putUnknown(db, text, [found.summary]);
+      }
+      return {
+        kind: "put-item",
+        view: await putAwayView(db, found.itemId, {
+          foundBy: foundByFor(found.exact ? found.via : "name", text),
+        }),
+      };
+    }
+    case "place":
+      return { kind: "place", place: toScanPlace(found.place) };
+    case "matches":
+      if (found.carried) {
+        return {
+          kind: "put-choose",
+          text,
+          carried: true,
+          items: found.items.map(summaryToScanItem),
+          total: found.total,
+        };
+      }
+      if (isBarcode) return putUnknown(db, text, found.items);
+      if (found.items.length === 0) {
+        return { kind: "matches", query: found.query, items: [], total: 0 };
+      }
+      return {
+        kind: "put-choose",
+        text,
+        carried: false,
+        items: found.items.map(summaryToScanItem),
+        total: found.total,
+      };
+    case "unknown-label":
+      // A label link nothing carries is "Label not found". A bare code that reads as a Bindex code is a
+      // packet's own code, perhaps: it cannot be remembered, so the sheet offers its search only.
+      if (LABEL_LINK.test(text.trim())) return found;
+      return {
+        kind: "put-unknown",
+        text,
+        inPhotos: [],
+        mightBe: [],
+        rememberable: false,
+      };
   }
 }
 
@@ -474,4 +639,163 @@ export async function undoHandler(
 ): Promise<{ item: ScanItem }> {
   await undoMovement(db, movementId, actor);
   return { item: await loadItem(db, itemId) };
+}
+
+// --- Put away ----------------------------------------------------------------------------------
+
+/** The Put away sheet for an item, at a place when one is asked for. Reads only. */
+export async function putViewHandler(
+  { itemId, locationId, foundBy }: z.output<typeof putViewSchema>,
+  { db }: Context,
+): Promise<{ view: PutAwayView }> {
+  return { view: await putAwayView(db, itemId, { locationId, foundBy }) };
+}
+
+/**
+ * One press of Add: one `receive` at the chosen place with the key
+ * `scan-put.<key>`. One transaction, as Take out's: an error answer means
+ * nothing was added, and a repeated key is answered like the first press (a
+ * key reused for another amount or place is refused by `adjustStock`). A scan
+ * never reaches this: only the sheet's Add button does.
+ */
+export async function putAwayHandler(
+  { itemId, locationId, amount, key }: z.output<typeof putStockSchema>,
+  { db, actor }: Context,
+): Promise<PutAdded> {
+  const idempotencyKey = `scan-put.${key}`;
+  return transaction(async (tx) => {
+    const before = await getItem(tx, itemId);
+    // A key that already made its movement is answered as the first press was, whatever the item has become
+    // since (an item archived after a press whose answer was lost is not refused for the press that did add).
+    const replayed = await findMovementByKey(tx, idempotencyKey);
+    if (before.archivedAt && !replayed) {
+      throw new ConflictError(
+        `${before.spec ? `${before.name} ${before.spec}` : before.name} is archived. Restore it from its page to put stock away.`,
+        { details: { item: itemId } },
+      );
+    }
+    try {
+      const result = await adjustStock(
+        tx,
+        {
+          itemId,
+          locationId,
+          delta: amount,
+          reason: "receive",
+          idempotencyKey,
+        },
+        actor,
+      );
+      const view = await putAwayView(tx, itemId, { locationId });
+      return {
+        view,
+        movementId: result.movement.id,
+        added: amount,
+        there: result.quantity,
+        place: view.target?.short ?? "",
+      } satisfies PutAdded;
+    } catch (error) {
+      // A place deleted between the scan and the press: a sentence the owner can act on.
+      if (
+        error instanceof NotFoundError &&
+        error.details?.locationId === locationId
+      ) {
+        throw new NotFoundError("That place is gone. Choose another.", {
+          details: { locationId },
+          cause: error,
+        });
+      }
+      throw error;
+    }
+  }, db);
+}
+
+/** The owner chose an item for a barcode: remember it (source scan), and show the item's sheet. */
+export async function pairHandler(
+  { itemId, text }: z.output<typeof pairSchema>,
+  { db }: Context,
+): Promise<Paired> {
+  return transaction(async (tx) => {
+    const { barcode, added } = await rememberBarcode(tx, {
+      itemId,
+      text,
+      source: "scan",
+    });
+    const view = await putAwayView(tx, itemId, {
+      foundBy: { by: "barcode", text },
+    });
+    return { view, remembered: { id: barcode.id, text: barcode.text, added } };
+  }, db);
+}
+
+/**
+ * Bindex waits for an item's label to pair a barcode with. An item's own label
+ * pairs it. A place's label only narrows the choice: the items kept there are
+ * listed, one included, and the owner chooses (a choice goes to `pairHandler`).
+ * Nothing is remembered by any other answer.
+ */
+export async function pairByLabelHandler(
+  { text, label }: z.output<typeof pairByLabelSchema>,
+  ctx: Context,
+): Promise<PairedByLabel> {
+  const { db } = ctx;
+  const code = extractCode(label);
+  if (!code) return { kind: "not-a-label" };
+  const resolved = await resolveCode(db, code);
+  if (resolved?.type === "item") {
+    return {
+      kind: "paired",
+      ...(await pairHandler({ itemId: resolved.itemId, text }, ctx)),
+    };
+  }
+  if (resolved?.type === "location") {
+    const place = await getLocation(db, resolved.locationId);
+    if (place) {
+      const short = shortPlace(place.pathText);
+      const kept = await getContents(db, place.id);
+      const ids = [...new Set(kept.map((row) => row.itemId))];
+      if (ids.length === 0) return { kind: "empty-place", place: { short } };
+      const byId = new Map(
+        (await getItemSummaries(db, ids)).map((item) => [item.id, item]),
+      );
+      return {
+        kind: "choose",
+        place: { name: place.name, short },
+        items: ids.flatMap((id) => {
+          const summary = byId.get(id);
+          return summary ? [summaryToScanItem(summary)] : [];
+        }),
+      };
+    }
+  }
+  return { kind: "unknown-label", code };
+}
+
+/** Takes a pairing off an item (the sheet's Undo); the sheet is drawn again with no "Found by". */
+export async function forgetPairingHandler(
+  { itemId, barcodeId }: z.output<typeof forgetPairingSchema>,
+  { db }: Context,
+): Promise<{ view: PutAwayView }> {
+  return transaction(async (tx) => {
+    await forgetBarcode(tx, { itemId, barcodeId });
+    return { view: await putAwayView(tx, itemId) };
+  }, db);
+}
+
+/** The search inside "Which item is this?": up to 8 items, none for an empty query. */
+export async function findToPairHandler(
+  { query }: z.output<typeof findToPairSchema>,
+  { db }: Context,
+): Promise<{ items: ScanItem[] }> {
+  if (query === "") return { items: [] };
+  const found = await searchItems(db, { query, limit: 8 });
+  return { items: found.items.map(summaryToScanItem) };
+}
+
+/** Every place an item can be put in, for "Another place..." and "Choose a place". */
+export async function putPlacesHandler(
+  _input: z.output<typeof putPlacesSchema>,
+  { db }: Context,
+): Promise<{ places: PlaceOption[] }> {
+  return { places: flattenPlaces(await getTree(db)) };
 }

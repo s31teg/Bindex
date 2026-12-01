@@ -35,6 +35,10 @@ export function outcomeOfAnswerError(code: string): "refused" | "unknown" {
     : "refused";
 }
 
+/** A new idempotency key: the time in base 36 and twelve random characters. */
+export const newKey = (): string =>
+  `${Date.now().toString(36)}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+
 export type TakeKeys = {
   /** The key for a take of `code` that starts now. */
   keyFor: (code: string, now: number) => string;

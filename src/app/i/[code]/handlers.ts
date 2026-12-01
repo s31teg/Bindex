@@ -3,10 +3,12 @@ import { z } from "zod";
 import type { VariantOption } from "@/components/intake/snapshot";
 import { variantOptions } from "@/components/intake/snapshot";
 import type { NoneReason } from "@/components/intake/store-find";
+import { BARCODE_SOURCES } from "@/lib/domain";
 import { formatSpec } from "@/lib/spec";
 import { tryCleanStoreUrl } from "@/lib/url-clean";
 import type { ActionContext } from "@/server/actions";
 import { NotFoundError, ValidationError } from "@/server/errors";
+import { forgetBarcode, rememberBarcode } from "@/server/services/barcodes";
 import {
   archiveItem,
   deleteItem,
@@ -34,6 +36,7 @@ import {
   addSupplierLink,
   updateSupplierLink,
 } from "@/server/services/suppliers";
+import { barcodeRows } from "./item-data";
 
 /**
  * What the item page's server actions do, apart from signing in and
@@ -416,4 +419,63 @@ async function findStoreFields(
       };
     }
   }
+}
+
+// --- Barcodes ---------------------------------------------------------------------------------
+
+export const rememberBarcodeSchema = z.object({
+  itemId: id,
+  /** Any text: `barcodeKey` refuses what is not a barcode, in words. */
+  text: z.string().max(2000),
+  /** Typed in on the card unless the caller says how it came (the Undo of a removal keeps the removed row's). */
+  source: z.enum(BARCODE_SOURCES).default("typed"),
+});
+
+export const forgetBarcodeSchema = z.object({
+  itemId: id,
+  barcodeId: id,
+});
+
+/** The name the sentences use: the item's name and, when it has one, its size. */
+async function nameOf({ db }: Pick<ActionContext, "db">, itemId: string) {
+  const item = await getItem(db, itemId);
+  return item.spec ? `${item.name} ${item.spec}` : item.name;
+}
+
+/**
+ * Remembers a barcode for the item. The answer carries the card's rows as they
+ * are now, so the card is drawn from the answer and not from a refreshed page.
+ */
+export async function rememberBarcodeHandler(
+  data: z.output<typeof rememberBarcodeSchema>,
+  context: ActionContext,
+) {
+  const { barcode, added } = await rememberBarcode(context.db, {
+    itemId: data.itemId,
+    text: data.text,
+    source: data.source,
+  });
+  return {
+    added,
+    barcodeId: barcode.id,
+    text: barcode.text,
+    name: await nameOf(context, data.itemId),
+    rows: await barcodeRows(context.db, data.itemId),
+  };
+}
+
+/** Removes a barcode; the answer carries the removed row, so an Undo can remember it again. */
+export async function forgetBarcodeHandler(
+  data: z.output<typeof forgetBarcodeSchema>,
+  context: ActionContext,
+) {
+  const removed = await forgetBarcode(context.db, {
+    itemId: data.itemId,
+    barcodeId: data.barcodeId,
+  });
+  return {
+    removed: { id: removed.id, text: removed.text, source: removed.source },
+    name: await nameOf(context, data.itemId),
+    rows: await barcodeRows(context.db, data.itemId),
+  };
 }

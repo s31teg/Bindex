@@ -1,4 +1,4 @@
-import { draftHref, type PlaceRef } from "./place-links";
+import { type CarryRef, draftHref, type PlaceRef } from "./place-links";
 
 /**
  * The rules of starting a draft from photos, apart from React so they can be
@@ -53,7 +53,10 @@ type Made =
   | { ok: false; error: { message: string } };
 
 export type StartDeps = {
-  createDraft: (input: { locationId?: string }) => Promise<Made>;
+  createDraft: (input: {
+    locationId?: string;
+    barcode?: string;
+  }) => Promise<Made>;
   hold: (draftId: string, files: File[]) => void;
   go: (href: string) => void;
   busy: (busy: boolean) => void;
@@ -73,6 +76,7 @@ export async function startDraft(
   deps: StartDeps,
   files: File[],
   place?: PlaceRef | null,
+  carry?: CarryRef | null,
 ): Promise<"started" | "refused" | "ignored"> {
   if (files.length === 0) {
     guard.chooserClosed();
@@ -84,7 +88,11 @@ export async function startDraft(
   deps.started?.();
   let result: Made;
   try {
-    result = await deps.createDraft(place ? { locationId: place.id } : {});
+    // The barcode of a packet Put away did not know goes with the draft; saving remembers it.
+    result = await deps.createDraft({
+      ...(place ? { locationId: place.id } : {}),
+      ...(carry?.barcode ? { barcode: carry.barcode } : {}),
+    });
   } catch {
     result = {
       ok: false,
@@ -102,6 +110,7 @@ export async function startDraft(
     draftHref(
       result.data.id,
       place ? { id: place.id, code: place.code ?? null } : null,
+      carry,
     ),
   );
   return "started";

@@ -33,6 +33,8 @@ const draft = (overrides: Partial<DraftSnapshot> = {}): DraftSnapshot => ({
   labelQty: null,
   locationId: null,
   supplier: null,
+  barcodes: [],
+  barcodeChoices: {},
   ...overrides,
 });
 
@@ -110,6 +112,24 @@ describe("withRetries", () => {
 });
 
 describe("toSnapshot", () => {
+  it("carries the barcodes of the draft and the owner's ticks, and defaults both to none", () => {
+    const carried = toSnapshot(
+      view({
+        draft: draft({
+          barcodes: ["5012345678924"],
+          barcodeChoices: { "05012345678900": false },
+        }),
+      }),
+    );
+    expect(carried.draft.barcodes).toEqual(["5012345678924"]);
+    expect(carried.draft.barcodeChoices).toEqual({ "05012345678900": false });
+    // An older answer (a draft from before this field) has neither.
+    const { barcodes: _a, barcodeChoices: _b, ...older } = draft();
+    const plain = toSnapshot(view({ draft: older }));
+    expect(plain.draft.barcodes).toEqual([]);
+    expect(plain.draft.barcodeChoices).toEqual({});
+  });
+
   it("makes plain data of the draft, the photos and the reading", () => {
     const snapshot = toSnapshot(
       view({

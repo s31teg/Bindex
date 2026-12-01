@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { type ReactNode, Suspense } from "react";
 import { IntakeEditor } from "@/components/intake/intake-editor";
 import { itemPath } from "@/components/intake/item-path";
+import { backTarget, carryFromParams } from "@/components/intake/place-links";
 import { toSnapshot } from "@/components/intake/snapshot";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { PageNotFoundScreen } from "@/components/status/not-found-screens";
@@ -43,7 +44,9 @@ async function Draft({
   await connection();
   await requireUserOrRedirect();
   const { id } = await params;
-  const { place: placeParam } = await searchParams;
+  const { place: placeParam, back: backParam } = await searchParams;
+  // From Put away: Back and the end of a save go to the scanner. The barcode lives in the draft.
+  const carry = carryFromParams(undefined, backParam);
   const db = getDb();
   let view: Awaited<ReturnType<typeof getIntake>>;
   try {
@@ -73,7 +76,10 @@ async function Draft({
   ]);
   return (
     <Shell
-      back={fromPlace?.code ? `/places/${fromPlace.code}` : "/add"}
+      back={backTarget(
+        carry,
+        fromPlace?.code ? `/places/${fromPlace.code}` : "/add",
+      )}
       body={
         <div className="grid grid-cols-1 gap-4 pb-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-x-6">
           <IntakeEditor
@@ -84,6 +90,7 @@ async function Draft({
             fromPlace={
               fromPlace ? { id: fromPlace.id, code: fromPlace.code } : null
             }
+            back={carry.back}
           />
         </div>
       }

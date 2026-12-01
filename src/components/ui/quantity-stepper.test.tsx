@@ -121,3 +121,19 @@ describe("QuantityStepper button names", () => {
     expect(html).not.toContain("Remove 1");
   });
 });
+
+describe("QuantityStepper onOverMax", () => {
+  it("draws the same stepper, with no invalid mark, until a number above the maximum is typed", () => {
+    const html = renderToStaticMarkup(
+      <QuantityStepper
+        label="How many came in"
+        value={20}
+        max={100_000}
+        onOverMax={() => {}}
+      />,
+    );
+    expect(html).toContain('value="20"');
+    expect(html).toContain('aria-valuemax="100000"');
+    expect(html).not.toContain("aria-invalid");
+  });
+});

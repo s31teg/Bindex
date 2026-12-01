@@ -7,8 +7,15 @@ import { PhotoFrame } from "./photo-frame";
 import { RowMarker } from "./row-list";
 
 export type InventoryRowProps = {
-  /** The item's page. The whole row is this one link. */
-  href: string;
+  /** The item's page. The whole row is this one link. Give this or `onSelect`. */
+  href?: string;
+  /**
+   * A choice instead of a link (the scanner's "Which item is this?"): the whole
+   * row is one `<button type="button">` with the same layout and name.
+   */
+  onSelect?: () => void;
+  /** One more small line under the second one, for a reason ("The barcode is in its photo."). */
+  note?: string;
   name: string;
   kind: "part" | "tool";
   /** Spec in the mono face, for example "M3×5×4". Parts only. */
@@ -85,6 +92,8 @@ function ToolPlace({ path, morePlaces }: { path: string; morePlaces: number }) {
  */
 export function InventoryRow({
   href,
+  onSelect,
+  note,
   name,
   kind,
   spec,
@@ -105,7 +114,7 @@ export function InventoryRow({
   return (
     <li className="m-0 flex">
       <Pressable
-        href={href}
+        {...(href !== undefined ? { href } : { onClick: onSelect })}
         aria-current={selected ? "true" : undefined}
         className={cx(
           "relative box-border flex min-h-20 min-w-0 flex-1 items-center gap-3 px-4 py-3 text-ink no-underline focus-visible:outline-offset-[-2px] active:bg-surface-2",
@@ -164,6 +173,7 @@ export function InventoryRow({
           ) : (
             <ToolPlace path={location ?? ""} morePlaces={morePlaces} />
           )}
+          {note && <span className="type-small text-muted">{note}</span>}
         </span>
         <span className="flex flex-none flex-col items-end gap-1 self-stretch">
           <span className="flex items-center gap-2">

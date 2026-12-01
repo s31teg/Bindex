@@ -7,6 +7,7 @@ import {
 } from "./support/data";
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
+import { copiesSent, newestJobs } from "./support/put-away";
 import { expect, test } from "./support/test";
 
 /**
@@ -157,4 +158,49 @@ test("labels: printing straight after typing the bag quantity states it", async 
     .poll(async () => (await fakePrinter.snapshot()).labels.length)
     .toBe(1);
   expect((await fakePrinter.snapshot()).labels[0]).toContain("20 PCS");
+});
+
+test("labels: two copies from the Label card are one job of 2 copies, and the bar says 2 labels sent", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  await app.signIn("/inventory");
+  await ensurePrinter(app.api, Number(e2eEnv("E2E_PRINTER_PORT")));
+  await fakePrinter.setMode("online");
+  const box = await createBox(app.api, {
+    name: `Copies box ${id}`,
+    rows: 2,
+    cols: 2,
+  });
+  const item = await createItem(app.api, {
+    name: `Washer ${id}`,
+    placement: { locationId: cell(box, "A1").id, quantity: 10 },
+  });
+  try {
+    await app.visit(`/i/${item.code}`);
+    const printButton = page
+      .getByRole("region", { name: "Label" })
+      .or(page.locator("main"))
+      .getByRole("button", { name: "Print label" })
+      .first();
+    await page.getByRole("button", { name: "More copies" }).first().click();
+    await fakePrinter.clearJobs();
+    const before = (await newestJobs(app, 1))[0]?.id ?? 0;
+    await printButton.click();
+    // One job of 2 copies: the sentence counts labels, not jobs.
+    await expect(
+      page.getByRole("status").filter({
+        hasText: /^2 labels sent to Workshop Zebra \(127\.0\.0\.1:\d+\)\./,
+      }),
+    ).toBeVisible();
+    await expect.poll(copiesSent).toBe(2);
+    const jobs = (await newestJobs(app, 5)).filter(
+      (job) => job.id > before && job.itemId === item.id,
+    );
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ status: "sent", copies: 2 });
+  } finally {
+    await fakePrinter.setMode("online");
+  }
 });

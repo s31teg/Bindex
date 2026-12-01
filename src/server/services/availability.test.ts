@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
 import { makeLocation } from "../../../test/helpers/factories";
-import { items, publicCodes } from "../db/schema";
+import { items, publicCodes, supplierLinks } from "../db/schema";
 import { ValidationError } from "../errors";
 import {
   checkAvailability,
@@ -11,6 +11,7 @@ import {
   prepareQuery,
   REASON_KINDS,
 } from "./availability";
+import { rememberBarcode } from "./barcodes";
 import { allocateCode } from "./codes";
 import { createItem } from "./items";
 
@@ -3845,5 +3846,130 @@ describe("checkAvailability: a number and word that close a name, a spec found e
       ["5mm LED", "ok", "led"],
       ["8mm o-ring", "ok", "oring"],
     ]);
+  });
+});
+
+describe("checkAvailability: a line that is only a remembered barcode (step 1c)", () => {
+  // Every number is made up (design-spec amendment 45).
+  const EAN13 = "5012345678900";
+  const EAN13_B = "5012345678917";
+
+  async function twoItems() {
+    const f = await fixture();
+    return f;
+  }
+
+  it("resolves a 13-digit barcode one item carries, which step 4 would read as a size", async () => {
+    const f = await twoItems();
+    await rememberBarcode(t.db, {
+      itemId: f.brass.id,
+      text: EAN13,
+      source: "scan",
+    });
+    const result = await checkAvailability(t.db, {
+      lines: [
+        { query: EAN13, quantity: 2 },
+        // The camera's form of a printed UPC-A, and a spaced form, are the same barcode.
+        { query: "5 012345 678900", quantity: 1 },
+        { query: "(01)05012345678900(10)AB12", quantity: 1 },
+      ],
+    });
+    for (const line of result.lines) {
+      expect(line, line.query ?? undefined).toMatchObject({
+        status: "ok",
+        itemId: f.brass.id,
+        name: "Heat-Insert Nut",
+      });
+    }
+  });
+
+  it("is ambiguous, several matches, for a barcode two items carry", async () => {
+    const f = await twoItems();
+    for (const item of [f.brass, f.steel]) {
+      await rememberBarcode(t.db, {
+        itemId: item.id,
+        text: EAN13_B,
+        source: "scan",
+      });
+    }
+    const result = await checkAvailability(t.db, {
+      lines: [{ query: EAN13_B, quantity: 1 }],
+    });
+    expect(result.lines[0]).toMatchObject({
+      status: "ambiguous",
+      reason: { kind: "several_matches", size: null },
+    });
+    expect(result.lines[0]?.candidates.map((c) => c.itemId).sort()).toEqual(
+      [f.brass.id, f.steel.id].sort(),
+    );
+  });
+
+  it("is ambiguous for a barcode on one item and the same text as a store code on another", async () => {
+    const f = await twoItems();
+    await rememberBarcode(t.db, {
+      itemId: f.washer.id,
+      text: "BX-4417-M3",
+      source: "typed",
+    });
+    await t.db.insert(supplierLinks).values({
+      itemId: f.bolt.id,
+      url: "https://bindex.example.com/p/other",
+      productCode: "BX-4417-M3",
+      isPrimary: false,
+    });
+    const result = await checkAvailability(t.db, {
+      lines: [{ query: "BX-4417-M3", quantity: 1 }],
+    });
+    expect(result.lines[0]).toMatchObject({
+      status: "ambiguous",
+      reason: { kind: "several_matches" },
+    });
+    expect(result.lines[0]?.candidates.map((c) => c.itemId).sort()).toEqual(
+      [f.washer.id, f.bolt.id].sort(),
+    );
+  });
+
+  it("resolves a store code that is not in item_barcodes as it did, and a barcode with other words as before", async () => {
+    const f = await twoItems();
+    await rememberBarcode(t.db, {
+      itemId: f.steel.id,
+      text: EAN13,
+      source: "scan",
+    });
+    const result = await checkAvailability(t.db, {
+      lines: [
+        { query: "AB012", quantity: 1 },
+        { query: `${EAN13} flat washer`, quantity: 1 },
+        // A given productCode is never read as a barcode.
+        { productCode: EAN13, quantity: 1 },
+      ],
+    });
+    expect(result.lines[0]).toMatchObject({
+      status: "ok",
+      itemId: f.brass.id,
+    });
+    // Its whole query is not a barcode: the line is read as before and does not go to the carrier.
+    expect(result.lines[1]?.itemId).not.toBe(f.steel.id);
+    expect(result.lines[2]?.status).toBe("missing");
+  });
+
+  it("leaves an archived carrier out and passes a number nobody carries on to step 2", async () => {
+    const f = await twoItems();
+    await rememberBarcode(t.db, {
+      itemId: f.steel.id,
+      text: EAN13,
+      source: "scan",
+    });
+    await t.db
+      .update(items)
+      .set({ archivedAt: new Date() })
+      .where(eq(items.id, f.steel.id));
+    const result = await checkAvailability(t.db, {
+      lines: [
+        { query: EAN13, quantity: 1 },
+        { query: "5012345678924", quantity: 1 },
+      ],
+    });
+    expect(result.lines.map((l) => l.status)).toEqual(["missing", "missing"]);
   });
 });

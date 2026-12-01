@@ -26,6 +26,13 @@ describe("modeFromParam", () => {
     expect(modeFromParam(["count", "take-out"])).toBe("count");
   });
 
+  it("reads Put away from put-away and put, in any case", () => {
+    expect(modeFromParam("put-away")).toBe("put");
+    expect(modeFromParam("put")).toBe("put");
+    expect(modeFromParam("PUT")).toBe("put");
+    expect(modeFromParam("Put-Away")).toBe("put");
+  });
+
   it("ignores anything else", () => {
     expect(modeFromParam("take out")).toBeNull();
     expect(modeFromParam("")).toBeNull();
@@ -39,6 +46,13 @@ describe("the remembered mode", () => {
     const storage = memory();
     storeMode(storage, "take");
     expect(readStoredMode(storage)).toBe("take");
+  });
+
+  it("stores Put away and reads it back", () => {
+    const storage = memory();
+    storeMode(storage, "put");
+    expect(storage.data["bindex:scan-mode"]).toBe("put");
+    expect(readStoredMode(storage)).toBe("put");
   });
 
   it("is null when nothing, junk or a refusing storage is there", () => {
@@ -65,5 +79,14 @@ describe("openingMode", () => {
     expect(openingMode(undefined, storage)).toBe("take");
     expect(openingMode("nonsense", storage)).toBe("take");
     expect(openingMode(undefined, memory())).toBe("look");
+  });
+
+  it("opens in Put away from the address without storing it: only a tap on the switch stores a mode", () => {
+    const storage = memory({ "bindex:scan-mode": "take" });
+    expect(openingMode("put-away", storage)).toBe("put");
+    expect(storage.data["bindex:scan-mode"]).toBe("take");
+    expect(openingMode(undefined, memory({ "bindex:scan-mode": "put" }))).toBe(
+      "put",
+    );
   });
 });

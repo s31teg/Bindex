@@ -265,3 +265,35 @@ describe("InventoryRow spec line", () => {
     expect(tool).not.toContain("Brass");
   });
 });
+
+describe("InventoryRow as a choice (onSelect)", () => {
+  const { href: _href, ...rest } = part;
+
+  it("is one button with the same layout and content, and no link", () => {
+    const link = render(<InventoryRow {...part} />);
+    const button = render(<InventoryRow {...rest} onSelect={() => {}} />);
+    expect(button).toMatch(/^<li[^>]*><button type="button"/);
+    expect(button).not.toContain("<a ");
+    expect(button).not.toContain("href=");
+    expect(button).toContain("min-h-20");
+    // Same name: the words a screen reader hears are the row's own text.
+    const words = (html: string) =>
+      html
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    expect(words(button)).toBe(words(link));
+  });
+
+  it("can say why it is offered, in its own small line", () => {
+    const html = render(
+      <InventoryRow
+        {...rest}
+        onSelect={() => {}}
+        note="The barcode is in its photo."
+      />,
+    );
+    expect(html).toContain("The barcode is in its photo.");
+    expect(render(<InventoryRow {...part} />)).not.toContain("photo.");
+  });
+});

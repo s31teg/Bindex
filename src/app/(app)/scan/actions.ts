@@ -3,15 +3,29 @@
 import { runAction } from "@/server/actions";
 import {
   adjustHandler,
+  findToPairHandler,
+  forgetPairingHandler,
   lookupHandler,
   namesHandler,
+  pairByLabelHandler,
+  pairHandler,
+  putAwayHandler,
+  putPlacesHandler,
+  putViewHandler,
   takeOutHandler,
   undoHandler,
 } from "./handlers";
 import {
   adjustSchema,
+  findToPairSchema,
+  forgetPairingSchema,
   lookupSchema,
   namesSchema,
+  pairByLabelSchema,
+  pairSchema,
+  putPlacesSchema,
+  putStockSchema,
+  putViewSchema,
   takeOutSchema,
   undoSchema,
 } from "./schemas";
@@ -38,4 +52,43 @@ export async function adjustFromScan(input: unknown) {
 
 export async function undoFromScan(input: unknown) {
   return runAction(undoSchema, input, undoHandler);
+}
+
+// --- Put away (design-spec amendment 45) ----------------------------------------------------
+// None of these revalidates a path: the sheet is drawn from the answer. Printing goes through
+// printLabelAction in the labels actions, unchanged.
+
+/** The Put away sheet for an item, at a place when one is asked for. Reads only. */
+export async function putAwayViewAction(input: unknown) {
+  return runAction(putViewSchema, input, putViewHandler);
+}
+
+/** Add: one receive at the chosen place, answered with the sheet as it is now. */
+export async function putAwayStock(input: unknown) {
+  return runAction(putStockSchema, input, putAwayHandler);
+}
+
+/** The owner chose an item for a barcode: remember it. */
+export async function pairBarcode(input: unknown) {
+  return runAction(pairSchema, input, pairHandler);
+}
+
+/** The owner scanned a Bindex label for a barcode: the item's own pairs it, a place's lists its items. */
+export async function pairBarcodeByLabel(input: unknown) {
+  return runAction(pairByLabelSchema, input, pairByLabelHandler);
+}
+
+/** The sheet's Undo of a pairing. */
+export async function forgetPairing(input: unknown) {
+  return runAction(forgetPairingSchema, input, forgetPairingHandler);
+}
+
+/** The search inside "Which item is this?". */
+export async function findItemsToPair(input: unknown) {
+  return runAction(findToPairSchema, input, findToPairHandler);
+}
+
+/** The places "Another place..." and "Choose a place" offer. */
+export async function putPlaces(input: unknown) {
+  return runAction(putPlacesSchema, input, putPlacesHandler);
 }

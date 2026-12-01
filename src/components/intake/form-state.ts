@@ -1,3 +1,4 @@
+import { barcodeKey } from "@/lib/barcode";
 import type { DraftSnapshot, ItemKind } from "./snapshot";
 
 /** The fields the owner edits, as the form holds them (text stays text until it is saved). */
@@ -28,6 +29,8 @@ export type DraftFields = {
   minQty?: number | null;
   labelQty?: number | null;
   locationId?: string | null;
+  /** The owner's ticks on the barcodes offered, by barcode key: the whole map, as every field is replaced. */
+  barcodeChoices?: Record<string, boolean>;
 };
 
 export function formFromDraft(draft: DraftSnapshot): FormState {
@@ -189,4 +192,25 @@ export const ERROR_ORDER = ["name", "minQty", "locationId"] as const;
  */
 export function bagQuantity(quantity: number): number | null {
   return quantity > 0 ? quantity : null;
+}
+
+/**
+ * The owner's ticks after one change: the whole map, as the draft saves it.
+ * Any entry written in another form of the same barcode (a text or its key) is
+ * replaced, so a barcode never has two answers.
+ */
+export function withBarcodeTick(
+  choices: Readonly<Record<string, boolean>>,
+  key: string,
+  ticked: boolean,
+): Record<string, boolean> {
+  const next: Record<string, boolean> = {};
+  for (const [written, value] of Object.entries(choices)) {
+    const parsed = barcodeKey(written);
+    if (parsed.ok ? parsed.key !== key : written !== key) {
+      next[written] = value;
+    }
+  }
+  next[key] = ticked;
+  return next;
 }

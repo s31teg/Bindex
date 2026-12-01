@@ -1,3 +1,4 @@
+import type { LabelSize } from "@/lib/labels/sizes";
 import type { StockState } from "@/lib/stock-state";
 
 /** What the scanner shows for an item: plain data, safe to send to the browser. */
@@ -38,7 +39,10 @@ export type ScanPlace = {
 export type StartPlace = { code: string; name: string };
 
 /** What a scan or typed code turned out to be. */
-export type ScanLookup =
+export type ScanLookup = ExistingScanLookup | PutScanLookup;
+
+/** The answers every mode gives. */
+export type ExistingScanLookup =
   | { kind: "item"; item: ScanItem }
   | { kind: "place"; place: ScanPlace }
   /** Not a Bindex label: the inventory searched for it. `items` is empty when nothing matched. */
@@ -55,7 +59,95 @@ export type ScanLookup =
       start: StartPlace | null;
     };
 
-export type ScanMode = "look" | "take" | "count";
+/** The answers only Put away gives (design-spec amendment 45). */
+export type PutScanLookup =
+  | { kind: "put-item"; view: PutAwayView }
+  /** Put away: several items to choose from. `carried`: they all carry the text; else they match it by words. */
+  | {
+      kind: "put-choose";
+      text: string;
+      carried: boolean;
+      items: ScanItem[];
+      total: number;
+    }
+  /**
+   * Put away: a barcode nothing carries. `rememberable` is false for a bare text that reads as a Bindex code
+   * (`unknown-label` without a label link): the sheet then offers its search only, and `inPhotos` and `mightBe`
+   * are empty.
+   */
+  | {
+      kind: "put-unknown";
+      text: string;
+      inPhotos: ScanItem[];
+      mightBe: ScanItem[];
+      rememberable: boolean;
+    };
+
+export type ScanMode = "look" | "take" | "count" | "put";
+
+/** A place an Add can go to. */
+export type PutPlace = {
+  locationId: string;
+  code: string | null;
+  /** The place's own name, the last step of its path: "B2", "Bin 1", "Bag 2", "Shelf A". */
+  name: string;
+  /** The step above it, "Box 01"; null for a place at the top. */
+  parent: string | null;
+  /** The whole path: "Office / Shelf A / Box 01 / B2". */
+  path: string;
+  /** The last two steps: "Box 01 / B2". */
+  short: string;
+  /** How many of the item are there now; 0 for a place it does not live in yet. */
+  quantity: number;
+  /** /places/<code or id>. A compartment's address opens its box's map with it chosen. */
+  href: string;
+  /** "map" for a compartment, "page" for every other place. */
+  link: "map" | "page";
+  /** True when the item has no stock row there yet. */
+  first: boolean;
+  /** The place's kind ("compartment", "box", "bag", ...): in a bag the label line says "packets". */
+  kind: string;
+};
+
+/** How the screen found the item. */
+export type FoundBy =
+  | { by: "label"; text: string }
+  | { by: "barcode"; text: string }
+  | { by: "store-code"; text: string }
+  | { by: "name" };
+
+export type PutLabel = {
+  /** items.label_qty. */
+  bagSize: number | null;
+  /** `on` is written with formatLooseDate on the server. */
+  lastSent: { on: string; how: "sent" | "browser" } | null;
+  /** Labels of the item waiting in Labels: the copies of its failed and pending jobs. */
+  waiting: number;
+  print:
+    | { kind: "printer"; size: LabelSize; printer: string }
+    /** No printer: /labels/print?item=<code or id>&size=35x15 (the client adds &copies=). */
+    | { kind: "browser"; href: string }
+    /** No public address: nothing can print. */
+    | { kind: "no-address" }
+    /** The QR code cannot be made (previewFor's warnings): nothing can print. */
+    | { kind: "unmakeable"; warnings: string[] };
+  /** The setting labelSheetAfterPrint, one for the whole instance. */
+  afterPrint: "close" | "stay";
+};
+
+export type PutAwayView = {
+  item: ScanItem & { code: string | null; archived: boolean };
+  foundBy: FoundBy | null;
+  /** Every place it lives in that can take stock (not archived, not inside an archived place), most first, then by location id. */
+  places: PutPlace[];
+  /** Where an Add goes: the place asked for, else places[0], else null (no place yet). */
+  target: PutPlace | null;
+  /** Places it lives in that cannot take stock (archived), as short paths: named in "Also in", never chosen. */
+  closed: string[];
+  /** The amount the stepper starts at, its step, and why. */
+  start: { amount: number; step: number; from: "pack" | "bag" | "one" };
+  label: PutLabel;
+};
 
 export type TakenOut = {
   item: ScanItem;
@@ -84,3 +176,35 @@ export type CodeName = {
   /** How many items or places carry the code: 0 when nothing does, 1 when one thing does, more for a barcode on several parts. */
   matches: number;
 };
+
+/** The answer to one press of Add in Put away. */
+export type PutAdded = {
+  /** The sheet as it is after the Add: the quantities there and everywhere are the new ones. */
+  view: PutAwayView;
+  /** The movement to undo. */
+  movementId: number;
+  added: number;
+  /** How many of the item are at that place now. */
+  there: number;
+  /** The place, "Box 01 / B2". */
+  place: string;
+};
+
+/** A barcode paired with an item by a press. `added` is false when the item already carried it, so there is nothing to undo. */
+export type Paired = {
+  view: PutAwayView;
+  remembered: { id: string; text: string; added: boolean };
+};
+
+/** What scanning a Bindex label while Bindex waits for an item's label came to. */
+export type PairedByLabel =
+  | ({ kind: "paired" } & Paired)
+  /** A place's label: the items kept there, for the owner to choose from. Nothing is remembered. */
+  | {
+      kind: "choose";
+      place: { name: string; short: string };
+      items: ScanItem[];
+    }
+  | { kind: "empty-place"; place: { short: string } }
+  | { kind: "unknown-label"; code: string }
+  | { kind: "not-a-label" };

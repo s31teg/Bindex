@@ -23,6 +23,7 @@ export default function manifest(): MetadataRoute.Manifest {
     shortcuts: [
       { name: "Take out", url: "/scan?mode=take-out" },
       { name: "Count", url: "/scan?mode=count" },
+      { name: "Put away", url: "/scan?mode=put-away" },
     ],
     icons: [
       {

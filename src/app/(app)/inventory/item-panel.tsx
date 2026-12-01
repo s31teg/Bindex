@@ -7,6 +7,7 @@ import {
   resolveTarget,
 } from "@/app/i/[code]/item-data";
 import { DetailPanel } from "@/components/detail-panel";
+import { ItemBarcodes } from "@/components/inventory/item-barcodes";
 import { ItemHero, ItemReorder } from "@/components/inventory/item-sections";
 import { ItemStock } from "@/components/inventory/item-stock";
 import { Button, Skeleton } from "@/components/ui";
@@ -49,7 +50,7 @@ export async function ItemPanel({
       </DetailPanel>
     );
   }
-  const { item, places, destinations, link } = await loadItemPage(
+  const { item, places, destinations, link, barcodes } = await loadItemPage(
     db,
     target.itemId,
   );
@@ -89,6 +90,11 @@ export async function ItemPanel({
       <Suspense fallback={<Skeleton className="h-64 w-full" />}>
         <LabelPanel target={{ itemId: item.id }} />
       </Suspense>
+      <ItemBarcodes
+        itemId={item.id}
+        rows={barcodes}
+        archived={item.archivedAt !== null}
+      />
       <Button href={`/i/${address}`} variant="ghost" icon={ArrowUpRight} block>
         Open the item page
       </Button>

@@ -3,6 +3,7 @@
 import { Camera } from "lucide-react";
 import { type FormEvent, useRef, useState } from "react";
 import { Button, TextField } from "@/components/ui";
+import { ENTRY_HELP, submitTyped } from "./manual-entry-logic";
 
 export type ManualEntryProps = {
   /** Why the live camera is not in use, in one sentence. Left out when the camera works. */
@@ -22,6 +23,10 @@ export type ManualEntryProps = {
    * is only a try.
    */
   lead?: "photo" | "code";
+  /** Put away only: the typed field is empty after every Find. */
+  clearAfterSubmit?: boolean;
+  /** The help under the typed field; "Six characters, printed on the label." when not given. */
+  help?: string;
 };
 
 /**
@@ -37,14 +42,18 @@ export function ManualEntry({
   busy = false,
   message,
   lead = "photo",
+  clearAfterSubmit = false,
+  help = ENTRY_HELP,
 }: ManualEntryProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [code, setCode] = useState("");
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const text = code.trim();
-    if (text) onSubmitText(text);
+    const { text, next } = submitTyped(code, clearAfterSubmit);
+    if (text === null) return;
+    onSubmitText(text);
+    setCode(next);
   }
 
   const photoBlock = (
@@ -97,7 +106,7 @@ export function ManualEntry({
         enterKeyHint="go"
         maxLength={200}
         placeholder="7K2Q9X"
-        help="Six characters, printed on the label."
+        help={help}
       />
       <Button
         type="submit"

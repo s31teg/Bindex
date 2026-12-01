@@ -6,6 +6,7 @@ import {
   type VariantOption,
   variantOptions,
 } from "@/components/intake/snapshot";
+import { barcodeKey } from "@/lib/barcode";
 import { tryCleanStoreUrl } from "@/lib/url-clean";
 import type { ActionContext } from "@/server/actions";
 import { ValidationError } from "@/server/errors";
@@ -102,6 +103,12 @@ export type Dependencies = { store?: StoreDeps };
  */
 export const createDraftSchema = z.object({
   locationId: z.uuid().nullish(),
+  /**
+   * The barcode of a packet Put away did not know ("Add it to Bindex"): the
+   * draft carries it, and saving remembers it for the new item. Any text; one
+   * that `barcodeKey` refuses is left out, as an unknown place is.
+   */
+  barcode: z.string().trim().max(200).nullish(),
 });
 
 export async function createDraftHandler(
@@ -109,7 +116,11 @@ export async function createDraftHandler(
   { db }: ActionContext,
 ): Promise<{ id: string }> {
   const place = await findPlaceForNewItem(db, data.locationId);
-  const intake = await createIntake(db, place ? { locationId: place.id } : {});
+  const barcode = data.barcode ? barcodeKey(data.barcode) : null;
+  const intake = await createIntake(db, {
+    ...(place ? { locationId: place.id } : {}),
+    ...(barcode?.ok ? { barcodes: [barcode.text] } : {}),
+  });
   return { id: intake.id };
 }
 
@@ -354,7 +365,10 @@ export async function saveHandler(
     if (fields.kind === "tool") fields.labelQty = null;
     await updateIntakeDraft(db, data.id, fields);
   }
-  const item = await commitIntake(db, data.id, actor);
+  // A barcode carried from Put away is remembered as "scan"; the photos' own are "photo".
+  const item = await commitIntake(db, data.id, actor, {
+    carriedSource: "scan",
+  });
   const base = { itemId: item.id, code: item.code, name: item.name };
   if (!data.print) {
     return { ...base, label: "skipped", message: "Saved." };

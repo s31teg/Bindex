@@ -11,7 +11,7 @@ export type McpToolRow = {
 /** One line per tool, from docs/mcp.md. A test fails when a tool has no line. */
 export const TOOL_DESCRIPTIONS: Record<string, string> = {
   search_parts:
-    "Find parts and tools by words, size, short code or product code, and places whose loose contents match.",
+    "Find parts and tools by words, size, short code, product code or a remembered barcode, and places whose loose contents match.",
   get_item:
     "One item in full: every place, supplier links and recent movements.",
   list_locations:

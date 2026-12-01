@@ -8,6 +8,9 @@ import {
   adjustFromScan,
   lookupCode,
   nameCodes,
+  pairBarcode,
+  pairBarcodeByLabel,
+  putAwayViewAction,
   takeOneOut,
   undoFromScan,
 } from "@/app/(app)/scan/actions";
@@ -29,15 +32,19 @@ import { createScanDecider, type Take } from "./decide";
 import { decodePhoto, grabFrame, loadDetector, readCodes } from "./decode";
 import { frameToView, liveCrop, type Size, scanSquare } from "./geometry";
 import { ManualEntry } from "./manual-entry";
+import { PUT_AWAY_ENTRY_HELP } from "./manual-entry-logic";
 import {
   captionFor,
   type Marker,
+  type PutWait,
   type ScanCode,
   type TakeOutcome,
 } from "./markers";
 import { pauseAfter } from "./pace";
 import { choosePhotoCode, type PhotoOption } from "./photo-choice";
 import { PhotoChoiceSheet, type PhotoChoiceState } from "./photo-choice-sheet";
+import { nameOf as itemName, scannedNotice } from "./put-away-model";
+import { type JustPaired, PutAwaySheet } from "./put-away-sheet";
 import { ScanCaption } from "./scan-caption";
 import { browserStorage, openingMode, storeMode } from "./scan-mode";
 import { ScanOverlay } from "./scan-overlay";
@@ -47,14 +54,32 @@ import {
   type SheetResult,
   type SheetStatus,
 } from "./scan-sheet";
+import { ScanWaitButton, ScanWaitNotice } from "./scan-wait";
+import { sheetClosedUnderneath } from "./sheet-closed";
 import { codeKey } from "./sighting";
 import {
   createTakeKeys,
   NoAnswerError,
+  newKey,
   outcomeOfAnswerError,
   withDeadline,
 } from "./take-keys";
-import type { CodeName, ScanItem, ScanLookup, ScanMode } from "./types";
+import {
+  focusHolder,
+  openedByTypedForm,
+  shouldFocusCodeField,
+} from "./typed-focus";
+import type {
+  CodeName,
+  PutAwayView,
+  ScanItem,
+  ScanLookup,
+  ScanMode,
+} from "./types";
+import { useTypedScan } from "./use-typed-scan";
+import { WhichItemSheet, type WhichItemState } from "./which-item-sheet";
+import { chosenBy } from "./which-model";
+import { WhichOneSheet, type WhichOneState } from "./which-one-sheet";
 import "./scan-dark.css";
 
 type CameraState =
@@ -66,10 +91,25 @@ const MODES = [
   { value: "look", label: "Look up" },
   { value: "take", label: "Take out" },
   { value: "count", label: "Count" },
+  { value: "put", label: "Put away" },
 ] as const;
 
-const newKey = () =>
-  `${Date.now().toString(36)}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+/** What Put away has open: an item's sheet (M31), "Which item is this?" (M32) or "Which one came in?" (M33). */
+type PutOpen =
+  | {
+      kind: "item";
+      id: number;
+      view: PutAwayView;
+      paired: JustPaired | null;
+      amount: number | undefined;
+    }
+  | { kind: "which-item"; id: number; state: WhichItemState }
+  | { kind: "which-one"; id: number; state: WhichOneState };
+
+/** What Put away waits for: the label of the place where an item goes, or the Bindex label of an item for a barcode. */
+type WaitState =
+  | { kind: "place"; view: PutAwayView; amount: number }
+  | { kind: "label"; text: string };
 
 const nameOf = (item: ScanItem) =>
   item.spec ? `${item.name} ${item.spec}` : item.name;
@@ -117,6 +157,16 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
   const [markers, setMarkers] = useState<Marker[]>([]);
   const [view, setView] = useState<Size>({ width: 0, height: 0 });
   const [photoChoice, setPhotoChoice] = useState<PhotoChoiceState | null>(null);
+  // Put away: what is open (M31 to M33), what it waits for, a reader scan refused while an Add is pending.
+  const [put, setPut] = useState<PutOpen | null>(null);
+  const [putError, setPutError] = useState<string | null>(null);
+  const [wait, setWait] = useState<WaitState | null>(null);
+  const [notice, setNotice] = useState<{ text: string; n: number } | null>(
+    null,
+  );
+  const [closeRequest, setCloseRequest] = useState(0);
+  // How many times the page was shown (the first time, and each return from another screen).
+  const [shown, setShown] = useState(0);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const markersRef = useRef<Marker[]>([]);
@@ -130,6 +180,18 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
   const runRef = useRef(0);
   const decoderFailuresRef = useRef(0);
   const backoffRef = useRef(0);
+  const putRef = useRef<PutOpen | null>(null);
+  const waitRef = useRef<WaitState | null>(null);
+  const putAddedRef = useRef(false);
+  const choosingRef = useRef(false);
+  const putIdRef = useRef(0);
+  const noticeRef = useRef(0);
+  // D3: whether a typed Find is being answered, and whether the open sheet (or the chain of sheets) began there.
+  const typedFormRef = useRef<HTMLDivElement>(null);
+  const fromFormRef = useRef(false);
+  const putFromFormRef = useRef(false);
+  putRef.current = put;
+  waitRef.current = wait;
   modeRef.current = mode;
   const busy = requests > 0;
 
@@ -147,6 +209,9 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
       modeRef.current = next;
       setModeState(next);
       storeMode(browserStorage(), next);
+      // A wait ends with a change of mode.
+      waitRef.current = null;
+      setWait(null);
       // A code that was half confirmed in the old mode starts again in the new one.
       decider.modeChanged(performance.now());
     },
@@ -195,8 +260,306 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
     [toast],
   );
 
+  // --- Put away ---------------------------------------------------------------------------------
+
+  /** Closes M31, M32 or M33. Given an `id`, only that sheet: a late close never closes the next one. */
+  const closePut = useCallback(
+    (id?: number) => {
+      if (id !== undefined && putRef.current?.id !== id) return;
+      putRef.current = null;
+      putAddedRef.current = false;
+      setPut(null);
+      setPutError(null);
+      setNotice(null);
+      decider.resume("sheet", performance.now());
+    },
+    [decider],
+  );
+
+  const openPut = useCallback(
+    (open: PutOpen) => {
+      // Reading stays paused until the sheet closes.
+      decider.pause("sheet", performance.now());
+      setStatus(null);
+      setResult(null);
+      setPutError(null);
+      setNotice(null);
+      putAddedRef.current = false;
+      putFromFormRef.current = openedByTypedForm({
+        fromForm: fromFormRef.current,
+        sheetWasOpen: putRef.current !== null,
+        chainOrigin: putFromFormRef.current,
+      });
+      putRef.current = open;
+      setPut(open);
+    },
+    [decider],
+  );
+
+  const openItem = useCallback(
+    (
+      view: PutAwayView,
+      extra: { paired?: JustPaired | null; amount?: number } = {},
+    ) =>
+      openPut({
+        kind: "item",
+        id: ++putIdRef.current,
+        view,
+        paired: extra.paired ?? null,
+        amount: extra.amount,
+      }),
+    [openPut],
+  );
+
+  const openWhichItem = useCallback(
+    (state: WhichItemState) =>
+      openPut({ kind: "which-item", id: ++putIdRef.current, state }),
+    [openPut],
+  );
+
+  /** The sheet closes into a wait: reading resumes and the caption says what is waited for. */
+  const startWait = useCallback(
+    (next: WaitState) => {
+      waitRef.current = next;
+      setWait(next);
+      closePut();
+    },
+    [closePut],
+  );
+
+  const cancelWait = useCallback(() => {
+    waitRef.current = null;
+    setWait(null);
+  }, []);
+
+  // Leaving the screen (a link of M31, or M32's "Add it to Bindex" that opens Add item, and a save comes back here)
+  // hides the page and keeps its state. What "Which item is this?" and "Which one came in?" said may be out of date
+  // when the owner returns (the barcode may be remembered by then), and a wait is over: they close. M31 stays, and is
+  // drawn again from the server when the page is shown again (`shown`), since the stock, the places and the label
+  // may have changed meanwhile: what it says is then true again.
+  useEffect(() => {
+    setShown((count) => count + 1);
+    return () => {
+      waitRef.current = null;
+      setWait(null);
+      if (putRef.current && putRef.current.kind !== "item") closePut();
+    };
+  }, [closePut]);
+
+  // D3: a sheet that the typed form opened has closed (after Add, Done, Close or Escape). The Find button that
+  // opened it is unavailable now (the field is cleared), so the browser has nowhere to put focus but the page
+  // body: it goes to the form's code field, where the next code is typed. A sheet the camera opened is left alone.
+  const putIsOpen = put !== null;
+  const putWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (putIsOpen) {
+      putWasOpenRef.current = true;
+      return;
+    }
+    if (!putWasOpenRef.current) return;
+    putWasOpenRef.current = false;
+    const fromForm = putFromFormRef.current;
+    putFromFormRef.current = false;
+    const active = document.activeElement;
+    const field =
+      typedFormRef.current?.querySelector<HTMLInputElement>(
+        'input[name="code"]',
+      ) ?? null;
+    if (
+      field &&
+      shouldFocusCodeField({
+        openedByTypedForm: fromForm,
+        holder: focusHolder(
+          active
+            ? {
+                isBody: active === document.body,
+                disabled: (active as HTMLButtonElement).disabled === true,
+                isConnected: active.isConnected,
+              }
+            : null,
+        ),
+      })
+    ) {
+      field.focus();
+    }
+  }, [putIsOpen]);
+
+  /**
+   * Cancel of a wait on the screen with no camera: the typed form is where the next code is typed, and the button
+   * that held focus goes with the wait, so focus goes to the form's code field (as after a closed sheet, D3).
+   */
+  const cancelWaitInForm = useCallback(() => {
+    typedFormRef.current
+      ?.querySelector<HTMLInputElement>('input[name="code"]')
+      ?.focus();
+    cancelWait();
+  }, [cancelWait]);
+
+  /** A take while Put away waits: it answers the wait, and changes nothing but what the wait is for. */
+  const answerWait = useCallback(
+    async (text: string, waiting: WaitState): Promise<TakeOutcome> => {
+      if (waiting.kind === "place") {
+        const found = await withDeadline(lookupCode({ text, mode: "look" }));
+        if (!found.ok) {
+          toast.show({ message: found.error.message, kind: "error" });
+          return "refused";
+        }
+        if (found.data.kind !== "place") {
+          toast.show({
+            message:
+              "That is not a place's label. Scan the label of the place it goes in, or Cancel.",
+          });
+          return "ok";
+        }
+        const answer = await withDeadline(
+          putAwayViewAction({
+            itemId: waiting.view.item.id,
+            locationId: found.data.place.id,
+            ...(waiting.view.foundBy ? { foundBy: waiting.view.foundBy } : {}),
+          }),
+        );
+        if (!answer.ok) {
+          toast.show({ message: answer.error.message, kind: "error" });
+          return "refused";
+        }
+        waitRef.current = null;
+        setWait(null);
+        openItem(answer.data.view, { amount: waiting.amount });
+        return "ok";
+      }
+      const answer = await withDeadline(
+        pairBarcodeByLabel({ text: waiting.text, label: text }),
+      );
+      if (!answer.ok) {
+        toast.show({ message: answer.error.message, kind: "error" });
+        return "refused";
+      }
+      const data = answer.data;
+      switch (data.kind) {
+        case "paired":
+          waitRef.current = null;
+          setWait(null);
+          openItem(data.view, { paired: data.remembered });
+          return "ok";
+        case "choose":
+          waitRef.current = null;
+          setWait(null);
+          openWhichItem({
+            variant: "place",
+            text: waiting.text,
+            place: data.place,
+            items: data.items,
+          });
+          return "ok";
+        case "empty-place":
+          toast.show({
+            message: `Nothing is kept in ${data.place.short}. Scan the item's label, or Cancel.`,
+          });
+          return "ok";
+        case "unknown-label":
+          toast.show({
+            message: `No part or place has the code ${data.code}.`,
+          });
+          return "ok";
+        case "not-a-label":
+          toast.show({
+            message:
+              "That is not a Bindex label. Scan the item's label or its place's, or Cancel.",
+          });
+          return "ok";
+      }
+    },
+    [toast, openItem, openWhichItem],
+  );
+
+  /** A row chosen in M32 or M33: the item's sheet opens, and a barcode chosen for an item is remembered at once. */
+  const chooseItem = useCallback(
+    async (item: ScanItem) => {
+      const open = putRef.current;
+      if (!open || open.kind === "item") return;
+      // A second press while the first one's answer is on its way does nothing (L4): it would ask the server twice,
+      // and the second answer ("already pairs") would replace the sheet of the press that did pair, without its Undo.
+      if (choosingRef.current) return;
+      choosingRef.current = true;
+      setRequests((count) => count + 1);
+      try {
+        if (open.kind === "which-one") {
+          const { text, carried } = open.state;
+          const answer = await withDeadline(
+            putAwayViewAction({
+              itemId: item.id,
+              foundBy: chosenBy(carried ? "barcode" : "name", text),
+            }),
+          );
+          if (answer.ok) openItem(answer.data.view);
+          else toast.show({ message: answer.error.message, kind: "error" });
+          return;
+        }
+        const state = open.state;
+        if (state.variant === "unknown" && !state.rememberable) {
+          // A text that reads as a Bindex code cannot be remembered: found by name, nothing paired.
+          const answer = await withDeadline(
+            putAwayViewAction({ itemId: item.id, foundBy: { by: "name" } }),
+          );
+          if (answer.ok) openItem(answer.data.view);
+          else setPutError(answer.error.message);
+          return;
+        }
+        const answer = await withDeadline(
+          pairBarcode({ itemId: item.id, text: state.text }),
+        );
+        if (answer.ok) {
+          openItem(answer.data.view, { paired: answer.data.remembered });
+        } else {
+          setPutError(answer.error.message);
+        }
+      } catch (error) {
+        const message =
+          error instanceof NoAnswerError
+            ? "No answer from Bindex. Try again."
+            : "Could not reach Bindex. Check the connection and try again.";
+        if (open.kind === "which-one") {
+          toast.show({ message, kind: "error" });
+        } else {
+          setPutError(message);
+        }
+      } finally {
+        choosingRef.current = false;
+        setRequests((count) => Math.max(0, count - 1));
+      }
+    },
+    [openItem, toast],
+  );
+
   const handleLookup = useCallback(
     (lookup: ScanLookup) => {
+      if (lookup.kind === "put-item") {
+        openItem(lookup.view);
+        return;
+      }
+      if (lookup.kind === "put-choose") {
+        openPut({
+          kind: "which-one",
+          id: ++putIdRef.current,
+          state: {
+            text: lookup.text,
+            carried: lookup.carried,
+            items: lookup.items,
+            total: lookup.total,
+          },
+        });
+        return;
+      }
+      if (lookup.kind === "put-unknown") {
+        openWhichItem({
+          variant: "unknown",
+          text: lookup.text,
+          inPhotos: lookup.inPhotos,
+          mightBe: lookup.mightBe,
+          rememberable: lookup.rememberable,
+        });
+        return;
+      }
       if (lookup.kind === "place" || lookup.kind === "count-line") {
         const href = lookup.kind === "place" ? lookup.place.href : lookup.href;
         router.push(href as Route);
@@ -209,7 +572,7 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
         setResult(lookup);
       }
     },
-    [router, decider],
+    [router, decider, openItem, openPut, openWhichItem],
   );
 
   /**
@@ -223,6 +586,32 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
       const text = raw.trim();
       if (!text) return;
       const key = codeKey(text);
+      if (modeRef.current === "put" && putRef.current) {
+        const open = putRef.current;
+        if (open.kind === "item") {
+          if (!putAddedRef.current) {
+            // Escape closes the dialog at once and the app hears of it a task later: a scan that ends in that
+            // moment is a new scan, not a notice on a sheet that is gone.
+            const dialog =
+              document
+                .querySelector('[data-put="status"]')
+                ?.closest("dialog") ?? null;
+            if (!sheetClosedUnderneath(dialog)) {
+              // Before Add a scan changes nothing: the sheet says so (11.4).
+              noticeRef.current += 1;
+              setNotice({ text: scannedNotice(text), n: noticeRef.current });
+              return;
+            }
+            closePut();
+          } else {
+            // After Add the sheet closes with its toast, and the scan is handled.
+            setCloseRequest((count) => count + 1);
+          }
+        } else {
+          // M32 and M33 give way to a scan: nothing is pending in them.
+          closePut();
+        }
+      }
       if (!decided && !decider.begin(key, performance.now())) {
         toast.show({
           message:
@@ -234,6 +623,7 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
       }
       setRequests((count) => count + 1);
       const taking = modeRef.current === "take";
+      const waiting = modeRef.current === "put" ? waitRef.current : null;
       // Not known until the server answers: a call that throws or never answers leaves it unknown.
       let outcome: TakeOutcome = "unknown";
       try {
@@ -259,6 +649,8 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
             outcome = "ok";
             handleLookup(taken.data.lookup);
           }
+        } else if (waiting) {
+          outcome = await answerWait(text, waiting);
         } else {
           const found = await withDeadline(
             lookupCode({ text, mode: modeRef.current }),
@@ -287,11 +679,14 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
         decider.finish(key, now, outcome);
       }
     },
-    [decider, takeKeys, handleLookup, showTaken, toast],
+    [decider, takeKeys, handleLookup, showTaken, toast, closePut, answerWait],
   );
 
   const handleTextRef = useRef(handleText);
   handleTextRef.current = handleText;
+
+  // A hand-held reader on a desktop: keys typed with no field focused and ended by Enter, in Put away only.
+  useTypedScan(mode === "put", (text) => void handleTextRef.current(text));
 
   /** Runs what the decision asked for. */
   const runTakes = useCallback((takes: Take[]) => {
@@ -462,6 +857,21 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
       setManualMessage(null);
       void handleTextRef.current(text);
       closeManual();
+    },
+    [closeManual],
+  );
+
+  /** The typed form's Find: what it opens is the form's sheet. */
+  const submitTypedHere = useCallback(
+    async (text: string) => {
+      setManualMessage(null);
+      closeManual();
+      fromFormRef.current = true;
+      try {
+        await handleTextRef.current(text);
+      } finally {
+        fromFormRef.current = false;
+      }
     },
     [closeManual],
   );
@@ -668,11 +1078,18 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
   // --- Drawing ---------------------------------------------------------------------------------------
 
   const unavailable = camera.status === "unavailable";
+  const putWait: PutWait | null = wait
+    ? wait.kind === "place"
+      ? { kind: "place", itemName: itemName(wait.view.item) }
+      : { kind: "label" }
+    : null;
   const modeControl = (
     <SegmentedControl
       items={MODES}
       value={mode}
       label="What a scan does"
+      dense
+      nowrap
       onChange={(value) => setMode(value as ScanMode)}
     />
   );
@@ -699,9 +1116,57 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
             onPhoto={readPhoto}
             busy={busy}
             message={manualMessage}
+            {...(mode === "put"
+              ? { clearAfterSubmit: true, help: PUT_AWAY_ENTRY_HELP }
+              : {})}
           />
         )}
       </BottomSheet>
+      {put?.kind === "item" && (
+        <PutAwaySheet
+          key={put.id}
+          view={put.view}
+          paired={put.paired}
+          initialAmount={put.amount}
+          shown={shown}
+          notice={notice}
+          closeRequest={closeRequest}
+          onScanWhere={(amount) =>
+            startWait({ kind: "place", view: put.view, amount })
+          }
+          onClose={() => closePut(put.id)}
+          onAddedChange={(added) => {
+            putAddedRef.current = added;
+          }}
+        />
+      )}
+      {put?.kind === "which-item" && (
+        <WhichItemSheet
+          key={put.id}
+          state={put.state}
+          error={putError}
+          onChoose={(item) => void chooseItem(item)}
+          onScanLabel={() => startWait({ kind: "label", text: put.state.text })}
+          onClose={() => closePut(put.id)}
+        />
+      )}
+      {put?.kind === "which-one" && (
+        <WhichOneSheet
+          key={put.id}
+          state={put.state}
+          onChoose={(item) => void chooseItem(item)}
+          onNone={() =>
+            openWhichItem({
+              variant: "unknown",
+              text: put.state.text,
+              inPhotos: [],
+              mightBe: [],
+              rememberable: true,
+            })
+          }
+          onClose={() => closePut(put.id)}
+        />
+      )}
     </>
   );
 
@@ -721,19 +1186,27 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
             Scan
           </p>
           {modeControl}
-          <ManualEntry
-            reason={CAMERA_PROBLEM_TEXT[camera.problem]}
-            onRetryCamera={
-              canRetryCamera(camera.problem)
-                ? () => void startCamera()
-                : undefined
-            }
-            onSubmitText={submitCode}
-            onPhoto={readPhoto}
-            busy={busy}
-            message={manualMessage}
-            lead={camera.problem === "decoder" ? "code" : "photo"}
-          />
+          {putWait && (
+            <ScanWaitNotice wait={putWait} onCancel={cancelWaitInForm} />
+          )}
+          <div ref={typedFormRef} className="contents">
+            <ManualEntry
+              reason={CAMERA_PROBLEM_TEXT[camera.problem]}
+              onRetryCamera={
+                canRetryCamera(camera.problem)
+                  ? () => void startCamera()
+                  : undefined
+              }
+              onSubmitText={(text) => void submitTypedHere(text)}
+              onPhoto={readPhoto}
+              busy={busy}
+              message={manualMessage}
+              lead={camera.problem === "decoder" ? "code" : "photo"}
+              {...(mode === "put"
+                ? { clearAfterSubmit: true, help: PUT_AWAY_ENTRY_HELP }
+                : {})}
+            />
+          </div>
         </div>
       ) : (
         <div
@@ -751,7 +1224,7 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
           {/* The row itself takes no taps, so the empty parts of it never cover a code that is shown under it; the controls do. */}
           <div
             data-scan-controls=""
-            className="pointer-events-none absolute z-20 right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] top-[calc(12px+env(safe-area-inset-top))] flex flex-wrap items-center gap-2 max-[359px]:justify-between lg:top-3"
+            className="pointer-events-none absolute z-20 right-[max(0.75rem,env(safe-area-inset-right))] left-[max(0.75rem,env(safe-area-inset-left))] top-[calc(12px+env(safe-area-inset-top))] flex flex-wrap items-center gap-2 max-[479px]:justify-between lg:top-3"
           >
             <span className="pointer-events-auto flex-none rounded-md bg-scrim">
               <IconButton
@@ -760,8 +1233,8 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
                 onClick={openManual}
               />
             </span>
-            {/* Under 360 px the modes take their own row, so no label breaks in two. */}
-            <div className="pointer-events-auto order-last min-w-0 basis-full rounded-md bg-scrim p-0.5 min-[360px]:order-none min-[360px]:flex-1 min-[360px]:basis-0">
+            {/* Under 480 px the four modes take their own row, so no label breaks in two. */}
+            <div className="pointer-events-auto order-last min-w-0 basis-full rounded-md bg-scrim p-0.5 min-[480px]:order-none min-[480px]:flex-1 min-[480px]:basis-0">
               {modeControl}
             </div>
             {torch.supported ? (
@@ -785,10 +1258,16 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
           </div>
           <ScanOverlay markers={markers} view={view} onPick={pickMarker} />
           <ScanCaption
+            above={
+              putWait ? (
+                <ScanWaitButton wait={putWait} onCancel={cancelWait} />
+              ) : undefined
+            }
             text={captionFor(markers, {
               starting: camera.status === "starting",
               busy,
               mode,
+              waiting: putWait,
             })}
           />
         </div>

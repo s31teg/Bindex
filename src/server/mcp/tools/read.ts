@@ -352,7 +352,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "search_parts",
     title: "Search parts and tools",
     description:
-      "Find parts and tools in the workshop inventory by name, size (e.g. 'M3 x 8'), material, short code or supplier product code. Use it first to answer 'do I have ...?' or 'where is ...?'. Returns how many are on hand and where. It also returns places whose loose contents match: things the owner keeps in a place and lists by name without counting, such as a power bank in a bin. For those, say where they are and that they are not counted; never give a quantity for them. A place hit may be a bag (kind bag): a place of mixed things inside a storage box. Say which box it is in; never give a quantity for it. For a whole bill of materials use check_availability instead.",
+      "Find parts and tools in the workshop inventory by name, size (e.g. 'M3 x 8'), material, short code, supplier product code or a barcode number from a packet that the owner has paired with an item (a UPC-A and its 13-digit form are one barcode). Use it first to answer 'do I have ...?' or 'where is ...?'. Returns how many are on hand and where. It also returns places whose loose contents match: things the owner keeps in a place and lists by name without counting, such as a power bank in a bin. For those, say where they are and that they are not counted; never give a quantity for them. A place hit may be a bag (kind bag): a place of mixed things inside a storage box. Say which box it is in; never give a quantity for it. For a whole bill of materials use check_availability instead.",
     scope: "read",
     inputSchema: z.object({
       query: z
@@ -469,7 +469,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
     name: "get_item",
     title: "Get one item",
     description:
-      "Full detail for one part or tool: every place it is stored with the quantity there, supplier links with pack size and price, and its latest stock movements. Use it after search_parts when you need the exact places, or before changing stock.",
+      "Full detail for one part or tool: every place it is stored with the quantity there, supplier links with pack size and price, its latest stock movements, and the barcodes remembered for it. Use it after search_parts when you need the exact places, or before changing stock.",
     scope: "read",
     inputSchema: z.object({
       idOrCode: z
@@ -505,6 +505,11 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           note: z.string().nullable(),
         }),
       ),
+      barcodes: z
+        .array(z.string())
+        .describe(
+          "Barcodes from the item's packets that the owner paired with it; a scan of one finds it. Bindex never looks a barcode up anywhere.",
+        ),
     }),
     annotations: READ_ONLY,
     run: async (input, { db }) => {
@@ -546,6 +551,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
           locationPath: m.locationPath,
           note: m.note,
         })),
+        barcodes: item.barcodes.map((barcode) => barcode.text),
       };
       const places =
         data.stock.length === 0
@@ -566,6 +572,11 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
             (s) =>
               `  - ${quote(s.supplier)}${s.productCode ? ` ${quote(s.productCode, 100)}` : ""}${s.packQty ? `, pack of ${s.packQty}` : ""}: ${quote(s.url, 500)}`,
           ),
+        );
+      }
+      if (data.barcodes.length > 0) {
+        lines.push(
+          `Barcodes: ${data.barcodes.map((text) => quote(text, 200)).join(", ")}.`,
         );
       }
       return { data, text: lines.join("\n") };

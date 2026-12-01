@@ -183,7 +183,7 @@ An item is a consumable **part** (screws, inserts) or an individual **tool**. Wh
 
 ### `GET /items` (read)
 
-Search and list items. Without `q` they are in name order, and items that share a name come in the order of their sizes, smallest first (`3×6`, `3×8`, `3×10`; `M2`, `M2.5`, `M3`, `M10`; an item with no size last). With `q` they are ranked: exact short code, exact supplier product code, exact spec (`M3x5x4` and `M3 x 5 x 4` both match an item stored as `M3×5×4`), full-text match (the last word matches as a prefix), then similar names (tolerates typos).
+Search and list items. Without `q` they are in name order, and items that share a name come in the order of their sizes, smallest first (`3×6`, `3×8`, `3×10`; `M2`, `M2.5`, `M3`, `M10`; an item with no size last). With `q` they are ranked: exact short code; exact supplier product code or remembered barcode (see [Barcodes](#barcodes)); exact spec (`M3x5x4` and `M3 x 5 x 4` both match an item stored as `M3×5×4`), full-text match (the last word matches as a prefix), then similar names (tolerates typos).
 
 | Query | Meaning |
 |---|---|
@@ -226,7 +226,7 @@ curl "https://bindex.example.com/api/v1/items?q=m3%20screw&state=low" \
 }
 ```
 
-`locationId` and `locationPath` are the place holding the most of it. `match` says which ranking rule found it (`code`, `product_code`, `spec`, `text`, `similar`), or `null` without a query.
+`locationId` and `locationPath` are the place holding the most of it. `match` says which ranking rule found it (`code`, `product_code`, `barcode`, `spec`, `text`, `similar`), or `null` without a query. `barcode` ranks with `product_code`.
 
 ### `POST /items` (write)
 
@@ -281,7 +281,7 @@ curl -X POST https://bindex.example.com/api/v1/items \
 
 ### `GET /items/{idOrCode}` (read)
 
-The full item: everything above plus `stock` (one row per place, most first), `supplierLinks` (primary first), `photos` (ids, primary first) and `recentMovements` (the last 10, newest first). `404` for an unknown id or code.
+The full item: everything above plus `stock` (one row per place, most first), `supplierLinks` (primary first), `photos` (ids, primary first), `recentMovements` (the last 10, newest first) and `barcodes` (the barcodes remembered for it, oldest first, each `{ id, text, key, gtin, source, createdAt }`; see [Barcodes](#barcodes)). `404` for an unknown id or code.
 
 ```sh
 curl https://bindex.example.com/api/v1/items/Y2SFJW -H "Authorization: Bearer bdx_..."
@@ -399,6 +399,37 @@ curl -X PATCH https://bindex.example.com/api/v1/supplier-links/3c20fdd2-89a3-4ed
 ```
 
 `DELETE` answers `{ "deleted": true }`.
+
+### Barcodes
+
+An item can carry barcodes: the codes printed on its packets (EAN-13, UPC-A, EAN-8, a GS1 code that carries one of those numbers, or another printed code with at least one digit). Bindex never looks a barcode up anywhere else: it only remembers which of your items a barcode belongs to, so that a scan finds the item. Bindex never copies a barcode into a supplier link's `productCode`, or a `productCode` into an item's barcodes; one text may still be one item's `productCode` and another item's barcode, and then both items carry it.
+
+Two readings are the same barcode when their `key`s are equal. A number of 8, 12, 13 or 14 digits with a correct check digit is a retail number, and its key is the number padded with zeros to 14 digits: `012345678905`, `0012345678905` and `00012345678905` are one barcode. The number after `(01)` in a GS1 code, or after `/01/` in a GS1 Digital Link address, is the same retail number, whatever batch or date follows it. Any other code's key is its text in capitals with its spaces removed: `bx-4417-m3` and `BX-4417-M3` are one barcode, `BX4417M3` is another. Refused: a Bindex label link, a text that reads as a six-character Bindex code, a web address that carries no retail number, words (letters with spaces between them, or no digit at all), and a key under 4 or over 64 characters. One item keeps at most 20 barcodes. One barcode may be on several items; a scan of it then names none of them.
+
+A remembered barcode is an identity, like a supplier product code that one item carries: `GET /items?q=` returns it with `match: "barcode"`, and the scanner's Take out takes one by it.
+
+`GET /items/{idOrCode}/barcodes` (read) answers `{ "barcodes": [...] }`, oldest first. Each is `{ "id", "text", "key", "gtin", "source", "createdAt", "alsoOn" }`: `text` as it was read or typed; `gtin` true for a retail number; `source` is `scan` (chosen in Put away, or carried from Put away into a new item), `photo` (read from the item's photo when it was added), `typed` (typed on its page) or `api`; `alsoOn` lists the other items, not archived, that carry the same barcode, each `{ "id", "code", "name", "spec" }`.
+
+`POST /items/{idOrCode}/barcodes` (write) with `{ "text": "5012345678900" }` remembers it with source `api`: `201` with `{ "barcode": {...}, "added": true }`, or `200` with `"added": false` when the item already has it. `400` when the text cannot be a barcode (the message says why, and `error.details.reason` names the rule), `404` for an unknown item, `409` when the item is archived or already has 20 barcodes. Another item carrying the same barcode is not an error. `POST /items` and `PATCH /items/{idOrCode}` take no `barcodes` field; make the item, then add its barcodes with this call.
+
+```sh
+curl -X POST https://bindex.example.com/api/v1/items/Y2SFJW/barcodes \
+  -H "Authorization: Bearer bdx_..." -H "Content-Type: application/json" \
+  -d '{"text": "5012345678900"}'
+```
+
+```json
+{
+  "barcode": {
+    "id": "6f1c4a0e-3f55-4c7e-9a52-1d1f6a2b7c10",
+    "text": "5012345678900", "key": "05012345678900", "gtin": true,
+    "source": "api", "createdAt": "2026-11-30T09:15:00.000Z", "alsoOn": []
+  },
+  "added": true
+}
+```
+
+`DELETE /items/{idOrCode}/barcodes/{barcodeId}` (write) forgets one: `200` with `{ "barcode": {...} }`, the one removed, so a client can put it back; `404` when the item does not carry it. An archived item's barcodes can still be removed. `GET /export` (JSON) carries each item's `barcodes`. Every number in these examples is made up.
 
 ## Stock
 
@@ -567,7 +598,7 @@ curl https://bindex.example.com/api/v1/stock/reorder -H "Authorization: Bearer b
 
 ### `POST /availability` (read)
 
-"Do I have what this list needs?" Up to 100 lines. It is a `POST` only because the list is a body; it changes nothing, so a `read` token may use it. Each line is matched to an item by `itemId` (a `query` that is nothing but an item's short code is the same, R23), then `productCode`, then an exact spec found in `query` (`M3 x 5 x 4`, `#6-32 x 1/2`), then a text search on `query`. Lines that match the same item are added up before comparing, so two lines of 60 against 100 on hand are both `short`.
+"Do I have what this list needs?" Up to 100 lines. It is a `POST` only because the list is a body; it changes nothing, so a `read` token may use it. Each line is matched to an item by `itemId` (a `query` that is nothing but an item's short code is the same, R23), then `productCode`, then a `query` that is nothing but a barcode one or more items carry (resolved as a product code is: one carrier is the item, several are `ambiguous`), then an exact spec found in `query` (`M3 x 5 x 4`, `#6-32 x 1/2`), then a text search on `query`. Lines that match the same item are added up before comparing, so two lines of 60 against 100 on hand are both `short`.
 
 `itemId` is a UUID or the short code printed on the label, in REST and in the MCP tool alike. One that matches nothing is not a `400`: that line falls through to its `productCode` and `query`, and is `missing` (reason `unknown_item_id`) if it has neither.
 
@@ -623,7 +654,7 @@ A bare integer up to 99 that opens a line (`23 screw`, `20 bolt`, `4 insert`, `3
 
 When the sizes point at an item but one or more describing words are not in it, the line is `ambiguous` with that item among the candidates (reason `different_description`). `M3 hex lock nut`, `M3 nyloc hex nut`, `M3 flange hex nut` and `M3 T-nut` are not the plain M3 hex nut; `M3x12 countersunk head screw`, `M3x12 pan head screw` and `M3x12 flat head screw` are not the M3x12 button head screw; `608-ZZ bearing` is not the `608-2RS` bearing; `6x3 mm ceramic disc magnet` is not the N52 disc magnet. A line that says less than the item is not wrong: `M3 nut` resolves to the only M3 nut and `magnet` to the only magnet, and the answer names the item, so the reader can see what was matched. Neutral words are ignored: `thirty`, `forty`, `fifty`, `hundred`, `dozen`, `couple`, `few`, `some`, `several`, `qty`, `quantity`, `about`, `around`, `pcs`, `pc`, `pieces`, `piece`, `each`, `ea`, `the`, `and`, `with`, `for`, `need`, `needs`, `of`, `in`, `to`, `or`, `by`, `on`, `at`, `no` (as in `No. 6-32`). Seven more words are neutral only where they are function words, and describe the part everywhere else (R1, R2: every token, however short): `a` and `an` and the number words `one` to `twenty` when they open the line (`a dozen M3 nuts`, `four M3 washers`), `x` next to a number or before a unit (`1/4 x bolt`, `x M3`), and `pack`, `packs`, `bag`, `bags`, `pair` and `pairs` before `of` or after a number (`a pack of M3 nuts`, `2 bags`). So `X-axis belt` is not the `Y-axis belt`, `USB A cable` is not the `USB C cable`, `USB cable type A` is not the `USB cable` tagged `type C` (an `a` that ends the line is a word, not an article), `AA battery pack` is not the `AA battery` and `tool bag` is not the `Tool box`: each comes back `ambiguous` with the item as a candidate. A number word joined to a word by a hyphen is a size: `two-pin` is `2pin`, which an item `3-pin` does not carry. The length units (`mm`, `cm`, `m`, `in`, `inch`, `inches`, `ft`, `feet`, `foot`) are never words. The other units are words everywhere except straight after their number (R10): the `A` of `USB A cable` is a word, the `V` of `12 V` is part of the size. `off` is a count word only straight after a number (`4 off`, R1); anywhere else it is a word, so `stand-off` and `stand off` are the word `standoff` and `M3 stand-off` resolves to the only M3 standoff. So `eight M3x12 screws` finds the M3x12 screw. When no item has both the sizes and the words, the items that carry the sizes are the candidates; and when at least two sizes are named, the items that fit every word and carry the first size but lack another size come first (`M3 hex nut, need 12` offers the M3 hex nut first, because it has no 12), then the items that carry the sizes under another description.
 
-**Several items fit.** When several items fit every word and size, the line is `ambiguous` (`several_matches`) unless the whole line is the short code or the product code of one of them. No other match makes one of them better: a spec that equals the whole line does not beat an item that carries the size as its first dimension or in its name, so `M4` is ambiguous between a `Knurled thumb nut` with the spec `M4`, a `Brass spacer` `M4×6` and a `Wing nut M4`. One exception is listed under the known limits: an item whose whole spec is a dimension group, next to items that write the same group in a longer spec. An item that search did not rank counts as a tie too (`a M3 nut` and `M3 nut mm` are still ambiguous between the hex nut and the nut driver). A line with no size is judged against every item whose text holds its longest word, not only the first 20 search hits: `nut brass` and `spring steel` are ambiguous when a Knurled thumb nut and Wing nuts (or a Compression spring and Extension springs) both fit.
+**Several items fit.** When several items fit every word and size, the line is `ambiguous` (`several_matches`) unless the whole line is the short code, the product code or a remembered barcode of one of them (a barcode that several items carry stays ambiguous). No other match makes one of them better: a spec that equals the whole line does not beat an item that carries the size as its first dimension or in its name, so `M4` is ambiguous between a `Knurled thumb nut` with the spec `M4`, a `Brass spacer` `M4×6` and a `Wing nut M4`. One exception is listed under the known limits: an item whose whole spec is a dimension group, next to items that write the same group in a longer spec. An item that search did not rank counts as a tie too (`a M3 nut` and `M3 nut mm` are still ambiguous between the hex nut and the nut driver). A line with no size is judged against every item whose text holds its longest word, not only the first 20 search hits: `nut brass` and `spring steel` are ambiguous when a Knurled thumb nut and Wing nuts (or a Compression spring and Extension springs) both fit.
 
 **Product codes.** A product code written inside the query is not the same as a `productCode` field. The line resolves to the coded item only when the rest of the line fits it, that is every describing word of the rest is a word of the item and the item carries every size of the rest (`AB012`, `insert AB012`, `B-AB012 insert` and `M3 heat-set insert, brass, AB012` resolve to the heat-set insert coded `AB012`). Otherwise the line is `ambiguous` with the coded item as the candidate: reason `different_description` when a word does not fit (`nut AA003`, `6x3 magnet - AB012`), reason `size_not_carried` when a size does not (`M2 insert AB012`, `M3x8 screw AA003`). A code is matched as a whole token: `AB12` is not `AB012` and `AA3` is not `AA003`, so those lines are not resolved. A one-letter prefix and hyphen in front of a known product code (`B-AB012`) is dropped before the words are read; the same letter and hyphen in front of anything else is a word (`T-nut-M6` has the word `T`, so it is not the hex nut `M6`).
 
@@ -1275,6 +1306,8 @@ Starts a draft, optionally with fields already known.
 | `locationId` | The place's **id** (not a code). The draft keeps it as its place, so a photo flow can start with the place chosen; a place that does not exist or is archived is not refused when the draft is made. When the draft is read, a place that no longer exists, or is archived, is dropped: `locationId` is `null`, as if none had been chosen, and saving the draft as an item (`POST /intakes/{id}/commit`) answers `400` with the issue `choose where it lives`. The web app's own "Take photo" from a place does the same through its action, which leaves out a place that is not usable instead. |
 | `primaryPhotoId` | One of the intake's photos. |
 | `supplier` | `{supplier, productName, productCode, variantId, url, packQty, priceMinor, currency, imageUrl}`, every field optional. |
+| `barcodes` | Barcodes carried to the draft, remembered for the new item when it is saved (at most 20). |
+| `barcodeChoices` | Your own ticks: an object from a barcode (any written form) to `true` (remember it) or `false` (do not), at most 40 entries. A barcode with no entry takes its default: every carried barcode and every retail number the photos show is remembered, any other code (a shop's Code 128, say) is not. A patch replaces the whole object. |
 
 ```sh
 curl -X POST https://bindex.example.com/api/v1/intakes \
@@ -1305,7 +1338,7 @@ The draft, its photos (each with the codes decoded from it), the reading's state
 
 ### `PATCH /intakes/{id}` (write)
 
-Changes draft fields. A top-level field replaces the old value; `supplier` merges field by field and `"supplier": null` clears it.
+Changes draft fields. A top-level field replaces the old value (`barcodeChoices` included: send the whole object); `supplier` merges field by field and `"supplier": null` clears it. A barcode that cannot be one is a `400` with the reason.
 
 ```sh
 curl -X PATCH https://bindex.example.com/api/v1/intakes/2088ae42-a69c-4875-a997-30cce7840af1 \
@@ -1378,7 +1411,7 @@ An address that cannot be looked up is an error and not a `none`: `400` for an a
 
 ### `POST /intakes/{id}/commit` (write)
 
-Turns the finished draft into an item with its photos, stock and supplier link, all or nothing. `201` with the full item. A draft that is not ready is a `400` and `error.details.issues` lists each missing or wrong field. A draft that was already saved or discarded is a `409`.
+Turns the finished draft into an item with its photos, stock and supplier link, all or nothing. The ticked barcodes (see `barcodes` and `barcodeChoices` above) are remembered in the same transaction, the carried ones with source `api` and those read from a photo with source `photo`; more than 20 ticked is a `400` ("An item keeps at most 20 barcodes. Untick some before saving.") and nothing is saved. `201` with the full item. A draft that is not ready is a `400` and `error.details.issues` lists each missing or wrong field. A draft that was already saved or discarded is a `409`.
 
 ### `DELETE /intakes/{id}` (write)
 

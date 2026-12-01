@@ -39,6 +39,10 @@ export type DraftSnapshot = {
   labelQty: number | null;
   locationId: string | null;
   supplier: SupplierSnapshot | null;
+  /** Barcodes carried to the draft from Put away, as written; saving remembers them for the new item. */
+  barcodes: string[];
+  /** The owner's own ticks on the barcodes offered, by barcode key; a barcode with none takes its default. */
+  barcodeChoices: Record<string, boolean>;
 };
 
 /** One variant of a store product the owner can choose between. */
@@ -92,9 +96,14 @@ type SupplierLike = Partial<SupplierSnapshot> | null;
 /** What `toSnapshot` reads: a subset of the service's `IntakeView`. */
 export type IntakeLike = {
   id: string;
-  draft: Omit<DraftSnapshot, "supplier" | "kind"> & {
+  draft: Omit<
+    DraftSnapshot,
+    "supplier" | "kind" | "barcodes" | "barcodeChoices"
+  > & {
     kind: string;
     supplier: SupplierLike;
+    barcodes?: readonly string[];
+    barcodeChoices?: Readonly<Record<string, boolean>>;
   };
   photos: readonly {
     id: string;
@@ -230,6 +239,8 @@ export function toSnapshot(view: IntakeLike): IntakeSnapshot {
       minQty: orNull(draft.minQty),
       labelQty: orNull(draft.labelQty),
       locationId: orNull(draft.locationId),
+      barcodes: [...(draft.barcodes ?? [])],
+      barcodeChoices: { ...(draft.barcodeChoices ?? {}) },
       supplier: supplier
         ? {
             supplier: orNull(supplier.supplier),

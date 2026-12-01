@@ -24,6 +24,7 @@ import {
 // Next.js path aliases.
 import {
   API_SCOPES,
+  BARCODE_SOURCES,
   EXTRACTION_STATUSES,
   INTAKE_STATUSES,
   ITEM_KINDS,
@@ -322,6 +323,36 @@ export const items = pgTable(
     index("items_spec_norm_idx").on(t.specNorm),
     index("items_tags_idx").using("gin", t.tags),
     index("items_kind_idx").on(t.kind),
+  ],
+);
+
+/** Barcodes from an item's packets that the owner paired with it (design-spec amendment 45). */
+export const itemBarcodes = pgTable(
+  "item_barcodes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    itemId: uuid("item_id")
+      .notNull()
+      .references(() => items.id, { onDelete: "cascade" }),
+    /** barcodeKey(text) from src/lib/barcode.ts, computed in TypeScript only. The only thing a lookup compares. */
+    key: text("key").notNull(),
+    /** As it was read or typed, cleaned by barcodeKey. Shown to the owner; a later change of the rule recomputes `key` from it. */
+    text: text("text").notNull(),
+    source: text("source", { enum: BARCODE_SOURCES }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check("item_barcodes_source_check", oneOf(t.source, BARCODE_SOURCES)),
+    check(
+      "item_barcodes_key_length",
+      sql`char_length(${t.key}) between 4 and 64`,
+    ),
+    check(
+      "item_barcodes_text_length",
+      sql`char_length(${t.text}) between 1 and 200`,
+    ),
+    uniqueIndex("item_barcodes_item_key_uq").on(t.itemId, t.key),
+    index("item_barcodes_key_idx").on(t.key),
   ],
 );
 

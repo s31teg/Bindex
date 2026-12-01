@@ -3,6 +3,7 @@ import type { Metadata, Route } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LabelPanel } from "@/app/(app)/_components/label-panel";
+import { ItemBarcodes } from "@/components/inventory/item-barcodes";
 import { ItemMenu } from "@/components/inventory/item-menu";
 import {
   ItemHero,
@@ -92,7 +93,7 @@ async function ItemView({
   if (!target) return <ItemNotFoundScreen />;
   if (target.type === "place") redirect(`/places/${target.code}` as Route);
 
-  const { item, places, destinations, link } = await loadItemPage(
+  const { item, places, destinations, link, barcodes } = await loadItemPage(
     db,
     target.itemId,
   );
@@ -198,6 +199,11 @@ async function ItemView({
                   barLead={reorderLead}
                 />
               </Suspense>
+              <ItemBarcodes
+                itemId={item.id}
+                rows={barcodes}
+                archived={item.archivedAt !== null}
+              />
               {item.notes && (
                 <Card eyebrow="Notes">
                   <p className="type-body m-0 whitespace-pre-line [overflow-wrap:anywhere]">

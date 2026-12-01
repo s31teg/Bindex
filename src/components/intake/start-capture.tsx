@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui";
 import { type StartRefusal, takeRefusal } from "./pending-files";
-import type { PlaceRef } from "./place-links";
+import type { CarryRef, PlaceRef } from "./place-links";
 import { refusalLink } from "./refusal";
 import { useStartDraft } from "./use-start-draft";
 
@@ -29,7 +29,14 @@ export function refusalText(refusal: Pick<StartRefusal, "name" | "message">) {
  * The camera input asks for the rear camera; neither input lists HEIC, so an
  * iPhone hands over JPEG.
  */
-export function StartCapture({ place }: { place?: PlaceRef | null } = {}) {
+export function StartCapture({
+  place,
+  carry,
+}: {
+  place?: PlaceRef | null;
+  /** What Put away's "Add it to Bindex" brought: the barcode, and that Back goes to the scanner. */
+  carry?: CarryRef | null;
+} = {}) {
   const camera = useRef<HTMLInputElement>(null);
   const gallery = useRef<HTMLInputElement>(null);
   const {
@@ -38,7 +45,7 @@ export function StartCapture({ place }: { place?: PlaceRef | null } = {}) {
     begin: startDraft,
     choose,
     retry,
-  } = useStartDraft(place);
+  } = useStartDraft(place, { carry });
   // Set when the draft made for the photos was dropped because they were refused.
   const [refusal, setRefusal] = useState<StartRefusal | null>(null);
   // The router keeps this page's state while the draft is open, so coming

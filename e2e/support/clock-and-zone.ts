@@ -3,12 +3,15 @@ import {
   createBox,
   createItem,
   createPlace,
+  ean13,
   ensurePrinter,
+  rememberBarcode,
   tag,
 } from "./data";
 import { putDrawnPhoto, putLooseList } from "./drawn";
 import { e2eEnv } from "./env";
 import { fakePrinter } from "./printer-control";
+import { codeField, putSheet, typeCodeEnter, withoutCamera } from "./put-away";
 import { type App, expect, test } from "./test";
 
 /**
@@ -125,6 +128,13 @@ async function arrange(
     targets: [{ locationId: sentBag.id }],
   });
 
+  // Put away (amendment 45): the item page's Barcodes card writes the date a barcode was remembered, and the Put away sheet's
+  // label line the date a label was sent ("Label sent 3 Nov 2026."). Both are written by the server, in its own zone, and
+  // sent as text. The scan screen is the typed one (no camera), so the sheet opens from a code typed in its field.
+  const packet = ean13();
+  await rememberBarcode(app.api, item, packet);
+  await withoutCamera(app.page);
+
   const screens: Screens = [
     {
       path: "/settings/printer",
@@ -132,6 +142,24 @@ async function arrange(
     },
     { path: "/labels", says: new RegExp(`Checked ${ago.source}`) },
     { path: `/i/${item.code}` },
+    {
+      path: `/i/${item.code}`,
+      says: /Added through the API, \d{1,2} [A-Z][a-z]{2} \d{4}/,
+    },
+    {
+      path: "/scan?mode=put-away",
+      afterwards: async ({ page }) => {
+        await typeCodeEnter(page, packet);
+        const sheet = putSheet(page);
+        await expect(sheet).toBeVisible();
+        await expect(sheet).toContainText(
+          /Label sent \d{1,2} [A-Z][a-z]{2} \d{4}\. Print another only if it is missing\./,
+        );
+        await expect(codeField(page)).toHaveValue("");
+        await page.keyboard.press("Escape");
+        await expect(sheet).toBeHidden();
+      },
+    },
     { path: `/i/${item.code}/movements` },
     { path: "/check" },
     { path: `/check/${check.id}` },
@@ -180,7 +208,12 @@ async function arrange(
     { path: "/settings/account" },
     { path: "/reorder" },
   ];
-  if (desktop) screens.push({ path: `/inventory?item=${item.code}` });
+  if (desktop) {
+    screens.push({
+      path: `/inventory?item=${item.code}`,
+      says: /Added through the API, \d{1,2} [A-Z][a-z]{2} \d{4}/,
+    });
+  }
   return screens;
 }
 

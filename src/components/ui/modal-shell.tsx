@@ -4,7 +4,38 @@ import { X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { cx } from "./cx";
 import { IconButton } from "./icon-button";
+import { footerRoom, isUnderFooter } from "./modal-footer";
 import { createModalController, isBackdropClick } from "./modal-logic";
+
+/*
+ * What shows beside a sticky footer. The footer is as wide as the column of
+ * content, and the sheet has a gutter on each side of it (16 px on a phone, 24
+ * px in the desktop dialog). Content that reaches into a gutter (a row of
+ * chips scrolls to the sheet's edge) would show beside the footer as it
+ * scrolls under it. So the footer paints the sheet's surface colour (the
+ * theme's token, so it follows the scheme) into each gutter, for its own
+ * height, with its own flat shadows: the footer's box, its top rule and
+ * everything in it stay where they are, and a sheet with nothing in a gutter
+ * looks as it did.
+ *
+ * A phone's sheet is square at the bottom: one shadow a side, 1.5rem wide
+ * (the desktop dialog's gutter, the widest; a safe area can be wider still).
+ *
+ * A dialog has rounded corners (10 px), and a shadow that reached into the
+ * bottom corner would paint over the dialog's anti-aliased border arc and
+ * change it. So each side is two flat shadows that together cover the whole
+ * gutter except the 10 px square in the corner: one 14 px wide, from the
+ * footer's edge inward and full height, and one that starts at the sheet's
+ * edge and stops 10 px above the bottom (a negative spread of 5 px, moved 5 px
+ * up).
+ */
+// Whole class names, written out: Tailwind finds a class by reading the source, so none is built from parts.
+const GUTTERS_PHONE =
+  "[box-shadow:calc(-1*max(1.5rem,env(safe-area-inset-left)))_0_0_0_var(--color-surface),max(1.5rem,env(safe-area-inset-right))_0_0_0_var(--color-surface)]";
+const GUTTERS_ROUND =
+  "[box-shadow:-14px_0_0_0_var(--color-surface),-29px_-5px_0_-5px_var(--color-surface),14px_0_0_0_var(--color-surface),29px_-5px_0_-5px_var(--color-surface)]";
+const GUTTERS_ROUND_FROM_MD =
+  "md:[box-shadow:-14px_0_0_0_var(--color-surface),-29px_-5px_0_-5px_var(--color-surface),14px_0_0_0_var(--color-surface),29px_-5px_0_-5px_var(--color-surface)]";
 
 export type ModalShellProps = {
   open: boolean;
@@ -54,6 +85,7 @@ export function ModalShell({
 }: ModalShellProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const footerRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descId = useId();
   const detailId = useId();
@@ -82,6 +114,40 @@ export function ModalShell({
     shownTitle.current = title;
     if (open) titleRef.current?.focus();
   }, [title, open]);
+
+  // A sticky footer is as tall as what it holds: 81 px with its buttons only,
+  // taller while a sentence stands above them (and taller still when that
+  // sentence wraps). The room kept under a scrolled-to control follows the
+  // footer's real height, so a control that takes focus is never under it, and
+  // when the footer grows while a control in the content has focus, that
+  // control is brought back above it. Nothing is measured unless the footer is
+  // sticky and the sheet is open, and the observer goes when the sheet closes.
+  const hasFooter = Boolean(footer);
+  useEffect(() => {
+    if (!stickyFooter || !open || !hasFooter) return;
+    const dialog = ref.current;
+    const footerNode = footerRef.current;
+    if (!dialog || !footerNode || typeof ResizeObserver === "undefined") return;
+    const follow = () => {
+      const box = footerNode.getBoundingClientRect();
+      dialog.style.scrollPaddingBottom = `${footerRoom(box.height)}px`;
+      const focused = document.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        dialog.contains(focused) &&
+        !footerNode.contains(focused) &&
+        isUnderFooter(focused.getBoundingClientRect().bottom, box.top)
+      ) {
+        focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    };
+    const observer = new ResizeObserver(follow);
+    observer.observe(footerNode);
+    return () => {
+      observer.disconnect();
+      dialog.style.removeProperty("scroll-padding-bottom");
+    };
+  }, [stickyFooter, open, hasFooter]);
 
   // Unmounting while open must not leave the page inert.
   useEffect(() => {
@@ -117,7 +183,8 @@ export function ModalShell({
         sheet
           ? "m-0 mt-auto w-full max-w-none rounded-t-lg border-b-0 open:animate-sheet-in md:m-auto md:w-[calc(100%-32px)] md:max-w-110 md:rounded-lg md:border-b md:open:animate-fade-in"
           : "m-auto w-[calc(100%-32px)] max-w-110 rounded-lg open:animate-fade-in",
-        // Room under a scrolled-to element for the sticky footer.
+        // Room under a scrolled-to element for the sticky footer: 7rem, which
+        // fits a footer of 81 px. A taller footer raises it (see the effect above).
         stickyFooter && "scroll-pb-28",
         className,
       )}
@@ -166,11 +233,16 @@ export function ModalShell({
         {children}
         {footer && (
           <div
+            ref={footerRef}
             data-modal-footer=""
             className={cx(
               "flex flex-wrap justify-end gap-2",
               stickyFooter &&
-                "sticky bottom-0 z-10 -mb-[calc(16px+env(safe-area-inset-bottom))] border-line border-t bg-surface pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:-mb-6 md:pb-6",
+                cx(
+                  sheet ? GUTTERS_PHONE : GUTTERS_ROUND,
+                  sheet && GUTTERS_ROUND_FROM_MD,
+                  "sticky bottom-0 z-10 -mb-[calc(16px+env(safe-area-inset-bottom))] border-line border-t bg-surface pt-3 pb-[calc(16px+env(safe-area-inset-bottom))] md:-mb-6 md:pb-6",
+                ),
             )}
           >
             {footer}

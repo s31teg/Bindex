@@ -38,15 +38,24 @@ export function keyDelta(key: string, step: number): number | null {
 /**
  * What typing did: `draft` is the digits to show (possibly empty while the
  * person retypes), `value` the clamped quantity to report, or null while the
- * field is empty.
+ * field is empty. With `keepOver`, a number above `max` is not clamped: the
+ * digits stay as typed, `value` is null (nothing is reported) and `over` is
+ * true, so a screen can say the number is too big instead of acting on a
+ * clamped one (a hand-held reader's 13 digits typed into a focused amount
+ * field must never become the largest amount).
  */
 export function readDraft(
   typed: string,
   max: number,
-): { draft: string; value: number | null } {
+  keepOver = false,
+): { draft: string; value: number | null; over?: true } {
   const digits = typed.replace(/\D/g, "");
   if (digits === "") return { draft: "", value: null };
-  return { draft: digits, value: clampQuantity(Number(digits), max) };
+  const number = Number(digits);
+  if (keepOver && number > max) {
+    return { draft: digits, value: null, over: true };
+  }
+  return { draft: digits, value: clampQuantity(number, max) };
 }
 
 /**

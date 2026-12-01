@@ -46,6 +46,35 @@ describe("readDraft", () => {
   });
 });
 
+describe("readDraft with keepOver (a screen that must not act on a clamped number)", () => {
+  it("keeps a number above max as typed, reports no value and says it is over", () => {
+    expect(readDraft("5012345678917", 100_000, true)).toEqual({
+      draft: "5012345678917",
+      value: null,
+      over: true,
+    });
+    expect(readDraft("100001", 100_000, true).over).toBe(true);
+    // A number with more digits than a double holds is over too.
+    expect(readDraft("9".repeat(400), 100_000, true).over).toBe(true);
+  });
+
+  it("is as before for a number in range, and for the max itself", () => {
+    expect(readDraft("100000", 100_000, true)).toEqual({
+      draft: "100000",
+      value: 100_000,
+    });
+    expect(readDraft("12a", 100, true)).toEqual({ draft: "12", value: 12 });
+    expect(readDraft("", 100, true)).toEqual({ draft: "", value: null });
+  });
+
+  it("still clamps without it: the reader's 13 digits become the largest amount", () => {
+    expect(readDraft("5012345678917", 100_000)).toEqual({
+      draft: "5012345678917",
+      value: 100_000,
+    });
+  });
+});
+
 describe("canMove", () => {
   it("refuses to go below 0 or above max", () => {
     expect(canMove(0, -1, 9)).toBe(false);

@@ -100,8 +100,11 @@ function leftWords(left: PrintResult["left"], enabled: boolean): string[] {
   );
 }
 
-/** The sentence for a batch of jobs that was just sent, or failed. */
-async function describeJobs(
+/**
+ * The sentence for a batch of jobs that was just sent, or failed. It counts
+ * labels, not jobs: one job of 2 copies is 2 labels. (Exported for its test.)
+ */
+export async function describeJobs(
   db: Ctx["db"],
   jobs: readonly PrintJob[],
   printerId: string,
@@ -111,7 +114,11 @@ async function describeJobs(
   const enabled = (await loadRollState(db)).enabled;
   const stillWaiting = leftWords(left, enabled);
   const failed = jobs.filter((job) => job.status === "failed");
-  const sent = jobs.length - failed.length;
+  // A sentence that states a number of labels counts labels: a job of 2 copies is 2 labels.
+  const copiesOf = (list: readonly PrintJob[]) =>
+    list.reduce((total, job) => total + job.copies, 0);
+  const failedLabels = copiesOf(failed);
+  const sentLabels = copiesOf(jobs) - failedLabels;
   if (jobs.length === 0) {
     return stillWaiting.length > 0
       ? {
@@ -131,22 +138,22 @@ async function describeJobs(
     const size = enabled && sizes.size === 1 ? ([...sizes][0] ?? null) : null;
     return {
       tone: "ok",
-      text: sentWords(jobs.length, where, size),
+      text: sentWords(sentLabels, where, size),
       details: [
         "The printer does not confirm a print: check the label that came out.",
         ...stillWaiting,
       ],
       ...(stillWaiting.length > 0 && { left: stillWaiting }),
-      sent: { short: sentWords(jobs.length, name, size) },
+      sent: { short: sentWords(sentLabels, name, size) },
     };
   }
   const reason = failed[0]?.error ?? "The printer did not take it.";
   return {
     tone: "fail",
     text:
-      sent === 0
-        ? `${failed.length === 1 ? "Label" : `${failed.length} labels`} not sent. ${reason}`
-        : `${sent} sent, ${failed.length} not sent. ${reason}`,
+      sentLabels === 0
+        ? `${failedLabels === 1 ? "Label" : `${failedLabels} labels`} not sent. ${reason}`
+        : `${sentLabels} sent, ${failedLabels} not sent. ${reason}`,
     details: [
       "The unsent labels are waiting. Nothing is sent again by itself.",
       ...stillWaiting,

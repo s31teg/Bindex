@@ -1,10 +1,15 @@
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 import { DraftList } from "@/components/intake/draft-list";
 import { addFromPhotoIntro } from "@/components/intake/photo-words";
-import { byHandHref } from "@/components/intake/place-links";
+import {
+  backTarget,
+  byHandHref,
+  carriedBarcodeSentence,
+  carryFromParams,
+} from "@/components/intake/place-links";
 import { formatWhen } from "@/components/intake/snapshot";
 import { StartCapture } from "@/components/intake/start-capture";
 import { PageBody, PageHeader } from "@/components/page-header";
@@ -17,6 +22,16 @@ import { isVisionEnabled } from "@/server/services/vision";
 
 export const metadata: Metadata = { title: "Add item" };
 
+/** The header and the page body; Back goes to the scanner when the screen came from Put away, else to the list. */
+function Shell({ back, body }: { back: string; body: ReactNode }) {
+  return (
+    <>
+      <PageHeader title="Add item" back={{ href: back }} />
+      <PageBody className="lg:max-w-xl">{body}</PageBody>
+    </>
+  );
+}
+
 async function Start({
   searchParams,
 }: {
@@ -25,7 +40,13 @@ async function Start({
   // Per request, before the session check reads the clock.
   await connection();
   await requireUserOrRedirect();
-  const { place: placeParam } = await searchParams;
+  const {
+    place: placeParam,
+    barcode: barcodeParam,
+    back: backParam,
+  } = await searchParams;
+  // From Put away's "Add it to Bindex": the packet's barcode, checked, and where Back goes.
+  const carry = carryFromParams(barcodeParam, backParam);
   const db = getDb();
   const [drafts, place] = await Promise.all([
     listOpenIntakes(db),
@@ -37,7 +58,7 @@ async function Start({
   ]);
   const ref = place ? { id: place.id, code: place.code } : null;
   const now = new Date();
-  return (
+  const body = (
     <>
       <p className="type-body m-0 text-muted">
         {addFromPhotoIntro(isVisionEnabled())}
@@ -49,7 +70,10 @@ async function Start({
           <span className="text-muted">.</span>
         </p>
       )}
-      <StartCapture place={ref} />
+      {carry.barcode && (
+        <p className="type-body m-0">{carriedBarcodeSentence(carry.barcode)}</p>
+      )}
+      <StartCapture place={ref} carry={carry} />
       <DraftList
         drafts={drafts.map((draft) => ({
           id: draft.id,
@@ -62,7 +86,7 @@ async function Start({
       />
       <p className="type-small m-0">
         <Link
-          href={byHandHref(ref) as Route}
+          href={byHandHref(ref, carry) as Route}
           className="-ml-1 inline-flex min-h-11 items-center px-1 text-accent underline underline-offset-4"
         >
           Add by hand instead
@@ -70,6 +94,7 @@ async function Start({
       </p>
     </>
   );
+  return <Shell back={backTarget(carry, "/inventory")} body={body} />;
 }
 
 function StartSkeleton() {
@@ -84,13 +109,8 @@ function StartSkeleton() {
 
 export default function Page({ searchParams }: PageProps<"/add">) {
   return (
-    <>
-      <PageHeader title="Add item" back={{ href: "/inventory" }} />
-      <PageBody className="lg:max-w-xl">
-        <Suspense fallback={<StartSkeleton />}>
-          <Start searchParams={searchParams} />
-        </Suspense>
-      </PageBody>
-    </>
+    <Suspense fallback={<Shell back="/inventory" body={<StartSkeleton />} />}>
+      <Start searchParams={searchParams} />
+    </Suspense>
   );
 }

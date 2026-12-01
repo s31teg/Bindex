@@ -17,6 +17,7 @@ import {
   markerName,
   placeMarkers,
   targetRect,
+  waitCaption,
 } from "./markers";
 
 const view = { width: 576, height: 576 };
@@ -502,6 +503,77 @@ describe("captionFor: what the camera sees, in words", () => {
 
   it("says nothing is there yet", () => {
     expect(captionFor([])).toBe("Point at a Bindex label");
+  });
+
+  it("has its own idle caption in Put away, and the other modes keep theirs", () => {
+    expect(captionFor([], { mode: "put" })).toBe(
+      "Point at a packet's barcode or a Bindex label",
+    );
+    for (const mode of ["look", "take", "count"] as const) {
+      expect(captionFor([], { mode })).toBe("Point at a Bindex label");
+    }
+  });
+
+  it("replaces the idle caption by the wait's while Put away waits, and a code in view still leads", () => {
+    expect(
+      captionFor([], {
+        mode: "put",
+        waiting: { kind: "place", itemName: "Wing nut M6" },
+      }),
+    ).toBe("Scan the label of the place where Wing nut M6 goes.");
+    expect(captionFor([], { mode: "put", waiting: { kind: "label" } })).toBe(
+      "Scan the Bindex label of the item, or of the place it lives in.",
+    );
+    expect(
+      captionFor([m("found", "7K2Q9X")], {
+        mode: "put",
+        waiting: { kind: "label" },
+      }),
+    ).toBe("Found label 7K2Q9X.");
+    expect(waitCaption({ kind: "label" })).toContain("Bindex label");
+  });
+
+  it("keeps the wait's sentence while only the packet's barcode is in view, since 'tap it to look again' would send it as the label", () => {
+    const place = { kind: "place", itemName: "Wing nut M6" } as const;
+    const label = { kind: "label" } as const;
+    for (const markers of [
+      [{ ...m("found", null), after: "ok" as const }],
+      [{ ...m("found", null), held: true }],
+      [{ ...m("outside", null), after: "ok" as const }],
+      [m("square", null), m("outside", null)],
+    ]) {
+      for (const waiting of [place, label]) {
+        const caption = captionFor(markers, { mode: "put", waiting });
+        expect(caption).toBe(waitCaption(waiting));
+        expect(caption).not.toContain("tap it");
+      }
+    }
+    // A Bindex label in view still leads, and the other modes and an idle Put away are unchanged.
+    expect(
+      captionFor(
+        [{ ...m("found", null), after: "ok" }, m("square", "7K2Q9X")],
+        {
+          mode: "put",
+          waiting: label,
+        },
+      ),
+    ).not.toBe(waitCaption(label));
+    expect(
+      captionFor([{ ...m("found", null), after: "ok" }], { mode: "put" }),
+    ).toContain("was looked up");
+  });
+
+  it("uses the Look up words for a code that was looked up or is held in Put away, because a scan there only looks up", () => {
+    expect(
+      captionFor([{ ...m("found", "7K2Q9X"), after: "ok" }], { mode: "put" }),
+    ).toBe(
+      "Label 7K2Q9X was looked up. To look again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
+    );
+    expect(
+      captionFor([{ ...m("found", null), held: true }], { mode: "put" }),
+    ).toBe(
+      "That barcode counts as already seen, so it is not looked up by itself. To look it up, tap it, or take it out of the picture for 4 seconds and bring it back.",
+    );
   });
 
   it("says the camera is starting, or that a lookup is running, before anything else", () => {

@@ -10,6 +10,7 @@ import {
 } from "@/components/scan/geometry";
 import { REPEAT_WINDOW_MS } from "@/components/scan/repeat-filter";
 import { classify, pickCandidates } from "@/components/scan/sighting";
+import { isGtin } from "@/lib/barcode";
 import { CODE_PATTERN } from "@/lib/codes";
 
 /**
@@ -24,7 +25,13 @@ import { CODE_PATTERN } from "@/lib/codes";
 const dir = join(__dirname, "../e2e/fixtures");
 
 type Entry = {
+  /** A label's short code, or (with a `format`) the text the bars carry. */
   code: string;
+  /** A product barcode drawn with zxing-wasm's writer, not a label's QR code. */
+  format?: "ean13" | "ean8" | "upca" | "code128";
+  /** With a `format`: the symbol with its quiet zones, in clip pixels. */
+  width?: number;
+  height?: number;
   cx: number;
   cy: number;
   /** Seconds in which the code is drawn (a scene that changes over time). */
@@ -86,19 +93,45 @@ function pictureOf(name: string) {
   };
 }
 
+/**
+ * How far a symbol reaches from its centre, in clip pixels, quiet zones not
+ * counted: a QR code is `modules x scale` square; a product barcode carries its
+ * own size (its quiet zones are 9 modules of 3 px each side).
+ */
+function halfSize(entry: Entry): { x: number; y: number } {
+  if (entry.format) {
+    const quiet = 9 * 3;
+    return {
+      x: ((entry.width ?? 0) - 2 * quiet) / 2,
+      y: ((entry.height ?? 0) - 0) / 2,
+    };
+  }
+  const half = (file.modules * file.scale) / 2;
+  return { x: half, y: half };
+}
+
+/** The extent of a symbol with its quiet zones, in clip pixels. */
+function extentOf(entry: Entry): { width: number; height: number } {
+  if (entry.format) {
+    return { width: entry.width ?? 0, height: entry.height ?? 0 };
+  }
+  const side = (file.modules + 2 * file.quietModules) * file.scale;
+  return { width: side, height: side };
+}
+
 /** The four corners of a code's symbol, in clip pixels, mapped to the view as the page maps them. */
 function onView(
   name: string,
-  entry: { cx: number; cy: number },
+  entry: Entry,
   view: Size,
 ): { value: string; points: Point[] } {
   const { video, cutX, cutY } = pictureOf(name);
-  const half = (file.modules * file.scale) / 2;
+  const half = halfSize(entry);
   const corners = [
-    { x: entry.cx - half, y: entry.cy - half },
-    { x: entry.cx + half, y: entry.cy - half },
-    { x: entry.cx + half, y: entry.cy + half },
-    { x: entry.cx - half, y: entry.cy + half },
+    { x: entry.cx - half.x, y: entry.cy - half.y },
+    { x: entry.cx + half.x, y: entry.cy - half.y },
+    { x: entry.cx + half.x, y: entry.cy + half.y },
+    { x: entry.cx - half.x, y: entry.cy + half.y },
   ];
   return {
     value: "",
@@ -114,7 +147,10 @@ function sight(sceneName: string, size: keyof typeof views) {
   return classify(
     scene.codes.map((entry) => ({
       ...onView(sceneName, entry, view),
-      value: `HTTPS://BINDEX.EXAMPLE.COM/I/${entry.code}`,
+      // A label's QR code carries its address; a product barcode carries its own number.
+      value: entry.format
+        ? entry.code
+        : `HTTPS://BINDEX.EXAMPLE.COM/I/${entry.code}`,
     })),
     scanSquare(view),
   );
@@ -134,8 +170,17 @@ describe("the scenes of the live-scanner specs", () => {
       ...Object.values(file.photos),
     ]) {
       expect(existsSync(join(dir, item.file)), item.file).toBe(true);
-      for (const entry of item.codes) {
-        expect(entry.code, entry.code).toMatch(CODE_PATTERN);
+      for (const entry of item.codes as Entry[]) {
+        if (entry.format) {
+          // A product barcode: the text the bars carry is a valid GTIN, and it has its own size.
+          expect(entry.format, entry.code).toBe("ean13");
+          expect(isGtin(entry.code), entry.code).toBe(true);
+          expect(entry.code, entry.code).toMatch(/^\d{13}$/);
+          expect(entry.width, entry.code).toBe((95 + 2 * 9) * 3);
+          expect(entry.height, entry.code).toBeGreaterThan(0);
+        } else {
+          expect(entry.code, entry.code).toMatch(CODE_PATTERN);
+        }
         codes.push(entry.code);
       }
     }
@@ -143,15 +188,15 @@ describe("the scenes of the live-scanner specs", () => {
   });
 
   it("draw every symbol, quiet zone included, inside the frame and clear of its neighbours", () => {
-    const side = (file.modules + 2 * file.quietModules) * file.scale;
     for (const [name, scene] of Object.entries(file.scenes)) {
       const { frame } = pictureOf(name);
       for (const entry of scene.codes) {
+        const { width, height } = extentOf(entry);
         for (const place of placesOf(entry)) {
-          expect(place.x - side / 2, name).toBeGreaterThanOrEqual(0);
-          expect(place.x + side / 2, name).toBeLessThanOrEqual(frame.width);
-          expect(place.y - side / 2, name).toBeGreaterThanOrEqual(0);
-          expect(place.y + side / 2, name).toBeLessThanOrEqual(frame.height);
+          expect(place.x - width / 2, name).toBeGreaterThanOrEqual(0);
+          expect(place.x + width / 2, name).toBeLessThanOrEqual(frame.width);
+          expect(place.y - height / 2, name).toBeGreaterThanOrEqual(0);
+          expect(place.y + height / 2, name).toBeLessThanOrEqual(frame.height);
         }
       }
       for (const [index, a] of scene.codes.entries()) {
@@ -171,18 +216,18 @@ describe("the scenes of the live-scanner specs", () => {
       const { video, cutX, cutY } = pictureOf(name);
       const crop = liveCrop(video, views.phone);
       if (!crop) throw new Error("no crop");
-      const half = (file.modules * file.scale) / 2;
       for (const entry of scene.codes) {
+        const half = halfSize(entry);
         for (const place of placesOf(entry)) {
           const x = place.x - cutX;
           const y = place.y - cutY;
           // Decoded: the whole symbol is inside the region read (the part of the picture on the screen).
-          expect(x - half, name).toBeGreaterThanOrEqual(crop.region.left);
-          expect(x + half, name).toBeLessThanOrEqual(
+          expect(x - half.x, name).toBeGreaterThanOrEqual(crop.region.left);
+          expect(x + half.x, name).toBeLessThanOrEqual(
             crop.region.left + crop.region.width,
           );
-          expect(y - half, name).toBeGreaterThanOrEqual(crop.region.top);
-          expect(y + half, name).toBeLessThanOrEqual(
+          expect(y - half.y, name).toBeGreaterThanOrEqual(crop.region.top);
+          expect(y + half.y, name).toBeLessThanOrEqual(
             crop.region.top + crop.region.height,
           );
           // Shown: on the phone's box.
@@ -308,6 +353,16 @@ describe("the scenes of the live-scanner specs", () => {
           const sighting = sight(name, size);
           expect(sighting.candidates, name).toHaveLength(1);
         }
+      });
+
+      it("barcode: the one product barcode is in the square, so it is the one candidate", () => {
+        const sighting = sight("barcode", size);
+        expect(sighting.placed.map((code) => code.inSquare)).toEqual([true]);
+        expect(sighting.candidates.map((code) => code.key)).toEqual([
+          "5012345678900",
+        ]);
+        // It is not a Bindex label: its key is its own text.
+        expect(sighting.candidates[0]?.label).toBeNull();
       });
 
       it("flicker: both labels are in the square, so the first is never alone unless the second has been gone", () => {

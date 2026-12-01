@@ -35,6 +35,14 @@ type ButtonOwnProps = {
   busyLabel?: string;
   /** Stretch to the container width. */
   block?: boolean;
+  /**
+   * Lets the words take more than one line, for a label that holds a name the
+   * owner chose (a long place): the height is at least the size's, never less,
+   * and a word longer than the button breaks instead of leaving it. A ghost
+   * (link-style) button's words start at the left, as the text around it does;
+   * any other variant's wrapped words stay centred.
+   */
+  wrap?: boolean;
 };
 
 export type ButtonProps = ButtonOwnProps &
@@ -75,6 +83,7 @@ export function Button(props: ButtonProps) {
     held = false,
     busyLabel,
     block = false,
+    wrap = false,
     className,
     children,
     ...rest
@@ -85,9 +94,30 @@ export function Button(props: ButtonProps) {
   const waits = busy || held;
   const holdsFocus = waits && !rest.disabled && !isLink;
   const disabled = Boolean(rest.disabled) || (waits && isLink);
+  const startAligned =
+    wrap && (variant === "ghost" || variant === "danger-ghost");
   const classes = cx(
-    "type-button inline-flex min-w-11 flex-none items-center justify-center gap-2 whitespace-nowrap rounded-md border",
-    size === "xl" ? "h-20 px-5" : size === "lg" ? "h-13 px-5" : "h-11 px-4",
+    // A wrapped link-style button's words and icon sit at the left (justify-start); every other button is centred, in the order it always was.
+    startAligned
+      ? "type-button inline-flex min-w-11 flex-none items-center justify-start gap-2"
+      : "type-button inline-flex min-w-11 flex-none items-center justify-center gap-2",
+    wrap
+      ? startAligned
+        ? "max-w-full break-words py-2 text-left whitespace-normal"
+        : "max-w-full break-words py-2 text-center whitespace-normal"
+      : "whitespace-nowrap",
+    "rounded-md border",
+    wrap
+      ? size === "xl"
+        ? "min-h-20 px-5"
+        : size === "lg"
+          ? "min-h-13 px-5"
+          : "min-h-11 px-4"
+      : size === "xl"
+        ? "h-20 px-5"
+        : size === "lg"
+          ? "h-13 px-5"
+          : "h-11 px-4",
     VARIANT[variant],
     DISABLED,
     block && "w-full",

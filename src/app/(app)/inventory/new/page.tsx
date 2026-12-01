@@ -1,7 +1,11 @@
 import type { Metadata, Route } from "next";
 import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
-import { addHref } from "@/components/intake/place-links";
+import {
+  addHref,
+  backTarget,
+  carryFromParams,
+} from "@/components/intake/place-links";
 import { emptyForm } from "@/components/inventory/form-defaults";
 import { ItemForm } from "@/components/inventory/item-form";
 import { PageBody, PageHeader } from "@/components/page-header";
@@ -53,6 +57,8 @@ async function NewItem({
   const one = (value: string | string[] | undefined) =>
     (Array.isArray(value) ? value[0] : value) ?? "";
   const kind = one(params.kind) === "tool" ? "tool" : "part";
+  // From Put away's "Add it to Bindex": the packet's barcode, checked, and that Back goes to the scanner.
+  const carry = carryFromParams(params.barcode, params.back);
   const db = getDb();
   const [tree, resolved] = await Promise.all([
     getTree(db),
@@ -76,7 +82,11 @@ async function NewItem({
       : undefined;
   // Opened from a place's page: Back and Cancel return there.
   const fromPlace = resolved?.type === "location" ? resolved.code : undefined;
-  const back = fromPlace ? `/places/${fromPlace}` : "/inventory";
+  const back = backTarget(
+    carry,
+    fromPlace ? `/places/${fromPlace}` : "/inventory",
+  );
+  if (carry.barcode) defaults.barcode = carry.barcode;
   return (
     <Shell
       back={back}
@@ -87,10 +97,13 @@ async function NewItem({
             <p className="type-small m-0 mb-4">
               <Link
                 href={
-                  addHref({
-                    id: resolved.locationId,
-                    code: resolved.code,
-                  }) as Route
+                  addHref(
+                    {
+                      id: resolved.locationId,
+                      code: resolved.code,
+                    },
+                    carry,
+                  ) as Route
                 }
                 className="-ml-1 inline-flex min-h-11 items-center px-1 text-accent underline underline-offset-4"
               >
@@ -112,6 +125,7 @@ async function NewItem({
             cancelHref={back}
             fromPlace={fromPlace}
             fromLoose={fromLoose ?? undefined}
+            back={carry.back ?? undefined}
           />
         </>
       }

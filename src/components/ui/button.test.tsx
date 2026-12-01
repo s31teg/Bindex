@@ -31,6 +31,59 @@ describe("Button", () => {
     expect(html).not.toContain("h-11");
   });
 
+  it("keeps its words on one line and its height fixed unless it is told to wrap", () => {
+    const html = render(<Button size="lg">Add 20 to Box 01 / B2</Button>);
+    expect(html).toContain("whitespace-nowrap");
+    expect(html).not.toContain("min-h-13");
+    expect(html).not.toContain("whitespace-normal");
+  });
+
+  it("wraps its words when it holds a name the owner chose: the height is at least the size's, never less", () => {
+    const lg = render(
+      <Button size="lg" wrap>
+        Add 1 to a very long name
+      </Button>,
+    );
+    expect(lg).toContain("min-h-13");
+    expect(lg).toContain("whitespace-normal");
+    expect(lg).toContain("break-words");
+    expect(lg).toContain("max-w-full");
+    expect(lg).not.toMatch(/ h-13 /);
+    expect(lg).not.toContain("whitespace-nowrap");
+    const md = render(<Button wrap>Open a very long name</Button>);
+    expect(md).toContain("min-h-11");
+    expect(md).not.toMatch(/ h-11 /);
+  });
+
+  it("wrapped link-style buttons start their words at the left; a wrapped primary or secondary stays centred; an unwrapped one is as before", () => {
+    for (const variant of ["ghost", "danger-ghost"] as const) {
+      const html = render(
+        <Button variant={variant} wrap href="/places/x">
+          Open a very long name
+        </Button>,
+      );
+      expect(html).toContain("justify-start");
+      expect(html).toContain("text-left");
+      expect(html).not.toContain("text-center");
+      expect(html).not.toContain("justify-center");
+    }
+    for (const variant of ["primary", "secondary", "danger"] as const) {
+      const html = render(
+        <Button variant={variant} wrap>
+          Add 20 to a very long name
+        </Button>,
+      );
+      expect(html).toContain("justify-center");
+      expect(html).toContain("text-center");
+      expect(html).not.toContain("justify-start");
+      expect(html).not.toContain("text-left");
+    }
+    const plain = render(<Button variant="ghost">Skip</Button>);
+    expect(plain).toContain("justify-center");
+    expect(plain).not.toContain("justify-start");
+    expect(plain).not.toContain("text-left");
+  });
+
   it("names its size in data-size, for the end-to-end height check", () => {
     expect(render(<Button>Skip</Button>)).toContain('data-size="md"');
     expect(render(<Button size="lg">Skip</Button>)).toContain('data-size="lg"');

@@ -25,6 +25,8 @@ export const FORM_FIELDS = [
   "productName",
   "productCode",
   "packQty",
+  /** From Put away's "Add it to Bindex": the packet's barcode, remembered for the new item when it is saved. */
+  "barcode",
 ] as const;
 export type FormField = (typeof FORM_FIELDS)[number];
 

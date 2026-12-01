@@ -13,6 +13,28 @@ function counter() {
   return () => `key-${++n}`;
 }
 
+describe("createTakeKeys: one set of keys for one sheet", () => {
+  it("never shares a pending key between two sets, so a new packet's Add is a new press", () => {
+    // Put away makes a set for every sheet it opens (put-away-sheet.tsx): the key of an Add whose answer was lost
+    // belongs to that sheet. Were the set shared, the next packet of the same item, place and amount would reuse the
+    // key, the server would answer the first movement and write nothing, and a real delivery would go uncounted.
+    const subject = "item.place.10";
+    const mint = counter();
+    const first = createTakeKeys(mint);
+    const second = createTakeKeys(mint);
+    const lost = first.keyFor(subject, 0);
+    first.settle(subject, "unknown", 10);
+    expect(first.keyFor(subject, 1_000)).toBe(lost);
+    expect(second.keyFor(subject, 2_000)).not.toBe(lost);
+  });
+
+  it("mints a different key on every call", async () => {
+    const { newKey } = await import("./take-keys");
+    expect(newKey()).not.toBe(newKey());
+    expect(newKey()).toMatch(/^[0-9a-z]+-[0-9a-f]{12}$/);
+  });
+});
+
 describe("createTakeKeys: nothing is taken twice", () => {
   it("reuses the key of a take whose outcome is unknown, for a limited time", () => {
     const keys = createTakeKeys(counter());

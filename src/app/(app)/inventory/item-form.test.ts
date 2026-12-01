@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { emptyForm } from "@/components/inventory/form-defaults";
 import { type FormValues, readForm } from "@/components/inventory/form-state";
 import { runAction } from "@/server/actions";
+import { items } from "@/server/db/schema";
+import { listBarcodes } from "@/server/services/barcodes";
 import { getItem } from "@/server/services/items";
 import {
   getLooseContents,
@@ -211,6 +213,72 @@ describe("createItemHandler", () => {
     expect(await t.db.$count((await import("@/server/db/schema")).items)).toBe(
       before,
     );
+  });
+});
+
+describe("createItemHandler from Put away (a carried barcode)", () => {
+  it("remembers the hidden barcode for the new item with source scan, in the same save", async () => {
+    const box = await place();
+    const result = await save(
+      form({
+        locationId: box.id,
+        quantity: "5",
+        barcode: " 5 012345 678924 ",
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const rows = await listBarcodes(t.db, result.data.id);
+    expect(rows.map((r) => [r.text, r.source])).toEqual([
+      ["5012345678924", "scan"],
+    ]);
+  });
+
+  it("keeps the barcode out of an item made with none", async () => {
+    const result = await save(form({ barcode: "" }));
+    expect(result.ok && (await listBarcodes(t.db, result.data.id))).toEqual([]);
+  });
+
+  it("answers a refused barcode as the form's own error, in the sentence, and makes no item", async () => {
+    const before = (await t.db.select().from(items)).length;
+    const words = await save(form({ barcode: "heat insert" }));
+    expect(words).toMatchObject({
+      ok: false,
+      error: {
+        fields: {
+          barcode:
+            "That reads as words, not a barcode. Type the digits under the bars, or scan them.",
+        },
+      },
+    });
+    const label = await save(form({ barcode: "7K2Q9X" }));
+    expect(label).toMatchObject({
+      ok: false,
+      error: { fields: { barcode: expect.stringContaining("Bindex code") } },
+    });
+    expect((await t.db.select().from(items)).length).toBe(before);
+  });
+
+  it("reads the hidden field a browser posts", () => {
+    const data = new FormData();
+    data.set("kind", "part");
+    data.set("name", "Hex nut");
+    data.set("barcode", "5012345678924");
+    expect(readForm(data).barcode).toBe("5012345678924");
+    expect(itemFormSchema.parse(readForm(data)).barcode).toBe("5012345678924");
+    expect(emptyForm("part").barcode).toBe("");
+  });
+
+  it("is not remembered by an edit", async () => {
+    const created = await save(form());
+    if (!created.ok) throw new Error("not created");
+    await runAction(
+      itemFormSchema,
+      { ...form({ barcode: "5012345678924" }), itemId: created.data.id },
+      updateItemHandler,
+      signedIn(),
+    );
+    expect(await listBarcodes(t.db, created.data.id)).toEqual([]);
   });
 });
 

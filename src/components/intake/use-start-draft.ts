@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createDraft } from "@/app/(app)/add/actions";
 import { holdFiles } from "./pending-files";
-import type { PlaceRef } from "./place-links";
+import type { CarryRef, PlaceRef } from "./place-links";
 import { createStartGuard, startDraft } from "./start-draft";
 
 /**
@@ -26,7 +26,7 @@ import { createStartGuard, startDraft } from "./start-draft";
  */
 export function useStartDraft(
   place?: PlaceRef | null,
-  options: { onHidden?: () => void } = {},
+  options: { onHidden?: () => void; carry?: CarryRef | null } = {},
 ) {
   const router = useRouter();
   const picked = useRef<File[]>([]);
@@ -37,6 +37,8 @@ export function useStartDraft(
   const [error, setError] = useState<string | null>(null);
   const placeId = place?.id;
   const placeCode = place?.code;
+  const carryBarcode = options.carry?.barcode ?? null;
+  const carryBack = options.carry?.back ?? null;
 
   useLayoutEffect(() => {
     const rest = () => {
@@ -72,9 +74,10 @@ export function useStartDraft(
         },
         files,
         place,
+        { barcode: carryBarcode, back: carryBack },
       );
     },
-    [router, placeId, placeCode],
+    [router, placeId, placeCode, carryBarcode, carryBack],
   );
 
   /**

@@ -6,10 +6,12 @@ const photo = (name = "bag.jpg") =>
 
 function deps(overrides: Partial<StartDeps> = {}) {
   const calls = {
-    createDraft: vi.fn(async (_input: { locationId?: string }) => ({
-      ok: true as const,
-      data: { id: "d1" },
-    })),
+    createDraft: vi.fn(
+      async (_input: { locationId?: string; barcode?: string }) => ({
+        ok: true as const,
+        data: { id: "d1" },
+      }),
+    ),
     hold: vi.fn(),
     go: vi.fn(),
     busy: vi.fn(),
@@ -73,6 +75,33 @@ describe("starting a draft", () => {
     expect(calls.go).toHaveBeenCalledWith("/add/d1?place=7K2Q9X");
     expect(calls.started).toHaveBeenCalledTimes(1);
     expect(calls.busy).toHaveBeenCalledWith(true);
+  });
+
+  it("carries the barcode from Put away into the draft and keeps back=scan in its address", async () => {
+    const { calls, deps: d } = deps();
+    const made = await startDraft(
+      createStartGuard(),
+      d,
+      [photo()],
+      { id: "p1", code: "7K2Q9X" },
+      { barcode: "5012345678924", back: "scan" },
+    );
+    expect(made).toBe("started");
+    expect(calls.createDraft).toHaveBeenCalledExactlyOnceWith({
+      locationId: "p1",
+      barcode: "5012345678924",
+    });
+    expect(calls.go).toHaveBeenCalledWith("/add/d1?place=7K2Q9X&back=scan");
+  });
+
+  it("sends no barcode when none was carried", async () => {
+    const { calls, deps: d } = deps();
+    await startDraft(createStartGuard(), d, [photo()], null, {
+      barcode: null,
+      back: null,
+    });
+    expect(calls.createDraft).toHaveBeenCalledExactlyOnceWith({});
+    expect(calls.go).toHaveBeenCalledWith("/add/d1");
   });
 
   it("makes a draft with no place when there is none", async () => {

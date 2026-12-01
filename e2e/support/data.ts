@@ -1,3 +1,4 @@
+import { createBarcodeMaker } from "../../test/helpers/barcodes";
 import type { Api } from "./test";
 
 /**
@@ -102,4 +103,42 @@ export async function ensurePrinter(api: Api, port: number): Promise<void> {
     });
   }
   await api.post(`/api/v1/printers/${printer.id}/install-formats`, {});
+}
+
+// --- Barcodes ----------------------------------------------------------------------------------------
+
+/**
+ * Made-up barcodes with a correct check digit, new for every call and never the
+ * contract's own numbers (test/helpers/barcodes.ts holds the rule, and
+ * test/barcode-maker.test.ts holds it to Bindex's own reading of a retail number).
+ */
+const barcodes = createBarcodeMaker();
+
+/** A made-up EAN-13 for one test to remember. */
+export const ean13 = (): string => barcodes.ean13();
+
+/** A made-up UPC-A (its 13-digit camera form is "0" and the number: one barcode). */
+export const upcA = (): string => barcodes.upcA();
+
+/** Remembers a barcode for an item through the API (source `api`). */
+export async function rememberBarcode(
+  api: Api,
+  item: { id: string },
+  text: string,
+): Promise<{ id: string; text: string; key: string }> {
+  const { barcode } = await api.post<{
+    barcode: { id: string; text: string; key: string };
+  }>(`/api/v1/items/${item.id}/barcodes`, { text });
+  return barcode;
+}
+
+/** The barcodes an item carries now, oldest first. */
+export async function barcodesOf(
+  api: Api,
+  item: { id: string },
+): Promise<{ id: string; text: string; source: string }[]> {
+  const { barcodes } = await api.get<{
+    barcodes: { id: string; text: string; source: string }[];
+  }>(`/api/v1/items/${item.id}/barcodes`);
+  return barcodes;
 }

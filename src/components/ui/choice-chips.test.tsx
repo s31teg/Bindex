@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ChoiceChips } from "./choice-chips";
+import { SegmentedControl } from "./segmented-control";
 
 const items = [
   { value: "all", label: "All sizes", href: "/inventory" },
@@ -24,6 +25,69 @@ const render = (value: string) =>
   renderToStaticMarkup(
     <ChoiceChips label="Size" value={value} items={items} />,
   );
+
+describe("ChoiceChips with a label wider than the row", () => {
+  const long = "Upper shelf above the long bench beside the window";
+  const html = renderToStaticMarkup(
+    <ChoiceChips
+      label="Where it goes"
+      value="a"
+      onChange={() => {}}
+      items={[
+        { value: "a", label: long, detail: "40", detailLabel: "40" },
+        { value: "b", label: "Box 01 / B2", detail: "132", detailLabel: "132" },
+        { value: "other", label: "Another place\u2026" },
+      ]}
+    />,
+  );
+
+  it("is never wider than its row, and cuts the label with an ellipsis, not the quantity", () => {
+    expect(html).toContain("max-w-full");
+    // The label is the cut part; the quantity beside it stays whole.
+    expect(html).toMatch(
+      new RegExp(`<span class="min-w-0 truncate">${long}</span>`),
+    );
+    expect(html).toMatch(/<span[^>]*class="type-small [^"]*"[^>]*>40</);
+    // A chip with no quantity is cut the same way.
+    expect(html).toMatch(
+      /<span class="min-w-0 truncate">Another place\u2026<\/span>/,
+    );
+  });
+
+  it("shrinks the path far faster than the own name, and lets a long own name be cut too (S2)", () => {
+    const own = "Upper shelf above the long bench beside the window";
+    const long = renderToStaticMarkup(
+      <ChoiceChips
+        label="Where it goes"
+        value="a"
+        onChange={() => {}}
+        items={[
+          {
+            value: "a",
+            label: `Shop / ${own}`,
+            keep: ` / ${own}`,
+            detail: "132",
+            detailLabel: "132",
+          },
+        ]}
+      />,
+    );
+    // Both parts may shrink to nothing and both truncate; the own name has the default factor of 1 (a factor below
+    // 1 would never cut it), the path a factor so large that it gives way first.
+    expect(long).toContain(
+      `<span class="min-w-0 shrink-[1000] truncate">Shop</span><span class="min-w-0 shrink truncate whitespace-pre"> / ${own}</span>`,
+    );
+    expect(long).not.toContain("shrink-[0.001]");
+    // The quantity is a sibling of the pair, not inside it, so nothing the pair does can paint over it.
+    expect(long).toMatch(
+      /<\/span><\/span><span[^>]*class="type-small [^"]*"[^>]*>132</,
+    );
+  });
+
+  it("is still named by its whole label and its quantity", () => {
+    expect(html).toContain(`aria-label="${long}, 40"`);
+  });
+});
 
 describe("ChoiceChips with a cut label", () => {
   it("is named by its whole spoken label, not the cut one shown", () => {
@@ -107,5 +171,77 @@ describe("ChoiceChips", () => {
     expect(html).toContain("lg:flex-wrap");
     expect(html).toContain("lg:overflow-visible");
     expect(html).not.toMatch(/(^|\s)flex-wrap/);
+  });
+});
+
+describe("ChoiceChips with an item that keeps the end of its label", () => {
+  const box = "Assortment box of small brass fittings";
+  const html = renderToStaticMarkup(
+    <ChoiceChips
+      label="Where it goes"
+      value="a1"
+      onChange={() => {}}
+      items={[
+        {
+          value: "a1",
+          label: `${box} / A1`,
+          keep: " / A1",
+          detail: "140",
+          detailLabel: "140",
+        },
+        {
+          value: "a2",
+          label: `${box} / A2`,
+          keep: " / A2",
+          detail: "35",
+          detailLabel: "35",
+        },
+        { value: "other", label: "Another place\u2026" },
+      ]}
+    />,
+  );
+
+  it("cuts the path with an ellipsis and never the place's own name beside it", () => {
+    for (const name of ["A1", "A2"]) {
+      expect(html).toContain(
+        `<span class="min-w-0 shrink-[1000] truncate">${box}</span><span class="min-w-0 shrink truncate whitespace-pre"> / ${name}</span>`,
+      );
+    }
+    // The quantity still sits after the label, whole.
+    expect(html).toMatch(/<span[^>]*class="type-small [^"]*"[^>]*>140</);
+  });
+
+  it("is still named by its whole label and its quantity", () => {
+    expect(html).toContain(`aria-label="${box} / A1, 140"`);
+    expect(html).toContain(`aria-label="${box} / A2, 35"`);
+  });
+
+  it("draws an item with no keep exactly as before, and ignores a keep that is not the end of the label", () => {
+    expect(html).toContain(
+      '<span class="min-w-0 truncate">Another place\u2026</span>',
+    );
+    const odd = renderToStaticMarkup(
+      <ChoiceChips
+        label="Size"
+        value="a"
+        onChange={() => {}}
+        items={[{ value: "a", label: "Upper shelf", keep: " / A1" }]}
+      />,
+    );
+    expect(odd).toContain('<span class="min-w-0 truncate">Upper shelf</span>');
+    expect(odd).not.toContain("shrink-[1000]");
+  });
+
+  it("changes nothing for a joined group, which never cuts a label", () => {
+    const joined = renderToStaticMarkup(
+      <SegmentedControl
+        label="Mode"
+        value="a"
+        onChange={() => {}}
+        items={[{ value: "a", label: "Box / A1", keep: " / A1" }]}
+      />,
+    );
+    expect(joined).not.toContain("truncate");
+    expect(joined).not.toContain("shrink-[1000]");
   });
 });

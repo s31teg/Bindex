@@ -220,6 +220,8 @@ describe("createIntake, getIntake and updateIntakeDraft", () => {
       locationId: null,
       primaryPhotoId: null,
       supplier: null,
+      barcodes: [],
+      barcodeChoices: {},
     });
     expect(await getIntake(t.db, created.id)).toEqual(created);
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { createStableText, type StableText } from "./stable-text";
 
 /**
@@ -10,7 +10,14 @@ import { createStableText, type StableText } from "./stable-text";
  * stable-text.ts), so a phone that is moving does not read out a new
  * sentence several times a second.
  */
-export function ScanCaption({ text }: { text: string }) {
+export function ScanCaption({
+  text,
+  above,
+}: {
+  text: string;
+  /** What sits over the caption in the same bottom-anchored column (a wait's Cancel), whatever height the caption has. */
+  above?: ReactNode;
+}) {
   const [announced, setAnnounced] = useState("");
   const stable = useRef<StableText | null>(null);
 
@@ -29,14 +36,17 @@ export function ScanCaption({ text }: { text: string }) {
 
   return (
     <>
-      <div
-        data-scan-caption=""
-        aria-hidden="true"
-        className="pointer-events-none absolute z-20 inset-x-3 bottom-3 m-0 flex justify-center"
-      >
-        <span className="type-small rounded-sm bg-scrim px-2 py-1 text-center text-ink">
-          {text}
-        </span>
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-col items-center gap-2">
+        {above}
+        <div
+          data-scan-caption=""
+          aria-hidden="true"
+          className="m-0 flex justify-center"
+        >
+          <span className="type-small rounded-sm bg-scrim px-2 py-1 text-center text-ink">
+            {text}
+          </span>
+        </div>
       </div>
       <output data-scan-announce="" className="sr-only">
         {announced}

@@ -6,13 +6,16 @@ import {
   createBox,
   createItem,
   createPlace,
+  ean13,
   ensurePrinter,
   type ItemMade,
+  rememberBarcode,
   tag,
 } from "./data";
 import { putDrawnPhoto, putLooseList } from "./drawn";
 import { e2eEnv } from "./env";
 import { fakePrinter } from "./printer-control";
+import { codeField, escapeSheet, withoutCamera } from "./put-away";
 import { setLargeLabels } from "./settings";
 import { type App, expect } from "./test";
 
@@ -1293,6 +1296,245 @@ export async function bagPage(run: Run): Promise<void> {
     () => page.getByRole("button", { name: "Delete", exact: true }).click(),
     "a bag's Delete confirmation",
   );
+}
+
+// -- Put away (design-spec amendment 45): M31, M32, M33 and the Barcodes card -----------------------------
+
+type PutMade = {
+  /** A part bagged in 20 (pack 20) with 132 in a compartment of the scene's box, and the barcode it carries. */
+  insert: ItemMade;
+  insertCode: string;
+  /** An item that lives nowhere yet, with its barcode, and an archived one (found by its label). */
+  nowhere: ItemMade;
+  nowhereCode: string;
+  archived: ItemMade;
+  /** Two items that carry one barcode, and the barcode. */
+  twinA: ItemMade;
+  twinB: ItemMade;
+  shared: string;
+  /** A compartment that holds one item (the place variant of M32) and its code. */
+  holder: { code: string };
+};
+
+let putMade: PutMade | undefined;
+
+/** The data of the Put away states, made once; every barcode is made for this guard. */
+async function putScene(run: Run): Promise<PutMade> {
+  if (putMade) return putMade;
+  const { app, scene } = run;
+  const id = tag();
+  const insert = await createItem(app.api, {
+    name: `Heat-set insert ${id}`,
+    spec: "M3 x 5 x 4",
+    tags: [id],
+    labelQty: 20,
+    supplier: {
+      url: `https://bindex.example.com/p/${id}`,
+      supplier: "Example shop",
+      productCode: `HS${id}`,
+      packQty: 20,
+    },
+    placement: { locationId: cell(scene.box, "C1").id, quantity: 132 },
+  });
+  const insertCode = ean13();
+  await rememberBarcode(app.api, insert, insertCode);
+  const nowhere = await createItem(app.api, {
+    name: `Wing nut ${id}`,
+    spec: "M6",
+    tags: [id],
+  });
+  const nowhereCode = ean13();
+  await rememberBarcode(app.api, nowhere, nowhereCode);
+  const archived = await createItem(app.api, {
+    name: `Old washer ${id}`,
+    spec: "M4",
+    tags: [id],
+  });
+  await app.api.post(`/api/v1/items/${archived.id}/archive`);
+  const twinA = await createItem(app.api, {
+    name: `Hex nut ${id}`,
+    spec: "M3",
+    tags: [id],
+    placement: { locationId: cell(scene.box, "C2").id, quantity: 210 },
+  });
+  const twinB = await createItem(app.api, {
+    name: `Hex nut ${id}`,
+    spec: "M4",
+    tags: [id],
+    placement: { locationId: cell(scene.box, "C3").id, quantity: 95 },
+  });
+  const shared = ean13();
+  await rememberBarcode(app.api, twinA, shared);
+  await rememberBarcode(app.api, twinB, shared);
+  const holder = cell(scene.box, "C2");
+  putMade = {
+    insert,
+    insertCode,
+    nowhere,
+    nowhereCode,
+    archived,
+    twinA,
+    twinB,
+    shared,
+    holder: { code: holder.code as string },
+  };
+  return putMade;
+}
+
+/** Types a code in the scanner's field and presses Enter; the sheet that answers is the page's top layer. */
+async function typeInScanner(page: Page, text: string): Promise<void> {
+  const field = codeField(page);
+  await field.fill(text);
+  await field.press("Enter");
+}
+
+/** Closes the Put away sheet that is open, and waits until the app has closed it. */
+async function closePutSheet(page: Page): Promise<void> {
+  await escapeSheet(page);
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(codeField(page)).toBeFocused();
+}
+
+/**
+ * 20. M31, the Put away sheet: before Add (its Print and its 52 px Add in the
+ * footer), with Another place… open, with no place (Scan where it goes and
+ * Choose a place), an archived item (Open item), and after Add with a label
+ * still wanted (Done and Print side by side). No print button is pressed.
+ */
+export async function putAway(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const made = await putScene(run);
+  await withoutCamera(page);
+  await app.visit("/scan?mode=put-away");
+  await expect(codeField(page)).toBeVisible();
+  const sheet = page.getByRole("dialog", { name: "Put away" });
+
+  await typeInScanner(page, made.insertCode);
+  await expect(sheet.locator('[data-put="add"]')).toBeVisible();
+  await rows.look(page, "Put away, before Add");
+  await sheet.getByRole("button", { name: "Another place…" }).click();
+  await expect(
+    sheet.getByRole("button", { name: "Another place: no place chosen" }),
+  ).toBeVisible();
+  await rows.look(page, "Put away, Another place… open");
+  await closePutSheet(page);
+
+  await typeInScanner(page, made.nowhereCode);
+  await expect(sheet.getByText("No place yet")).toBeVisible();
+  await rows.look(page, "Put away, no place yet");
+  await closePutSheet(page);
+
+  await typeInScanner(page, made.archived.code);
+  await expect(sheet.getByRole("link", { name: "Open item" })).toBeVisible();
+  await rows.look(page, "Put away, an archived item");
+  await closePutSheet(page);
+
+  await typeInScanner(page, made.insertCode);
+  await sheet.locator('[data-put="add"]').click();
+  await expect(sheet.getByRole("button", { name: "Done" })).toBeVisible();
+  await expect(
+    sheet.getByRole("button", { name: /^Print 1 label$/ }),
+  ).toBeVisible();
+  await rows.look(page, "Put away, after Add with a label still wanted");
+  await sheet.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+}
+
+/**
+ * 21. M32, Which item is this?: for a barcode nothing carries (Scan its Bindex
+ * label and Add it to Bindex at 52 px, Add by hand instead at 44), for a bare
+ * six-character text (the search only), and after a place's label (the rows
+ * only). M33, Which one came in?, with None of these at 52 px.
+ */
+export async function whichSheets(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const made = await putScene(run);
+  await withoutCamera(page);
+  await app.visit("/scan?mode=put-away");
+  await expect(codeField(page)).toBeVisible();
+  const which = page.getByRole("dialog", { name: "Which item is this?" });
+  const one = page.getByRole("dialog", { name: "Which one came in?" });
+
+  await typeInScanner(page, ean13());
+  await expect(
+    which.getByRole("button", { name: "Scan its Bindex label" }),
+  ).toBeVisible();
+  await rows.look(page, "Which item is this?");
+  // The wait for a label: a Cancel above the typed field, and the sheet's place variant after a place's label.
+  await which.getByRole("button", { name: "Scan its Bindex label" }).click();
+  await expect(
+    page.getByRole("button", { name: "Cancel scanning a label" }),
+  ).toBeVisible();
+  await rows.look(page, "waiting for an item's label");
+  await typeInScanner(page, made.holder.code);
+  await expect(which.getByText(/holds \d+ items?\./)).toBeVisible();
+  await rows.look(page, "Which item is this? after a place's label");
+  await closePutSheet(page);
+
+  await typeInScanner(page, "123456");
+  await expect(
+    which.getByText(/^No Bindex label has the code 123456/),
+  ).toBeVisible();
+  await rows.look(
+    page,
+    "Which item is this? for a text that cannot be remembered",
+  );
+  await closePutSheet(page);
+
+  await typeInScanner(page, made.shared);
+  await expect(
+    one.getByRole("button", { name: "None of these" }),
+  ).toBeVisible();
+  await rows.look(page, "Which one came in?");
+  await closePutSheet(page);
+}
+
+/**
+ * 22. The Barcodes card (design-spec amendment 45) on the item page and, from
+ * 1024 px, in Inventory's docked panel: at rest, with the field open and a
+ * refusal under it (Remove, Add a barcode, Cancel and Add at 44 px).
+ */
+export async function itemBarcodes(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const made = await putScene(run);
+  const card = () =>
+    page
+      .locator("section", {
+        has: page.getByRole("heading", { name: "Barcodes", level: 2 }),
+      })
+      .locator("visible=true");
+  const exercise = async (where: string) => {
+    await expect(
+      card().getByText(made.insertCode, { exact: true }),
+    ).toBeVisible();
+    await rows.look(page, `${where}: the Barcodes card at rest`);
+    await card().getByRole("button", { name: "Add a barcode" }).click();
+    const field = card().getByLabel("Barcode", { exact: true });
+    await expect(field).toBeFocused();
+    await rows.look(page, `${where}: Add a barcode open`);
+    await field.fill("7K2Q9X");
+    await field.press("Enter");
+    await expect(
+      card()
+        .getByRole("alert")
+        .filter({ hasText: /^That reads as a Bindex code/ }),
+    ).toBeVisible();
+    await rows.look(page, `${where}: a refusal under the field`);
+    await card().getByRole("button", { name: "Cancel" }).click();
+  };
+  await app.visit(`/i/${made.insert.code}`);
+  await exercise("the item page");
+  // The shared barcode's rows say "Also on": an item page with a link inside the card.
+  await app.visit(`/i/${made.twinA.code}`);
+  await expect(card().getByRole("link", { name: /Hex nut/ })).toBeVisible();
+  await rows.look(page, "the item page: a barcode another item carries");
+  if ((page.viewportSize()?.width ?? 0) >= 1024) {
+    await app.visit(`/inventory?item=${made.insert.code}`);
+    await exercise("the inventory panel");
+  }
 }
 
 export { ButtonRows };

@@ -14,6 +14,7 @@ import {
   emptySplit,
   gridPage,
   inventoryPanel,
+  itemBarcodes,
   itemMenu,
   itemPage,
   looseCard,
@@ -23,11 +24,13 @@ import {
   placeSheets,
   printerPage,
   printerRemoveAndDelete,
+  putAway,
   runDrawer,
   scanTyped,
   severalPrinters,
   storageBox,
   wayForwardScreens,
+  whichSheets,
 } from "./support/button-rows-states";
 import { expect, test } from "./support/test";
 
@@ -96,6 +99,12 @@ const groups = [
     storageBox,
   ],
   ["a bag's page: Take photo, its label sheet, Edit and Delete", bagPage],
+  [
+    "Put away: the sheet before Add, Another place, no place, archived and after Add",
+    putAway,
+  ],
+  ["Put away: Which item is this? and Which one came in?", whichSheets],
+  ["the Barcodes card: at rest, the field open and a refusal", itemBarcodes],
 ] as const;
 
 for (const [name, states] of groups as readonly Group[]) {

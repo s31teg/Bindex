@@ -18,6 +18,7 @@ import {
   intakes,
   items,
   labelPrintJobs,
+  photos,
   stockMovements,
 } from "@/server/db/schema";
 import { resetEnvCache } from "@/server/env";
@@ -27,6 +28,7 @@ import {
   ValidationError,
 } from "@/server/errors";
 import { setLargeLabels, setRoll } from "@/server/printing/rolls";
+import { listBarcodes } from "@/server/services/barcodes";
 import { getCodeFor } from "@/server/services/codes";
 import {
   createIntake,
@@ -196,8 +198,53 @@ describe("createDraftHandler", () => {
     }
   });
 
+  it("carries a barcode from Put away in the draft, as it is kept", async () => {
+    const { id } = await createDraftHandler(
+      { barcode: " 5 012345 678924 " },
+      context(),
+    );
+    const view = await getIntake(t.db, id);
+    expect(view.draft.barcodes).toEqual(["5012345678924"]);
+    expect(view.draft.barcodeChoices).toEqual({});
+  });
+
+  it("ignores a barcode that is refused, as an unknown place is ignored", async () => {
+    for (const barcode of [
+      "7K2Q9X",
+      "heat insert",
+      "https://bindex.example.com/p",
+      "ab",
+      "",
+      null,
+      undefined,
+    ]) {
+      const { id } = await createDraftHandler({ barcode }, context());
+      expect((await getIntake(t.db, id)).draft.barcodes).toEqual([]);
+    }
+  });
+
+  it("takes the place and the barcode together", async () => {
+    const place = await makeLocation(t.db, { kind: "shelf", name: "Shelf B" });
+    const { id } = await createDraftHandler(
+      { locationId: place.id, barcode: "5012345678924" },
+      context(),
+    );
+    const view = await getIntake(t.db, id);
+    expect(view.draft).toMatchObject({
+      locationId: place.id,
+      barcodes: ["5012345678924"],
+    });
+  });
+
   it("is validated like every action: a place that is not an id is refused", async () => {
     expect(createDraftSchema.safeParse({}).success).toBe(true);
+    expect(
+      createDraftSchema.safeParse({ barcode: "5012345678924" }).success,
+    ).toBe(true);
+    expect(createDraftSchema.safeParse({ barcode: 7 }).success).toBe(false);
+    expect(
+      createDraftSchema.safeParse({ barcode: "5".repeat(201) }).success,
+    ).toBe(false);
     expect(createDraftSchema.safeParse({ locationId: null }).success).toBe(
       true,
     );
@@ -806,6 +853,69 @@ describe("saveHandler", () => {
       .from(intakes)
       .where(eq(intakes.id, draft.id));
     expect(intake?.status).toBe("done");
+  });
+
+  it("remembers the carried barcode with source scan and a retail number read from a photo with source photo", async () => {
+    const place = await makeLocation(t.db, { kind: "box", name: "Box 07" });
+    const { id } = await createDraftHandler(
+      { locationId: place.id, barcode: "5012345678924" },
+      context(),
+    );
+    await updateIntakeDraft(t.db, id, {
+      name: "Hex nut",
+      spec: "M4",
+      quantity: 5,
+    });
+    const stored = await addPhoto(id);
+    await t.db
+      .update(photos)
+      .set({
+        decoded: [
+          { format: "EAN_13", text: "5012345678917" },
+          { format: "CODE_128", text: "BX-4417-M3" },
+        ],
+      })
+      .where(eq(photos.id, stored.id));
+    const result = await saveHandler(
+      saveSchema.parse({ id, print: false }),
+      context(),
+    );
+    const rows = await listBarcodes(t.db, result.itemId);
+    // The carried barcode is "scan" (the Add screen's save), a photo's retail number "photo",
+    // and the unticked Code 128 is not remembered.
+    expect(rows.map((r) => [r.text, r.source]).sort()).toEqual([
+      ["5012345678917", "photo"],
+      ["5012345678924", "scan"],
+    ]);
+  });
+
+  it("remembers what the screen's ticks say: a tick sent with the save wins over the last autosave", async () => {
+    const { draft } = await readyDraft();
+    const stored = await addPhoto(draft.id);
+    await t.db
+      .update(photos)
+      .set({
+        decoded: [
+          { format: "EAN_13", text: "5012345678900" },
+          { format: "CODE_128", text: "BX-4417-M3" },
+        ],
+      })
+      .where(eq(photos.id, stored.id));
+    const result = await saveHandler(
+      saveSchema.parse({
+        id: draft.id,
+        print: false,
+        // The retail number unticked, the shop's code ticked, written in any form.
+        fields: {
+          barcodeChoices: { "5012345678900": false, "bx-4417-m3": true },
+        },
+      }),
+      context(),
+    );
+    const rows = await listBarcodes(t.db, result.itemId);
+    expect(rows.map((r) => [r.text, r.source])).toEqual([
+      ["BX-4417-M3", "photo"],
+    ]);
   });
 
   it("takes the form as sent, so a save never depends on the last autosave", async () => {

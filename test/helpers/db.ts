@@ -177,6 +177,20 @@ export function setupTestDb(options: { checkDrift?: boolean } = {}): {
   };
 }
 
+/**
+ * Opens every connection of the pool before a race is sent. A pool that opens
+ * connections one at a time lets the second of two calls sent together wait
+ * for a new connection while the first commits, so the two never overlap and
+ * a missing row lock goes unseen. With all four open, calls sent together
+ * really run together. PGlite is one connection and needs nothing.
+ */
+export async function warmPool(db: Database): Promise<void> {
+  if (!process.env.TEST_DATABASE_URL?.trim()) return;
+  await Promise.all(
+    [1, 2, 3, 4].map(() => db.execute(sql`select pg_sleep(0.05)`)),
+  );
+}
+
 /** Rows of a raw `db.execute()` result, whichever driver produced it. */
 export function rowsOf<T = Record<string, unknown>>(result: unknown): T[] {
   if (Array.isArray(result)) return result as T[];

@@ -65,6 +65,7 @@ const CAMERA_SPECS = [
   "**/41-scan-flicker.spec.ts",
   "**/42-scan-slide.spec.ts",
   "**/43-scan-portrait.spec.ts",
+  "**/98-scan-barcode.spec.ts",
 ];
 
 export default defineConfig({
@@ -110,11 +111,19 @@ export default defineConfig({
     // The live scanner, with a file playing the camera. Their own projects so
     // the other specs keep running without a camera (flow 10 needs the "no
     // camera" screen). Scene (a), one label in the middle, is flow 17; scenes
-    // (b) to (g) are flows 27 to 29 (see their headers).
+    // (b) to (g) are flows 27 to 29 (see their headers); the barcode scene is flow 98.
     cameraProject({
       name: "scan-camera",
       match: "**/17-scan-camera.spec.ts",
       clip: "scan-label.mjpeg",
+      size: "phone",
+    }),
+    // One product barcode (an EAN-13, not a label) in the square: Put away reads it (flow 98).
+    cameraProject({
+      name: "scan-barcode",
+      match: "**/98-scan-barcode.spec.ts",
+      clip: "scan-barcode.mjpeg",
+      scene: "barcode",
       size: "phone",
     }),
     // Scenes that change over time (flows 40 to 42) and one taller than it is wide (flow 43): phone size only.

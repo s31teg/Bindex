@@ -1,14 +1,17 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
+import { barcodeKey } from "@/lib/barcode";
 import { canonicalProductCode, extractProductCode } from "@/lib/product-code";
 import { formatSpec, normaliseSpec } from "@/lib/spec";
 import { items, stock, supplierLinks } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { validationFromZod } from "@/server/errors";
+import { itemsCarryingKey } from "./barcodes";
 import {
   getItemSummaries,
   type ItemSummary,
+  type MatchKind,
   resolveItemId,
   searchItems,
   singularForms,
@@ -2026,7 +2029,19 @@ type Judged = {
   later: QuerySize | undefined;
 };
 
-const MATCH_ORDER = ["code", "product_code", "spec", "text", "similar"];
+/**
+ * How well each kind of match ranks in the full-query search: a short code
+ * first, then a product code or a remembered barcode (one rank: both are a
+ * number printed on the packet), then a spec, the text and a similar name.
+ */
+const MATCH_RANK: Record<MatchKind, number> = {
+  code: 0,
+  product_code: 1,
+  barcode: 1,
+  spec: 2,
+  text: 3,
+  similar: 4,
+};
 
 /** More words fit first; then an item that is not only hit on a later dimension. */
 const byFit = (a: Judged, b: Judged) =>
@@ -2125,14 +2140,14 @@ function fromFitting(fitting: ItemSummary[], found: ItemSummary[]): Resolution {
   const rankOf = new Map(found.map((s) => [s.id, s.match]));
   const ranks = fitting.map((s) => {
     const match = rankOf.get(s.id) ?? null;
-    return match === null ? null : MATCH_ORDER.indexOf(match);
+    return match === null ? null : MATCH_RANK[match];
   });
   // Only a short code or a product code typed as the whole query beats the
   // others: an item whose spec is exactly the query ("M4") fits no better than
   // one whose first dimension it is ("M4×6").
   const best = ranks.includes(null) ? null : Math.min(...(ranks as number[]));
   const tied =
-    best === null || best > MATCH_ORDER.indexOf("product_code")
+    best === null || best > MATCH_RANK.product_code
       ? fitting
       : fitting.filter((_, i) => ranks[i] === best);
   const [only] = tied;
@@ -2260,6 +2275,27 @@ async function resolveLineAsWritten(
   if (line.query && LABEL_CODE_QUERY.test(line.query.trim())) {
     const id = await resolveItemId(db, line.query);
     if (id) return { kind: "item", itemId: id };
+  }
+
+  // 1c. A query that is nothing but a barcode the owner remembered (a 13-digit
+  // number would otherwise be read as a size). The carriers are the items that
+  // remember it and the items that carry it as a store code: one is that item,
+  // several are several matches, as a given product code resolves. With none,
+  // the line goes on as it always did.
+  if (line.query) {
+    const written = line.query.trim();
+    const read = barcodeKey(written);
+    if (read.ok) {
+      const ids = [
+        ...new Set([
+          ...(await itemsCarryingKey(db, read.key)),
+          ...(await itemsByProductCode(db, written)),
+        ]),
+      ];
+      if (ids.length > 0) {
+        return fromIds(ids, await getItemSummaries(db, ids));
+      }
+    }
   }
 
   // 2. Product code. A given productCode resolves the line by itself. A code

@@ -515,8 +515,8 @@ const READS_THE_CLOCK: Record<string, string> = {
     'formatMovementWhen writes in the machine\'s own zone (getHours): the zone-formatter rules below keep every "use client" file from naming it and from importing a server component that calls it, so the server writes the text and sends it as text',
   "src/components/intake/snapshot.ts":
     "formatWhen writes in the machine's own zone: the server writes it into DraftRow.when, and the one client file that names it (draft-list.tsx) writes it again only once hydrated, from useBrowserNow",
-  "src/components/scan/scanner.tsx":
-    "Date.now() makes a key in an event handler",
+  "src/components/scan/take-keys.ts":
+    "Date.now() makes an idempotency key in an event handler (Take out's and each Put away sheet's)",
   "src/components/freshness/freshness-notice.tsx":
     "Date.now() runs in an effect, after hydration",
   "src/components/inventory/make-key.ts":

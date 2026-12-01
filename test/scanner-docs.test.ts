@@ -60,6 +60,8 @@ const recipe = between(spec, /^### 7\.32 /m, /^### 7\.33 /m);
 const amendment = between(spec, /^24\. \*\*The scanner outlines/m, /^25\. /m);
 const m4 = between(screens, /^### M4 Scan/m, /^### M5 /m);
 const scanning = between(architecture, /^\*\*Scanning\.\*\*/m, /^\*\*[A-Z]/m);
+const amendment45 = between(spec, /^45\. \*\*Put away:/m, /(?![\s\S])/);
+const readmeText = read("README.md");
 
 describe("the numbers of the scanner are the ones the documents state", () => {
   it("has the values this guard and the documents are written for", () => {
@@ -776,5 +778,59 @@ describe("the scanner's pure parts and its decoder", () => {
     const overlay = read("src/components/scan/scan-overlay.tsx");
     expect(overlay.match(/stroke-accent/g) ?? []).toHaveLength(1);
     expect(overlay).toContain("bracketPath");
+  });
+});
+
+// --- Put away, the fourth mode (design-spec amendment 45) -------------------------------------------
+
+describe("the four modes and a remembered barcode are in the documents", () => {
+  it("names the four modes in the README, in M4 and in amendment 45", () => {
+    expect(readmeText).toContain(
+      "It has four modes, Look up, Take out, Count and Put away",
+    );
+    expect(m4).toContain(
+      "Look up (selected), Take out, Count, Put away; under 480 px it has its own row",
+    );
+    expect(amendment45).toContain(
+      'The mode** "Put away" is fourth on the switch',
+    );
+    for (const page of [readmeText, m4, amendment45]) {
+      expect(page).not.toContain("three modes");
+    }
+  });
+
+  it("has the Put away caption in markers.ts, the spec and the screens", () => {
+    const caption = captionFor([], { mode: "put" });
+    expect(caption).toBe("Point at a packet's barcode or a Bindex label");
+    expect(read("src/components/scan/markers.ts")).toContain(caption);
+    expect(spec).toContain(caption);
+    expect(screens).toContain(caption);
+    expect(m4).toContain(caption);
+  });
+
+  it("keeps 'exactly one item carries' in the amendment, M4 and the architecture page, now with a remembered barcode", () => {
+    for (const page of [amendment, m4, scanning]) {
+      expect(page).toMatch(/exactly one item carries/);
+    }
+    expect(m4).toContain(
+      "a product code or remembered barcode that exactly one item carries",
+    );
+    expect(amendment45).toContain(
+      "a store code or a remembered barcode that exactly one item carries",
+    );
+    expect(scanning).toContain(
+      "a product code or a remembered barcode that exactly one item carries",
+    );
+    expect(readmeText).toContain(
+      "a product code or remembered barcode that exactly one part carries",
+    );
+  });
+
+  it("says a scan never adds in Put away and nothing prints by itself", () => {
+    expect(amendment45).toContain("Nothing is added by a scan.");
+    expect(amendment45).toContain("nothing prints by itself");
+    expect(scanning).toContain(
+      "A scan there only looks up and never changes stock",
+    );
   });
 });

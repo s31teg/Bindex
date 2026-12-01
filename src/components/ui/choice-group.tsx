@@ -20,6 +20,13 @@ export type ChoiceItem = {
   detailLabel?: string;
   /** Renders a link instead of a button. */
   href?: string;
+  /**
+   * Separate chips only. The end of `label` that is never cut while the rest
+   * of it can be: a place's own name after its path (" / A1"), so "Box of small
+   * brass fittings / A1" is cut as "Box of small b… / A1". `label` must end with
+   * it. Only when the keep itself is wider than the row is it cut, and then last.
+   */
+  keep?: string;
 };
 
 export type ChoiceGroupProps = {
@@ -34,6 +41,12 @@ export type ChoiceGroupProps = {
    */
   onChange?: (value: string) => void;
   className?: string;
+  /**
+   * Separate chips only: when the items change (not only the selection), the
+   * selected chip is brought into view inside the row again. Off by default,
+   * so a row the person scrolled by hand is not moved by an unrelated redraw.
+   */
+  followContent?: boolean;
 };
 
 /**
@@ -63,13 +76,25 @@ export function ChoiceGroup({
   className,
   layout,
   dense = false,
+  nowrap = false,
+  followContent = false,
 }: ChoiceGroupProps & {
   layout: "joined" | "separate";
   /** Joined only: tighter padding, for a row of five on a 320 px phone. */
   dense?: boolean;
+  /** Joined only: no label breaks in two, and a segment is never narrower than its label (the scanner's four modes). */
+  nowrap?: boolean;
 }) {
   const joined = layout === "joined";
   const rowRef = useRef<HTMLFieldSetElement>(null);
+  const content = followContent
+    ? items
+        .map(
+          (item) =>
+            `${item.value}\u0001${item.label}\u0001${item.detail ?? ""}`,
+        )
+        .join("\u0002")
+    : "";
   // A separate row scrolls sideways on a phone: bring the selected chip into
   // view inside the row (never scroll the page).
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the selection changes
@@ -92,7 +117,7 @@ export function ChoiceGroup({
       gap,
     });
     if (next !== row.scrollLeft) row.scrollLeft = next;
-  }, [value, joined]);
+  }, [value, joined, content]);
   return (
     <fieldset
       ref={rowRef}
@@ -117,11 +142,12 @@ export function ChoiceGroup({
             ? cx(
                 // Equal widths, but a label that does not fit its share wraps
                 // (a 320 px phone) and no segment is narrower than its longest word.
-                "min-h-11 min-w-min flex-1 whitespace-normal py-1 text-center leading-tight",
+                "min-h-11 min-w-min flex-1 py-1 text-center leading-tight",
+                nowrap ? "whitespace-nowrap" : "whitespace-normal",
                 index === 0 && "rounded-l-[3px]",
                 index === items.length - 1 && "rounded-r-[3px]",
               )
-            : "h-11 flex-none gap-2 whitespace-nowrap rounded-md border border-wall px-3",
+            : "h-11 max-w-full flex-none gap-2 whitespace-nowrap rounded-md border border-wall px-3",
           selected
             ? "bg-inverse text-on-inverse"
             : cx(
@@ -137,7 +163,7 @@ export function ChoiceGroup({
               aria-current={selected ? "true" : undefined}
               className={classes}
             >
-              <Label item={item} selected={selected} spoken />
+              <Label item={item} selected={selected} spoken cut={!joined} />
             </span>
           );
         }
@@ -149,7 +175,7 @@ export function ChoiceGroup({
             aria-label={spokenName(item)}
             className={classes}
           >
-            <Label item={item} selected={selected} />
+            <Label item={item} selected={selected} cut={!joined} />
           </Link>
         ) : (
           <button
@@ -160,7 +186,7 @@ export function ChoiceGroup({
             onClick={() => onChange?.(item.value)}
             className={classes}
           >
-            <Label item={item} selected={selected} />
+            <Label item={item} selected={selected} cut={!joined} />
           </button>
         );
       })}
@@ -184,15 +210,45 @@ function Label({
   item,
   selected,
   spoken = false,
+  cut = false,
 }: {
   item: ChoiceItem;
   selected: boolean;
   spoken?: boolean;
+  /**
+   * A separate chip is never wider than its row: a label that does not fit is
+   * cut with an ellipsis, and its detail (a count) stays whole beside it.
+   */
+  cut?: boolean;
 }) {
-  if (!item.detail) return <>{item.label}</>;
+  const keep =
+    cut &&
+    item.keep &&
+    item.label.length > item.keep.length &&
+    item.label.endsWith(item.keep)
+      ? item.keep
+      : null;
+  const text = keep ? (
+    // The path gives way first (its own ellipsis): its shrink factor is so large
+    // that the own name loses next to nothing while the path has width to give.
+    // The own name has the default factor of 1 (a sum of factors below 1 would
+    // remove only that fraction of an overflow), so once the path is gone it is
+    // cut too, with its own ellipsis, and the detail beside the chip stays whole.
+    <span className="flex min-w-0 max-w-full">
+      <span className="min-w-0 shrink-[1000] truncate">
+        {item.label.slice(0, item.label.length - keep.length)}
+      </span>
+      <span className="min-w-0 shrink truncate whitespace-pre">{keep}</span>
+    </span>
+  ) : cut ? (
+    <span className="min-w-0 truncate">{item.label}</span>
+  ) : (
+    item.label
+  );
+  if (!item.detail) return <>{text}</>;
   return (
     <>
-      <span>{item.label}</span>
+      {cut ? text : <span>{item.label}</span>}
       <span
         aria-hidden={item.detailLabel ? "true" : undefined}
         className={cx(
