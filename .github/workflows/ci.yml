@@ -68,9 +68,10 @@ jobs:
     # parts), in the order of the projects, a third of the tests each. The
     # parts are not equal in time: the third holds the last phone specs, the
     # desktop specs and the camera specs, which are the slowest. Measured on
-    # this runner on 1 December 2026 (475 tests): the tests took 6.5, 8.8 and
-    # 12.7 minutes, and the three jobs 8, 10 and 14.5 minutes with the build,
-    # where the whole suite in one job took about 27 minutes of tests.
+    # this runner on 1 December 2026 (548 tests): the tests took 9.3, 10.0 and
+    # 15.7 minutes, and the three jobs 11.3, 11.5 and 17.5 minutes with the
+    # build. In one job the suite took about 27 minutes of tests when it held
+    # 475.
     # The limit stops a run that hangs, with room to grow.
     # The total (3) is written in the matrix and in the command below;
     # test/ci-workflow.test.ts fails when they disagree, because a part that no

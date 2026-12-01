@@ -68,9 +68,10 @@ jobs:
   pictures:
     name: Pictures do not change without a new picture version
     runs-on: ubuntu-latest
-    # Two drawings of 2092 pictures each (about three minutes for both on a busy
-    # laptop; GitHub's runner is slower) and `npm ci`. The limit, 30 minutes,
-    # stops a run that hangs, with room to grow.
+    # Two drawings of 2092 pictures each and `npm ci`. Measured on this runner on
+    # 1 December 2026: 131 and 126 seconds for the two drawings, 4 minutes 38
+    # seconds for the job (a busy laptop draws both in about three minutes). The
+    # limit, 30 minutes, stops a run that hangs, with room to grow.
     timeout-minutes: 30
     env:
       # The commit to compare with: a pull request's base commit, or for a push
