@@ -9,6 +9,11 @@ export type StatusScreenProps = {
   action: ReactNode;
   /** A short reference for the logs, in small type. */
   reference?: string;
+  /**
+   * The screen sits inside a page that already has its `main` landmark (the
+   * signed-in shell's), so its own content is a `div`, not a second `main`.
+   */
+  nested?: boolean;
 };
 
 /**
@@ -21,10 +26,12 @@ export function StatusScreen({
   children,
   action,
   reference,
+  nested = false,
 }: StatusScreenProps) {
+  const Content = nested ? "div" : "main";
   return (
     <div className="flex min-h-dvh flex-col items-center bg-bg px-4 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] text-ink sm:justify-center">
-      <main className="flex w-full max-w-sm flex-col gap-6">
+      <Content className="flex w-full max-w-sm flex-col gap-6">
         <Lockup height={40} />
         <section className="flex flex-col gap-3 rounded-lg border border-wall bg-surface p-6">
           <h1 className="type-h2 m-0">{title}</h1>
@@ -36,7 +43,7 @@ export function StatusScreen({
             </p>
           )}
         </section>
-      </main>
+      </Content>
     </div>
   );
 }

@@ -1,11 +1,12 @@
 import type { Metadata, Route } from "next";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { type ReactNode, Suspense } from "react";
 import { IntakeEditor } from "@/components/intake/intake-editor";
 import { itemPath } from "@/components/intake/item-path";
 import { toSnapshot } from "@/components/intake/snapshot";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { PageNotFoundScreen } from "@/components/status/not-found-screens";
 import { Skeleton } from "@/components/ui";
 import { flattenPlaces } from "@/lib/place-options";
 import { requireUserOrRedirect } from "@/server/auth/guards";
@@ -48,7 +49,9 @@ async function Draft({
   try {
     view = await getIntake(db, id);
   } catch (error) {
-    if (isAppError(error) && error.code === "not_found") notFound();
+    if (isAppError(error) && error.code === "not_found") {
+      return <PageNotFoundScreen insideShell />;
+    }
     throw error;
   }
   if (view.status === "done" && view.createdItemId) {

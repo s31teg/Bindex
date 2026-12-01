@@ -1,10 +1,10 @@
 import type { Metadata, Route } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { formatMovementWhen, MovementRow } from "@/components/movement-row";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { RowList } from "@/components/row-list";
+import { ItemNotFoundScreen } from "@/components/status/not-found-screens";
 import { EmptyState, Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
@@ -76,7 +76,7 @@ async function Movements({
 
   const db = getDb();
   const target = await resolveTarget(db, code);
-  if (target?.type !== "item") notFound();
+  if (target?.type !== "item") return <ItemNotFoundScreen />;
   const { item, places } = await loadItemPage(db, target.itemId);
   const address = item.code ?? item.id;
   const { movements, hasMore } = await loadMovements(db, item.id, pages);

@@ -1,9 +1,10 @@
 import type { Metadata, Route } from "next";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { z } from "zod";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { PageNotFoundScreen } from "@/components/status/not-found-screens";
 import { Review } from "@/components/stock-check/review";
 import { Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
@@ -39,12 +40,16 @@ async function ReviewContent({
   await connection();
   await requireUserOrRedirect();
   const { id } = await params;
-  if (!z.uuid().safeParse(id).success) notFound();
+  if (!z.uuid().safeParse(id).success) {
+    return <PageNotFoundScreen insideShell />;
+  }
   let view: Awaited<ReturnType<typeof loadCheckView>>;
   try {
     view = await loadCheckView(getDb(), id);
   } catch (error) {
-    if (error instanceof NotFoundError) notFound();
+    if (error instanceof NotFoundError) {
+      return <PageNotFoundScreen insideShell />;
+    }
     throw error;
   }
   // A finished or abandoned check has nothing left to review: show its summary.

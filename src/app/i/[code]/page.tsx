@@ -1,6 +1,6 @@
 import { ExternalLink } from "lucide-react";
 import type { Metadata, Route } from "next";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { LabelPanel } from "@/app/(app)/_components/label-panel";
 import { ItemMenu } from "@/components/inventory/item-menu";
@@ -16,6 +16,7 @@ import {
 } from "@/components/inventory/reorder-anchor";
 import { SavedToast } from "@/components/inventory/saved-toast";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { ItemNotFoundScreen } from "@/components/status/not-found-screens";
 import { Button, Card, Skeleton } from "@/components/ui";
 import { shownCategory } from "@/lib/category";
 import { requireUserOrRedirect } from "@/server/auth/guards";
@@ -88,7 +89,7 @@ async function ItemView({
   const db = getDb();
 
   const target = await resolveTarget(db, param);
-  if (!target) notFound();
+  if (!target) return <ItemNotFoundScreen />;
   if (target.type === "place") redirect(`/places/${target.code}` as Route);
 
   const { item, places, destinations, link } = await loadItemPage(

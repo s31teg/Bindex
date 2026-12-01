@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { ArrangeBins } from "@/components/places/arrange-bins";
 import { placeHref } from "@/components/places/model";
+import { PlaceNotFoundScreen } from "@/components/status/not-found-screens";
 import { Skeleton } from "@/components/ui";
 import { isBinGrid } from "@/lib/grid";
 import { requireUserOrRedirect } from "@/server/auth/guards";
@@ -51,7 +51,7 @@ async function BinsContent({ params }: Props) {
   const { code } = await params;
   const db = getDb();
   const place = await getLocation(db, decodeURIComponent(code));
-  if (!place || !isBinGrid(place)) notFound();
+  if (!place || !isBinGrid(place)) return <PlaceNotFoundScreen />;
   const [grid, tree] = await Promise.all([
     getBinGrid(db, place.id),
     loadTree(),

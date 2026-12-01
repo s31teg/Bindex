@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { GridTools } from "@/components/places/grid-tools";
 import { placeHref } from "@/components/places/model";
+import { PlaceNotFoundScreen } from "@/components/status/not-found-screens";
 import { Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
@@ -51,7 +51,9 @@ async function GridContent({ params, searchParams }: Props) {
   const { cell } = await searchParams;
   const db = getDb();
   const place = await getLocation(db, decodeURIComponent(code));
-  if (!place || place.kind !== "box" || place.gridRows === null) notFound();
+  if (!place || place.kind !== "box" || place.gridRows === null) {
+    return <PlaceNotFoundScreen />;
+  }
   const grid = await getBoxGrid(db, place.id);
   const view = await loadBoxView(db, grid);
   const href = placeHref(place);

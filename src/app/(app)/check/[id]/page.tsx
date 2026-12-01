@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { z } from "zod";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { PageNotFoundScreen } from "@/components/status/not-found-screens";
 import { CheckSession } from "@/components/stock-check/check-session";
 import { CheckSummary } from "@/components/stock-check/check-summary";
 import { openingLine } from "@/components/stock-check/logic";
@@ -49,14 +49,18 @@ async function Check({
   await connection();
   await requireUserOrRedirect();
   const { id } = await params;
-  if (!z.uuid().safeParse(id).success) notFound();
+  if (!z.uuid().safeParse(id).success) {
+    return <PageNotFoundScreen insideShell />;
+  }
   const query = await searchParams;
 
   let view: Awaited<ReturnType<typeof loadCheckView>>;
   try {
     view = await loadCheckView(getDb(), id);
   } catch (error) {
-    if (error instanceof NotFoundError) notFound();
+    if (error instanceof NotFoundError) {
+      return <PageNotFoundScreen insideShell />;
+    }
     throw error;
   }
 

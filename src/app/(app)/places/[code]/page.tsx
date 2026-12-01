@@ -1,7 +1,8 @@
 import type { Metadata, Route } from "next";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { PlaceNotFoundScreen } from "@/components/status/not-found-screens";
 import { Skeleton } from "@/components/ui";
 import { isBinGrid } from "@/lib/grid";
 import { requireUserOrRedirect } from "@/server/auth/guards";
@@ -59,11 +60,11 @@ async function PlaceContent({ params, searchParams }: Props) {
   const found = Array.isArray(find) ? (find[0] ?? "") : (find ?? "");
   const db = getDb();
   const place = await getLocation(db, decodeURIComponent(code));
-  if (!place) notFound();
+  if (!place) return <PlaceNotFoundScreen />;
 
   if (place.kind === "compartment") {
     const box = place.parentId ? await getLocation(db, place.parentId) : null;
-    if (!box) notFound();
+    if (!box) return <PlaceNotFoundScreen />;
     if (place.archivedAt) {
       // A cell a merge hid: its label still opens the box, at the compartment
       // that covers it, and the page says why.
