@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createBox, createPlace, tag } from "./support/data";
-import { type DocumentCut, startDocumentHold } from "./support/document-hold";
-import { e2eEnv } from "./support/env";
+import type { DocumentCut } from "./support/document-hold";
+import { visitHeld } from "./support/held-visit";
 import { type App, expect, test } from "./support/test";
 
 /**
@@ -131,37 +131,6 @@ async function expectScreen(page: Page, screen: Screen): Promise<void> {
     "href",
     screen.href,
   );
-}
-
-const escapeRegExp = (text: string) =>
-  text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
-
-/**
- * Opens `path` with the document cut at `cuts`, lets the page work with the
- * first part, sends the rest, and runs `then` while the proxy is still up (a
- * page asks its own address for more after it loads, and a refused connection
- * would be an error of the spec, not of the page).
- */
-async function visitHeld(
-  app: App,
-  page: Page,
-  path: string,
-  cuts: DocumentCut[],
-  then: () => Promise<void>,
-): Promise<void> {
-  const stream = await startDocumentHold(e2eEnv("E2E_APP_URL"));
-  try {
-    stream.arm(new RegExp(`^${escapeRegExp(path)}$`), cuts);
-    await page.goto(`${stream.url}${path}`, { waitUntil: "commit" });
-    await stream.waitUntilHeld();
-    await stream.settle(page);
-    stream.releaseAll();
-    await page.waitForLoadState("load");
-    await app.hydrated();
-    await then();
-  } finally {
-    await stream.close();
-  }
 }
 
 const context = async (app: App) => {

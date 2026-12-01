@@ -21,15 +21,34 @@ import { freePort } from "./app-server";
  * A cut is the start or the end of the first match of a pattern in the HTML as
  * the server wrote it. The first stage goes out at once; `release` sends the
  * next one, `releaseAll` the rest.
+ *
+ * The proxy sends Origin and Referer as the app's own. The browser sends the
+ * proxy's address in them, and the proxy sets Host to the app's, and Next
+ * refuses a server action whose Origin is not its Host (a 500). A held page
+ * that lands on a page which calls a server action when it loads, such as the
+ * sign-in page, which clears a stale session that way, would fail for a reason
+ * that has nothing to do with the page. The path and query of Referer are kept.
  */
 
 export type DocumentCut = { pattern: string; at: "start" | "end" };
+
+export type DocumentArming = {
+  /**
+   * A piece of the document (the first match of this pattern, when there is
+   * one) that goes last, just before `</body>`, wherever the server wrote it.
+   * A server writes the pieces of a streamed page in the order it finishes
+   * them, which varies with the load, and a spec that needs one piece to
+   * arrive after another would otherwise get that only when the server
+   * happened to write it so. The cuts are found in the document as moved.
+   */
+  last?: string;
+};
 
 export type DocumentHold = {
   /** The proxy's address: visit `${hold.url}/some/path`. */
   readonly url: string;
   /** Holds the next document request whose path matches `path`. */
-  arm(path: RegExp, cuts: DocumentCut[]): void;
+  arm(path: RegExp, cuts: DocumentCut[], options?: DocumentArming): void;
   /** Resolves when a document was cut and its first stage has been sent. */
   waitUntilHeld(): Promise<void>;
   /**
@@ -43,17 +62,32 @@ export type DocumentHold = {
   release(): number;
   /** Sends every held stage. */
   releaseAll(): void;
+  /** The held document's stages as text (latin1), in the order they are sent: stage 0 goes out at once. */
+  readonly stages: readonly string[];
+  /**
+   * The headers the browser sent with the request for the held document, as
+   * the proxy received them (null before one was held). A spec that depends on
+   * what the request carried, the session cookie for one, asks here and does
+   * not trust what the browser's cookie jar said earlier.
+   */
+  readonly heldRequestHeaders: Readonly<http.IncomingHttpHeaders> | null;
   close(): Promise<void>;
 };
 
 export async function startDocumentHold(target: string): Promise<DocumentHold> {
   const upstream = new URL(target);
-  let armed: { path: RegExp; cuts: DocumentCut[] } | null = null;
+  let armed: {
+    path: RegExp;
+    cuts: DocumentCut[];
+    options: DocumentArming;
+  } | null = null;
   let announceHeld: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     announceHeld = resolve;
   });
   const waiting: (() => void)[] = [];
+  const stagesText: string[] = [];
+  let heldRequestHeaders: http.IncomingHttpHeaders | null = null;
   const open = new Set<http.ServerResponse>();
   let inFlight = 0;
   let lastActivity = Date.now();
@@ -65,13 +99,26 @@ export async function startDocumentHold(target: string): Promise<DocumentHold> {
     };
     // The cut positions are found in the text as written, so it is not compressed.
     delete headers["accept-encoding"];
+    // Said as the app's own, so the app sees what it sees without the proxy (see the top of the file).
+    if (headers.origin !== undefined) headers.origin = upstream.origin;
+    if (typeof headers.referer === "string") {
+      try {
+        const referer = new URL(headers.referer);
+        headers.referer = `${upstream.origin}${referer.pathname}${referer.search}`;
+      } catch {
+        // Not an address: pass it on as it is.
+      }
+    }
     const isDocument =
       request.method === "GET" &&
       !headers.rsc &&
       (headers.accept ?? "").includes("text/html");
     const arming =
       isDocument && armed?.path.test(request.url ?? "") ? armed : null;
-    if (arming) armed = null;
+    if (arming) {
+      armed = null;
+      heldRequestHeaders = { ...request.headers };
+    }
 
     inFlight += 1;
     let counted = true;
@@ -103,9 +150,20 @@ export async function startDocumentHold(target: string): Promise<DocumentHold> {
         answer.on("end", () => {
           // A held document is not "in flight": it waits for the spec.
           done();
-          const bytes = Buffer.concat(chunks);
           // latin1 keeps one character per byte, so a position in the text is a position in the bytes.
-          const text = bytes.toString("latin1");
+          let text = Buffer.concat(chunks).toString("latin1");
+          const piece = arming.options.last
+            ? new RegExp(arming.options.last).exec(text)
+            : null;
+          if (piece) {
+            const without =
+              text.slice(0, piece.index) +
+              text.slice(piece.index + piece[0].length);
+            const end = without.lastIndexOf("</body>");
+            const at = end < 0 ? without.length : end;
+            text = without.slice(0, at) + piece[0] + without.slice(at);
+          }
+          const bytes = Buffer.from(text, "latin1");
           const positions = arming.cuts
             .map((cut) => {
               const hit = new RegExp(cut.pattern).exec(text);
@@ -123,6 +181,7 @@ export async function startDocumentHold(target: string): Promise<DocumentHold> {
           const outgoing = { ...answer.headers };
           delete outgoing["content-length"];
           response.writeHead(status, outgoing);
+          for (const stage of stages) stagesText.push(stage.toString("latin1"));
           open.add(response);
           response.on("close", () => open.delete(response));
           const [first, ...rest] = stages;
@@ -157,8 +216,12 @@ export async function startDocumentHold(target: string): Promise<DocumentHold> {
 
   return {
     url: `http://127.0.0.1:${address.port}`,
-    arm(path, cuts) {
-      armed = { path, cuts };
+    stages: stagesText,
+    get heldRequestHeaders() {
+      return heldRequestHeaders;
+    },
+    arm(path, cuts, options = {}) {
+      armed = { path, cuts, options };
     },
     waitUntilHeld: () => held,
     async settle(page) {
