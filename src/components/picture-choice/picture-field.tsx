@@ -1,6 +1,6 @@
 "use client";
 
-import { TriangleAlert } from "lucide-react";
+import { Package, TriangleAlert } from "lucide-react";
 import {
   type FocusEvent,
   type PointerEvent,
@@ -120,13 +120,24 @@ export function PictureFieldView({
       </span>
       <div className="flex min-h-16 items-start gap-3">
         <div className="size-16 flex-none" data-picture-box="">
-          {state.drawing && (
+          {state.drawing ? (
             <DrawingPicture
               key={JSON.stringify(state.drawing)}
               drawing={state.drawing}
               slot={{ width: 64, height: 64 }}
               loading="eager"
             />
+          ) : (
+            // No picture: the quiet frame the item page shows for a part with
+            // none (PhotoFrame's: a 1 px line, the small radius, surface 2, the
+            // package icon, muted), filling the box so nothing moves when a
+            // picture comes. Decoration: the words beside it say there is none.
+            <span
+              aria-hidden="true"
+              className="box-border flex size-full items-center justify-center overflow-hidden rounded-md border border-line bg-surface-2 text-muted"
+            >
+              <Icon icon={Package} size={24} />
+            </span>
           )}
         </div>
         <div

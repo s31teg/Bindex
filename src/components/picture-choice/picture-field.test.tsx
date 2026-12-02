@@ -57,7 +57,7 @@ describe("the Picture field's markup", () => {
     expect(html).toContain("size-16 flex-none");
   });
 
-  it("draws the picture in the box when Bindex draws one, and leaves the box empty when it does not", () => {
+  it("draws the picture in the box when Bindex draws one, and the quiet frame when it does not", () => {
     const withPicture = view(drawn);
     expect(withPicture).toContain("data-part-picture");
     expect(withPicture).toContain("type=insert");
@@ -67,6 +67,62 @@ describe("the Picture field's markup", () => {
     expect(without).not.toContain("data-part-picture");
     // The box is there all the same.
     expect(without).toContain("size-16 flex-none");
+  });
+
+  /** What is inside the 64 px box: the box ends where the status begins. */
+  const boxOf = (html: string) =>
+    /data-picture-box="">(.*?)<\/div><div aria-live="polite"/.exec(html)?.[1] ??
+    null;
+
+  it("holds the item page's quiet frame in the 64 px box when nothing is drawn: aria-hidden, the package icon, no image, still 64 px", () => {
+    const states: [string, string][] = [
+      ["nothing typed", view({ name: "", spec: "", material: "" })],
+      ["a spec Bindex cannot read", view(owners)],
+      ["no picture chosen", view(drawn, { source: "none" })],
+    ];
+    for (const [when, html] of states) {
+      const box = boxOf(html);
+      expect(box, when).not.toBeNull();
+      // The box is still the 64 px one, and is the frame's only parent.
+      expect(html, when).toContain(
+        '<div class="size-16 flex-none" data-picture-box="">',
+      );
+      // The frame: PhotoFrame's classes (1 px line, small radius, surface2,
+      // muted), filling the box with the border inside it, so it measures 64 px.
+      expect(box, when).toMatch(
+        /^<span aria-hidden="true" class="[^"]*\bbox-border\b[^"]*\bsize-full\b[^"]*"/,
+      );
+      for (const name of [
+        "rounded-md",
+        "border",
+        "border-line",
+        "bg-surface-2",
+        "text-muted",
+      ]) {
+        expect(box, when).toMatch(
+          new RegExp(`class="[^"]*(?<![-\\w])${name}(?![-\\w])`),
+        );
+      }
+      // The package icon, decorative, and nothing else: no image, no text, no role.
+      expect(box, when).toContain("lucide-package");
+      expect(box, when).toContain('aria-hidden="true"');
+      expect(box, when).not.toContain("<img");
+      expect(box, when).not.toContain("<picture");
+      expect(box, when).not.toContain("data-part-picture");
+      expect(box, when).not.toContain("role=");
+      expect(box, when).not.toContain("aria-label");
+      expect(box?.replace(/<[^>]*>/g, ""), when).toBe("");
+    }
+  });
+
+  it("holds the picture and no frame in the box when something is drawn", () => {
+    for (const html of [view(drawn), view(owners, hexNut)]) {
+      const box = boxOf(html);
+      expect(box).toContain("data-part-picture");
+      expect(box).not.toContain("lucide-package");
+      expect(box).not.toContain("bg-surface-2");
+      expect(box).not.toContain("border-line");
+    }
   });
 
   it("says what is drawn, in a polite live region that can take focus", () => {
