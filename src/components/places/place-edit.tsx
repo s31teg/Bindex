@@ -23,6 +23,7 @@ import {
 import type { LocationKind } from "@/lib/domain";
 import { type PlaceOption, withoutBins } from "@/lib/place-options";
 import type { RemovalState } from "@/server/services/locations";
+import { useFocusUnarchiveWhenAsked, usePlaceEditing } from "./add-here";
 import { deleteWords } from "./delete-words";
 import {
   cutHint,
@@ -128,6 +129,8 @@ export function PlaceEditPanel({
   descriptionChars = DEFAULT_DESCRIPTION_CHARS,
 }: PlaceEditPanelProps) {
   const router = useRouter();
+  // "Show Unarchive" on an archived place opens this panel and asks for focus on Unarchive once it is drawn.
+  useFocusUnarchiveWhenAsked();
   const toast = useToast();
   const renameForm = useId();
   const moveForm = useId();
@@ -330,6 +333,7 @@ export function PlaceEditPanel({
             <div>
               <Button
                 icon={ArchiveRestore}
+                data-unarchive=""
                 busy={archive.pending}
                 busyLabel="Restoring…"
                 onClick={() =>
@@ -481,15 +485,16 @@ export function PlaceEditPanel({
 }
 
 /**
- * The actions of a place page and, below them, the edit panel the Edit button
- * opens. The page passes the other actions (add, check, print) as `actions`,
- * already in their fixed order; Edit comes last.
+ * The row of three at the foot of a place page and, below it, the edit panel
+ * the Edit button opens. The page passes the label action and Check as
+ * `actions`, in that order; Edit comes last. Whether the panel is open is the
+ * page's state (`usePlaceEditing`): the "Add here" bar is not shown while it is.
  */
 export function PlaceEditor({
   actions,
   ...props
 }: Omit<PlaceEditPanelProps, "children"> & { actions?: ReactNode }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePlaceEditing();
   const panelId = useId();
   return (
     <div className="flex flex-col gap-3">
@@ -497,7 +502,7 @@ export function PlaceEditor({
         {actions}
         <PlaceEditButton
           open={open}
-          onToggle={() => setOpen((o) => !o)}
+          onToggle={() => setOpen(!open)}
           noun="place"
           panelId={panelId}
         />

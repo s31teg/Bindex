@@ -1,6 +1,6 @@
 import { createItem, createPlace, tag } from "./support/data";
 import { expect, test } from "./support/test";
-import { toast } from "./support/ui";
+import { addHere, toast } from "./support/ui";
 
 /**
  * Flow 75 on a desktop (1440 x 900): the drawer page has its map and the way to
@@ -20,7 +20,7 @@ test("desktop: Add a grid is a dialog, the drawer page has its map, and Arrange 
     parentId: room.id,
   });
   await app.visit(`/places/${drawer.code}`);
-  await page.getByRole("button", { name: "Add a grid" }).click();
+  await addHere(page, "Grid");
   const dialog = page.getByRole("dialog", {
     name: `Add a grid to ${drawer.name}`,
   });

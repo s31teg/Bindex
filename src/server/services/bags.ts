@@ -290,7 +290,8 @@ export type BagRow = {
 /**
  * Every live place directly in a storage box, of any kind, in sibling order
  * (`sort`, then name), for the box's page. A place that is not a storage box
- * is refused.
+ * is refused. The box itself may be archived, or inside an archived place: its
+ * bags are listed all the same (a bag archived by itself is not).
  */
 export async function listBags(
   db: Database,
@@ -298,8 +299,13 @@ export async function listBags(
 ): Promise<BagRow[]> {
   const box = await findBox(db, boxIdOrCode);
   if (box.kind !== "storage_box") throw notAStorageBox(box.name);
-  const children = findNode(await getTree(db), box.id)?.children ?? [];
-  if (children.length === 0) return [];
+  // The tree of live places leaves out an archived place and everything under it, so a box that is archived, or
+  // inside an archived place, is not in it: its bags are then read from the whole tree, minus any archived by themselves.
+  const children = (
+    findNode(await getTree(db), box.id) ??
+    findNode(await getTree(db, { includeArchived: true }), box.id)
+  )?.children.filter((child) => !child.archived);
+  if (!children || children.length === 0) return [];
   const extras = await db
     .select({
       id: locations.id,

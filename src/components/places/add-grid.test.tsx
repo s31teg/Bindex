@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import { AddGridButton } from "./add-grid";
+import { PlaceActionsProvider } from "./add-here";
 import { BinGridPreview } from "./grid-preview";
 
 vi.mock("@/app/(app)/places/bin-actions", () => ({
@@ -18,6 +19,56 @@ describe("Add a grid", () => {
     );
     expect(html).toContain("Add a grid");
     expect(html).toContain('aria-haspopup="dialog"');
+  });
+});
+
+describe("Add a grid, opened from Add here", () => {
+  const outsideDialogs = (html: string) =>
+    html.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+  const render = (
+    initial?: Parameters<typeof PlaceActionsProvider>[0]["initial"],
+  ) =>
+    renderToStaticMarkup(
+      <ToastProvider>
+        <PlaceActionsProvider initial={initial}>
+          <AddGridButton sheet="add-grid" placeId="p" placeName="Drawer 2" />
+        </PlaceActionsProvider>
+      </ToastProvider>,
+    );
+
+  it("draws no button of its own, and keeps its sheet's title in the first HTML", () => {
+    const html = render();
+    expect(html).toContain("Add a grid to Drawer 2");
+    expect(outsideDialogs(html)).not.toContain("<button");
+    expect(html).not.toContain("<form");
+  });
+
+  it("opens when the page says this sheet is open", () => {
+    const html = render({ sheet: "add-grid" });
+    expect(html).toContain("<form");
+    expect(html).toContain("Units across");
+  });
+
+  it("stays shut while another sheet is open", () => {
+    expect(render({ sheet: "add-place" })).not.toContain("<form");
+  });
+
+  it("with no page, renders without throwing and draws no button", () => {
+    const html = renderToStaticMarkup(
+      <ToastProvider>
+        <AddGridButton sheet="add-grid" placeId="p" placeName="Drawer 2" />
+      </ToastProvider>,
+    );
+    expect(outsideDialogs(html)).not.toContain("<button");
+  });
+
+  it("without a sheet key it is its own button, as before (the control)", () => {
+    const html = renderToStaticMarkup(
+      <ToastProvider>
+        <AddGridButton placeId="p" placeName="Drawer 2" />
+      </ToastProvider>,
+    );
+    expect(outsideDialogs(html)).toContain("<button");
   });
 });
 

@@ -461,6 +461,11 @@ describe("12 · archived", () => {
     expect(inside).toContain("Unarchive Crate to change its photo or list.");
     expect(inside).not.toContain("Unarchive Bin 4");
   });
+  it("carries no sheet that adds: not the line sheet with its Make it an item address, which no row can open here", () => {
+    expect(html).not.toContain("Make it an item");
+    expect(html).not.toContain("/inventory/new");
+    expect(render({ ...both, editable: true })).toContain("Make it an item");
+  });
   it("has no button of the card and no row that opens a sheet", () => {
     expect(buttonNames(html)).toEqual([]);
     expect(html).not.toContain("Take photo");

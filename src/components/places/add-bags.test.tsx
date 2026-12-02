@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import { AddBagsButton, AddBagsFields } from "./add-bags";
+import { PlaceActionsProvider } from "./add-here";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {}, refresh: () => {} }),
@@ -108,5 +109,59 @@ describe("the Add bags button", () => {
       "Each bag gets the next number and a label of its own. Type what is in each, or leave it for later.",
     );
     expect(html).toContain("Add 1 bag");
+  });
+});
+
+describe("Add bags, opened from Add here", () => {
+  const outsideDialogs = (html: string) =>
+    html.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+  const render = (
+    sheet?: "add-bags",
+    initial?: Parameters<typeof PlaceActionsProvider>[0]["initial"],
+  ) =>
+    renderToStaticMarkup(
+      <ToastProvider>
+        <PlaceActionsProvider initial={initial}>
+          <AddBagsButton
+            sheet={sheet}
+            box={{ id: "b", name: "Box 07" }}
+            nextNumber={1}
+          />
+        </PlaceActionsProvider>
+      </ToastProvider>,
+    );
+
+  it("draws no button of its own, and keeps its sheet's title and footer in the first HTML", () => {
+    const html = render("add-bags");
+    expect(html).toContain("<dialog");
+    expect(html).toContain("Add bags to Box 07");
+    expect(html).toContain("Add 1 bag");
+    expect(outsideDialogs(html)).not.toContain("<button");
+    expect(outsideDialogs(html)).not.toContain("<a ");
+  });
+
+  it("without the key it is its own button, as in the empty state (the control)", () => {
+    expect(outsideDialogs(render())).toContain("<button");
+    expect(outsideDialogs(render())).toContain("Add bags");
+  });
+
+  it("is closed until the page opens it, and stays shut while another sheet is open", () => {
+    expect(render("add-bags")).not.toContain("<form");
+    expect(render("add-bags", { sheet: "add-bags" })).toContain("<form");
+    expect(render("add-bags", { sheet: "add-grid" })).not.toContain("<form");
+    expect(render("add-bags", { add: true })).not.toContain("<form");
+  });
+
+  it("with no page, renders without throwing and draws no button", () => {
+    const html = renderToStaticMarkup(
+      <ToastProvider>
+        <AddBagsButton
+          sheet="add-bags"
+          box={{ id: "b", name: "Box 07" }}
+          nextNumber={1}
+        />
+      </ToastProvider>,
+    );
+    expect(outsideDialogs(html)).not.toContain("<button");
   });
 });

@@ -16,7 +16,7 @@ export const DEFAULT_KIND: Record<string, PlaceKind> = {
 export const KIND_HELP: Partial<Record<PlaceKind, string>> = {
   storage_box:
     "A box with no compartments, for bags of mixed things. A box with compartments is an organiser box: use Add organiser box.",
-  bag: "A bag of mixed things, with its own label, photo and list. Several bags at once: open their storage box and use Add bags. A part kept in its own bag is set on the part instead.",
+  bag: "A bag of mixed things, with its own label, photo and list. Several bags at once: open their storage box and use Add here, then Bags. A part kept in its own bag is set on the part instead.",
 };
 
 /** The name's placeholder by kind. */

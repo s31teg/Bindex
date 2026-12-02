@@ -951,15 +951,18 @@ export function LooseContentsCard({
         }}
         onRemove={removePhoto}
       />
-      <LooseLineSheet
-        open={lineOpen}
-        onClose={() => setLineOpen(false)}
-        line={line.text}
-        placeName={place.name}
-        placeCode={placeRef}
-        removing={removing}
-        onRemove={() => void removeLine()}
-      />
+      {/* Only a row that can be changed opens it: on an archived page the lines are plain text, and its "Make it an item" address is not on the page. */}
+      {contents.editable && (
+        <LooseLineSheet
+          open={lineOpen}
+          onClose={() => setLineOpen(false)}
+          line={line.text}
+          placeName={place.name}
+          placeCode={placeRef}
+          removing={removing}
+          onRemove={() => void removeLine()}
+        />
+      )}
       <input
         ref={camera}
         type="file"

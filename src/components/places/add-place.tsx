@@ -16,6 +16,8 @@ import {
 import { DESCRIPTION_MAX } from "@/lib/bags";
 import { GRID_LIMITS } from "@/lib/grid";
 import type { PlaceOption } from "@/lib/place-options";
+import { useSheetOpen } from "./add-here";
+import type { PlaceSheetKey } from "./add-here-model";
 import { DEFAULT_KIND, KIND_HELP, namePlaceholder } from "./add-place-model";
 import {
   cutHint,
@@ -50,6 +52,12 @@ type AddProps = {
    */
   icon?: AddIcon;
   className?: string;
+  /**
+   * The sheet's key on a page whose "Add here" opens it (design-spec amendment
+   * 50): the open state is the page's and the component draws no button of its
+   * own. Without it, the component is its own button, as before.
+   */
+  sheet?: Extract<PlaceSheetKey, "add-place" | "add-box">;
 };
 
 /** A button that opens the "Add place" sheet: kind, name, and where it goes. */
@@ -61,15 +69,28 @@ export function AddPlaceButton({
   icon = "plus",
   descriptionChars = DEFAULT_DESCRIPTION_CHARS,
   className,
+  sheet,
 }: AddProps) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useSheetOpen(sheet);
   const formId = useId();
   const router = useRouter();
   const toast = useToast();
   const { run, pending, failure, clear } = useRunner();
   const parent = options.find((option) => option.id === parentId);
-  const [kind, setKind] = useState<PlaceKind>("room");
+  const startKind: PlaceKind = parent
+    ? (DEFAULT_KIND[parent.kind] ?? "other")
+    : "room";
+  const [kind, setKind] = useState<PlaceKind>(startKind);
   const [description, setDescription] = useState("");
+  // Each time the sheet opens it starts again: the kind of the place it goes inside, no description.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setKind(startKind);
+      setDescription("");
+    }
+  }
   const hasDescription = kind === "storage_box" || kind === "bag";
   // Nothing goes inside a bag, and a storage box does not go inside another one.
   const shown = holdingOptions(options, kind);
@@ -84,18 +105,16 @@ export function AddPlaceButton({
 
   return (
     <>
-      <Button
-        variant={variant}
-        icon={ICONS[icon]}
-        className={className}
-        onClick={() => {
-          setKind(parent ? (DEFAULT_KIND[parent.kind] ?? "other") : "room");
-          setDescription("");
-          setOpen(true);
-        }}
-      >
-        {label}
-      </Button>
+      {sheet === undefined && (
+        <Button
+          variant={variant}
+          icon={ICONS[icon]}
+          className={className}
+          onClick={() => setOpen(true)}
+        >
+          {label}
+        </Button>
+      )}
       <BottomSheet
         open={open}
         onClose={close}
@@ -233,8 +252,9 @@ export function AddBoxButton({
   label = "Add organiser box",
   icon = "plus",
   className,
+  sheet,
 }: AddProps) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useSheetOpen(sheet);
   const formId = useId();
   const router = useRouter();
   const toast = useToast();
@@ -263,14 +283,16 @@ export function AddBoxButton({
 
   return (
     <>
-      <Button
-        variant={variant}
-        icon={ICONS[icon]}
-        className={className}
-        onClick={() => setOpen(true)}
-      >
-        {label}
-      </Button>
+      {sheet === undefined && (
+        <Button
+          variant={variant}
+          icon={ICONS[icon]}
+          className={className}
+          onClick={() => setOpen(true)}
+        >
+          {label}
+        </Button>
+      )}
       <BottomSheet
         open={open}
         onClose={close}
@@ -373,7 +395,8 @@ export function AddBoxButton({
             >
               <Icon icon={Info} size={20} className="flex-none" />
               <span className="min-w-0">
-                A Gridfinity baseplate? Open its drawer and choose Add a grid.
+                A Gridfinity baseplate? Open its drawer, then Add here, then
+                Grid.
               </span>
             </p>
             <FormError

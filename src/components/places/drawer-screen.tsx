@@ -1,6 +1,6 @@
 "use client";
 
-import { LayoutGrid, Package, Wrench } from "lucide-react";
+import { LayoutGrid, Package, Printer, Wrench } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -48,7 +48,9 @@ import type { LocationKind } from "@/lib/domain";
 import { looseSummary } from "@/lib/loose";
 import type { PlaceOption } from "@/lib/place-options";
 import { isDefaultMinimum } from "@/lib/stock-state";
-import { AddPlaceButton } from "./add-place";
+import { usePlaceEditing } from "./add-here";
+import type { ArchivedPlace } from "./add-here-model";
+import { addHereBlock } from "./add-here-model";
 import {
   type BinData,
   type BinGridData,
@@ -58,6 +60,7 @@ import {
   placedSpans,
   toBinMap,
 } from "./bin-model";
+import { CheckAction } from "./check-action";
 import { BinLabelSheet } from "./item-label-sheet";
 import { ItemLine } from "./item-line";
 import { LooseContentsCard } from "./loose-contents-card";
@@ -74,7 +77,8 @@ import {
   PLACE_ACTIONS,
   PlaceActions,
   PlaceEditButton,
-  placeActionClass,
+  ROW_BUTTON_CLASS,
+  RowLabel,
 } from "./place-actions";
 import { type EditablePlace, PlaceEditPanel } from "./place-edit";
 import { PrintLabelSheet } from "./print-label-sheet";
@@ -88,10 +92,14 @@ export type DrawerScreenProps = {
   /** The `?bin=` value from the address: a bin's code, name or id. */
   initialBin: string | null;
   moveOptions: readonly PlaceOption[];
-  /** Where a new place can go: no compartments, no organiser boxes. */
-  addOptions: readonly PlaceOption[];
-  /** /check/start?place=<code> */
-  checkHref: string;
+  /** /check/start?place=<code>; null on an archived page, which carries no such address. */
+  checkHref: string | null;
+  /**
+   * The archived place this page answers to, when the drawer is archived or
+   * inside an archived place: Check then says so and changes nothing
+   * (design-spec amendment 50).
+   */
+  archived?: ArchivedPlace | null;
   /** The drawer's own label block, rendered by the page under its own Suspense; shown in a sheet. */
   labelSlot: ReactNode;
   /** "Inside Drawer 2": the other places in this one, rendered by the page. */
@@ -321,7 +329,8 @@ function LooseInTheBins({
  * A drawer, shelf or other place with a Gridfinity grid (design/screens.md M20,
  * frames B3, B8, C1): the map of its bins with free units dashed and "Front"
  * under it, the bin chosen, what is kept in the drawer itself with "Put in a
- * bin", the bins off the grid, and the place's actions. "Put in a bin" scrolls
+ * bin", the bins off the grid, and the row of three (Print, Check, Edit). What
+ * the place can take is the page's "Add here" sheet. "Put in a bin" scrolls
  * the map into view and asks for a tap on the bin: one ledger move, with Undo.
  */
 export function DrawerScreen({
@@ -330,8 +339,8 @@ export function DrawerScreen({
   kept,
   initialBin,
   moveOptions,
-  addOptions,
   checkHref,
+  archived = null,
   labelSlot,
   insideSlot,
   looseContents,
@@ -340,7 +349,7 @@ export function DrawerScreen({
   const toast = useToast();
   const mapRef = useRef<HTMLDivElement>(null);
   const put = useRunner();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = usePlaceEditing();
   const [selectedId, setSelectedId] = useState<string | null>(
     () => findBin(grid.bins, initialBin)?.id ?? null,
   );
@@ -451,6 +460,8 @@ export function DrawerScreen({
         vision={looseContents.vision}
         variant="page"
         eyebrow={looseEyebrowOf(drawer.name)}
+        // Add here is the page's one primary: the card keeps every button secondary.
+        quiet
         {...(looseContents.find ? { find: looseContents.find } : {})}
       />
     ) : null;
@@ -652,44 +663,24 @@ export function DrawerScreen({
         </p>
 
         <PlaceActions>
-          <Button
-            href={`/inventory/new?kind=part&place=${encodeURIComponent(drawer.code ?? drawer.id)}`}
-            icon={PLACE_ACTIONS["add-part"].icon}
-            className={placeActionClass("add-part")}
-          >
-            {PLACE_ACTIONS["add-part"].label}
-          </Button>
-          <Button
-            href={`/inventory/new?kind=tool&place=${encodeURIComponent(drawer.code ?? drawer.id)}`}
-            icon={PLACE_ACTIONS["add-tool"].icon}
-            className={placeActionClass("add-tool")}
-          >
-            {PLACE_ACTIONS["add-tool"].label}
-          </Button>
-          <AddPlaceButton
-            options={addOptions}
-            parentId={drawer.id}
-            label={PLACE_ACTIONS["add-place"].label}
-            icon="map-pin"
-            className={placeActionClass("add-place")}
-          />
-          <Button
-            href={checkHref}
-            icon={PLACE_ACTIONS.check.icon}
-            className={placeActionClass("check")}
-          >
-            {PLACE_ACTIONS.check.label}
-          </Button>
           <PrintLabelSheet
-            label={PLACE_ACTIONS.print.label}
+            label={
+              <RowLabel
+                icon={Printer}
+                short={PLACE_ACTIONS.print.short}
+                long={PLACE_ACTIONS.print.label}
+              />
+            }
+            name={PLACE_ACTIONS.print.label}
             title="Place label"
-            className={placeActionClass("print")}
+            className={ROW_BUTTON_CLASS}
           >
             {labelSlot}
           </PrintLabelSheet>
+          <CheckAction href={checkHref} blocked={addHereBlock(archived)} />
           <PlaceEditButton
             open={editing}
-            onToggle={() => setEditing((e) => !e)}
+            onToggle={() => setEditing(!editing)}
             noun="place"
             pressed
           />

@@ -3,6 +3,7 @@
 import { Printer } from "lucide-react";
 import Link from "next/link";
 import {
+  type ReactNode,
   type Ref,
   useCallback,
   useEffect,
@@ -576,11 +577,15 @@ function BoxLabelsSheet({
 export function BoxLabelsButton({
   box,
   label = "Print labels",
+  name,
   variant = "secondary",
   className,
 }: {
   box: { id: string; name: string };
-  label?: string;
+  /** The button's content; the row of a place page passes its `RowLabel`. */
+  label?: ReactNode;
+  /** The button's accessible name, when `label` is shorter than it. Given, the button draws no icon of its own. */
+  name?: string;
   variant?: "primary" | "secondary";
   className?: string;
 }) {
@@ -598,7 +603,7 @@ export function BoxLabelsButton({
   return (
     <>
       <Button
-        icon={Printer}
+        {...(name === undefined ? { icon: Printer } : { "aria-label": name })}
         variant={variant}
         className={className}
         aria-haspopup="dialog"

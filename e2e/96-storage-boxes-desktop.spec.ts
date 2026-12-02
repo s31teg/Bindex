@@ -4,6 +4,7 @@ import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import { setAfterPrint, setLargeLabels } from "./support/settings";
 import { type App, expect, test } from "./support/test";
+import { addHere } from "./support/ui";
 
 /**
  * Flow 96 on a desktop (1440 x 900): the twin of 96-storage-boxes.spec.ts, for
@@ -140,6 +141,10 @@ test("D8: the tree column shows the box current with its bags under it, and the 
   await expect(
     page.locator("[data-place-actions] .bg-accent:visible"),
   ).toHaveCount(0);
+  // The header's Add here is beside the title, and secondary too.
+  const add = page.getByRole("button", { name: "Add here", exact: true });
+  await expect(add).toBeVisible();
+  await expect(add).not.toHaveClass(/bg-accent/);
 });
 
 test("D8: Add bags and Labels for the box are centred dialogs with one footer row", async ({
@@ -151,7 +156,7 @@ test("D8: Add bags and Labels for the box are centred dialogs with one footer ro
   await app.hydrated();
 
   // M28: Add bags. The fields are numbered from the next bag.
-  await page.getByRole("button", { name: "Add bags" }).click();
+  await addHere(page, "Bags");
   const add = page.getByRole("dialog", { name: `Add bags to ${box.name}` });
   await expect(add).toBeVisible();
   await expect(add.getByLabel("Bag 5", { exact: true })).toBeVisible();

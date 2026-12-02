@@ -1,5 +1,13 @@
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
+import {
+  AddHereButton,
+  PlaceActionsProvider,
+} from "@/components/places/add-here";
+import {
+  addHerePage,
+  checkStartHref,
+} from "@/components/places/add-here-model";
 import { BoxScreen } from "@/components/places/box-screen";
 import { hiddenCellNotice, placeHref } from "@/components/places/model";
 import { Card, InverseBar, Skeleton } from "@/components/ui";
@@ -12,6 +20,7 @@ import {
 } from "@/server/services/locations";
 import { isVisionEnabled } from "@/server/services/vision";
 import { LabelPanel } from "../_components/label-panel";
+import { archivedPlaceOf } from "./_archived";
 import { containerOptions, loadBoxView, loadLoose, loadTree } from "./_data";
 import { barTitle, firstLine, parentOf } from "./_view";
 
@@ -68,13 +77,21 @@ export async function BoxView({
   const parent = parentOf(place);
   const parentHref = parent ? placeHref(parent) : "/places";
   const code = place.code ?? place.id;
+  const archived = await archivedPlaceOf(
+    db,
+    place,
+    loose.contents.archivedName,
+  );
+  // The sheet's rows are BoxScreen's (it knows the chosen compartment); the bar and the header's button only need the variant.
+  const add = addHerePage({ keys: ["add-run", "put-here"], code, archived });
 
   return (
-    <>
+    <PlaceActionsProvider>
       <PageHeader
         title={place.name}
         subtitle={firstLine(place.notes) ?? "Organiser box"}
         back={{ href: parentHref, label: parent?.name ?? "Places" }}
+        desktopActions={<AddHereButton placement="header" />}
       />
       <PageBody className="lg:gap-6">
         {place.archivedAt && (
@@ -105,8 +122,9 @@ export async function BoxView({
           loose={view.loose}
           initialCell={cell}
           hiddenNotice={hiddenNotice}
+          archived={archived}
           moveOptions={containerOptions(tree, place.id)}
-          checkHref={`/check/start?place=${encodeURIComponent(code)}`}
+          checkHref={checkStartHref(code, add.blocked)}
           // Whether "Put something here" may promise that a photo is read.
           visionEnabled={isVisionEnabled()}
           looseContents={{
@@ -120,7 +138,8 @@ export async function BoxView({
             </Suspense>
           }
         />
+        <AddHereButton placement="bar" variant={add.variant} />
       </PageBody>
-    </>
+    </PlaceActionsProvider>
   );
 }

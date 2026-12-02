@@ -1,14 +1,18 @@
-import { Printer, ShoppingBag } from "lucide-react";
+import { Printer } from "lucide-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
+import { plainActionKeys } from "../../app/(app)/places/_view";
+import { PlaceActionsProvider } from "./add-here";
 import { BoxScreen } from "./box-screen";
 import {
+  BIN_LABEL_ACTION,
   PLACE_ACTIONS,
-  type PlaceActionKey,
   PlaceActions,
   PlaceEditButton,
-  placeActionClass,
+  ROW_BUTTON_CLASS,
+  RowLabel,
+  rowKeysOf,
 } from "./place-actions";
 
 vi.mock("next/navigation", () => ({
@@ -25,83 +29,140 @@ vi.mock("@/app/(app)/places/actions", () => ({
   updatePlace: async () => ({ ok: false }),
 }));
 
-describe("place actions", () => {
-  it("gives every action an icon and a label, and the label action says what it prints", () => {
+describe("the row of three's buttons (design-spec amendment 50)", () => {
+  it("has exactly the row's keys, each with an icon, a label and a short word", () => {
+    expect(Object.keys(PLACE_ACTIONS).sort()).toEqual(
+      ["check", "edit", "print", "print-bag", "print-box", "print-set"].sort(),
+    );
     for (const action of Object.values(PLACE_ACTIONS)) {
       expect(action.icon).toBeTruthy();
       expect(action.label).not.toBe("");
+      expect(action.short).not.toBe("");
     }
+  });
+
+  it("names each action in full, and shortens it to the word it starts with", () => {
+    expect(PLACE_ACTIONS.check).toMatchObject({
+      label: "Start stock check",
+      short: "Check",
+    });
+    expect(PLACE_ACTIONS.print).toMatchObject({
+      label: "Print place label",
+      short: "Print",
+    });
     expect(PLACE_ACTIONS["print-box"].label).toBe("Print box label");
-    expect(PLACE_ACTIONS["add-grid"].label).toBe("Add a grid");
-    expect(PLACE_ACTIONS.print.label).toBe("Print place label");
-  });
-
-  it("has the three actions of a storage box and a bag, each with its icon and its measured fit", () => {
-    expect(PLACE_ACTIONS["add-bags"].label).toBe("Add bags");
-    expect(PLACE_ACTIONS["add-bags"].icon).toBe(ShoppingBag);
     expect(PLACE_ACTIONS["print-set"].label).toBe("Print labels");
-    expect(PLACE_ACTIONS["print-set"].icon).toBe(Printer);
     expect(PLACE_ACTIONS["print-bag"].label).toBe("Print bag label");
-    expect(PLACE_ACTIONS["print-bag"].icon).toBe(Printer);
-    // Measured in the real page (the comment above the fits says how): "Add bags"
-    // fits one column at 320 px, "Print labels" needs a 360 px phone's column and
-    // "Print bag label" spans both, as "Print box label" does.
-    expect(PLACE_ACTIONS["add-bags"].fit).toBe("half");
-    expect(PLACE_ACTIONS["print-set"].fit).toBe("wide");
-    expect(PLACE_ACTIONS["print-bag"].fit).toBe("full");
-    expect(placeActionClass("add-bags")).not.toContain("col-span-2");
-    expect(placeActionClass("print-set")).toContain("max-[359px]:col-span-2");
-    expect(placeActionClass("print-bag")).toMatch(/(^| )col-span-2/);
-  });
-
-  it("is a two-column grid on a phone and a wrapping row from 640 px", () => {
-    const html = renderToStaticMarkup(
-      <PlaceActions>
-        <span />
-      </PlaceActions>,
-    );
-    expect(html).toContain("grid grid-cols-2 gap-2");
-    expect(html).toContain("sm:flex sm:flex-wrap");
-  });
-
-  it("makes every button fill its cell, and spans the labels that need two columns", () => {
-    for (const key of Object.keys(PLACE_ACTIONS) as PlaceActionKey[]) {
-      expect(placeActionClass(key)).toContain("w-full");
-      expect(placeActionClass(key)).toContain("sm:w-auto");
+    expect(PLACE_ACTIONS.edit).toMatchObject({ label: "Edit", short: "Edit" });
+    expect(BIN_LABEL_ACTION).toBe("Print bin label");
+    for (const key of [
+      "print",
+      "print-box",
+      "print-set",
+      "print-bag",
+    ] as const) {
+      expect(PLACE_ACTIONS[key].short).toBe("Print");
+      expect(PLACE_ACTIONS[key].label.startsWith("Print")).toBe(true);
+      expect(PLACE_ACTIONS[key].icon).toBe(Printer);
     }
-    expect(placeActionClass("add-box")).toContain("col-span-2");
-    // "Add a grid" is one column like "Add part here": it spans both only under 360 px.
-    expect(placeActionClass("add-grid")).not.toMatch(/(^| )col-span-2/);
-    expect(placeActionClass("add-grid")).toContain("max-[359px]:col-span-2");
-    expect(placeActionClass("check")).toContain("col-span-2");
-    expect(placeActionClass("edit")).not.toContain("col-span-2");
-    // Measured at 320 px (a 140 px column) and 360 px (160 px): neither label
-    // fits one column, so each spans both rather than wrap or be cut.
-    expect(placeActionClass("print")).toContain("col-span-2");
-    expect(placeActionClass("print-box")).toContain("col-span-2");
   });
 
-  it("the Edit button keeps 'Edit' in its name, and says Done while open", () => {
+  it("is the label action, then check, then edit, for every kind of place", () => {
+    const page = { archived: false, bin: false, canAddGrid: false };
+    expect(
+      rowKeysOf(plainActionKeys({ ...page, kind: "storage_box" })),
+    ).toEqual(["print-set", "check", "edit"]);
+    expect(rowKeysOf(plainActionKeys({ ...page, kind: "bag" }))).toEqual([
+      "print-bag",
+      "check",
+      "edit",
+    ]);
+    expect(
+      rowKeysOf(plainActionKeys({ ...page, kind: "shelf", canAddGrid: true })),
+    ).toEqual(["print", "check", "edit"]);
+    expect(
+      rowKeysOf(plainActionKeys({ ...page, kind: "box", bin: true })),
+    ).toEqual(["print", "check", "edit"]);
+    expect(rowKeysOf(["add-part", "check", "edit"])).toEqual(["check", "edit"]);
+  });
+});
+
+describe("the row", () => {
+  const html = renderToStaticMarkup(
+    <PlaceActions>
+      <span />
+    </PlaceActions>,
+  );
+
+  it("measures itself: three equal columns, one line from 31rem, nothing that wraps or spans", () => {
+    expect(html).toContain('class="@container"');
+    expect(html).toContain("data-place-actions");
+    expect(html).toContain("grid grid-cols-3 gap-2");
+    expect(html).toContain("@[31rem]:flex");
+    expect(html).not.toContain("flex-wrap");
+    expect(html).not.toContain("col-span");
+    expect(html).not.toContain("grid-cols-2");
+  });
+
+  it("gives its buttons one class each token of which applies (no plain padding, gap or min width)", () => {
+    // A plain px-1.5 on a Button loses to the Button's own px-4 (Tailwind orders
+    // its utilities, not the class string): only variants can win.
+    expect(ROW_BUTTON_CLASS.split(" ")).toEqual([
+      "w-full",
+      "@max-[31rem]:gap-1.5",
+      "@max-[31rem]:px-1.5",
+      "@[31rem]:w-auto",
+    ]);
+  });
+
+  it("says the short word below 31rem, the long one from it, and drops the icon under 17.5rem", () => {
+    const label = renderToStaticMarkup(
+      <RowLabel icon={Printer} short="Print" long="Print place label" />,
+    );
+    expect(label).toContain('<span class="@[31rem]:hidden">Print</span>');
+    expect(label).toContain(
+      '<span class="@max-[31rem]:hidden">Print place label</span>',
+    );
+    expect(label).toMatch(/<svg[^>]*class="[^"]*@max-\[17\.5rem\]:hidden/);
+  });
+});
+
+describe("the Edit button", () => {
+  it("keeps 'Edit' in its name, says Done while open, and carries the hook the blocked row finds it by", () => {
     const closed = renderToStaticMarkup(
       <PlaceEditButton open={false} onToggle={() => {}} noun="box" pressed />,
     );
     expect(closed).toContain('aria-label="Edit box"');
-    expect(closed).toContain(">Edit<");
+    expect(closed).toContain("Edit</button>");
+    expect(closed).toContain("data-place-edit");
+    expect(closed).toMatch(/<svg[^>]*@max-\[17\.5rem\]:hidden/);
     const open = renderToStaticMarkup(
       <PlaceEditButton open onToggle={() => {}} noun="box" pressed />,
     );
     expect(open).toContain('aria-label="Done editing"');
-    expect(open).toContain(">Done<");
+    expect(open).toContain("Done</button>");
     expect(open).toContain('aria-pressed="true"');
   });
 
-  it("an organiser box offers Add a run first", () => {
-    expect(PLACE_ACTIONS["add-run"].label).toBe("Add a run");
-    expect(PLACE_ACTIONS["add-run"].fit).toBe("wide");
-    // It has no iconName: that field is only for the add-place sheet's icons.
-    expect("iconName" in PLACE_ACTIONS["add-run"]).toBe(false);
+  it("is a disclosure on a plain place page", () => {
     const html = renderToStaticMarkup(
-      <ToastProvider>
+      <PlaceEditButton
+        open={false}
+        onToggle={() => {}}
+        noun="place"
+        panelId="p"
+      />,
+    );
+    expect(html).toContain('aria-label="Edit place"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('aria-controls="p"');
+  });
+});
+
+describe("an organiser box's row", () => {
+  const html = renderToStaticMarkup(
+    <ToastProvider>
+      <PlaceActionsProvider>
         <BoxScreen
           box={{
             id: "b0b0b0b0-0000-4000-8000-000000000001",
@@ -126,24 +187,26 @@ describe("place actions", () => {
           labelSlot={null}
           visionEnabled={false}
         />
-      </ToastProvider>,
-    );
-    const block = html.slice(html.indexOf("data-place-actions"));
-    const names = [...block.matchAll(/<a [^>]*href="([^"]+)"[^>]*>/g)].map(
+      </PlaceActionsProvider>
+    </ToastProvider>,
+  );
+  // Without the closed sheets, which carry their own buttons (Close).
+  const outside = html.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+  const row = outside.slice(outside.indexOf("data-place-actions"));
+  const rowOnly = row.slice(0, row.indexOf("</button></div>"));
+
+  it("has only the check link, and no run link, in it", () => {
+    const hrefs = [...rowOnly.matchAll(/<a [^>]*href="([^"]+)"/g)].map(
       (m) => m[1],
     );
-    expect(names[0]).toBe("/inventory/run?place=BQQW6D");
-    expect(names[1]).toBe("/check/start?place=BQQW6D");
-    const labels = [
-      ...block.matchAll(
-        /(Add a run|Start stock check|Print box label|>Edit<)/g,
-      ),
-    ].map((m) => m[1]);
-    expect(labels.slice(0, 4)).toEqual([
-      "Add a run",
-      "Start stock check",
-      "Print box label",
-      ">Edit<",
-    ]);
+    expect(hrefs).toEqual(["/check/start?place=BQQW6D"]);
+    expect(rowOnly).not.toContain("/inventory/run");
+  });
+
+  it("names its buttons Print box label, Start stock check and Edit box, in that order", () => {
+    const names = [...rowOnly.matchAll(/aria-label="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(names).toEqual(["Print box label", "Start stock check", "Edit box"]);
   });
 });

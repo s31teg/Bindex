@@ -4,73 +4,86 @@ import { expect, test } from "./support/test";
 import { choosePlace, toast } from "./support/ui";
 
 /**
- * Flow 19: the actions of a place page, and removing a place.
+ * Flow 19: a place page's Add here and its row of three, and removing a place.
  *
- * Every kind of place shows the same block of actions in one fixed order. Below
- * 640 px it is a two-column grid of equal-width buttons; a label that does not
- * fit one column at that width spans both ("Print box label" and "Print place
- * label" need more than a 140 px column at 320 px and a 160 px one at 360 px).
- * No label is clipped, every button is
- * at least 44 px tall. The "Archive or delete" card always offers both
+ * Every kind of place ends in one row of three equal buttons, Print, Check and
+ * Edit, and has one "Add here" (a bar above the tab bar on a phone, beside the
+ * title from 1024 px; design-spec amendment 50). The row measures its own width:
+ * narrower than 31rem (496 px) it is three equal columns with the short words
+ * and the icons, from 31rem one line of full words, and under 17.5rem (280 px)
+ * the icons go and the words stay. A button's padding is 6 px below 31rem and
+ * 16 px from it. No label is clipped, wrapped or spilling into its padding, and
+ * every button is 44 px tall. The "Archive or delete" card always offers both
  * buttons; one that cannot do its job opens a warning that says what is true,
  * and the advice it gives works.
  */
 
-const ORDER = [
-  "Add part here",
-  "Add tool here",
-  "Add place inside",
-  "Add organiser box here",
-  "Start stock check",
-  "Print place label",
-  "Edit",
-];
-
 type Metrics = {
   display: string;
   columns: number[];
+  width: number;
   buttons: {
     name: string;
+    visible: string;
     clientWidth: number;
     scrollWidth: number;
     clientHeight: number;
     scrollHeight: number;
     height: number;
+    top: number;
     hasIcon: boolean;
-    visibleLabel: string;
+    paddingLeft: string;
+    /** The content's room inside the button's border: left and right, rounded. */
+    left: number;
+    right: number;
   }[];
 };
 
-/** The block's own numbers: layout, and for each button whether its content fits. */
+/** The row's own numbers: layout, and for each button whether its content fits inside its padding. */
 async function actionMetrics(page: Page): Promise<Metrics> {
   return page.evaluate(() => {
-    const grid = document.querySelector<HTMLElement>("[data-place-actions]");
-    if (!grid) throw new Error("no [data-place-actions] block on the page");
-    const style = getComputedStyle(grid);
+    const row = document.querySelector<HTMLElement>("[data-place-actions]");
+    if (!row) throw new Error("no [data-place-actions] row on the page");
+    const style = getComputedStyle(row);
     const buttons = [
-      ...grid.querySelectorAll<HTMLElement>(":scope > :is(a, button)"),
-    ].map((el) => ({
-      name: (el.textContent ?? "").trim(),
-      clientWidth: el.clientWidth,
-      scrollWidth: el.scrollWidth,
-      clientHeight: el.clientHeight,
-      scrollHeight: el.scrollHeight,
-      height: el.getBoundingClientRect().height,
-      hasIcon: Boolean(el.querySelector("svg")),
-      visibleLabel: (el.textContent ?? "").trim(),
-    }));
+      ...row.querySelectorAll<HTMLElement>(":scope > :is(a, button)"),
+    ].map((el) => {
+      const box = el.getBoundingClientRect();
+      // Content centred in an inline-flex button can spill into both paddings
+      // without growing scrollWidth: measure where the contents really are.
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const inner = range.getBoundingClientRect();
+      return {
+        name: el.getAttribute("aria-label") ?? (el.textContent ?? "").trim(),
+        visible: el.innerText.trim(),
+        clientWidth: el.clientWidth,
+        scrollWidth: el.scrollWidth,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+        height: box.height,
+        top: Math.round(box.top),
+        hasIcon: [...el.querySelectorAll("svg")].some(
+          (svg) => svg.getClientRects().length > 0,
+        ),
+        paddingLeft: getComputedStyle(el).paddingLeft,
+        left: Math.round(inner.left - box.left),
+        right: Math.round(box.right - inner.right),
+      };
+    });
     return {
       display: style.display,
       columns: style.gridTemplateColumns
         .split(" ")
         .map((c) => Number.parseFloat(c))
         .filter((c) => !Number.isNaN(c)),
+      width: row.getBoundingClientRect().width,
       buttons,
     };
   });
 }
 
-test("place pages: one block of actions in one order, never clipped, at 320, 360, 390 and 768 px", async ({
+test("place pages: Add here and one row of three, never clipped, from 246 to 768 px", async ({
   app,
   page,
 }) => {
@@ -117,71 +130,107 @@ test("place pages: one block of actions in one order, never clipped, at 320, 360
     placement: { locationId: cell(box, "B1").id, quantity: 12 },
   });
 
-  const noBox = ORDER.filter((l) => l !== "Add organiser box here");
-  // A drawer, shelf or other place with no grid also has "Add a grid", before "Start stock check".
-  const withGrid = (labels: string[]) =>
-    labels.flatMap((l) =>
-      l === "Start stock check" ? ["Add a grid", l] : [l],
-    );
-  const pages: { name: string; path: string; labels: string[] }[] = [
-    { name: "room", path: `/places/${room.code}`, labels: ORDER },
-    { name: "shelf", path: `/places/${shelf.code}`, labels: withGrid(ORDER) },
-    { name: "cabinet", path: `/places/${cabinet.code}`, labels: ORDER },
-    {
-      name: "drawer",
-      path: `/places/${drawer.code}`,
-      labels: withGrid(noBox),
-    },
+  const place = ["Print place label", "Start stock check", "Edit place"];
+  const pages: { name: string; path: string; names: string[] }[] = [
+    { name: "room", path: `/places/${room.code}`, names: place },
+    { name: "shelf", path: `/places/${shelf.code}`, names: place },
+    { name: "cabinet", path: `/places/${cabinet.code}`, names: place },
+    { name: "drawer", path: `/places/${drawer.code}`, names: place },
     {
       name: "organiser box",
       path: `/places/${box.box.code}`,
-      labels: ["Add a run", "Start stock check", "Print box label", "Edit"],
+      names: ["Print box label", "Start stock check", "Edit box"],
     },
   ];
 
-  for (const width of [320, 360, 390, 768]) {
+  // 246 and 300 px are a 320 and a 390 px phone with the page at 130 %.
+  for (const width of [246, 300, 311, 312, 320, 360, 390, 527, 528, 768]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const place of pages) {
-      const where = `${place.name} at ${width} px`;
-      await app.visit(place.path);
+    for (const kind of pages) {
+      const where = `${kind.name} at ${width} px`;
+      await app.visit(kind.path);
       await expect(page.locator("[data-place-actions]")).toBeVisible();
       const m = await actionMetrics(page);
 
-      // One order, on every kind of place.
+      // The same three buttons on every kind of place, with today's names.
       expect(
         m.buttons.map((b) => b.name),
-        `${where}: order`,
-      ).toEqual(place.labels);
+        `${where}: names`,
+      ).toEqual(kind.names);
 
-      for (const b of m.buttons) {
-        // The whole label and icon are inside the button, on one line.
-        expect(
-          b.scrollWidth,
-          `${where}: "${b.name}" clipped`,
-        ).toBeLessThanOrEqual(b.clientWidth);
-        expect(
-          b.scrollHeight,
-          `${where}: "${b.name}" wrapped`,
-        ).toBeLessThanOrEqual(b.clientHeight);
-        expect(b.height, `${where}: "${b.name}" height`).toBeGreaterThanOrEqual(
-          44,
-        );
-        // Every action has its icon.
-        expect(b.hasIcon, `${where}: "${b.name}" has an icon`).toBe(true);
-      }
-
-      if (width < 640) {
-        // A two-column grid of equal columns.
+      // The row measures its own width: three equal columns below 496 px, one line from it.
+      if (m.width < 496) {
         expect(m.display, where).toBe("grid");
-        expect(m.columns, where).toHaveLength(2);
+        expect(m.columns, where).toHaveLength(3);
         expect(
-          Math.abs((m.columns[0] ?? 0) - (m.columns[1] ?? 1)),
+          Math.max(...m.columns) - Math.min(...m.columns),
           `${where}: columns ${m.columns.join(" / ")}`,
         ).toBeLessThan(0.5);
+        expect(
+          m.buttons.map((b) => b.visible),
+          `${where}: short words`,
+        ).toEqual(["Print", "Check", "Edit"]);
       } else {
-        // From 640 px the buttons wrap at their content width.
         expect(m.display, where).toBe("flex");
+        expect(
+          m.buttons.map((b) => b.visible),
+          `${where}: full words`,
+        ).toEqual([kind.names[0], "Start stock check", "Edit"]);
+        expect(
+          new Set(m.buttons.map((b) => b.top)).size,
+          `${where}: on one line`,
+        ).toBe(1);
       }
+      for (const b of m.buttons) {
+        const label = `${where}: "${b.name}"`;
+        // Under 280 px the icons go and the words stay; from it every button has one.
+        expect(b.hasIcon, `${label} icon`).toBe(m.width >= 280);
+        // The padding is 6 px below 496 px and the button's own 16 px from it: the container variants took effect.
+        expect(b.paddingLeft, `${label} padding`).toBe(
+          m.width < 496 ? "6px" : "16px",
+        );
+        // The content stands inside the padding, not over it, and fits the button.
+        expect(b.left, `${label} content inset left`).toBeGreaterThanOrEqual(4);
+        expect(b.right, `${label} content inset right`).toBeGreaterThanOrEqual(
+          4,
+        );
+        expect(b.scrollWidth, `${label} clipped`).toBeLessThanOrEqual(
+          b.clientWidth,
+        );
+        expect(b.scrollHeight, `${label} wrapped`).toBeLessThanOrEqual(
+          b.clientHeight,
+        );
+        expect(Math.abs(b.height - 44), `${label} height`).toBeLessThan(0.5);
+      }
+
+      // The bar: Add here alone, 52 px, the page's one primary.
+      const bar = page.locator("[data-bar]:visible");
+      await expect(bar, `${where}: one bar`).toHaveCount(1);
+      await expect(bar.getByRole("button")).toHaveCount(1);
+      const add = bar.getByRole("button", { name: "Add here", exact: true });
+      await expect(add, `${where}: Add here is primary`).toHaveClass(
+        /\bbg-accent\b/,
+      );
+      const addBox = await add.boundingBox();
+      if (!addBox) throw new Error(`${where}: no Add here box`);
+      expect(Math.abs(addBox.height - 52), `${where}: bar height`).toBeLessThan(
+        0.5,
+      );
+      expect(
+        Math.abs(addBox.width - (width - 32)),
+        `${where}: Add here fills the bar`,
+      ).toBeLessThan(0.5);
+
+      // At the very bottom the row stands clear of the bar.
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      const rowBottom = await page
+        .locator("[data-place-actions]")
+        .evaluate((el) => el.getBoundingClientRect().bottom);
+      const barTop = await bar.evaluate((el) => el.getBoundingClientRect().top);
+      expect(
+        barTop - rowBottom,
+        `${where}: the row is clear of the bar`,
+      ).toBeGreaterThanOrEqual(15);
     }
   }
 
@@ -202,17 +251,21 @@ test("place pages: one block of actions in one order, never clipped, at 320, 360
   expect(p.height).toBeGreaterThanOrEqual(44);
   expect(Math.abs(p.x - o.x)).toBeLessThan(1.5);
 
-  // The Edit button opens and closes the edit panel, and says so in its name.
+  // The Edit button opens and closes the edit panel, says so in its name, and the bar is away while it is open.
   await app.visit(`/places/${room.code}`);
   await app.hydrated();
+  await expect(page.locator("[data-bar]")).toHaveCount(1);
   await page.getByRole("button", { name: "Edit place" }).click();
   await expect(
     page.getByRole("heading", { name: "Archive or delete" }),
   ).toBeVisible();
+  await expect(page.locator("[data-bar]")).toHaveCount(0);
   await page.getByRole("button", { name: "Done editing" }).click();
   await expect(
     page.getByRole("heading", { name: "Archive or delete" }),
   ).toHaveCount(0);
+  await expect(page.locator("[data-bar]")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Edit place" })).toBeFocused();
 });
 
 test("an expanded drawer's Open row is a link row: label, chevron, 44 px or more, the whole row", async ({

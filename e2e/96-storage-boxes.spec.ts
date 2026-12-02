@@ -5,7 +5,7 @@ import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import { setAfterPrint, setLargeLabels } from "./support/settings";
 import { type App, expect, test } from "./support/test";
-import { alert, choosePlace, toast } from "./support/ui";
+import { addHere, alert, choosePlace, toast } from "./support/ui";
 
 /**
  * Flow 96 on a phone (390 x 844): storage boxes and bags (design-spec
@@ -74,18 +74,33 @@ async function begin(app: App): Promise<Made> {
   return made;
 }
 
-/** The page's own section of actions, in the order they are drawn, by their visible words. */
-async function actionWords(page: Page): Promise<string[]> {
+/** The names of the row of three, in the order they are drawn: the aria-labels of its buttons, outside any dialog. */
+async function rowNames(page: Page): Promise<string[]> {
   return page.evaluate(() =>
     [
       ...document.querySelectorAll<HTMLElement>(
-        "[data-place-actions] :is(a, button)",
+        "[data-place-actions] > :is(a, button)",
       ),
     ]
-      // "Add bags" and "Print labels" keep their sheets in the block: those buttons are not actions.
       .filter((el) => !el.closest("dialog") && el.getClientRects().length > 0)
-      .map((el) => (el.textContent ?? "").trim()),
+      .map(
+        (el) => el.getAttribute("aria-label") ?? (el.textContent ?? "").trim(),
+      ),
   );
+}
+
+/** The rows of the sheet "Add to <place>", by their nouns: opens it, reads it and closes it again. */
+async function sheetRows(page: Page): Promise<string[]> {
+  const sheet = await addHere(page);
+  const names = await sheet.locator("li > :is(a, button)").evaluateAll((els) =>
+    els.map((el) => {
+      const id = el.getAttribute("aria-labelledby") ?? "";
+      return (document.getElementById(id)?.textContent ?? "").trim();
+    }),
+  );
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  return names;
 }
 
 const sheetOf = (page: Page, name: string | RegExp) =>
@@ -136,7 +151,7 @@ test("1 and 2. Add place makes a storage box and opens it on its empty state", a
   const m = await begin(app);
   await app.visit(`/places/${m.shelf.code}`);
   await app.hydrated();
-  await page.getByRole("button", { name: "Add place inside" }).click();
+  await addHere(page, "Place inside");
   const sheet = sheetOf(page, `Add place inside ${m.shelf.name}`);
   await expect(sheet).toBeVisible();
   await sheet.getByLabel("Kind").selectOption({ label: "Storage box" });
@@ -181,9 +196,13 @@ test("3. Add bags: fields per bag, what was typed is kept, Undo, and the rows in
   const m = await begin(app);
   await app.visit(`/places/${m.box.code}`);
   await app.hydrated();
-  // The empty state's button is the page's primary; the action of the same name is the other one.
-  const emptyState = page.getByRole("button", { name: "Add bags" }).first();
+  // The empty state's button is the page's primary; the bar's Add here is secondary.
+  const emptyState = page.getByRole("button", { name: "Add bags" });
+  await expect(emptyState).toHaveCount(1);
   await expect(emptyState).toHaveClass(/bg-accent/);
+  await expect(
+    page.getByRole("button", { name: "Add here", exact: true }),
+  ).not.toHaveClass(/bg-accent/);
   const open = async () => {
     await emptyState.click();
     const sheet = sheetOf(page, `Add bags to ${m.box.name}`);
@@ -249,18 +268,19 @@ test("3. Add bags: fields per bag, what was typed is kept, Undo, and the rows in
   // The box's own bar counts them, and there is no Labels card.
   await expect(page.getByText("3 BAGS", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Labels" })).toHaveCount(0);
-  expect(await actionWords(page)).toEqual([
-    "Add part here",
-    "Add tool here",
-    "Add bags",
-    "Start stock check",
+  expect(await rowNames(page)).toEqual([
     "Print labels",
-    "Edit",
+    "Start stock check",
+    "Edit place",
   ]);
-  // Every action is secondary: the only primary of the page was the empty state's, and it is gone.
+  expect(await sheetRows(page)).toEqual(["Part", "Tool", "Bags"]);
+  // The row is secondary; the only primary of the page was the empty state's, and it is gone: the bar's Add here has it.
   await expect(
     page.locator("[data-place-actions] .bg-accent:visible"),
   ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Add here", exact: true }),
+  ).toHaveClass(/bg-accent/);
 });
 
 test("4. Print labels with 50 × 40 mm labels off: one section, four labels, one write", async ({
@@ -329,7 +349,7 @@ test("5. with 50 × 40 mm labels on, the large roll waits for the owner and noth
     await setLargeLabels(page, true);
     await app.visit(`/places/${m.box.code}`);
     await app.hydrated();
-    await page.getByRole("button", { name: "Add bags" }).last().click();
+    await addHere(page, "Bags");
     const add = sheetOf(page, `Add bags to ${m.box.name}`);
     await expect(add).toBeVisible();
     await add.getByLabel("Bag 4", { exact: true }).fill("Chargers");
@@ -523,7 +543,7 @@ test("7. a printer that is off leaves the label waiting in Labels, and the sheet
   const m = await begin(app);
   await app.visit(`/places/${m.box.code}`);
   await app.hydrated();
-  await page.getByRole("button", { name: "Add bags" }).last().click();
+  await addHere(page, "Bags");
   await sheetOf(page, `Add bags to ${m.box.name}`)
     .getByRole("button", { name: "Add 1 bag" })
     .click();
@@ -617,13 +637,12 @@ test("8. a bag opens on its loose contents card, with Take photo as the one prim
   const lineBox = await line.boundingBox();
   expect(at?.y ?? 0).toBeGreaterThan(bar?.y ?? 1e9);
   expect(lineBox?.y ?? 0).toBeGreaterThan(at?.y ?? 1e9);
-  expect(await actionWords(page)).toEqual([
-    "Add part here",
-    "Add tool here",
-    "Start stock check",
+  expect(await rowNames(page)).toEqual([
     "Print bag label",
-    "Edit",
+    "Start stock check",
+    "Edit place",
   ]);
+  expect(await sheetRows(page)).toEqual(["Part", "Tool"]);
   // A bag never shows the word of an item's bag.
   expect(await page.locator("body").innerText()).not.toMatch(/bagged/i);
   // Its label sheet is the single-label popup, titled "Bag label".
@@ -810,7 +829,7 @@ test("13. no place screen says 'bagged', and the actions are never clipped at 32
       const looked = await page.evaluate(() => {
         const buttons = [
           ...document.querySelectorAll<HTMLElement>(
-            "[data-place-actions] :is(a, button)",
+            "[data-place-actions] > :is(a, button)",
           ),
         ].filter(
           (el) => !el.closest("dialog") && el.getClientRects().length > 0,
@@ -818,18 +837,34 @@ test("13. no place screen says 'bagged', and the actions are never clipped at 32
         return {
           count: buttons.length,
           clipped: buttons
-            .filter(
-              (el) =>
+            .filter((el) => {
+              // Content that spills into the padding does not grow scrollWidth: look where it stands.
+              const box = el.getBoundingClientRect();
+              const range = document.createRange();
+              range.selectNodeContents(el);
+              const inner = range.getBoundingClientRect();
+              return (
                 el.scrollWidth > el.clientWidth ||
                 el.scrollHeight > el.clientHeight ||
-                el.getBoundingClientRect().height < 44,
-            )
-            .map((el) => (el.textContent ?? "").trim()),
+                box.height < 44 ||
+                inner.left - box.left < 4 ||
+                box.right - inner.right < 4
+              );
+            })
+            .map(
+              (el) =>
+                el.getAttribute("aria-label") ?? (el.textContent ?? "").trim(),
+            ),
         };
       });
-      expect(looked.count, `${name} at ${width}: its actions`).toBeGreaterThan(
-        4,
-      );
+      expect(looked.count, `${name} at ${width}: its row`).toBe(3);
+      // The bar's Add here is there too, whole and 52 px.
+      const add = page.getByRole("button", { name: "Add here", exact: true });
+      await expect(add, `${name} at ${width}: Add here`).toBeVisible();
+      expect(
+        Math.abs(((await add.boundingBox())?.height ?? 0) - 52),
+        `${name} at ${width}: Add here height`,
+      ).toBeLessThan(0.5);
       expect(
         looked.clipped,
         `${name} at ${width} px: clipped or short buttons`,

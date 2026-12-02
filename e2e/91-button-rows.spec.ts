@@ -1,6 +1,7 @@
 import {
   addByHandSuggestion,
   addGrid,
+  addHerePage,
   addRun,
   archiveOrDelete,
   arrangeBins,
@@ -55,6 +56,10 @@ const groups = [
     itemPage,
   ],
   ["Add place and Add organiser box", placeSheets],
+  [
+    "Add here: the bar, its sheet, a hand-off, Edit, and an archived place's blocked sheet and dialog",
+    addHerePage,
+  ],
   ["a box: Put something here and the label popup", boxScreen],
   ["Add a run: Change to, a compartment that holds, another box", addRun],
   [

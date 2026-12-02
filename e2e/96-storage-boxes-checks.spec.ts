@@ -12,7 +12,7 @@ import { expectGutterShadow, tabThroughContent } from "./support/footer-focus";
 import { fakePrinter } from "./support/printer-control";
 import { setAfterPrint, setLargeLabels } from "./support/settings";
 import { type App, expect, test } from "./support/test";
-import { toast } from "./support/ui";
+import { addHere, toast } from "./support/ui";
 
 /**
  * Flow 96, the checks that came out of the review of storage boxes and bags
@@ -74,10 +74,6 @@ async function arrange(
 
 const sheetOf = (page: Page, name: string | RegExp) =>
   page.getByRole("dialog", { name });
-
-/** The button the page's action bar has, not the empty state's. */
-const action = (page: Page, name: string) =>
-  page.locator("[data-place-actions]").getByRole("button", { name }).first();
 
 async function openLabels(app: App, box: Place): Promise<Locator> {
   const { page } = app;
@@ -147,7 +143,7 @@ test("the Delete confirmation of a box counts the bags just added, with the page
   try {
     await app.visit(`/places/${m.box.code}`);
     await app.hydrated();
-    await action(page, "Add bags").click();
+    await addHere(page, "Bags");
     const sheet = sheetOf(page, `Add bags to ${m.box.name}`);
     await sheet.getByRole("button", { name: "One bag more" }).click();
     await holdNext(page, {
@@ -202,7 +198,7 @@ test("Enter in a description field moves to the next field; only the last one se
   const m = await arrange(app);
   await app.visit(`/places/${m.box.code}`);
   await app.hydrated();
-  await action(page, "Add bags").click();
+  await addHere(page, "Bags");
   const sheet = sheetOf(page, `Add bags to ${m.box.name}`);
   const more = sheet.getByRole("button", { name: "One bag more" });
   await more.click();
@@ -246,7 +242,7 @@ test("the footer of a long sheet stays in view: Add 30 bags, and Print 31 labels
   const m = await arrange(app);
   await app.visit(`/places/${m.box.code}`);
   await app.hydrated();
-  await action(page, "Add bags").click();
+  await addHere(page, "Bags");
   const add = sheetOf(page, `Add bags to ${m.box.name}`);
   await add.getByRole("spinbutton", { name: "How many bags" }).fill("30");
   await expect(add.getByLabel("Bag 30", { exact: true })).toBeAttached();
@@ -275,7 +271,7 @@ test("T1: Tab through Add bags and through Labels for a box never leaves the foc
   const m = await arrange(app);
   await app.visit(`/places/${m.box.code}`);
   await app.hydrated();
-  await action(page, "Add bags").click();
+  await addHere(page, "Bags");
   const add = sheetOf(page, `Add bags to ${m.box.name}`);
   const count = add.getByRole("spinbutton", { name: "How many bags" });
   await count.fill("30");
@@ -448,7 +444,7 @@ test("a parent's Inside row says how many bags a storage box holds, and a bag's 
   }
 });
 
-test("Add bags from the empty state: when its button goes with the refresh, focus lands on the action bar's Add bags", async ({
+test("Add bags from the empty state: when its button goes with the refresh, focus lands on Add here", async ({
   app,
   page,
 }) => {
@@ -456,12 +452,14 @@ test("Add bags from the empty state: when its button goes with the refresh, focu
   await app.visit(`/places/${m.box.code}`);
   await app.hydrated();
   await expect(page.getByText("No bags yet")).toBeVisible();
-  // The page has two "Add bags": the empty state's first, the action bar's after it.
-  const both = page.getByRole("button", { name: "Add bags", exact: true });
-  await expect(both).toHaveCount(2);
-  const emptyState = both.first();
+  // The page has one "Add bags", the empty state's; the bar's Add here (secondary) has Bags in its sheet.
+  const emptyState = page.getByRole("button", {
+    name: "Add bags",
+    exact: true,
+  });
+  await expect(emptyState).toHaveCount(1);
   expect(
-    await emptyState.evaluate((el) => el.closest("[data-place-actions]")),
+    await emptyState.evaluate((el) => el.closest("[data-bar]")),
   ).toBeNull();
   await emptyState.click();
   const sheet = sheetOf(page, `Add bags to ${m.box.name}`);
@@ -469,19 +467,15 @@ test("Add bags from the empty state: when its button goes with the refresh, focu
   await sheet.getByRole("button", { name: "Add 1 bag" }).click();
   await expect(toast(page, `Added Bag 1 to ${m.box.name}.`)).toBeVisible();
   await expect(sheet).toBeHidden();
-  // The page's refresh took the empty state away; focus is on the bar's button.
-  const bar = page
-    .locator("[data-place-actions]")
-    .getByRole("button", { name: "Add bags", exact: true });
+  // The page's refresh took the empty state away; focus is on the visible Add here.
+  const bar = page.getByRole("button", { name: "Add here", exact: true });
   await expect(bar).toBeFocused();
   await expect(page.getByText("No bags yet")).toHaveCount(0);
   const active = await page.evaluate(() => ({
     tag: document.activeElement?.tagName,
-    inBar: Boolean(
-      document.activeElement?.closest("[data-place-actions]") ?? null,
-    ),
+    inBar: Boolean(document.activeElement?.closest("[data-bar]") ?? null),
     text: document.activeElement?.textContent?.trim(),
   }));
   expect(active.tag).not.toBe("BODY");
-  expect(active).toEqual({ tag: "BUTTON", inBar: true, text: "Add bags" });
+  expect(active).toEqual({ tag: "BUTTON", inBar: true, text: "Add here" });
 });

@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { createPlace, tag } from "./support/data";
 import type { App } from "./support/test";
 import { expect, test } from "./support/test";
-import { toast } from "./support/ui";
+import { addHere, toast } from "./support/ui";
 
 /**
  * Flow 77 on a phone (390 x 844): the toast never covers the height field of
@@ -68,7 +68,7 @@ test("a toast carried over from the drawer page does not cover the field", async
 }) => {
   const made = await makeDrawer(app);
   await app.visit(`/places/${made.drawer.code}`);
-  await page.getByRole("button", { name: "Add a grid" }).click();
+  await addHere(page, "Grid");
   const sheet = page.getByRole("dialog", { name: /^Add a grid to / });
   await sheet.getByLabel("Units across").fill("9");
   await sheet.getByLabel("Units front to back").fill("6");

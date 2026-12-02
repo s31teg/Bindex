@@ -2,6 +2,16 @@ import { Suspense } from "react";
 import { DrawerRow } from "@/components/drawer-row";
 import { LabelledSection } from "@/components/labelled-section";
 import { PageBody, PageHeader } from "@/components/page-header";
+import {
+  AddHereButton,
+  AddHereSheet,
+  PlaceActionsProvider,
+} from "@/components/places/add-here";
+import {
+  addHerePage,
+  checkStartHref,
+} from "@/components/places/add-here-model";
+import { AddPlaceButton } from "@/components/places/add-place";
 import { DrawerScreen } from "@/components/places/drawer-screen";
 import {
   holdingText,
@@ -20,6 +30,7 @@ import {
   listChildren,
 } from "@/server/services/locations";
 import { LabelPanel } from "../_components/label-panel";
+import { archivedPlaceOf } from "./_archived";
 import {
   containerOptions,
   loadBinView,
@@ -83,12 +94,21 @@ export async function BinGridView({
     (c) => c.kind !== "box" && c.kind !== "compartment",
   );
 
+  const archived = await archivedPlaceOf(db, place, loose.drawer.archivedName);
+  // What a place with a grid can take: a part, a tool or a place inside (the bins are the map's).
+  const add = addHerePage({
+    keys: ["add-part", "add-tool", "add-place"],
+    code,
+    archived,
+  });
+
   return (
-    <>
+    <PlaceActionsProvider>
       <PageHeader
         title={place.name}
         subtitle={firstLine(place.notes) ?? kindLabel(place.kind)}
         back={{ href: parentHref, label: parent?.name ?? "Places" }}
+        desktopActions={<AddHereButton placement="header" />}
       />
       <PageBody className="lg:gap-6">
         {place.archivedAt && (
@@ -124,8 +144,8 @@ export async function BinGridView({
           looseContents={{ ...loose, ...(find ? { find } : {}) }}
           initialBin={bin}
           moveOptions={containerOptions(tree, place.id)}
-          addOptions={containerOptions(tree)}
-          checkHref={`/check/start?place=${encodeURIComponent(code)}`}
+          checkHref={checkStartHref(code, add.blocked)}
+          archived={archived}
           labelSlot={
             <Suspense fallback={<Skeleton className="h-40 w-full" />}>
               <LabelPanel target={{ locationId: place.id }} primary />
@@ -166,7 +186,20 @@ export async function BinGridView({
             ) : null
           }
         />
+        <AddHereSheet
+          placeName={place.name}
+          rows={add.rows}
+          blocked={add.blocked}
+        />
+        {!add.blocked && (
+          <AddPlaceButton
+            sheet="add-place"
+            options={containerOptions(tree)}
+            parentId={place.id}
+          />
+        )}
+        <AddHereButton placement="bar" variant={add.variant} />
       </PageBody>
-    </>
+    </PlaceActionsProvider>
   );
 }

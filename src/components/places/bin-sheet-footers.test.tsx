@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import { footerSizes } from "@/components/ui/test-utils";
 import { AddGridButton } from "./add-grid";
+import { PlaceActionsProvider } from "./add-here";
+import { AddPlaceButton } from "./add-place";
 import { ArrangeBins } from "./arrange-bins";
 import { GRID } from "./bin-fixtures";
 import { ChangeSizeSheet, FillSheet } from "./bin-sheets";
@@ -121,17 +123,20 @@ describe("the footers of the sheets the Gridfinity screens add", () => {
   });
 
   it("a drawer's page: every sheet on it (Add place inside) has 52 px footers", () => {
+    // The page draws the Add place sheet beside the screen (_bin-view.tsx), opened by the page's Add here.
     const html = render(
-      <DrawerScreen
-        drawer={drawer}
-        grid={GRID}
-        kept={[]}
-        initialBin={null}
-        moveOptions={[]}
-        addOptions={[]}
-        checkHref="/check/start?place=DRAWR2"
-        labelSlot={<div />}
-      />,
+      <PlaceActionsProvider>
+        <DrawerScreen
+          drawer={drawer}
+          grid={GRID}
+          kept={[]}
+          initialBin={null}
+          moveOptions={[]}
+          checkHref="/check/start?place=DRAWR2"
+          labelSlot={<div />}
+        />
+        <AddPlaceButton sheet="add-place" options={[]} parentId={GRID.id} />
+      </PlaceActionsProvider>,
     );
     const sizes = footerSizes(html);
     expect(sizes.length).toBeGreaterThan(0);

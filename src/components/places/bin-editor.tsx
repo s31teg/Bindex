@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { setBinHeight } from "@/app/(app)/places/bin-actions";
 import { Card, useToast } from "@/components/ui";
+import { usePlaceEditing } from "./add-here";
 import { heightToast } from "./bin-model";
 import { binRefusal } from "./bin-refusals";
 import { HeightField } from "./height-field";
@@ -80,7 +81,7 @@ export function HeightCard({
 }
 
 /**
- * The actions of a bin's page and, below them, the Edit panel with the extra
+ * The row of three of a bin's page and, below it, the Edit panel with the extra
  * sections a bin has between "Name and notes" and Move (its Height card and the
  * line about Arrange bins). The same as the place page's editor, which takes no
  * extra sections.
@@ -93,7 +94,7 @@ export function BinEditor({
   actions?: ReactNode;
   children?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePlaceEditing();
   const panelId = useId();
   return (
     <div className="flex flex-col gap-3">
@@ -101,7 +102,7 @@ export function BinEditor({
         {actions}
         <PlaceEditButton
           open={open}
-          onToggle={() => setOpen((o) => !o)}
+          onToggle={() => setOpen(!open)}
           noun="place"
           panelId={panelId}
         />

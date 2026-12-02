@@ -2,6 +2,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import {
+  ADD_ROW_WORDS,
+  archivedAddWords,
+  archivedCheckWords,
+  BLOCKED_HINTS,
+  BLOCKED_LABEL,
+  SHOW_UNARCHIVE,
+} from "../src/components/places/add-here-model";
 import { LOCATION_KINDS } from "../src/lib/domain";
 import { INSERT_PICTURES, README_PICTURES } from "./helpers/readme-pictures";
 
@@ -2698,5 +2706,163 @@ describe("Choosing a part's picture is in the documents (design-spec amendment 4
     expect(
       existsSync(join(root, "src/server/printing/label-pin.test.ts")),
     ).toBe(true);
+  });
+});
+
+describe("one Add here on a place's page (design-spec amendment 50)", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+  const amendment = spec.slice(spec.indexOf("\n50. **"));
+  // The put-here label is "Something in" and the compartment's name.
+  const labels = Object.entries(ADD_ROW_WORDS).map(([key, words]) =>
+    key === "put-here" ? `${words.label} B2` : words.label,
+  );
+  const hints = Object.values(ADD_ROW_WORDS).map((words) => words.hint);
+
+  it("has amendment 50 after amendment 49, with recipes 7.41 and 7.42 after 7.39", () => {
+    expect(spec).toMatch(
+      /^50\. \*\*One "Add here" on a place's page, and a row of three\./m,
+    );
+    expect(spec.indexOf("\n50. **")).toBeGreaterThan(spec.indexOf("\n49. **"));
+    const at39 = spec.indexOf("### 7.39 ");
+    const at41 = spec.indexOf("### 7.41 ");
+    const at42 = spec.indexOf("### 7.42 ");
+    expect(at41).toBeGreaterThan(at39);
+    expect(at42).toBeGreaterThan(at41);
+    expect(at42).toBeLessThan(spec.indexOf("## 8. Screen recipes"));
+  });
+
+  it("gives amendment 50 every label and hint of the sheet, the blocked row and the archived words", () => {
+    for (const text of [...labels, ...hints, BLOCKED_LABEL]) {
+      expect(amendment, text).toContain(text);
+    }
+    expect(amendment).toContain(BLOCKED_HINTS.map);
+    expect(amendment).toContain(BLOCKED_HINTS.edit);
+    expect(amendment).toContain(SHOW_UNARCHIVE);
+    expect(amendment).toContain(archivedAddWords("<archived name>"));
+    expect(amendment).toContain(archivedCheckWords("<archived name>"));
+    expect(amendment).toContain('"Open <archived name>"');
+  });
+
+  it("says what an archived page still offers: a gridded drawer's Add bins link, and a storage box that lists its bags", () => {
+    expect(amendment).toContain(
+      "offer no address that adds something or starts a check. The one exception is a drawer with a grid and the bins on it",
+    );
+    expect(amendment).toContain('"Arrange bins in <drawer>" on a bin\'s page');
+    expect(amendment).toContain("apart from those links,");
+    expect(amendment).not.toContain("the drawer's two links");
+    expect(amendment).not.toContain(
+      "Nothing on such a page offers an address that adds something.",
+    );
+    expect(amendment).toContain(
+      "An archived storage box, and one inside an archived place, still lists its bags",
+    );
+    expect(amendment).toContain("a storage box that holds no bag");
+    const readme = read("README.md");
+    expect(readme).toContain(
+      'a drawer with a grid, and the bins on it, keep their links to the drawer\'s bins page, "Add bins", "Arrange bins" and "Arrange bins in <drawer>", and that page says the drawer is archived',
+    );
+    const m27 = screens.slice(
+      screens.indexOf("### M27 "),
+      screens.indexOf("### M28 "),
+    );
+    expect(m27).toContain("one that holds bags lists them as any box does");
+  });
+
+  it("says that a press is a touch by the pointerdown that began it (WebKit says mouse on the click)", () => {
+    expect(amendment).toContain(
+      "What makes a press a touch is the pointerdown (or touchstart) that began it, not the click",
+    );
+  });
+
+  it("draws the sheet in screens.md as M38, and the desktop one as D13", () => {
+    expect(screens).toMatch(/^### M38 /m);
+    expect(screens).toMatch(/^### D13 /m);
+    const m38 = screens.slice(
+      screens.indexOf("### M38 "),
+      screens.indexOf("### M7 "),
+    );
+    for (const text of [...labels, BLOCKED_LABEL, BLOCKED_HINTS.map]) {
+      expect(m38, text).toContain(text);
+    }
+    expect(m38).toContain(archivedAddWords("Wall rack"));
+    expect(m38).toContain(archivedCheckWords("<archived name>"));
+    expect(screens.indexOf("### M38 ")).toBeGreaterThan(
+      screens.indexOf("### M35 "),
+    );
+    expect(screens.indexOf("### D13 ")).toBeGreaterThan(
+      screens.indexOf("### D11 "),
+    );
+  });
+
+  it("keeps M5 and M12 in the words of the new page", () => {
+    const m5 = screens.slice(
+      screens.indexOf("### M5 "),
+      screens.indexOf("### M14 "),
+    );
+    expect(m5).toContain("Run of sizes");
+    expect(m5).toContain("Add a run");
+    expect(m5).not.toContain("the actions");
+    expect(m5).not.toContain("no primary action");
+    const m12 = screens.slice(
+      screens.indexOf("### M12 "),
+      screens.indexOf("### M13 "),
+    );
+    expect(m12).toContain("Add here, then Run of sizes");
+    expect(m12).toContain("### M12 Add a run");
+  });
+
+  it("points every older sentence that the amendment replaces to amendment 50", () => {
+    expect(spec).toContain("(The block is replaced by amendment 50.)");
+    expect(spec).toContain(
+      "the card is quiet where Add here is the primary: amendment 50",
+    );
+    expect(spec).toContain(
+      "(They are now Add here, then Part or Tool: amendment 50.)",
+    );
+    const item = (n: number) => {
+      const start = spec.indexOf(`\n${n}. **`);
+      const end = spec.indexOf("\n\n", start + 1);
+      return spec.slice(start, end);
+    };
+    for (const n of [19, 20, 23, 32, 36, 42, 44]) {
+      expect(item(n), `amendment ${n}`).toContain("amendment 50");
+    }
+    // The two rules that named the old buttons now name the new one.
+    expect(spec).not.toContain(
+      "are the kind-specific actions on a place page.",
+    );
+    expect(spec).toContain(
+      'A place\'s page adds through its one "Add here", whose sheet offers Part and Tool (amendment 50).',
+    );
+    expect(spec).not.toContain(
+      "The actions of a place are one block of secondary buttons",
+    );
+  });
+
+  it("says in the README and docs/printing.md where the old buttons went", () => {
+    const readme = read("README.md");
+    expect(readme).toContain("### Adding to a place");
+    expect(readme).toContain("Add here, then Part");
+    expect(readme).toContain("Add here, then Run of sizes");
+    expect(readme).toContain("Add here, then Grid");
+    expect(readme).toContain("On a phone these read Print");
+    expect(read("docs/printing.md")).toContain(
+      "On a phone these read Print, at the foot of the page",
+    );
+  });
+
+  it("draws the new frames on the board and none of the old block's buttons", () => {
+    const board = read("design/boards/components.html");
+    expect(board).toContain("M38 · Add to Wall rack");
+    expect(board).toContain("D13 · Add to Box 07");
+    for (const old of [
+      "Add part here",
+      "Add tool here",
+      "Add organiser box here",
+      "</svg>Add a run</a>",
+    ]) {
+      expect(board, old).not.toContain(old);
+    }
   });
 });

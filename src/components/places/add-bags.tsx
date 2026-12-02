@@ -23,6 +23,8 @@ import {
   fieldName,
   withDescription,
 } from "./add-bags-model";
+import { useSheetOpen } from "./add-here";
+import { ADD_HERE } from "./add-here-model";
 import { cutHint, DEFAULT_DESCRIPTION_CHARS } from "./description";
 import { focusActionAfterRemoval } from "./focus-action";
 import { FormError, useRunner } from "./use-runner";
@@ -109,6 +111,7 @@ export function AddBagsButton({
   variant = "secondary",
   label = "Add bags",
   className,
+  sheet,
 }: {
   box: { id: string; name: string };
   /** One more than the highest "Bag n" in the box, archived bags included, as the server read it. */
@@ -117,8 +120,14 @@ export function AddBagsButton({
   variant?: "primary" | "secondary";
   label?: string;
   className?: string;
+  /**
+   * `"add-bags"` on a page whose "Add here" opens this sheet (design-spec
+   * amendment 50): the open state is the page's and no button is drawn. Without
+   * it the component is its own button, as in the empty state "No bags yet".
+   */
+  sheet?: "add-bags";
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useSheetOpen(sheet);
   const formId = useId();
   const toast = useToast();
   const { run, pending, failure, clear } = useRunner();
@@ -126,6 +135,15 @@ export function AddBagsButton({
   const [count, setCount] = useState(1);
   // What was typed in every field, shown or not: only the fields shown are sent.
   const [typed, setTyped] = useState<string[]>([]);
+  // A sheet opened from Add here starts as the button's press does: one bag, nothing typed.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setCount(1);
+      setTyped([]);
+    }
+  }
 
   function close() {
     setOpen(false);
@@ -152,20 +170,20 @@ export function AddBagsButton({
   return (
     // The empty state centres its text and a dialog inside it would inherit that: the sheet reads left to right.
     <div className="contents text-left">
-      <Button
-        variant={variant}
-        icon={ShoppingBag}
-        className={className}
-        aria-haspopup="dialog"
-        onClick={(event) => {
-          opener.current = event.currentTarget;
-          setCount(1);
-          setTyped([]);
-          setOpen(true);
-        }}
-      >
-        {label}
-      </Button>
+      {sheet === undefined && (
+        <Button
+          variant={variant}
+          icon={ShoppingBag}
+          className={className}
+          aria-haspopup="dialog"
+          onClick={(event) => {
+            opener.current = event.currentTarget;
+            setOpen(true);
+          }}
+        >
+          {label}
+        </Button>
+      )}
       <BottomSheet
         open={open}
         onClose={close}
@@ -205,7 +223,7 @@ export function AddBagsButton({
                 (added) => {
                   setOpen(false);
                   // From the empty state the button goes with the refresh.
-                  focusActionAfterRemoval(opener.current, label);
+                  focusActionAfterRemoval(opener.current, ADD_HERE);
                   toast.show({
                     message: added.words,
                     action: {

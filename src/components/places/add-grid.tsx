@@ -12,8 +12,11 @@ import {
   useToast,
 } from "@/components/ui";
 import { gridSizeSpaced } from "@/lib/bin-grid";
+import { useSheetOpen } from "./add-here";
+import { ADD_HERE } from "./add-here-model";
 import { type GridInput, gridCaption, planGrid } from "./bin-model";
 import { binRefusal } from "./bin-refusals";
+import { focusActionAfterRemoval } from "./focus-action";
 import { BinGridPreview } from "./grid-preview";
 import { FormError, useRunner } from "./use-runner";
 
@@ -28,12 +31,19 @@ export function AddGridButton({
   placeId,
   placeName,
   className,
+  sheet,
 }: {
   placeId: string;
   placeName: string;
   className?: string;
+  /**
+   * `"add-grid"` on a page whose "Add here" opens this sheet (design-spec
+   * amendment 50): the open state is the page's and no button is drawn. Without
+   * it the component is its own button, as before.
+   */
+  sheet?: "add-grid";
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, lifted } = useSheetOpen(sheet);
   const [mode, setMode] = useState<"units" | "inside">("units");
   const [across, setAcross] = useState("");
   const [deep, setDeep] = useState("");
@@ -70,6 +80,8 @@ export function AddGridButton({
       () => {
         setOpen(false);
         setTried(false);
+        // The page becomes a drawer with a grid: if the "Add here" that opened this is gone, focus goes to the one that is visible.
+        focusActionAfterRemoval(lifted?.opener ?? null, ADD_HERE);
         toast.show({
           message: `Added a ${gridSizeSpaced(made.deep * 2, made.across * 2)} grid to ${placeName}.`,
           action: {
@@ -91,14 +103,16 @@ export function AddGridButton({
 
   return (
     <>
-      <Button
-        icon={LayoutGrid}
-        className={className}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-      >
-        Add a grid
-      </Button>
+      {sheet === undefined && (
+        <Button
+          icon={LayoutGrid}
+          className={className}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          Add a grid
+        </Button>
+      )}
       <BottomSheet
         open={open}
         onClose={close}

@@ -12,12 +12,19 @@ import { BottomSheet, Button, useToast } from "@/components/ui";
  */
 export function PrintLabelSheet({
   label,
+  name,
   title,
   children,
   className,
 }: {
-  /** The button, for example "Print label". */
-  label: string;
+  /** The button's content, for example "Print label"; the row of a place page passes its `RowLabel`. */
+  label: ReactNode;
+  /**
+   * The button's accessible name, when its visible words are shorter than it
+   * ("Print place label" for "Print"). Given, the button draws no icon of its
+   * own: the `RowLabel` in `label` brings it.
+   */
+  name?: string;
   /** The sheet's title. */
   title: string;
   children: ReactNode;
@@ -40,7 +47,7 @@ export function PrintLabelSheet({
   return (
     <>
       <Button
-        icon={Printer}
+        {...(name === undefined ? { icon: Printer } : { "aria-label": name })}
         className={className}
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}

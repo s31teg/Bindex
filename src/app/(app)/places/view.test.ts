@@ -11,6 +11,7 @@ import {
   bagsMeta,
   barTitle,
   contentsText,
+  emptyPlaceWords,
   emptyStateAddsBags,
   firstLine,
   labelLine,
@@ -341,9 +342,35 @@ describe("a storage box's rows (M27)", () => {
     expect(emptyStateAddsBags({ archived: false })).toBe(true);
     expect(emptyStateAddsBags({ archived: true })).toBe(false);
   });
+
+  it("an empty place says what it is waiting for, and a blocked one only that nothing is here (an archived place, or one inside it, takes nothing)", () => {
+    expect(emptyPlaceWords({ storageBox: false, blocked: false })).toEqual({
+      title: "Nothing here yet",
+      text: "Add a part or a tool to this place, or add a place inside it.",
+      addsBags: false,
+    });
+    expect(emptyPlaceWords({ storageBox: false, blocked: true })).toEqual({
+      title: "Nothing here yet",
+      text: null,
+      addsBags: false,
+    });
+  });
+
+  it("an empty storage box offers Add bags unless the page is blocked, and a blocked one invites nothing and draws no button", () => {
+    expect(emptyPlaceWords({ storageBox: true, blocked: false })).toEqual({
+      title: "No bags yet",
+      text: "Add the bags this box holds. Each gets a number and a label of its own.",
+      addsBags: true,
+    });
+    expect(emptyPlaceWords({ storageBox: true, blocked: true })).toEqual({
+      title: "No bags yet",
+      text: null,
+      addsBags: false,
+    });
+  });
 });
 
-describe("the actions of a place page, in amendment 20's order", () => {
+describe("what a place page offers: the Add sheet's rows and the row of three come from these keys (amendment 50)", () => {
   const page = (
     kind: string,
     extra: Partial<Parameters<typeof plainActionKeys>[0]> = {},

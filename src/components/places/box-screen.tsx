@@ -1,10 +1,17 @@
 "use client";
 
-import { Info, Merge } from "lucide-react";
+import { Info, Merge, Printer } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { CompartmentMap } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
 import {
@@ -24,9 +31,11 @@ import {
   StockGlyph,
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
-import { runHref } from "@/lib/item-run";
 import type { PlaceOption } from "@/lib/place-options";
 import { isDefaultMinimum } from "@/lib/stock-state";
+import { AddHereSheet, usePlaceEditing } from "./add-here";
+import { type ArchivedPlace, addHerePage } from "./add-here-model";
+import { CheckAction } from "./check-action";
 import { ItemLine } from "./item-line";
 import { LooseContentsCard } from "./loose-contents-card";
 import type { LooseCardData, VisionState } from "./loose-model";
@@ -44,11 +53,12 @@ import {
   PLACE_ACTIONS,
   PlaceActions,
   PlaceEditButton,
-  placeActionClass,
+  ROW_BUTTON_CLASS,
+  RowLabel,
 } from "./place-actions";
 import { type EditablePlace, PlaceEditPanel } from "./place-edit";
 import { PrintLabelSheet } from "./print-label-sheet";
-import { PutHere } from "./put-here";
+import { BlockedPutHere, PutHere } from "./put-here";
 
 export type BoxScreenProps = {
   box: EditablePlace & {
@@ -62,8 +72,8 @@ export type BoxScreenProps = {
   /** The `?cell=` value from the address: a compartment's code, name or id. */
   initialCell: string | null;
   moveOptions: readonly PlaceOption[];
-  /** /check/start?place=<code> */
-  checkHref: string;
+  /** /check/start?place=<code>; null on an archived page, which carries no such address. */
+  checkHref: string | null;
   /** The label block, rendered by the page under its own Suspense; shown in a sheet. */
   labelSlot: ReactNode;
   /** Whether packaging photos are read on this server: what "Put something here" promises. */
@@ -73,6 +83,12 @@ export type BoxScreenProps = {
    * and the sentence that says so, shown above the map, where it is in view on arrival, with that compartment chosen.
    */
   hiddenNotice?: { coverId: string; text: string } | null;
+  /**
+   * The archived place this page answers to, when the box is archived or inside
+   * an archived place: Add here and Check then say so and change nothing
+   * (design-spec amendment 50).
+   */
+  archived?: ArchivedPlace | null;
   /**
    * The box's own loose contents (design-spec amendment 42): its card sits
    * after "Kept in the box itself". Left out, the page is drawn without it.
@@ -200,9 +216,11 @@ function ContentsList({
 
 /**
  * An organiser box: the compartment map, the selected compartment (from
- * `?cell=`, kept in the address as you tap), the summary line, the stock-check
- * and label actions, and an edit mode for the box itself. Selecting a cell
- * changes the address without a page load, so a link to it still works.
+ * `?cell=`, kept in the address as you tap), the summary line, the row of
+ * three (Print, Check, Edit) and an edit mode for the box itself, with the
+ * sheet "Add to <box>" that the page's Add here opens (Run of sizes, and
+ * Something in the chosen compartment). Selecting a cell changes the address
+ * without a page load, so a link to it still works.
  */
 export function BoxScreen({
   box,
@@ -214,10 +232,13 @@ export function BoxScreen({
   labelSlot,
   visionEnabled,
   hiddenNotice = null,
+  archived = null,
   looseContents,
 }: BoxScreenProps) {
   const pathname = usePathname();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = usePlaceEditing();
+  const mapColumn = useRef<HTMLDivElement>(null);
+  const actionColumn = useRef<HTMLDivElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(
     () => findCompartment(compartments, initialCell)?.id ?? null,
   );
@@ -255,10 +276,32 @@ export function BoxScreen({
   const gridHref = `/places/${box.code ?? box.id}/grid`;
   const gridHrefFor = (c: BoxCompartment) =>
     `${gridHref}?cell=${encodeURIComponent(c.code ?? c.name)}`;
+  const add = addHerePage({
+    keys: ["add-run", "put-here"],
+    code: box.code ?? box.id,
+    compartment: selected ? { name: selectedName ?? selected.name } : null,
+    compartments: compartments.length,
+    archived,
+  });
+
+  // A row that cannot act yet sends the person to where they can: the map's one tab stop, or the row's Edit.
+  function showBlockedTarget(target: "map" | "edit") {
+    if (target === "map") {
+      const stop = mapColumn.current?.querySelector<HTMLElement>(
+        '[data-cell-id][tabindex="0"]',
+      );
+      stop?.scrollIntoView({ block: "center" });
+      stop?.focus({ preventScroll: true });
+      return;
+    }
+    actionColumn.current
+      ?.querySelector<HTMLElement>("[data-place-edit]")
+      ?.focus();
+  }
 
   return (
     <div className="flex flex-col gap-4 min-[90rem]:grid min-[90rem]:grid-cols-[minmax(0,1fr)_24rem] min-[90rem]:items-start">
-      <div className="flex min-w-0 flex-col gap-3">
+      <div ref={mapColumn} className="flex min-w-0 flex-col gap-3">
         {hiddenNotice && selected?.id === hiddenNotice.coverId && (
           <output
             data-hidden-notice=""
@@ -287,7 +330,7 @@ export function BoxScreen({
         />
       </div>
 
-      <div className="flex min-w-0 flex-col gap-4">
+      <div ref={actionColumn} className="flex min-w-0 flex-col gap-4">
         <Card
           eyebrow={selected ? `Compartment ${selectedName}` : "Compartment"}
           headingLevel={2}
@@ -323,15 +366,19 @@ export function BoxScreen({
               Tap a compartment to see what is in it.
             </p>
           )}
-          {selected && (
-            <PutHere
-              locationId={selected.id}
-              placeName={`${box.name} / ${selectedName}`}
-              placeCode={selected.code}
-              newItemHref={newItemHref(selected.code, selected.id)}
-              visionEnabled={visionEnabled}
-            />
-          )}
+          {selected &&
+            (add.blocked ? (
+              <BlockedPutHere />
+            ) : (
+              <PutHere
+                locationId={selected.id}
+                placeName={`${box.name} / ${selectedName}`}
+                placeCode={selected.code}
+                newItemHref={newItemHref(selected.code, selected.id)}
+                visionEnabled={visionEnabled}
+                sheet="put-here"
+              />
+            ))}
           {selected && (
             <a href={gridHrefFor(selected)} className={LINK_ACTION}>
               {isMerged(selected)
@@ -363,6 +410,8 @@ export function BoxScreen({
             contents={looseContents.data}
             vision={looseContents.vision}
             variant="page"
+            // Add here is the page's one primary: the card keeps every button secondary.
+            quiet
             {...(looseContents.find ? { find: looseContents.find } : {})}
           />
         )}
@@ -372,30 +421,24 @@ export function BoxScreen({
         </p>
 
         <PlaceActions>
-          <Button
-            href={runHref({ place: box.code ?? box.id })}
-            icon={PLACE_ACTIONS["add-run"].icon}
-            className={placeActionClass("add-run")}
-          >
-            {PLACE_ACTIONS["add-run"].label}
-          </Button>
-          <Button
-            href={checkHref}
-            icon={PLACE_ACTIONS.check.icon}
-            className={placeActionClass("check")}
-          >
-            {PLACE_ACTIONS.check.label}
-          </Button>
           <PrintLabelSheet
-            label={PLACE_ACTIONS["print-box"].label}
+            label={
+              <RowLabel
+                icon={Printer}
+                short={PLACE_ACTIONS["print-box"].short}
+                long={PLACE_ACTIONS["print-box"].label}
+              />
+            }
+            name={PLACE_ACTIONS["print-box"].label}
             title="Box label"
-            className={placeActionClass("print-box")}
+            className={ROW_BUTTON_CLASS}
           >
             {labelSlot}
           </PrintLabelSheet>
+          <CheckAction href={checkHref} blocked={add.blocked} />
           <PlaceEditButton
             open={editing}
-            onToggle={() => setEditing((e) => !e)}
+            onToggle={() => setEditing(!editing)}
             noun="box"
             pressed
           />
@@ -414,6 +457,13 @@ export function BoxScreen({
             Edit the box and resize the grid to add some.
           </EmptyState>
         )}
+
+        <AddHereSheet
+          placeName={box.name}
+          rows={add.rows}
+          blocked={add.blocked}
+          onBlocked={showBlockedTarget}
+        />
       </div>
     </div>
   );

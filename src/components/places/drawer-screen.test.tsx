@@ -70,7 +70,6 @@ function render(over: Partial<React.ComponentProps<typeof DrawerScreen>> = {}) {
         kept={[tool("T10 Torx driver")]}
         initialBin={null}
         moveOptions={[]}
-        addOptions={[]}
         checkHref="/check/start?place=DRAWR2"
         labelSlot={<div />}
         {...over}
@@ -112,19 +111,60 @@ describe("the drawer page", () => {
     expect(html).toContain("3 tools · 7 bins · 33 free units");
   });
 
-  it("has the place's actions in order, no Add a grid, and Edit last", () => {
-    const labels = [
+  it("has Print, Check and Edit in its row, and nothing that adds", () => {
+    const outside = html.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+    const row = outside.slice(outside.indexOf("data-place-actions"));
+    const names = [...row.matchAll(/aria-label="([^"]+)"/g)]
+      .map((m) => m[1])
+      .slice(0, 3);
+    expect(names).toEqual([
+      "Print place label",
+      "Start stock check",
+      "Edit place",
+    ]);
+    for (const old of [
       "Add part here",
       "Add tool here",
       "Add place inside",
-      "Start stock check",
-      "Print place label",
-      "Edit",
-    ];
-    const at = labels.map((l) => html.indexOf(l));
-    expect(at.every((i) => i >= 0)).toBe(true);
-    expect([...at].sort((a, b) => a - b)).toEqual(at);
-    expect(html).not.toContain("Add a grid");
+      "Add a grid",
+    ]) {
+      expect(html).not.toContain(old);
+    }
+  });
+
+  it("is quiet: with a primary-making state its own card has no accent button", () => {
+    // A photo and no list, with photos read: "Read the photo" is the card's primary on the base.
+    const html = render({
+      looseContents: {
+        vision: "on" as const,
+        drawer: {
+          locationId: drawer.id,
+          lines: [],
+          rev: 1,
+          linesUpdatedAt: null,
+          linesUpdatedOn: null,
+          photo: {
+            id: "22222222-2222-4222-8222-222222222222",
+            url: "/media/22222222-2222-4222-8222-222222222222/full.jpg",
+            thumbUrl: "/media/22222222-2222-4222-8222-222222222222/thumb.webp",
+            width: 1200,
+            height: 900,
+            addedAt: "2026-11-03T10:05:00.000Z",
+            addedOn: "3 Nov 2026",
+          },
+          suggestion: null,
+          reading: null,
+          editable: true,
+        },
+        bins: {},
+      },
+    });
+    // The button whose words are "Read the photo": on the base it is the card's primary.
+    const read = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)]
+      .filter((m) => m[2]?.includes("Read the photo"))
+      .map((m) => m[1] ?? "");
+    expect(read).toHaveLength(1);
+    expect(read[0]).not.toContain("bg-accent");
   });
 
   it("shows the selected bin's card with its facts, with and without a height", () => {

@@ -401,14 +401,25 @@ test("no credit: the card says so, leads with Type a list, and a good reading ta
   await readButton(page).click();
   await expect(alert(page, CREDIT_ALERT)).toBeVisible();
   await requestsAre(before + 1);
-  // The next visit knows: the no-credit line, "Type a list" first, Read as a quiet second.
+  // The next visit knows: the no-credit line, "Type a list" first, Read after it; the card is quiet
+  // because Add here is the page's primary.
   await app.visit(at(`/places/${place.code}`));
   await expect(card(page).getByText(NO_CREDIT_LINE)).toBeVisible();
   await expect(card(page).getByText(READ_SENTENCE)).toBeVisible();
-  await expect(
-    card(page).getByRole("button", { name: "Type a list" }),
-  ).toHaveClass(/\bbg-accent\b/);
+  const typeButton = card(page).getByRole("button", { name: "Type a list" });
+  await expect(typeButton).not.toHaveClass(/\bbg-accent\b/);
   await expect(readButton(page)).not.toHaveClass(/\bbg-accent\b/);
+  const [typeAt, readAt] = await Promise.all([
+    typeButton.boundingBox(),
+    readButton(page).boundingBox(),
+  ]);
+  if (!typeAt || !readAt) throw new Error("no boxes");
+  expect(
+    typeAt.y < readAt.y || (typeAt.y === readAt.y && typeAt.x < readAt.x),
+  ).toBe(true);
+  await expect(
+    page.getByRole("button", { name: "Add here", exact: true }),
+  ).toHaveClass(/\bbg-accent\b/);
   // Credit is added: a reading that works clears the note.
   model().mode = "ok";
   await readButton(page).click();

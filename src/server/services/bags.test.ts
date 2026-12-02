@@ -744,6 +744,75 @@ describe("listBags", () => {
     );
   });
 
+  describe("a box that is archived, or inside an archived place", () => {
+    it("lists the bags of an archived box, with their counts", async () => {
+      const room = await createLocation(t.db, { kind: "room", name: "Garage" });
+      const box = await createLocation(t.db, {
+        kind: "storage_box",
+        name: "Box 07",
+        parentId: room.id,
+      });
+      const { bags } = await addBags(t.db, box.id, [
+        { description: "Chargers" },
+        {},
+      ]);
+      // A place that holds stock cannot be archived: the stock arrives after (an old movement, a restore).
+      await archiveLocation(t.db, box.id);
+      const cable = await makeItem(t.db, { minQty: 5 });
+      await makeMovement(t.db, cable.id, bags[0]?.id as string, 2);
+      const rows = await listBags(t.db, box.id);
+      expect(rows.map((r) => r.name)).toEqual(["Bag 1", "Bag 2"]);
+      expect(rows[0]).toMatchObject({
+        description: "Chargers",
+        itemCount: 1,
+        lowCount: 1,
+      });
+      // By code, too.
+      expect((await listBags(t.db, box.code as string)).length).toBe(2);
+    });
+
+    it("lists the bags of a box inside an archived place", async () => {
+      const room = await createLocation(t.db, { kind: "room", name: "Garage" });
+      const shelf = await createLocation(t.db, {
+        kind: "shelf",
+        name: "Shelf A",
+        parentId: room.id,
+      });
+      const box = await createLocation(t.db, {
+        kind: "storage_box",
+        name: "Box 07",
+        parentId: shelf.id,
+      });
+      await addBags(t.db, box.id, [{}, {}]);
+      await archiveLocation(t.db, room.id);
+      expect((await listBags(t.db, box.id)).map((r) => r.name)).toEqual([
+        "Bag 1",
+        "Bag 2",
+      ]);
+    });
+
+    it("leaves out a bag that was archived by itself, in an archived box and in a live one", async () => {
+      const box = await storageBox();
+      const { bags } = await addBags(t.db, box.id, [{}, {}, {}]);
+      await archiveLocation(t.db, bags[1]?.id as string);
+      expect((await listBags(t.db, box.id)).map((r) => r.name)).toEqual([
+        "Bag 1",
+        "Bag 3",
+      ]);
+      await archiveLocation(t.db, box.id);
+      expect((await listBags(t.db, box.id)).map((r) => r.name)).toEqual([
+        "Bag 1",
+        "Bag 3",
+      ]);
+    });
+
+    it("is empty for an archived box that holds no bags", async () => {
+      const box = await storageBox();
+      await archiveLocation(t.db, box.id);
+      expect(await listBags(t.db, box.id)).toEqual([]);
+    });
+  });
+
   it("does not count an archived place's description or move it back", async () => {
     const box = await storageBox();
     const { bags } = await addBags(t.db, box.id, [{ description: "Chargers" }]);

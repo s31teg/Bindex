@@ -38,6 +38,10 @@ const RETIRED: [string, RegExp][] = [
     /(title|label)[=:]\s*["{`]Add part["`}]/,
   ],
   [
+    "a place's add actions are one Add here; the old labels are retired (amendment 50)",
+    /Add (part|tool) here|Add organiser box here/,
+  ],
+  [
     "the label settings are Label settings, not a second Labels",
     /title="Labels"[\s\S]{0,80}settings/,
   ],

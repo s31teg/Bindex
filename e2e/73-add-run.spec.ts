@@ -12,6 +12,7 @@ import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import type { App } from "./support/test";
 import { expect, test } from "./support/test";
+import { addHere } from "./support/ui";
 
 /**
  * Flow 73: adding a run of sizes on a phone (design-spec amendment "Adding a
@@ -69,7 +70,7 @@ const itemsIn = async (app: App, box: BoxMade) =>
 
 /** From the box page to step 2 on M5 Black. */
 async function toWhich(page: Page, box: BoxMade): Promise<void> {
-  await page.getByRole("link", { name: "Add a run" }).click();
+  await addHere(page, "Run of sizes");
   await page.getByRole("heading", { name: "What are you adding?" }).click();
   await page.getByRole("button", { name: /^Machine screws/ }).click();
   await page

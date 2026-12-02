@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 const escapeRegExp = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -54,3 +54,35 @@ export const alert = (page: Page, text: string | RegExp) =>
 /** The compartment map's cells (the group named "<box> compartments"). */
 export const mapCells = (page: Page) =>
   page.getByRole("group", { name: /compartments$/ }).getByRole("button");
+
+/** The rows of the sheet "Add to <place>" (design-spec amendment 50). */
+export type AddHereRow =
+  | "Part"
+  | "Tool"
+  | "Run of sizes"
+  | "Place inside"
+  | "Organiser box"
+  | "Grid"
+  | "Bags"
+  | RegExp; // RegExp for "Something in …"
+
+const LINK_ROWS = new Set(["Part", "Tool", "Run of sizes"]);
+
+/**
+ * Presses "Add here" (the bar on a phone, the header's button from 1024 px) and
+ * returns the sheet. With `row`, presses that row too: a link row navigates; a
+ * row with a sheet of its own waits until the Add sheet has gone.
+ */
+export async function addHere(page: Page, row?: AddHereRow): Promise<Locator> {
+  await page.getByRole("button", { name: "Add here", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: /^Add to / });
+  await expect(sheet).toBeVisible();
+  if (row === undefined) return sheet;
+  const role =
+    typeof row === "string" && LINK_ROWS.has(row) ? "link" : "button";
+  await sheet
+    .getByRole(role, { name: row, exact: typeof row === "string" })
+    .click();
+  if (role === "button") await expect(sheet).toBeHidden();
+  return sheet;
+}

@@ -9,7 +9,7 @@ import {
 import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import { expect, test } from "./support/test";
-import { toast } from "./support/ui";
+import { addHere, toast } from "./support/ui";
 
 /**
  * Flow 15: how the phone screens behave at the edges: the branded not-found
@@ -240,7 +240,11 @@ test("an empty place page offers a part and a tool", async ({ app, page }) => {
     name: `Offer room ${id}`,
   });
   await app.visit(`/places/${room.code}`);
+  const sheet = await addHere(page);
   await expect(
-    page.getByRole("link", { name: "Add part here" }),
+    sheet.getByRole("link", { name: "Part", exact: true }),
   ).toHaveAttribute("href", new RegExp(`kind=part&place=${room.code}`));
+  await expect(
+    sheet.getByRole("link", { name: "Tool", exact: true }),
+  ).toHaveAttribute("href", new RegExp(`kind=tool&place=${room.code}`));
 });

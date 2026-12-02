@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import sharp from "sharp";
 import { cell, createBox, createItem, createPlace, tag } from "./support/data";
 import { expect, test } from "./support/test";
+import { addHere } from "./support/ui";
 
 /**
  * Flow 27: adding a new item to a place from a photo of its packaging. The
@@ -307,7 +308,7 @@ test("add by hand from a place links to the photo way, keeping the place", async
     page.getByText(`The new item will live in ${path}.`),
   ).toBeVisible();
 
-  // The same from a drawer's "Add part here", and no link where no place is given.
+  // The same from a drawer's Add here, then Part, and no link where no place is given.
   const cabinet = await createPlace(app.api, {
     kind: "cabinet",
     name: `Cabinet ${tag()}`,
@@ -318,7 +319,7 @@ test("add by hand from a place links to the photo way, keeping the place", async
     parentId: cabinet.id,
   });
   await app.visit(`/places/${drawer.code}`);
-  await page.getByRole("link", { name: "Add part here" }).click();
+  await addHere(page, "Part");
   await expect(
     page.getByRole("link", { name: "Add from a packaging photo instead" }),
   ).toHaveAttribute("href", `/add?place=${drawer.code}`);

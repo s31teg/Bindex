@@ -1,8 +1,8 @@
 /**
- * After "Add bags" is pressed in the empty state ("No bags yet"), the page
- * refreshes and that button goes: the rows and the action bar's own "Add bags"
- * take its place. Focus would fall to the page behind, so it goes to the action
- * bar's button of the same name, like the opener's place in the page.
+ * After "Add bags" is pressed in the empty state ("No bags yet"), or after a
+ * grid is added, the page refreshes and the button that was pressed goes. Focus
+ * would fall to the page behind, so it goes to the page's visible "Add here":
+ * the bar's on a phone, the header's from 1024 px (design-spec amendment 50).
  */
 
 /** One button as the page has it. */
@@ -24,9 +24,9 @@ const EVERY_MS = 100;
 
 /**
  * Once `opener` has left the page (and only then), puts focus on the visible
- * `[data-place-actions]` button that says `label`, unless the owner has since
- * focused something else. Looks every 100 ms for 4 seconds; an opener that
- * stays (the action bar's own button) needs nothing and is left alone.
+ * "Add here" button (`[data-add-here]`) that says `label`, unless the owner
+ * has since focused something else. Looks every 100 ms for 4 seconds; an opener
+ * that stays (the Add here button itself) needs nothing and is left alone.
  */
 export function focusActionAfterRemoval(
   opener: HTMLElement | null,
@@ -43,7 +43,7 @@ export function focusActionAfterRemoval(
     const now = document.activeElement;
     if (now && now !== document.body) return;
     const found = [
-      ...document.querySelectorAll<HTMLElement>("[data-place-actions] button"),
+      ...document.querySelectorAll<HTMLElement>("button[data-add-here]"),
     ];
     const index = pickButton(
       found.map((button) => ({

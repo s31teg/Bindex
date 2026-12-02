@@ -10,7 +10,33 @@ import type { FoundItem } from "@/app/(app)/places/handlers";
 import { putHerePhotoLine } from "@/components/intake/photo-words";
 import { useStartDraft } from "@/components/intake/use-start-draft";
 import { BottomSheet, Button, SearchField, useToast } from "@/components/ui";
+import { useOpenAdd, useSheetOpen } from "./add-here";
+import type { PlaceSheetKey } from "./add-here-model";
 import { FormError, useRunner } from "./use-runner";
+
+const PUT_HERE = "Put something here";
+
+/**
+ * The card's "Put something here" on an archived organiser box, or one inside an
+ * archived place, which can take nothing: the button stays and says why
+ * (design-spec amendment 43), by opening the page's Add sheet, whose body is the
+ * warning and the way to Unarchive. None of the put-here sheet (its search, its
+ * photo, its Add by hand address) is drawn on such a page.
+ */
+export function BlockedPutHere() {
+  const openAdd = useOpenAdd();
+  return (
+    <Button
+      variant="secondary"
+      icon={Plus}
+      block
+      aria-haspopup="dialog"
+      onClick={openAdd}
+    >
+      {PUT_HERE}
+    </Button>
+  );
+}
 
 export type PutHereProps = {
   /** The compartment or place that becomes the item's home. */
@@ -28,6 +54,12 @@ export type PutHereProps = {
    * cannot ask. It decides what the line under the buttons promises.
    */
   visionEnabled: boolean;
+  /**
+   * `"put-here"` on a page whose "Add here" can also open this sheet
+   * (design-spec amendment 50): the open state is the page's, and the card's
+   * button stays. Without it the component keeps its own state.
+   */
+  sheet?: Extract<PlaceSheetKey, "put-here">;
 };
 
 /**
@@ -45,8 +77,9 @@ export function PutHere({
   newItemHref,
   variant = "secondary",
   visionEnabled,
+  sheet,
 }: PutHereProps) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen } = useSheetOpen(sheet);
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<FoundItem[] | null>(null);
   const [searchFailed, setSearchFailed] = useState(false);
@@ -114,8 +147,13 @@ export function PutHere({
 
   return (
     <>
-      <Button variant={variant} icon={Plus} block onClick={() => setOpen(true)}>
-        Put something here
+      <Button
+        variant={variant}
+        icon={Plus}
+        block
+        onClick={(event) => setOpen(true, event.currentTarget)}
+      >
+        {PUT_HERE}
       </Button>
       <BottomSheet
         open={open}

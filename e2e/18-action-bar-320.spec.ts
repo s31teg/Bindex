@@ -89,10 +89,10 @@ for (const width of [320, 390]) {
       );
     }
 
-    // A place page has no bar on a phone (its Print box label is a secondary
-    // button of the actions block), but if one is ever added its buttons must
-    // not be clipped, and Print box label itself is checked here too.
+    // A place page has the Add here bar (design-spec amendment 50): its button
+    // must not be clipped, and Print box label, in the row of three, is checked here too.
     await app.visit(`/places/${box.box.code}`);
+    await expect(page.locator("[data-action-bar]")).toBeVisible();
     const print = page.getByRole("button", { name: /^Print box label/ });
     await expect(print).toBeVisible();
     expect(

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
+import { PlaceActionsProvider } from "./add-here";
 import { BoxScreen } from "./box-screen";
 import type { BoxCompartment, CompartmentItem } from "./model";
 
@@ -72,31 +73,41 @@ function render(
   compartments: BoxCompartment[],
   loose: CompartmentItem[] = [],
   props: Partial<React.ComponentProps<typeof BoxScreen>> = {},
+  page?: { initial?: Parameters<typeof PlaceActionsProvider>[0]["initial"] },
 ) {
+  const Page = page
+    ? ({ children }: { children: React.ReactNode }) => (
+        <PlaceActionsProvider initial={page.initial}>
+          {children}
+        </PlaceActionsProvider>
+      )
+    : ({ children }: { children: React.ReactNode }) => <>{children}</>;
   return renderToStaticMarkup(
     <ToastProvider>
-      <BoxScreen
-        box={{
-          id: "b0b0b0b0-0000-4000-8000-000000000001",
-          code: "BQQW6D",
-          name: "Box 06",
-          rows: 1,
-          cols: 3,
-          notes: null,
-          parentId: null,
-          archived: false,
-          removal: { canDelete: true, blockers: [] } as unknown as never,
-          afterDeleteHref: "/places",
-        }}
-        compartments={compartments}
-        loose={loose}
-        initialCell={null}
-        moveOptions={[]}
-        checkHref="/check/start?place=BQQW6D"
-        labelSlot={null}
-        visionEnabled={false}
-        {...props}
-      />
+      <Page>
+        <BoxScreen
+          box={{
+            id: "b0b0b0b0-0000-4000-8000-000000000001",
+            code: "BQQW6D",
+            name: "Box 06",
+            rows: 1,
+            cols: 3,
+            notes: null,
+            parentId: null,
+            archived: false,
+            removal: { canDelete: true, blockers: [] } as unknown as never,
+            afterDeleteHref: "/places",
+          }}
+          compartments={compartments}
+          loose={loose}
+          initialCell={null}
+          moveOptions={[]}
+          checkHref="/check/start?place=BQQW6D"
+          labelSlot={null}
+          visionEnabled={false}
+          {...props}
+        />
+      </Page>
     </ToastProvider>,
   );
 }
@@ -404,5 +415,137 @@ describe("the low chip in the box page's list", () => {
     );
     expect(html).toContain("Low · default 10");
     expect(html).toContain("Low · min 5");
+  });
+});
+
+describe("the box page under Add here (design-spec amendment 50)", () => {
+  const card = {
+    locationId: "b0b0b0b0-0000-4000-8000-000000000001",
+    lines: [],
+    rev: 1,
+    linesUpdatedAt: null,
+    linesUpdatedOn: null,
+    photo: {
+      id: "22222222-2222-4222-8222-222222222222",
+      url: "/media/22222222-2222-4222-8222-222222222222/full.jpg",
+      thumbUrl: "/media/22222222-2222-4222-8222-222222222222/thumb.webp",
+      width: 1200,
+      height: 900,
+      addedAt: "2026-11-03T10:05:00.000Z",
+      addedOn: "3 Nov 2026",
+    },
+    suggestion: null,
+    reading: null,
+    editable: true,
+  };
+  const outside = (html: string) =>
+    html.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+  const buttonTag = (html: string, words: string) =>
+    [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)]
+      .filter((m) => m[2]?.includes(words))
+      .map((m) => m[1] ?? "");
+
+  it("is quiet: with a photo and no list the card has no accent button (on the base 'Read the photo' is one)", () => {
+    const html = render([compartment(0, [DRAWN(1)])], [], {
+      looseContents: { vision: "on", data: card },
+    });
+    const read = buttonTag(html, "Read the photo");
+    expect(read).toHaveLength(1);
+    expect(read[0]).not.toContain("bg-accent");
+  });
+
+  it("keeps the card's Put something here for a selected cell, with no provider (the fallback)", () => {
+    const html = render([compartment(0, [DRAWN(1)])], [], {
+      initialCell: "CELL00",
+    });
+    expect(outside(html)).toContain("Put something here");
+  });
+
+  it("keeps the card's Put something here inside a provider too, and draws the sheet without a trigger", () => {
+    const html = render(
+      [compartment(0, [DRAWN(1)])],
+      [],
+      { initialCell: "CELL00" },
+      {},
+    );
+    expect(outside(html)).toContain("Put something here");
+    expect(html).toContain("Add to Box 06");
+  });
+
+  it("offers Run of sizes and the chosen compartment in the sheet", () => {
+    const html = render(
+      [compartment(0, [DRAWN(1)])],
+      [],
+      { initialCell: "CELL00" },
+      { initial: { add: true } },
+    );
+    expect(html).toContain('href="/inventory/run?place=BQQW6D"');
+    expect(html).toContain("Something in A1");
+    expect(html).not.toContain("Something in one compartment");
+  });
+
+  it("with no compartment chosen the second row is blocked and says to tap the map first", () => {
+    const html = render(
+      [compartment(0, [DRAWN(1)])],
+      [],
+      {},
+      { initial: { add: true } },
+    );
+    expect(html).toContain("Something in one compartment");
+    expect(html).toContain("Tap its compartment on the map first");
+  });
+
+  it("with no compartments at all the second row says to edit the box", () => {
+    const html = render([], [], {}, { initial: { add: true } });
+    expect(html).toContain("Add compartments first: Edit the box");
+  });
+
+  it("an archived box's sheet is a warning, and its Check is a button with no check address", () => {
+    const archived = { name: "Box 06", own: true, code: "BQQW6D" };
+    const html = render(
+      [compartment(0, [DRAWN(1)])],
+      [],
+      { archived },
+      { initial: { add: true } },
+    );
+    expect(html).toContain(
+      "Box 06 is archived, so nothing can be added here. Unarchive it first.",
+    );
+    expect(html).not.toContain("/inventory/run");
+    expect(outside(html)).not.toContain("/check/start");
+    expect(buttonTag(outside(html), "Check")).toHaveLength(1);
+  });
+
+  it("an archived box keeps the card's Put something here, and it opens the warning, not the put-here sheet (no search, no photo, no Add by hand)", () => {
+    const archived = { name: "Box 06", own: true, code: "BQQW6D" };
+    const html = render(
+      [compartment(0, [DRAWN(1)])],
+      [],
+      { archived, initialCell: "A1" },
+      { initial: { add: true } },
+    );
+    // The button stays (amendment 43), and says what it is.
+    expect(buttonTag(outside(html), "Put something here")).toHaveLength(1);
+    expect(outside(html)).toMatch(
+      /<button[^>]*aria-haspopup="dialog"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Put something here<\/button>/,
+    );
+    // Its press shows the Add sheet's warning: no sheet of its own is drawn.
+    expect(html).toContain("Box 06 is archived, so nothing can be added here");
+    expect(html).not.toContain("Put something in Box 06");
+    expect(html).not.toContain("Search items");
+    expect(html).not.toContain("Take photo");
+    expect(html).not.toContain("Add by hand");
+    expect(html).not.toContain("/inventory/new");
+  });
+
+  it("a live box still has the card's sheet with Add by hand", () => {
+    const html = render(
+      [compartment(0, [DRAWN(1)])],
+      [],
+      { initialCell: "A1" },
+      { initial: { sheet: "put-here" } },
+    );
+    expect(html).toContain("Put something in Box 06 / A1");
+    expect(html).toContain("/inventory/new?place=CELL00");
   });
 });

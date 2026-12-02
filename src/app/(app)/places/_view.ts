@@ -162,12 +162,13 @@ export function bagsHeading(box: string, kinds: readonly string[]): string {
 }
 
 /**
- * The action buttons of a plain place page, in amendment 20's order. A storage
- * box leaves out Add place inside, Add organiser box here and Add a grid; "Add
- * bags" takes the slot of Add place inside, and "Print labels" the label
- * action's slot. A bag leaves out the same, and prints with "Print bag label".
- * An archived storage box offers no Add bags. A bin leaves out the add actions
- * a grid owns.
+ * What a plain place page offers (design-spec amendment 50): the keys of its
+ * `add-*` actions become the rows of the sheet "Add to <place>" (`addKeysOf`),
+ * the others the row of three at the foot (`rowKeysOf`: the label action, then
+ * "check", then "edit"). A storage box offers Bags in the slot of Place inside,
+ * Organiser box and Grid, and "Print labels" is its label action; a bag offers
+ * the same and prints with "Print bag label". An archived storage box offers no
+ * Bags. A bin leaves out the adds a grid owns.
  */
 export function plainActionKeys(page: {
   kind: string;
@@ -200,9 +201,43 @@ export function plainActionKeys(page: {
   ];
 }
 
-/** Whether an empty storage box's empty state has its "Add bags" button: not on an archived box. */
+/**
+ * Whether an empty storage box's empty state has its "Add bags" button: not
+ * where the page is blocked, which is an archived box and a box inside an
+ * archived place (`archived` is that fact, the one the Add sheet uses).
+ */
 export function emptyStateAddsBags(box: { archived: boolean }): boolean {
   return !box.archived;
+}
+
+/**
+ * The words of a place's empty state (a plain place with nothing in it, or a
+ * storage box with no bags). Where the page is blocked (an archived place, or
+ * a place inside one: it takes nothing) it says only that nothing is shown and
+ * invites nothing: no sentence that asks for a part, a tool, a place or bags,
+ * and no "Add bags" button.
+ */
+export function emptyPlaceWords(page: {
+  storageBox: boolean;
+  /** The page's nearest archived place is set: Add here cannot act. */
+  blocked: boolean;
+}): { title: string; text: string | null; addsBags: boolean } {
+  if (page.storageBox) {
+    return {
+      title: "No bags yet",
+      text: page.blocked
+        ? null
+        : "Add the bags this box holds. Each gets a number and a label of its own.",
+      addsBags: emptyStateAddsBags({ archived: page.blocked }),
+    };
+  }
+  return {
+    title: "Nothing here yet",
+    text: page.blocked
+      ? null
+      : "Add a part or a tool to this place, or add a place inside it.",
+    addsBags: false,
+  };
 }
 
 /** The line under a bag's loose contents card, in words ("Label: sent 30 Nov 2026."). */

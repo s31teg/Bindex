@@ -320,9 +320,12 @@ type Metrics = {
   top: number;
   left: number;
   width: number;
+  /** Where the content stands inside the button's border: a content that spills into the padding shows here, not in scrollWidth. */
+  insetLeft: number;
+  insetRight: number;
 };
 
-test("at 320 px every button of the compartment card and of the actions block is at least 44 px tall, whole and on one line", async ({
+test("at 320 px every button of the compartment card and of the row of three is at least 44 px tall, whole and on one line", async ({
   app,
   page,
 }) => {
@@ -343,7 +346,12 @@ test("at 320 px every button of the compartment card and of the actions block is
       locator.evaluateAll((els): Metrics[] =>
         els.map((el) => {
           const r = el.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const inner = range.getBoundingClientRect();
           return {
+            insetLeft: Math.round(inner.left - r.left),
+            insetRight: Math.round(r.right - inner.right),
             name: (
               el.getAttribute("aria-label") ??
               el.textContent ??
@@ -401,13 +409,20 @@ test("at 320 px every button of the compartment card and of the actions block is
       page.locator("[data-place-actions] > :is(a, button)"),
     );
     expect(actions.map((b) => b.name)).toEqual([
-      "Add a run",
-      "Start stock check",
       "Print box label",
+      "Start stock check",
       "Edit box",
     ]);
     for (const b of actions) {
       const where = `${width} px: "${b.name}"`;
+      // The content stands inside the padding, not over it.
+      expect(b.insetLeft, `${where} content inset left`).toBeGreaterThanOrEqual(
+        4,
+      );
+      expect(
+        b.insetRight,
+        `${where} content inset right`,
+      ).toBeGreaterThanOrEqual(4);
       expect(b.height, `${where} height`).toBeGreaterThanOrEqual(44);
       expect(b.scrollWidth, `${where} clipped`).toBeLessThanOrEqual(
         b.clientWidth,

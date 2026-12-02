@@ -18,6 +18,7 @@ import { fakePrinter } from "./printer-control";
 import { codeField, escapeSheet, withoutCamera } from "./put-away";
 import { setLargeLabels } from "./settings";
 import { type App, expect } from "./test";
+import { addHere } from "./ui";
 
 /**
  * The screens and states the button-height guard looks at (e2e/91-button-rows
@@ -352,7 +353,7 @@ export async function inventoryPanel(run: Run): Promise<void> {
   );
 }
 
-/** 6. Add place on /places, and Add organiser box here on a room. */
+/** 6. Add place on /places, and Add here, then Organiser box on a room. */
 export async function placeSheets(run: Run): Promise<void> {
   const { app, scene, rows } = run;
   const { page } = app;
@@ -366,8 +367,8 @@ export async function placeSheets(run: Run): Promise<void> {
   await app.visit(`/places/${scene.room.code}`);
   await openAndLook(
     run,
-    () => page.getByRole("button", { name: "Add organiser box here" }).click(),
-    "Add organiser box here",
+    () => addHere(page, "Organiser box"),
+    "Add here, then Organiser box",
   );
 }
 
@@ -395,7 +396,11 @@ export async function boxScreen(run: Run): Promise<void> {
 /** From a box page to step 2 of a run of machine screws, M5. */
 async function runToWhich(page: Page, scene: Scene): Promise<void> {
   await page.goto(`/places/${scene.box.box.code}`);
-  await page.getByRole("link", { name: "Add a run" }).click();
+  // Hydrated, as `app.hydrated` waits: a press before that is lost.
+  await page.waitForFunction(() =>
+    Object.keys(document).some((key) => key.startsWith("__reactContainer")),
+  );
+  await addHere(page, "Run of sizes");
   await page.getByRole("heading", { name: "What are you adding?" }).click();
   await page.getByRole("button", { name: /^Machine screws/ }).click();
   await page
@@ -552,20 +557,106 @@ export async function drawerPage(run: Run): Promise<void> {
     page.getByRole("button", { name: "Done editing" }),
   ).toBeVisible();
   await rows.look(page, "a drawer, Edit");
-  await page.getByRole("button", { name: "Add place inside" }).click();
+  // The bar is not shown while the Edit panel is open: close it, then Add here.
+  await page.getByRole("button", { name: "Done editing" }).click();
+  await addHere(page, "Place inside");
   await expect(page.locator("dialog[open]")).toBeVisible();
-  await rows.look(page, "a drawer, Add place inside");
+  await rows.look(page, "a drawer, Add here, then Place inside");
   await dismiss(page);
 }
 
-/** 11. "Add a grid" on a drawer that has none: by units and by inside size. */
+/**
+ * 10b. A place's Add here and its row of three (design-spec amendment 50): at
+ * rest, the Add sheet, a hand-off to Place inside, the Edit panel (no bar),
+ * an organiser box's Add sheet with no compartment chosen, and an archived
+ * place (and one inside it) with its blocked Add sheet and Check dialog.
+ */
+export async function addHerePage(run: Run): Promise<void> {
+  const { app, scene, rows } = run;
+  const { page } = app;
+  await app.visit(`/places/${scene.plain.code}`);
+  await app.hydrated();
+  await rows.look(
+    page,
+    "a place at rest: the Add here bar and the row of three",
+  );
+  await openAndLook(run, () => addHere(page), "the Add sheet");
+  await openAndLook(
+    run,
+    () => addHere(page, "Place inside"),
+    "Place inside from the Add sheet",
+  );
+  await page.getByRole("button", { name: "Edit place" }).click();
+  await expect(
+    page.getByRole("button", { name: "Done editing" }),
+  ).toBeVisible();
+  await rows.look(page, "a place with its Edit panel open: no bar");
+  await page.getByRole("button", { name: "Done editing" }).click();
+  await app.visit(`/places/${scene.box.box.code}`);
+  await app.hydrated();
+  await openAndLook(
+    run,
+    () => addHere(page),
+    "an organiser box's Add sheet, no compartment chosen",
+  );
+
+  // An archived place keeps its Add here and its Check, and both say why (amendment 43). One archived shelf with a drawer inside it.
+  const id = tag();
+  const shelf = await createPlace(app.api, {
+    kind: "shelf",
+    name: `Old shelf ${id}`,
+    parentId: scene.room.id,
+  });
+  const inner = await createPlace(app.api, {
+    kind: "drawer",
+    name: `Inner drawer ${id}`,
+    parentId: shelf.id,
+  });
+  await app.api.post(`/api/v1/locations/${shelf.id}/archive`);
+  await app.visit(`/places/${shelf.code}`);
+  await app.hydrated();
+  await rows.look(
+    page,
+    "an archived place at rest: a secondary Add here and the row of three",
+  );
+  await openAndLook(
+    run,
+    () => addHere(page),
+    "an archived place's Add sheet: the warning and Show Unarchive",
+  );
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Start stock check" }).click(),
+    "an archived place's Check dialog: Close and Show Unarchive",
+  );
+  await app.visit(`/places/${inner.code}`);
+  await app.hydrated();
+  await openAndLook(
+    run,
+    () => addHere(page),
+    "a place inside an archived place: the Add sheet and its Open link",
+  );
+  await openAndLook(
+    run,
+    () => page.getByRole("button", { name: "Start stock check" }).click(),
+    "a place inside an archived place: the Check dialog",
+  );
+  await app.visit(`/places/${shelf.code}`);
+  await app.hydrated();
+  const sheet = await addHere(page);
+  await sheet.getByRole("button", { name: "Show Unarchive" }).click();
+  await expect(page.locator("button[data-unarchive]")).toBeFocused();
+  await rows.look(page, "an archived place after Show Unarchive: Edit is open");
+}
+
+/** 11. Add here, then Grid on a drawer that has none: by units and by inside size. */
 export async function addGrid(run: Run): Promise<void> {
   const { app, scene, rows } = run;
   const { page } = app;
   await app.visit(`/places/${scene.plain.code}`);
   await app.hydrated();
   await rows.look(page, "a drawer with no grid at rest");
-  await page.getByRole("button", { name: "Add a grid" }).click();
+  await addHere(page, "Grid");
   const sheet = page.getByRole("dialog", { name: /^Add a grid to / });
   await expect(sheet).toBeVisible();
   await rows.look(page, "Add a grid, by units");
@@ -1210,7 +1301,10 @@ export async function storageBox(run: Run): Promise<void> {
   await app.visit(`/places/${empty.code}`);
   await app.hydrated();
   await expect(page.getByText("No bags yet")).toBeVisible();
-  await rows.look(page, "an empty storage box: the primary Add bags");
+  await rows.look(
+    page,
+    "an empty storage box: the primary Add bags and a secondary Add here",
+  );
 
   await app.visit(`/places/${box.code}`);
   await app.hydrated();
@@ -1221,7 +1315,7 @@ export async function storageBox(run: Run): Promise<void> {
   await openAndLook(
     run,
     async () => {
-      await page.getByRole("button", { name: "Add bags" }).click();
+      await addHere(page, "Bags");
       const sheet = page.getByRole("dialog", {
         name: `Add bags to ${box.name}`,
       });

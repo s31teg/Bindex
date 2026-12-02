@@ -61,7 +61,10 @@ import { type Api, expect, test } from "./support/test";
  * when renewed are the ones of Box 01's page (box-phone.png, place-desktop.png
  * and the box half of hero.png: the button "Merge or split compartments" sits
  * under the map's key since amendment 36). A picture of a drawer or shelf with
- * no grid would gain the action "Add a grid"; no picture here shows one.
+ * no grid offers Add here, then Grid; no picture here shows one. Every phone
+ * picture of a place page is the viewport, so the fixed Add here bar above the
+ * tab bar shows in it (design-spec amendment 50); the desktop picture shows
+ * Add here beside the page's title.
  * Worth adding when the README is next given pictures: the drawer page with
  * its bins' map (screens M20, frame B3), Arrange bins with a bin chosen (B5),
  * the Add a grid sheet with the spare stated (U1) and a bin's page (M21, C3).

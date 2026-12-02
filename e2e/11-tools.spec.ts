@@ -1,5 +1,6 @@
 import { createPlace, tag } from "./support/data";
 import { expect, test } from "./support/test";
+import { addHere } from "./support/ui";
 
 /** Flow 11: a tool in a drawer, listed under the drawer and found with the Tools filter. */
 test("tools: add a tool to a drawer, find it with the Tools filter", async ({
@@ -24,14 +25,17 @@ test("tools: add a tool to a drawer, find it with the Tools filter", async ({
     parentId: cabinet.id,
   });
 
-  // From the drawer: Add tool here.
+  // From the drawer: Add here, then Tool.
   await app.visit(`/places/${drawer.code}`);
   await expect(
     page.getByRole("heading", { name: drawer.name, level: 1 }),
   ).toBeVisible();
   // A place offers both: a part and a tool.
-  await expect(page.getByRole("link", { name: "Add part here" })).toBeVisible();
-  await page.getByRole("link", { name: "Add tool here" }).click();
+  const sheet = await addHere(page);
+  await expect(
+    sheet.getByRole("link", { name: "Part", exact: true }),
+  ).toBeVisible();
+  await sheet.getByRole("link", { name: "Tool", exact: true }).click();
   await expect(page).toHaveURL(/\/inventory\/new\?kind=tool/);
   await app.hydrated();
   // Back goes to the place the form was opened from, not to Inventory.

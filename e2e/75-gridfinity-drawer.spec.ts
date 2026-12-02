@@ -4,7 +4,7 @@ import { e2eEnv } from "./support/env";
 import { fakePrinter } from "./support/printer-control";
 import type { App } from "./support/test";
 import { expect, test } from "./support/test";
-import { choosePlace, toast } from "./support/ui";
+import { addHere, choosePlace, toast } from "./support/ui";
 
 /**
  * Flow 75: Gridfinity drawers (design-spec amendment 36, screens M20 and M21).
@@ -65,7 +65,7 @@ test("Add a grid by units: the sheet, the toast, the map, and Undo takes it off 
 }) => {
   const made = await makeDrawer(app, false);
   await app.visit(`/places/${made.drawer.code}`);
-  await page.getByRole("button", { name: "Add a grid" }).click();
+  await addHere(page, "Grid");
   const sheet = page.getByRole("dialog", {
     name: `Add a grid to ${made.drawer.name}`,
   });
@@ -96,14 +96,27 @@ test("Add a grid by units: the sheet, the toast, the map, and Undo takes it off 
   await expect(map).toBeVisible();
   await expect(page.getByText("Front", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add bins" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add a grid" })).toHaveCount(0);
+  // The page's sheet no longer offers a grid, and still offers a place inside.
+  const add = await addHere(page);
+  await expect(
+    add.getByRole("button", { name: "Grid", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    add.getByRole("button", { name: "Place inside", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   // Undo removes it while no bin sits on it.
   await toast(page, "Added a 9 × 6 grid")
     .getByRole("button", { name: "Undo" })
     .click();
   await expect(toast(page, "Undone.")).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("button", { name: "Add a grid" })).toBeVisible();
+  await app.hydrated();
+  const again = await addHere(page);
+  await expect(
+    again.getByRole("button", { name: "Grid", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("Add a grid from the inside size: the spare stated, a half unit offered and used", async ({
@@ -112,8 +125,8 @@ test("Add a grid from the inside size: the spare stated, a half unit offered and
 }) => {
   const made = await makeDrawer(app, false);
   await app.visit(`/places/${made.drawer.code}`);
-  await page.getByRole("button", { name: "Add a grid" }).click();
-  const sheet = page.getByRole("dialog");
+  await addHere(page, "Grid");
+  const sheet = page.getByRole("dialog", { name: /^Add a grid to / });
   await sheet.getByRole("button", { name: "Inside size" }).click();
   await sheet.getByLabel("Width inside (mm)").fill("390");
   await sheet.getByLabel("Depth inside (mm)").fill("260");
@@ -634,7 +647,12 @@ test("a bin is moved to another place off the grid with Undo, and an empty grid 
     toast(page, `Removed the grid of ${made.drawer.name}.`),
   ).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/places/${made.drawer.code}$`));
-  await expect(page.getByRole("button", { name: "Add a grid" })).toBeVisible();
+  await app.hydrated();
+  const offered = await addHere(page);
+  await expect(
+    offered.getByRole("button", { name: "Grid", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("a bin whose label was printed is archived, never deleted (its Delete says why); and its Move card never offers a bin", async ({

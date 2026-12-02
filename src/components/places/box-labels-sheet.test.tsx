@@ -86,6 +86,27 @@ describe("the button and the sheet around it", () => {
     expect(html).not.toContain("data-skeleton");
   });
 
+  it("with a name, is named by it, shows what the page puts in it, and draws the page's icon only", () => {
+    const html = render(
+      <ToastProvider>
+        <BoxLabelsButton
+          box={{ id: "b1", name: "Box 07" }}
+          label={<span data-row-label="">Print</span>}
+          name="Print labels"
+          className="w-full"
+        />
+      </ToastProvider>,
+    );
+    const button =
+      /<button[^>]*aria-haspopup="dialog"[^>]*>[\s\S]*?<\/button>/.exec(
+        html,
+      )?.[0];
+    expect(button).toContain('aria-label="Print labels"');
+    expect(button).toContain('<span data-row-label="">Print</span>');
+    // No icon of its own: the page's RowLabel brings it.
+    expect(button).not.toContain("<svg");
+  });
+
   it("takes its words and variant from the page that places it", () => {
     const html = render(
       <ToastProvider>
