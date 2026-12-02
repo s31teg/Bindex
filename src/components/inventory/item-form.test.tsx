@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { emptyForm } from "./form-defaults";
 import { ItemForm } from "./item-form";
 
@@ -178,5 +179,86 @@ describe("the Minimum field's help", () => {
     const html = renderKind("tool", 10);
     expect(html).not.toContain('name="minQty"');
     expect(html).not.toContain("Empty: the default");
+  });
+});
+
+describe("the Picture field of the item form (design-spec amendment 48)", () => {
+  const hexNut: PictureChoice = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  };
+  const renderEdit = (
+    values: ReturnType<typeof emptyForm>,
+    savedPicture: PictureChoice | null = null,
+  ) =>
+    renderToStaticMarkup(
+      <ItemForm
+        action={async () => ({ status: "idle" })}
+        defaults={values}
+        places={[]}
+        defaultMinQty={null}
+        mode="edit"
+        savedPicture={savedPicture}
+        cancelHref="/i/ABC123"
+      />,
+    );
+  const text = (html: string) =>
+    html.replace(/<[^>]*>/g, "|").replace(/\|+/g, "|");
+
+  it("posts an empty hidden picture field until the owner changes the picture", () => {
+    expect(render()).toContain('type="hidden" name="picture" value=""');
+    expect(renderEdit(emptyForm("part"), hexNut)).toContain(
+      'type="hidden" name="picture" value=""',
+    );
+  });
+
+  it("stands between Material and Category, as the group Picture", () => {
+    const html = render();
+    const material = html.indexOf('name="material"');
+    const group = html.indexOf('role="group"');
+    const category = html.indexOf('name="category"');
+    expect(group).toBeGreaterThan(material);
+    expect(category).toBeGreaterThan(group);
+    expect(html.slice(group, category)).toContain(">Picture</span>");
+  });
+
+  it("is drawn with the page, in the state of the values it opens with", () => {
+    const html = render({
+      ...emptyForm("part"),
+      name: "Heat-Insert Nut",
+      spec: "M2×4.3.2",
+      material: "Brass",
+    });
+    expect(text(html)).toContain("No picture.");
+    expect(text(html)).toContain("Did you mean:");
+    expect(html).toContain("M2×4×3.2");
+    expect(html).toContain("M2×4.3×2");
+  });
+
+  it("reads an edit form's stored choice: Chosen, with the way back", () => {
+    const html = renderEdit(
+      {
+        ...emptyForm("part"),
+        name: "Coupling nut",
+        spec: "M4",
+        material: "Steel",
+      },
+      hexNut,
+    );
+    expect(text(html)).toContain("Chosen: hex nut, M4, steel.");
+    expect(html).toContain("Let Bindex decide");
+    expect(html).not.toContain("Show no picture");
+  });
+
+  it("has no Picture field for a tool, and still posts the empty picture", () => {
+    const html = render(emptyForm("tool"));
+    expect(html).not.toContain(">Picture</span>");
+    expect(html).toContain('name="picture"');
   });
 });

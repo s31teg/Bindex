@@ -438,6 +438,7 @@ describe("the tick grid", () => {
           name: line.name,
           spec: line.spec,
           material: line.material,
+          pictureChoice: null,
           quantity: 1,
           minQty: null,
           state: "ok",

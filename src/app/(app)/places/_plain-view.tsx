@@ -39,6 +39,7 @@ import {
 import { Pressable } from "@/components/ui/pressable";
 import { binPlace, binSize, binSizeAndHeight } from "@/lib/bin-grid";
 import { isBinGrid, type Span } from "@/lib/grid";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { isDefaultMinimum } from "@/lib/stock-state";
 import { getDb } from "@/server/db/client";
 import { labelStates } from "@/server/printing/place-labels";
@@ -171,23 +172,27 @@ export async function PlainPlaceView({
   const withLinks = rows.map((row) => ({
     row,
     material: facts.get(row.itemId)?.material ?? null,
+    pictureChoice: facts.get(row.itemId)?.pictureChoice ?? null,
     href: itemHref({
       code: facts.get(row.itemId)?.code ?? null,
       id: row.itemId,
     }),
   }));
-  // A row of a drawn part has a picture; the others keep its space so the names line up (`anyPartPicture`, amendment 30).
+  // A row of a part that shows a picture (drawn, or chosen) has one; the others keep its space so the names line up (`anyPartPicture`, amendment 30).
   const partOf = ({
     row,
     material,
+    pictureChoice,
   }: {
     row: ContentRow;
     material: string | null;
+    pictureChoice: PictureChoice | null;
   }) => ({
     name: row.name,
     spec: row.spec,
     material,
     kind: row.kind,
+    pictureChoice,
   });
   const here = withLinks.filter(({ row }) => row.path.length === depth);
   const inside = new Map<string, typeof withLinks>();
@@ -538,22 +543,25 @@ export async function PlainPlaceView({
                     defaultOpen={child.id === firstFilled}
                   >
                     <ul className="m-0 flex list-none flex-col divide-y divide-line p-0">
-                      {group.map(({ row, href: itemLink, material }) => (
-                        <InventoryRow
-                          key={`${row.itemId}-${row.locationId}`}
-                          href={itemLink}
-                          name={row.name}
-                          kind={row.kind}
-                          spec={row.spec}
-                          material={material}
-                          alignPictures={anyPartPicture(group.map(partOf))}
-                          location={relative(row)}
-                          quantity={row.qty}
-                          min={row.minQtyInForce}
-                          minByDefault={isDefaultMinimum(row)}
-                          state={row.state}
-                        />
-                      ))}
+                      {group.map(
+                        ({ row, href: itemLink, material, pictureChoice }) => (
+                          <InventoryRow
+                            key={`${row.itemId}-${row.locationId}`}
+                            href={itemLink}
+                            name={row.name}
+                            kind={row.kind}
+                            spec={row.spec}
+                            material={material}
+                            pictureChoice={pictureChoice}
+                            alignPictures={anyPartPicture(group.map(partOf))}
+                            location={relative(row)}
+                            quantity={row.qty}
+                            min={row.minQtyInForce}
+                            minByDefault={isDefaultMinimum(row)}
+                            state={row.state}
+                          />
+                        ),
+                      )}
                       <DrawerOpenRow href={href} name={child.name} />
                     </ul>
                   </DrawerRow>
@@ -574,7 +582,7 @@ export async function PlainPlaceView({
             }
           >
             <RowList>
-              {here.map(({ row, href, material }) => (
+              {here.map(({ row, href, material, pictureChoice }) => (
                 <InventoryRow
                   key={`${row.itemId}-${row.locationId}`}
                   href={href}
@@ -582,6 +590,7 @@ export async function PlainPlaceView({
                   kind={row.kind}
                   spec={row.spec}
                   material={material}
+                  pictureChoice={pictureChoice}
                   alignPictures={anyPartPicture(here.map(partOf))}
                   location={place.name}
                   quantity={row.qty}

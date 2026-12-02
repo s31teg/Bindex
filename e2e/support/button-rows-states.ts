@@ -1537,4 +1537,59 @@ export async function itemBarcodes(run: Run): Promise<void> {
   }
 }
 
+/**
+ * 23. The Picture field of Add by hand with a suggestion (design-spec
+ * amendment 48, recipe 7.40): "Did you mean" with its two corrected specs,
+ * "Choose picture" and "Show no picture", all 44 px, one height to a row;
+ * after a tap, "Undo". Nothing is saved: the form is only typed in.
+ */
+export async function addByHandSuggestion(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  await app.visit("/inventory/new");
+  await page.getByLabel("Name", { exact: true }).fill("Heat-set insert");
+  await page.getByLabel("Spec").fill("M2×4.3.2");
+  await page.getByLabel("Material").fill("Brass");
+  await page.getByLabel("Material").blur();
+  const field = page.getByRole("group", { name: "Picture", exact: true });
+  const offer = field.getByRole("group", { name: "Did you mean:" });
+  await expect(offer.getByRole("button")).toHaveText(["M2×4×3.2", "M2×4.3×2"]);
+  await rows.look(page, "Add by hand with a suggestion");
+  await offer.getByRole("button", { name: "M2×4×3.2", exact: true }).click();
+  await expect(field.getByRole("button", { name: "Undo" })).toBeVisible();
+  await rows.look(page, "Add by hand after a suggestion: Undo");
+}
+
+/**
+ * 24. Choose picture at step 2 (amendment 48, M37, D12): the sheet's footer
+ * button is 52 px, "All pictures" 44; the rows of step 1 are not `Button`s
+ * and are not measured.
+ */
+export async function choosePictureStep2(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  await app.visit("/inventory/new");
+  await page.getByLabel("Name", { exact: true }).fill("Heat-set insert");
+  await page.getByLabel("Spec").fill("M2×4.3.2");
+  await page.getByLabel("Material").fill("Brass");
+  await page.getByLabel("Material").blur();
+  await page
+    .getByRole("group", { name: "Picture", exact: true })
+    .getByRole("button", { name: "Choose picture", exact: true })
+    .click();
+  const dialog = page.locator("dialog[open]");
+  await expect(dialog).toBeVisible();
+  await dialog
+    .getByRole("button", { name: /^Heat-set insert, Thread, outside diameter/ })
+    .click();
+  await expect(
+    dialog.getByRole("button", { name: "All pictures" }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Use this picture" }),
+  ).toBeVisible();
+  await rows.look(page, "Choose picture, step 2");
+  await dismiss(page);
+}
+
 export { ButtonRows };

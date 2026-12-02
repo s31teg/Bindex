@@ -140,6 +140,8 @@ Read tools (token scope `read`; they never change anything):
 
 Item answers carry `minQty` (the item's own minimum) and `minQtyInForce` (the one its state is judged on, which is the default minimum when the owner set one in Settings > Reorder settings and the part has none of its own). No tool reads or changes the default minimum.
 
+Item answers carry `picture`: `bindex` when Bindex draws the part's picture from its name, spec, material and kind, `chosen` when the owner chose one, `none-chosen` when the owner chose to show none, `none` when Bindex cannot tell what the part is and nothing was chosen, and `null` for a tool. To list the parts with no picture, page through `search_parts` and keep the rows whose `picture` is `none`. No tool chooses a picture; the owner does that on the part's edit page.
+
 Bindex never looks a barcode up anywhere: it only remembers which item a barcode belongs to. No tool remembers or forgets a barcode; the owner does that in the scanner's Put away mode or on the item's page, and a client through `POST /items/{idOrCode}/barcodes`.
 
 Write tools (scope `write`):

@@ -23,6 +23,7 @@ import { addBags } from "@/server/services/bags";
 import { rememberBarcode } from "@/server/services/barcodes";
 import { addGrid, arrangeBins } from "@/server/services/bins";
 import { allocateCode } from "@/server/services/codes";
+import { updateItem } from "@/server/services/items";
 import {
   archiveLocation,
   createBox,
@@ -2477,5 +2478,108 @@ describe("the default minimum", () => {
     expect(describe_("reorder_list")).toContain("minimum in force");
     expect(JSON.stringify(reply.result?.tools)).not.toMatch(/threshold/i);
     expect(JSON.stringify(reply.result?.tools)).toContain("minQtyInForce");
+  });
+});
+
+describe("pictures", () => {
+  const drawing = {
+    type: "nut",
+    thread: "M3",
+    length: null,
+    outerDiameter: null,
+    material: "steel",
+  } as const;
+
+  type Row = { id: string; picture: string | null };
+  const pictureOf = async (id: string, query: string) => {
+    const found = await call("search_parts", { query });
+    const row = (found.structuredContent?.items as Row[]).find(
+      (item) => item.id === id,
+    );
+    const own = await call("get_item", { idOrCode: id });
+    expect(own.structuredContent?.picture).toBe(row?.picture);
+    return row?.picture;
+  };
+
+  it("says bindex for a part Bindex draws, and none for one it does not read", async () => {
+    expect(await pictureOf(fx.insert.id, "Heat set insert")).toBe("bindex");
+    expect(await pictureOf(fx.screw.id, "Socket head screw")).toBe("bindex");
+    expect(await pictureOf(fx.spacerA.id, "Nylon spacer")).toBe("none");
+  });
+
+  it("says chosen and none-chosen for a part given a choice", async () => {
+    await updateItem(t.db, fx.spacerA.id, {
+      pictureChoice: { source: "drawing", drawing } as never,
+    });
+    expect(await pictureOf(fx.spacerA.id, "Nylon spacer")).toBe("chosen");
+    await updateItem(t.db, fx.spacerA.id, {
+      pictureChoice: { source: "none" },
+    });
+    expect(await pictureOf(fx.spacerA.id, "Nylon spacer")).toBe("none-chosen");
+    await updateItem(t.db, fx.insert.id, { pictureChoice: { source: "none" } });
+    expect(await pictureOf(fx.insert.id, "Heat set insert")).toBe(
+      "none-chosen",
+    );
+    await updateItem(t.db, fx.insert.id, { pictureChoice: null });
+    expect(await pictureOf(fx.insert.id, "Heat set insert")).toBe("bindex");
+  });
+
+  it("says null for a tool", async () => {
+    expect(await pictureOf(fx.pliers.id, "Needle nose pliers")).toBeNull();
+  });
+
+  it("carries no stored choice in any answer", async () => {
+    await updateItem(t.db, fx.spacerA.id, {
+      pictureChoice: { source: "drawing", drawing } as never,
+    });
+    const found = await call("search_parts", { query: "Nylon spacer" });
+    for (const item of found.structuredContent?.items ?? []) {
+      expect(item).not.toHaveProperty("pictureChoice");
+    }
+    const own = await call("get_item", { idOrCode: fx.spacerA.id });
+    expect(own.structuredContent).not.toHaveProperty("pictureChoice");
+    expect(JSON.stringify(own.structuredContent)).not.toContain("drawing");
+  });
+
+  it("describes picture in the output schemas of search_parts and get_item", async () => {
+    const reply = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const tools = reply.result?.tools as {
+      name: string;
+      outputSchema: {
+        properties: Record<string, unknown>;
+      };
+    }[];
+    const search = tools.find((tool) => tool.name === "search_parts");
+    const rows = (
+      search?.outputSchema.properties.items as {
+        items: { properties: Record<string, { description?: string }> };
+      }
+    ).items.properties;
+    const getItem = tools.find((tool) => tool.name === "get_item");
+    const own = getItem?.outputSchema.properties as Record<
+      string,
+      { description?: string }
+    >;
+    for (const field of [rows.picture, own.picture]) {
+      expect(field?.description).toContain("none-chosen");
+      expect(field?.description).toContain("Null for a tool");
+    }
+  });
+
+  it("takes no input that sets a picture", async () => {
+    const reply = await readRpc(
+      await handle(mcpPost(token, rpc("tools/list"))),
+    );
+    const tools = reply.result?.tools as {
+      name: string;
+      inputSchema: unknown;
+    }[];
+    for (const tool of tools) {
+      expect(JSON.stringify(tool.inputSchema), tool.name).not.toMatch(
+        /pictureChoice|"picture"/,
+      );
+    }
   });
 });

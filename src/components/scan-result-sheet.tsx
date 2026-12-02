@@ -11,6 +11,7 @@ import {
   StockGlyph,
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { type StockState, stockState } from "@/lib/stock-state";
 import { PartPicture } from "./part-picture";
 import { PhotoFrame } from "./photo-frame";
@@ -23,6 +24,8 @@ export type ScanResultProps = {
   /** With the name, spec and kind, decides whether a picture of the part shows. */
   material?: string | null;
   kind?: "part" | "tool";
+  /** The owner's chosen picture, or null: Bindex decides. Always given. */
+  pictureChoice: PictureChoice | null;
   /** Shows the 48 px photo frame; give the image URL or null for the placeholder. */
   photo?: { src: string | null } | null;
   /** Quantity on hand. */
@@ -62,6 +65,7 @@ export function ScanResultPanel({
   spec,
   material,
   kind,
+  pictureChoice,
   photo,
   quantity,
   min,
@@ -86,6 +90,7 @@ export function ScanResultPanel({
           spec={spec}
           material={material}
           kind={kind}
+          pictureChoice={pictureChoice}
           slot={{ width: 48, height: 48 }}
           shownAs={{ width: 48, height: 48 }}
           loading="eager"

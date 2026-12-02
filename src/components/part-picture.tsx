@@ -1,26 +1,31 @@
 import type { ReactNode } from "react";
 import { cx } from "@/components/ui/cx";
 import {
-  type PartInput,
   type PartPictureSet,
   type PictureDrawing,
-  partDrawing,
   partPictureSet,
 } from "@/lib/part-picture";
+import {
+  type ItemPictureInput,
+  itemDrawing,
+} from "@/lib/picture-choice/choice";
 import { PartPictureView } from "./part-picture-view";
 
 /** The drawing and the addresses of its pictures for a slot, or null when the part has no picture. */
 export function partPictureFor(
-  input: PartInput,
+  input: ItemPictureInput,
   slot: { width: number; height: number },
 ): { drawing: PictureDrawing; set: PartPictureSet } | null {
-  const drawing = partDrawing(input);
+  const drawing = itemDrawing(input);
   return drawing ? { drawing, set: partPictureSet(drawing, slot) } : null;
 }
 
-/** Whether Bindex can draw this part: the name, spec, material and kind decide. */
-export function hasPartPicture(input: PartInput): boolean {
-  return partDrawing(input) !== null;
+/**
+ * Whether this part shows a picture: the owner's choice when there is one,
+ * otherwise what Bindex can draw from the name, spec, material and kind.
+ */
+export function hasPartPicture(input: ItemPictureInput): boolean {
+  return itemDrawing(input) !== null;
 }
 
 /**
@@ -29,7 +34,7 @@ export function hasPartPicture(input: PartInput): boolean {
  * keeps the picture's room (`PictureRoom`), so the names line up; a list with
  * no picture keeps nothing.
  */
-export function anyPartPicture(parts: Iterable<PartInput>): boolean {
+export function anyPartPicture(parts: Iterable<ItemPictureInput>): boolean {
   for (const part of parts) if (hasPartPicture(part)) return true;
   return false;
 }
@@ -50,7 +55,7 @@ export function PictureRoom({ className }: { className?: string }) {
   );
 }
 
-export type PartPictureProps = PartInput & {
+export type PartPictureProps = ItemPictureInput & {
   /**
    * The room the picture has, in CSS pixels. The picture file is the listed
    * size that fits it (a slot wider than high gets the 44 by 24 strip).
@@ -78,8 +83,10 @@ export type PartPictureProps = PartInput & {
 /**
  * A part's picture, drawn by Bindex from the dimensions of its standard (see
  * docs/architecture.md, "Pictures of parts"). It is decided from the name, the
- * spec, the material and the kind alone, and it renders nothing when Bindex
- * cannot tell what the part is: no picture, no space and no stand-in.
+ * spec, the material and the kind, or chosen by the owner (`itemDrawing`), and
+ * it renders nothing when there is no picture to show: no picture, no space and
+ * no stand-in. A chosen picture looks like any other; a chosen "no picture" is
+ * a part with no picture.
  *
  * A picture that fails to load is hidden, not shown as a broken image
  * (`PartPictureView`). A <picture> with a dark-scheme source chooses the rendering that suits the
@@ -93,6 +100,7 @@ export function PartPicture({
   spec,
   material,
   kind,
+  pictureChoice,
   slot,
   shownAs,
   loading = "lazy",
@@ -100,16 +108,47 @@ export function PartPicture({
   className,
   imageClassName,
 }: PartPictureProps) {
-  const found = partPictureFor({ name, spec, material, kind }, slot);
-  if (!found) return fallback;
-  const { set } = found;
-  const width = shownAs?.width ?? set.width;
-  const height = shownAs?.height ?? set.height;
+  const drawing = itemDrawing({ name, spec, material, kind, pictureChoice });
+  if (!drawing) return fallback;
+  return (
+    <DrawingPicture
+      drawing={drawing}
+      slot={slot}
+      shownAs={shownAs}
+      loading={loading}
+      className={className}
+      imageClassName={imageClassName}
+    />
+  );
+}
+
+export type DrawingPictureProps = Pick<
+  PartPictureProps,
+  "slot" | "shownAs" | "loading" | "className" | "imageClassName"
+> & {
+  /** The drawing to show. Nothing is decided here. */
+  drawing: PictureDrawing;
+};
+
+/**
+ * A drawing's picture, as it is given: this decides nothing. It is for the
+ * Choose picture sheet's samples and preview, where the drawing is the
+ * thing being looked at. Everything that shows a part uses `PartPicture`.
+ */
+export function DrawingPicture({
+  drawing,
+  slot,
+  shownAs,
+  loading = "lazy",
+  className,
+  imageClassName,
+}: DrawingPictureProps) {
+  const set = partPictureSet(drawing, slot);
   return (
     <PartPictureView
       set={set}
-      width={width}
-      height={height}
+      width={shownAs?.width ?? set.width}
+      height={shownAs?.height ?? set.height}
       loading={loading}
       className={className}
       imageClassName={imageClassName}

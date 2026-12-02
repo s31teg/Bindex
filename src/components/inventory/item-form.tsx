@@ -1,8 +1,9 @@
 "use client";
 
-import { useActionState, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { ActionBar } from "@/components/action-bar";
 import { carriedBarcodeSentence } from "@/components/intake/place-links";
+import { PictureField } from "@/components/picture-choice/picture-field";
 import { PlacePicker } from "@/components/places/place-picker";
 import {
   Button,
@@ -16,6 +17,8 @@ import {
 } from "@/components/ui";
 import { minimumHelp } from "@/lib/default-minimum";
 import type { ItemKind } from "@/lib/domain";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
+import { encodeFormPicture } from "@/lib/picture-choice/field";
 import type { PlaceOption } from "@/lib/place-options";
 import { formatSpec } from "@/lib/spec";
 import {
@@ -30,6 +33,15 @@ import {
 } from "./form-state";
 import { StoreLinkCard } from "./store-link-card";
 
+/** The fields the Picture field reads. */
+const PICTURE_READS: ReadonlySet<string> = new Set([
+  "name",
+  "spec",
+  "material",
+]);
+const readsPicture = (target: EventTarget) =>
+  target instanceof HTMLInputElement && PICTURE_READS.has(target.name);
+
 export type ItemFormProps = {
   /** Saves the form: the create or the update action. */
   action: (
@@ -42,6 +54,12 @@ export type ItemFormProps = {
   /** The default minimum, so the Minimum field can say what empty means. */
   defaultMinQty: number | null;
   mode: "create" | "edit";
+  /**
+   * The picture stored with the item (edit); null lets Bindex decide, which is
+   * also what a new item starts with. The form posts nothing for a picture the
+   * owner has not touched, so what is stored stays as it is.
+   */
+  savedPicture?: PictureChoice | null;
   /** Where Cancel goes. */
   cancelHref: string;
   /** The code of the place's page the form was opened from; the save comes back to it. */
@@ -65,8 +83,8 @@ export type ItemFormProps = {
 };
 
 /**
- * One form to add an item and to edit one: kind, name, spec, material,
- * category, minimum, notes, where it lives, the starting quantity (new items
+ * One form to add an item and to edit one: kind, name, spec, material, the
+ * picture (a part's, which Bindex draws or the owner chooses), category, minimum, notes, where it lives, the starting quantity (new items
  * only), the bag toggle with its label quantity, and the optional store link.
  */
 export function ItemForm({
@@ -75,6 +93,7 @@ export function ItemForm({
   places,
   defaultMinQty,
   mode,
+  savedPicture = null,
   cancelHref,
   fromPlace,
   fromLoose,
@@ -100,6 +119,43 @@ export function ItemForm({
   const part = kind === "part";
   const formRef = useRef<HTMLFormElement>(null);
 
+  // The Picture field: what is typed in Name, Spec and Material, which it reads, and the owner's choice.
+  const [choice, setChoice] = useState<PictureChoice | null>(savedPicture);
+  const [pictureTouched, setPictureTouched] = useState(false);
+  const [typed, setTyped] = useState({
+    name: values.name,
+    spec: values.spec,
+    material: values.material,
+  });
+  // Changes whenever the field must read the text at once: a field left, Find, a tap, Undo.
+  const [flushKey, setFlushKey] = useState(0);
+  const readTyped = () => {
+    const form = formRef.current;
+    if (!form) return;
+    const data = new FormData(form);
+    const read = (name: string) => {
+      const value = data.get(name);
+      return typeof value === "string" ? value : "";
+    };
+    setTyped({
+      name: read("name"),
+      spec: read("spec"),
+      material: read("material"),
+    });
+  };
+  const readAtOnce = () => {
+    readTyped();
+    setFlushKey((k) => k + 1);
+  };
+  // After a refused save the fields start again from what came back.
+  const answered = useRef(state);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the answer to a save arrives
+  useEffect(() => {
+    if (answered.current === state) return;
+    answered.current = state;
+    readAtOnce();
+  }, [state]);
+
   return (
     <form
       ref={formRef}
@@ -107,11 +163,23 @@ export function ItemForm({
       className="flex flex-col gap-4"
       // The server checks everything; a native "required" bubble would hide its words.
       noValidate
+      onInput={(event) => {
+        if (readsPicture(event.target)) readTyped();
+      }}
+      onBlur={(event) => {
+        // Leaving Name, Spec or Material (the Spec field has already shown its sign): the field reads it at once.
+        if (readsPicture(event.target)) readAtOnce();
+      }}
     >
       {values.itemId && (
         <input type="hidden" name="itemId" value={values.itemId} />
       )}
       <input type="hidden" name="kind" value={kind} />
+      <input
+        type="hidden"
+        name="picture"
+        value={pictureTouched ? encodeFormPicture(choice) : ""}
+      />
       {fromPlace && <input type="hidden" name="fromPlace" value={fromPlace} />}
       {back === "scan" && <input type="hidden" name="back" value="scan" />}
       {mode === "create" && values.barcode && (
@@ -180,6 +248,27 @@ export function ItemForm({
           error={fieldError("material")}
           autoComplete="off"
         />
+        {part && (
+          <PictureField
+            typed={typed}
+            kind={kind}
+            choice={choice}
+            flushKey={flushKey}
+            error={fieldError("picture")}
+            onChoose={(next) => {
+              setChoice(next);
+              setPictureTouched(true);
+            }}
+            onUseSpec={(text) => {
+              const spec = formRef.current?.elements.namedItem("spec");
+              if (spec instanceof HTMLInputElement) spec.value = text;
+              // The spec is the owner's now: a later Find leaves it.
+              const { spec: _forgotten, ...kept } = matchFilled.current;
+              matchFilled.current = kept;
+              readAtOnce();
+            }}
+          />
+        )}
         <TextField
           label="Category"
           name="category"
@@ -308,6 +397,7 @@ export function ItemForm({
             fill,
             matchFilled.current,
           );
+          readAtOnce();
           const start =
             mode === "create" && part
               ? startQuantityFromMatch(startQty, packQty)

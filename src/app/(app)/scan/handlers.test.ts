@@ -709,3 +709,65 @@ describe("the minimum in force reaches the scanner (default minimum)", () => {
     expect(leftText(taken.item)).toBe("5 left. Low, minimum 20.");
   });
 });
+
+describe("the owner's chosen picture reaches the scanner (amendment 48)", () => {
+  const chosen = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  } as const;
+
+  async function chosenParts() {
+    const { b1 } = await world();
+    const mk = (name: string, spec: string, pictureChoice: unknown) =>
+      createItem(
+        t.db,
+        {
+          kind: "part",
+          name,
+          spec,
+          pictureChoice: pictureChoice as never,
+          placement: { locationId: b1.id, quantity: 4 },
+        },
+        actor,
+      );
+    return {
+      coupling: await mk("Coupling nut", "M4", chosen),
+      screw: await mk("Socket cap screw", "M3×23", { source: "none" }),
+      plain: await mk("Hex nut", "M3", null),
+    };
+  }
+
+  it("toScanItem and summaryToScanItem carry the choice, null when there is none", async () => {
+    const { coupling, screw, plain } = await chosenParts();
+    const ids = [coupling.id, screw.id, plain.id];
+    const found = await searchItems(t.db, { within: ids });
+    for (const [id, want] of [
+      [coupling.id, chosen],
+      [screw.id, { source: "none" }],
+      [plain.id, null],
+    ] as const) {
+      expect(toScanItem(await getItem(t.db, id)).pictureChoice).toEqual(want);
+      const row = found.items.find((i) => i.id === id);
+      if (!row) throw new Error("not found");
+      expect(summaryToScanItem(row).pictureChoice).toEqual(want);
+    }
+  });
+
+  it("the Look up answer carries it", async () => {
+    const { coupling } = await chosenParts();
+    const found = await look(String(coupling.code));
+    if (found.kind !== "item") throw new Error("not an item");
+    expect(found.item.pictureChoice).toEqual(chosen);
+  });
+
+  it("a tool carries null", async () => {
+    const { tool } = await world();
+    expect(toScanItem(await getItem(t.db, tool.id)).pictureChoice).toBeNull();
+  });
+});

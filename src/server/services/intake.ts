@@ -14,6 +14,8 @@ import {
   type IntakeStatus,
   ITEM_KINDS,
 } from "@/lib/domain";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
+import { pictureChoiceSchema } from "@/lib/picture-choice/schema";
 import {
   canonicalProductCodes,
   extractProductCode,
@@ -173,6 +175,8 @@ export const intakeDraftPatchSchema = z
     quantity: z.number().int().min(0).max(MAX_QUANTITY).nullable(),
     minQty: z.number().int().min(0).max(MAX_QUANTITY).nullable(),
     labelQty: z.number().int().min(1).max(MAX_QUANTITY).nullable(),
+    /** The owner's chosen picture (as for items); a tool's is dropped on commit. */
+    pictureChoice: pictureChoiceSchema,
     locationId: z.uuid().nullable(),
     /** One of the intake's photos; the first photo when unset. */
     primaryPhotoId: z.uuid().nullable(),
@@ -199,6 +203,8 @@ export type IntakeDraft = {
   quantity: number | null;
   minQty: number | null;
   labelQty: number | null;
+  /** The owner's chosen picture; null lets Bindex decide. Always null for a tool. */
+  pictureChoice: PictureChoice | null;
   locationId: string | null;
   primaryPhotoId: string | null;
   supplier: SupplierDraft | null;
@@ -311,6 +317,8 @@ function fullDraft(stored: StoredDraft): IntakeDraft {
     quantity: stored.quantity ?? null,
     minQty: stored.minQty ?? null,
     labelQty: stored.labelQty ?? null,
+    pictureChoice:
+      stored.kind === "tool" ? null : (stored.pictureChoice ?? null),
     locationId: stored.locationId ?? null,
     primaryPhotoId: stored.primaryPhotoId ?? null,
     supplier: stored.supplier ?? null,
@@ -1199,6 +1207,7 @@ export async function commitIntake(
         notes: draft.notes,
         minQty: draft.minQty,
         labelQty: draft.labelQty,
+        pictureChoice: draft.kind === "part" ? draft.pictureChoice : null,
         placement: {
           locationId: draft.locationId ?? "",
           quantity: draft.quantity ?? 0,

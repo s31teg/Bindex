@@ -76,6 +76,8 @@ export async function createItem(
     tags?: string[];
     minQty?: number;
     labelQty?: number;
+    /** The owner's chosen picture (design-spec amendment 48): `null`, `{ source: "none" }` or a drawing. */
+    pictureChoice?: unknown;
     placement?: { locationId: string; quantity: number };
     supplier?: {
       url: string;

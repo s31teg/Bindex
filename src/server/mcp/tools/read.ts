@@ -8,6 +8,7 @@ import {
 } from "@/lib/bin-grid";
 import { formatPath, gridKind, isBinGrid } from "@/lib/grid";
 import { formatLooseDate } from "@/lib/loose";
+import { pictureShown } from "@/lib/picture-choice/choice";
 import { firstNoteLine } from "@/lib/place-options";
 import { minimumPhrase } from "@/lib/stock-state";
 import { NotFoundError } from "@/server/errors";
@@ -55,6 +56,7 @@ import {
   locationKindSchema,
   minQtyField,
   minQtyInForceField,
+  pictureField,
   placeRefSchema,
   stockRowSchema,
   stockStateSchema,
@@ -81,6 +83,7 @@ function summaryRow(item: ItemSummary) {
     location: item.locationPath,
     locationId: item.locationId,
     productCode: item.productCode,
+    picture: pictureShown(item),
   };
 }
 
@@ -497,6 +500,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
       archived: z.boolean(),
       minQty: minQtyField,
       minQtyInForce: minQtyInForceField,
+      picture: pictureField,
       quantity: z.number().int().describe("Total across every place."),
       state: stockStateSchema,
       stock: z.array(stockRowSchema),
@@ -537,6 +541,7 @@ export function registerReadTools(server: McpServer, env: ToolEnv): void {
         archived: item.archivedAt !== null,
         minQty: item.minQty,
         minQtyInForce: item.minQtyInForce,
+        picture: pictureShown(item),
         quantity: item.quantity,
         state: item.state,
         stock: item.stock,

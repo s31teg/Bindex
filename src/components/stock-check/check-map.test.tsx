@@ -25,6 +25,7 @@ function line(
     movedSinceCount: 0,
     commitQty: countedQty === null ? null : countedQty,
     photoSrc: null,
+    itemPictureChoice: null,
   };
 }
 

@@ -50,6 +50,14 @@ export const minQtyInForceField = z
     "The minimum its state is judged on: minQty, or for a part with none the default minimum when one is set in Settings. Null: never low.",
   );
 
+/** Whether a part shows a picture, and whose; described the same wherever it is carried. */
+export const pictureField = z
+  .enum(["bindex", "chosen", "none-chosen", "none"])
+  .nullable()
+  .describe(
+    "The part's picture: bindex = Bindex draws one from the name, spec, material and kind; chosen = the owner chose one; none-chosen = the owner chose to show none; none = no picture, because Bindex cannot tell what the part is from its words and none was chosen. Null for a tool, which never has one.",
+  );
+
 export const itemSummarySchema = z.object({
   id: z.string(),
   code: z.string().nullable().describe("Short code printed on the label."),
@@ -75,6 +83,7 @@ export const itemSummarySchema = z.object({
     .string()
     .nullable()
     .describe("Primary supplier's product code."),
+  picture: pictureField,
 });
 
 export const placeRefSchema = z.object({

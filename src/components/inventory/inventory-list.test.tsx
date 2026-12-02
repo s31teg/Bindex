@@ -27,6 +27,7 @@ const entry = (o: Partial<InventoryEntry> = {}): InventoryEntry => ({
   name: "Heat-set insert",
   spec: "M3×5×4",
   material: "Brass",
+  pictureChoice: null,
   quantity: 132,
   minQty: 20,
   minQtyInForce: 20,
@@ -677,6 +678,112 @@ describe("pictures in the Inventory lists", () => {
     const place = inventoryColumns([entry()]).find((c) => c.key === "place");
     expect(place?.width).toMatch(/100cqw - 760px\)$/);
     expect(place?.narrow?.width).toMatch(/100cqw - 572px\)$/);
+  });
+});
+
+describe("a chosen picture in the Inventory lists (amendment 48)", () => {
+  const nutChoice = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  } as const;
+  const coupling = (o: Partial<InventoryEntry> = {}) =>
+    entry({
+      name: "Coupling nut",
+      spec: "M4",
+      material: null,
+      pictureChoice: nutChoice,
+      ...o,
+    });
+  const hexNutNone = (o: Partial<InventoryEntry> = {}) =>
+    entry({
+      name: "Hex nut",
+      spec: "M3",
+      material: null,
+      pictureChoice: { source: "none" },
+      ...o,
+    });
+
+  it("hasPicture follows the choice, both ways", () => {
+    expect(hasPicture(coupling())).toBe(true);
+    expect(hasPicture(coupling({ pictureChoice: null }))).toBe(false);
+    expect(hasPicture(hexNutNone())).toBe(false);
+    expect(hasPicture(hexNutNone({ pictureChoice: null }))).toBe(true);
+    expect(hasPicture(coupling({ kind: "tool" }))).toBe(false);
+  });
+
+  it("the phone list draws a chosen drawing and gives a chosen-none row the room beside it", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[coupling(), hexNutNone({ id: "2", code: "BBBBBB" })]}
+      />,
+    );
+    expect(html.match(/<picture/g)).toHaveLength(1);
+    expect(html).toContain("type=nut&amp;thread=M4");
+    // The chosen-none row keeps the room and shows no image.
+    expect(html.match(/data-picture-space/g)).toHaveLength(1);
+  });
+
+  it("the phone list reserves nothing when the only drawable parts chose none", () => {
+    const html = render(
+      <InventoryPhoneList
+        entries={[hexNutNone(), hexNutNone({ id: "2", code: "B" })]}
+      />,
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).not.toContain("data-picture-space");
+  });
+
+  const table = (entries: InventoryEntry[]) =>
+    render(
+      <InventoryTable entries={entries} hrefFor={(e) => `/x?${e.code}`} />,
+    );
+
+  it("the table's picture column and its width follow a chosen drawing on a name Bindex does not read", () => {
+    const columns = inventoryColumns([coupling()]).map((c) => c.key);
+    expect(columns.slice(0, 2)).toEqual(["picture", "name"]);
+    expect(fullSetNeedPx([coupling()])).toBe(fullSetNeedPx([entry()]));
+    expect(fullSetNeedPx([coupling({ locationPath: null })])).toBe(
+      704 + 56 + 88,
+    );
+    const html = table([coupling()]);
+    expect(html.match(/<picture/g)).toHaveLength(1);
+    expect(html).toContain("type=nut&amp;thread=M4");
+  });
+
+  it("the table has no picture column when the only drawable part chose none", () => {
+    expect(inventoryColumns([hexNutNone()]).map((c) => c.key)).not.toContain(
+      "picture",
+    );
+    expect(fullSetNeedPx([hexNutNone({ locationPath: null })])).toBe(704 + 88);
+    const html = table([hexNutNone()]);
+    expect(html).not.toContain("<picture");
+    expect(html).not.toContain("Picture");
+  });
+
+  it("the sizing functions read the choice of a row that carries only what they need", () => {
+    // A caller that passes places and a name but no choice still gets no picture column.
+    expect(
+      inventoryColumns([
+        { name: "Coupling nut", spec: "M4", kind: "part", locationPath: null },
+      ]).map((c) => c.key),
+    ).not.toContain("picture");
+    expect(
+      inventoryColumns([
+        {
+          name: "Coupling nut",
+          spec: "M4",
+          kind: "part",
+          locationPath: null,
+          pictureChoice: nutChoice,
+        },
+      ]).map((c) => c.key),
+    ).toContain("picture");
   });
 });
 

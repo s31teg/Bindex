@@ -11,6 +11,7 @@ describe("ItemHero", () => {
     kind: "part" as const,
     spec: "M3×5×4",
     material: "Brass",
+    pictureChoice: null,
     category: "Inserts",
     code: "7K2Q9X",
     photoId: null,
@@ -73,6 +74,53 @@ describe("ItemHero", () => {
     expect(html.indexOf("<picture")).toBeLessThan(
       html.indexOf("Heat-set insert"),
     );
+  });
+
+  const chosenNut = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  } as const;
+
+  it("a chosen none on a part Bindex would draw shows the photo frame, 96 px, and no picture", () => {
+    const html = render(
+      <ItemHero {...base} pictureChoice={{ source: "none" }} />,
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).toContain("No photo yet");
+    expect(html).toContain("size-24");
+  });
+
+  it("a chosen none in the desktop panel shows the 72 px photo frame", () => {
+    const html = render(
+      <ItemHero {...base} photoSize={72} pictureChoice={{ source: "none" }} />,
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).toContain("size-[72px]");
+  });
+
+  it("a chosen drawing on a name Bindex does not read leads with the 120 px picture and shrinks a photo to 48 px", () => {
+    const coupling = {
+      ...base,
+      name: "Coupling nut",
+      spec: "M4",
+      material: null,
+      pictureChoice: chosenNut,
+    };
+    const bare = render(<ItemHero {...coupling} />);
+    expect(bare).toContain("<picture");
+    expect(bare).toContain("type=nut&amp;thread=M4");
+    expect(bare).toContain("size=120x120");
+    expect(bare).not.toContain("No photo yet");
+    const photographed = render(<ItemHero {...coupling} photoId="abc-123" />);
+    expect(photographed).toContain("<picture");
+    expect(photographed).toContain('src="/media/abc-123/thumb.webp"');
+    expect(photographed).toContain('width="48"');
   });
 
   it("draws 96 px in the narrower desktop panel", () => {

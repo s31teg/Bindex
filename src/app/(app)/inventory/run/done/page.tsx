@@ -26,6 +26,7 @@ function entriesOf(items: readonly ItemSummary[]): InventoryEntry[] {
     name: item.name,
     spec: item.spec,
     material: item.material,
+    pictureChoice: item.pictureChoice,
     quantity: item.quantity,
     minQty: item.minQty,
     minQtyInForce: item.minQtyInForce,

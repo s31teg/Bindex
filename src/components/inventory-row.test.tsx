@@ -11,6 +11,7 @@ const part = {
   kind: "part",
   spec: "M3×5×4",
   material: "Brass",
+  pictureChoice: null,
   location: "Box 01 / B2",
   quantity: 132,
   min: 20,
@@ -111,6 +112,7 @@ describe("InventoryRow", () => {
         href="/inventory/T1"
         name="2.5 mm hex driver"
         kind="tool"
+        pictureChoice={null}
         location="Garage / Tool cabinet / Drawer 2"
         quantity={1}
       />,
@@ -193,12 +195,57 @@ describe("InventoryRow", () => {
     expect(aligned).toContain('aria-hidden="true"');
   });
 
+  it("a chosen drawing is drawn on a name Bindex does not read, and a chosen none keeps the room only when asked", () => {
+    const chosen = render(
+      <InventoryRow
+        {...part}
+        name="Coupling nut"
+        spec="M4"
+        material={null}
+        pictureChoice={{
+          source: "drawing",
+          drawing: {
+            type: "nut",
+            thread: "M4",
+            length: null,
+            outerDiameter: null,
+            material: "steel",
+          },
+        }}
+      />,
+    );
+    expect(chosen).toContain("<picture");
+    expect(chosen).toContain("type=nut&amp;thread=M4");
+    const none = { source: "none" } as const;
+    const alone = render(<InventoryRow {...part} pictureChoice={none} />);
+    expect(alone).not.toContain("<picture");
+    expect(alone).not.toContain("data-picture-space");
+    const aligned = render(
+      <InventoryRow {...part} pictureChoice={none} alignPictures />,
+    );
+    expect(aligned).not.toContain("<picture");
+    expect(aligned).toContain("data-picture-space");
+  });
+
+  it("a chosen none with a photo shows the photo frame, not a picture", () => {
+    const html = render(
+      <InventoryRow
+        {...part}
+        pictureChoice={{ source: "none" }}
+        photo={{ src: "/media/abc/thumb.webp" }}
+      />,
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).toContain("/media/abc/thumb.webp");
+  });
+
   it("a tool never gets a picture", () => {
     const tool = render(
       <InventoryRow
         href="/i/T1"
         name="Hex Nut"
         kind="tool"
+        pictureChoice={null}
         spec="M3"
         location="Garage / Drawer 2"
         quantity={1}

@@ -20,6 +20,14 @@ describe("readForm", () => {
     expect(values.spec).toBe("");
   });
 
+  it("ends with the picture field, which is empty unless the browser posted it", () => {
+    expect(FORM_FIELDS[FORM_FIELDS.length - 1]).toBe("picture");
+    expect(readForm(new FormData()).picture).toBe("");
+    const data = new FormData();
+    data.set("picture", "automatic");
+    expect(readForm(data).picture).toBe("automatic");
+  });
+
   it("ignores a file posted under a field name", () => {
     const data = new FormData();
     data.set("name", new File(["x"], "x.txt"));

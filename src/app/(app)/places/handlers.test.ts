@@ -739,6 +739,53 @@ describe("a compartment's stock", () => {
     ).toBeNull();
   });
 
+  it("carries each item's chosen picture into the picker's cells (null when there is none), and none for a cell of two", async () => {
+    const made = await createBoxHandler(
+      { name: "Box", rows: 1, cols: 3 },
+      ctx(),
+    );
+    const grid = await boxMapHandler({ boxId: made.id }, ctx());
+    const [a, b, c] = grid.compartments;
+    if (!a || !b || !c) throw new Error("no cells");
+    const chosen = {
+      source: "drawing",
+      drawing: {
+        type: "nut",
+        thread: "M4",
+        length: null,
+        outerDiameter: null,
+        material: "steel",
+      },
+    } as const;
+    const coupling = await makeItem(t.db, {
+      name: "Coupling nut",
+      spec: "M4",
+      pictureChoice: chosen,
+    });
+    const screw = await makeItem(t.db, {
+      name: "Socket cap screw",
+      spec: "M3\u00d723",
+      pictureChoice: { source: "none" },
+    });
+    const plain = await makeItem(t.db, { name: "Hex nut", spec: "M3" });
+    const second = await makeItem(t.db, {
+      name: "Washer",
+      spec: "M3",
+      pictureChoice: chosen,
+    });
+    await makeMovement(t.db, coupling.id, a.id, 3);
+    await makeMovement(t.db, screw.id, b.id, 3);
+    await makeMovement(t.db, plain.id, c.id, 3);
+    await makeMovement(t.db, second.id, c.id, 3);
+    const shown = await boxMapHandler({ boxId: made.id }, ctx());
+    const words = (id: string) =>
+      shown.compartments.find((cell) => cell.id === id)?.words;
+    expect(words(a.id)?.pictureChoice).toEqual(chosen);
+    expect(words(b.id)?.pictureChoice).toEqual({ source: "none" });
+    // A cell of two parts shows no picture, whatever either chose.
+    expect(words(c.id)).not.toHaveProperty("pictureChoice");
+  });
+
   it("shows a cell by its item's total: 10 here, 142 in all, minimum 20 is not low", async () => {
     const { cell, item, made } = await stocked(10, 20);
     const other = await createPlaceHandler(

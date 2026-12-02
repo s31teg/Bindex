@@ -299,6 +299,15 @@ export const items = pgTable(
      * kept loose in a compartment or bin, whose labels carry no quantity.
      */
     labelQty: integer("label_qty"),
+    /**
+     * The owner's chosen picture (design-spec amendment 48): null lets Bindex
+     * decide from the name, spec, material and kind; {"source":"none"} shows
+     * none; {"source":"drawing","drawing":{…}} shows that drawing. Written and
+     * read only through checkPictureChoice / readPictureChoice in
+     * src/lib/picture-choice/choice.ts; a value this version cannot read is
+     * read as null.
+     */
+    pictureChoice: jsonb("picture_choice"),
     brand: text("brand"),
     serialNo: text("serial_no"),
     notes: text("notes"),

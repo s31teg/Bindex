@@ -10,6 +10,12 @@ import type { CategoryFact } from "@/lib/category-chips";
 import { parseCode } from "@/lib/codes";
 import { type BarcodeSource, ITEM_KINDS, type ItemKind } from "@/lib/domain";
 import {
+  type PictureChoice,
+  readPictureChoice,
+} from "@/lib/picture-choice/choice";
+import { pictureChoiceSchema } from "@/lib/picture-choice/schema";
+import {
+  cleanLine,
   formatSpec,
   looseSpecKey as looseSpecKeyOf,
   normaliseSpec,
@@ -61,21 +67,6 @@ const text = (max = 500) =>
     .transform((value) => (value === "" ? null : value))
     .nullable();
 
-/**
- * One line of text for a name or a spec: control characters (newline, tab,
- * BEL, ...) become spaces; bidirectional overrides and zero-width spaces are
- * dropped; runs of whitespace collapse. Joiners used by real scripts stay.
- */
-const HIDDEN_FORMAT_CHARS =
-  /[\u200B\u200E\u200F\u2060\uFEFF\u061C\u202A-\u202E\u2066-\u2069]/gu;
-export function cleanLine(value: string): string {
-  return value
-    .replace(/\p{Cc}/gu, " ")
-    .replace(HIDDEN_FORMAT_CHARS, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 const tagList = z
   .array(z.string().trim().min(1).max(60))
   .max(50)
@@ -107,6 +98,8 @@ const itemFields = {
   brand: text(200),
   serialNo: text(200),
   notes: text(5000),
+  /** The owner's chosen picture: null lets Bindex decide (design-spec amendment 48). */
+  pictureChoice: pictureChoiceSchema,
 };
 
 export const createItemInputSchema = z.object({
@@ -119,6 +112,7 @@ export const createItemInputSchema = z.object({
   unit: itemFields.unit.optional(),
   minQty: itemFields.minQty.optional(),
   labelQty: itemFields.labelQty.optional(),
+  pictureChoice: itemFields.pictureChoice.optional(),
   brand: itemFields.brand.optional(),
   serialNo: itemFields.serialNo.optional(),
   notes: itemFields.notes.optional(),
@@ -143,11 +137,31 @@ export const updateItemInputSchema = z.object({
   unit: itemFields.unit.optional(),
   minQty: itemFields.minQty.optional(),
   labelQty: itemFields.labelQty.optional(),
+  pictureChoice: itemFields.pictureChoice.optional(),
   brand: itemFields.brand.optional(),
   serialNo: itemFields.serialNo.optional(),
   notes: itemFields.notes.optional(),
 });
 export type UpdateItemInput = z.input<typeof updateItemInputSchema>;
+
+/** What only a part may carry: a label quantity and a chosen picture. */
+export function refusePartOnlyOnTool(data: {
+  kind: ItemKind;
+  labelQty?: number | null;
+  pictureChoice?: PictureChoice | null;
+}): void {
+  if (data.kind !== "tool") return;
+  if (data.labelQty != null) {
+    throw new ValidationError("Only parts carry a label quantity", {
+      details: { field: "labelQty" },
+    });
+  }
+  if (data.pictureChoice != null) {
+    throw new ValidationError("Only parts have a chosen picture", {
+      details: { field: "pictureChoice" },
+    });
+  }
+}
 
 function parseWith<T extends z.ZodType>(
   schema: T,
@@ -185,6 +199,8 @@ export type ItemDetail = {
    */
   minQtyInForce: number | null;
   labelQty: number | null;
+  /** The owner's chosen picture; null lets Bindex decide (design-spec amendment 48). Always null for a tool. */
+  pictureChoice: PictureChoice | null;
   brand: string | null;
   serialNo: string | null;
   notes: string | null;
@@ -284,6 +300,10 @@ export async function findItem(
       minQtyInForce: sql<
         number | null
       >`${minQtyInForceSql(items.kind, items.minQty)}`,
+      // The column as the driver hands it back: the jsonb column's own mapping
+      // would parse a JSON string a second time, and a double-encoded value must
+      // read as "Bindex decides", as it does in the searches.
+      pictureChoice: sql<unknown>`${items.pictureChoice}`,
     })
     .from(items)
     .where(eq(items.id, id));
@@ -343,6 +363,8 @@ export async function findItem(
     minQty: row.minQty,
     minQtyInForce,
     labelQty: row.labelQty,
+    pictureChoice:
+      row.kind === "tool" ? null : readPictureChoice(found.pictureChoice),
     brand: row.brand,
     serialNo: row.serialNo,
     notes: row.notes,
@@ -397,11 +419,7 @@ export async function createItem(
   } = {},
 ): Promise<ItemDetail> {
   const data = parseWith(createItemInputSchema, input);
-  if (data.labelQty != null && data.kind === "tool") {
-    throw new ValidationError("Only parts carry a label quantity", {
-      details: { field: "labelQty" },
-    });
-  }
+  refusePartOnlyOnTool(data);
   const barcodes = checkedBarcodes(options.barcodes ?? []);
   const source = options.barcodeSource ?? "scan";
   const id = await db
@@ -468,6 +486,7 @@ export async function insertItem(
       ...(data.unit !== undefined ? { unit: data.unit } : {}),
       minQty: data.minQty ?? null,
       labelQty: data.labelQty ?? null,
+      pictureChoice: data.pictureChoice ?? null,
       brand: data.brand ?? null,
       serialNo: data.serialNo ?? null,
       notes: data.notes ?? null,
@@ -522,10 +541,17 @@ export async function updateItem(
     const kind = values.kind ?? current.kind;
     const labelQty =
       values.labelQty !== undefined ? values.labelQty : current.labelQty;
-    if (kind === "tool" && labelQty != null) {
-      throw new ValidationError("Only parts carry a label quantity", {
-        details: { field: "labelQty" },
-      });
+    refusePartOnlyOnTool({
+      kind,
+      labelQty,
+      pictureChoice: values.pictureChoice as PictureChoice | null | undefined,
+    });
+    // A part made a tool loses its choice, and any update of a tool clears a
+    // value an older image left behind. A tool made a part again starts with
+    // no choice, so a value an older image left on the tool never comes back.
+    if (kind === "tool") values.pictureChoice = null;
+    else if (current.kind === "tool" && values.pictureChoice === undefined) {
+      values.pictureChoice = null;
     }
     try {
       await db.update(items).set(values).where(eq(items.id, itemId));
@@ -638,6 +664,8 @@ export type ItemSummary = {
   /** The minimum `state` is judged on (see ItemDetail). */
   minQtyInForce: number | null;
   labelQty: number | null;
+  /** The owner's chosen picture; null lets Bindex decide (design-spec amendment 48). Always null for a tool. */
+  pictureChoice: PictureChoice | null;
   brand: string | null;
   archived: boolean;
   /** Total across every location. */
@@ -693,6 +721,7 @@ type SearchRow = {
   min_qty: number | null;
   min_in_force: number | null;
   label_qty: number | null;
+  picture_choice: unknown;
   brand: string | null;
   archived: boolean;
   qty: number;
@@ -1021,7 +1050,7 @@ async function runSearch(
       select i.id, i.kind, i.name, lower(i.name) as name_key, i.spec, i.spec_norm, i.material,
              i.category, i.tags, i.unit, i.min_qty,
              ${minQtyInForceSql(sql`i.kind`, sql`i.min_qty`)} as min_in_force,
-             i.label_qty, i.brand,
+             i.label_qty, i.picture_choice, i.brand,
              (i.archived_at is not null) as archived,
              coalesce(q.qty, 0) as qty,
              pc.code as code,
@@ -1127,7 +1156,7 @@ async function runSearch(
       from chain group by leaf
     )
     select p.id, p.code, p.kind, p.name, p.spec, p.material, p.category, p.tags,
-           p.unit, p.min_qty, p.min_in_force, p.label_qty, p.brand, p.archived, p.qty,
+           p.unit, p.min_qty, p.min_in_force, p.label_qty, p.picture_choice, p.brand, p.archived, p.qty,
            p.tier, p.hit_bc, p.neg_score::text as neg_score, p.name_key, p.size_key, p.total,
            p.photo_id, ml.location_id, paths.path,
            (select sl.product_code from supplier_links sl where sl.item_id = p.id
@@ -1169,6 +1198,8 @@ async function runSearch(
         minQty,
         minQtyInForce,
         labelQty: row.label_qty === null ? null : Number(row.label_qty),
+        pictureChoice:
+          row.kind === "tool" ? null : readPictureChoice(row.picture_choice),
         brand: row.brand,
         archived: row.archived,
         quantity,

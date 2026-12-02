@@ -49,6 +49,7 @@ const item = (state: "ok" | "low" | "out", qty = 5, itemId?: string) => ({
   itemId: itemId ?? `i-${state}-${qty}`,
   name: "Heat-set insert",
   spec: "M3×5×4",
+  pictureChoice: null,
   qty,
   minQty: 10,
   minQtyInForce: 10,
@@ -286,8 +287,34 @@ describe("compartment state", () => {
         name: "Hex Nut",
         material: "Carbon Steel",
         kind: "part",
+        pictureChoice: null,
       });
       expect(many?.words).toEqual({ size: "M3", name: "Hex Nut" });
+    });
+
+    it("one item carries its chosen picture in the cell's words; several carry none", () => {
+      const chosen = {
+        source: "drawing",
+        drawing: {
+          type: "nut",
+          thread: "M4",
+          length: null,
+          outerDiameter: null,
+          material: "steel",
+        },
+      } as const;
+      const [one, none, many] = toMapCompartments([
+        cell("A1", 0, 0, [{ ...hexNut, pictureChoice: chosen }]),
+        cell("B1", 0, 1, [{ ...hexNut, pictureChoice: { source: "none" } }]),
+        cell("C1", 0, 2, [
+          { ...hexNut, pictureChoice: chosen },
+          { ...hexNut, itemId: "other", pictureChoice: chosen },
+        ]),
+      ]);
+      expect(one?.words?.pictureChoice).toEqual(chosen);
+      expect(none?.words?.pictureChoice).toEqual({ source: "none" });
+      expect(many?.words).toEqual({ size: "M3", name: "Hex Nut" });
+      expect(many?.words).not.toHaveProperty("pictureChoice");
     });
 
     it("an item without a size, or with a blank one, has size null", () => {

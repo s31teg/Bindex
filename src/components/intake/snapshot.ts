@@ -7,6 +7,7 @@
  */
 
 import { MONTHS_SHORT } from "@/lib/months";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 
 export type DecodedCode = { format: string; text: string };
 
@@ -38,6 +39,11 @@ export type DraftSnapshot = {
   minQty: number | null;
   labelQty: number | null;
   locationId: string | null;
+  /**
+   * The picture the owner chose for the part (design-spec amendment 48); null
+   * lets Bindex decide. Optional so that a view that does not carry it reads as null.
+   */
+  pictureChoice?: PictureChoice | null;
   supplier: SupplierSnapshot | null;
   /** Barcodes carried to the draft from Put away, as written; saving remembers them for the new item. */
   barcodes: string[];
@@ -239,6 +245,7 @@ export function toSnapshot(view: IntakeLike): IntakeSnapshot {
       minQty: orNull(draft.minQty),
       labelQty: orNull(draft.labelQty),
       locationId: orNull(draft.locationId),
+      pictureChoice: draft.pictureChoice ?? null,
       barcodes: [...(draft.barcodes ?? [])],
       barcodeChoices: { ...(draft.barcodeChoices ?? {}) },
       supplier: supplier

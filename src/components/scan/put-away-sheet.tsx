@@ -182,6 +182,7 @@ function ItemRow({ item }: { item: PutAwayView["item"] }) {
         spec={item.spec}
         material={item.material}
         kind={item.kind}
+        pictureChoice={item.pictureChoice}
         slot={{ width: 48, height: 48 }}
         shownAs={{ width: 48, height: 48 }}
         loading="eager"

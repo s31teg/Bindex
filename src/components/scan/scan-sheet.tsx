@@ -83,6 +83,7 @@ export function ScanSheet({
             name={result.item.name}
             spec={result.item.spec}
             material={result.item.material}
+            pictureChoice={result.item.pictureChoice}
             kind={result.item.kind}
             photo={{ src: result.item.photoSrc }}
             quantity={result.item.quantity}
@@ -131,6 +132,7 @@ export function ScanSheet({
                     kind={item.kind}
                     spec={item.spec}
                     material={item.material}
+                    pictureChoice={item.pictureChoice}
                     location={item.location}
                     quantity={item.quantity}
                     min={item.min}

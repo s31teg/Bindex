@@ -219,6 +219,7 @@ describe("EditMap", () => {
           itemId: "i",
           name: "Nut",
           spec: null,
+          pictureChoice: null,
           qty: 1,
           minQty: null,
           minQtyInForce: null,

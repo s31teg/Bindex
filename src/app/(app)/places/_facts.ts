@@ -1,9 +1,10 @@
 import "server-only";
 import type { ItemKind } from "@/lib/domain";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import type { Database } from "@/server/db/types";
 import { getItemSummaries } from "@/server/services/items";
 
-/** Item ids to their short code, unit, kind and material, for links, quantities, label titles and pictures. */
+/** Item ids to their short code, unit, kind, material and chosen picture, for links, quantities, label titles and pictures. */
 export async function itemFacts(
   db: Database,
   itemIds: readonly string[],
@@ -15,6 +16,7 @@ export async function itemFacts(
       unit: string;
       kind: ItemKind;
       material: string | null;
+      pictureChoice: PictureChoice | null;
     }
   >
 > {
@@ -27,6 +29,7 @@ export async function itemFacts(
         unit: item.unit,
         kind: item.kind,
         material: item.material,
+        pictureChoice: item.pictureChoice,
       },
     ]),
   );

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { SPEC_EXAMPLES } from "../../test/fixtures/spec-examples";
 import {
+  cleanLine,
   collapseText,
   foldText,
   formatSpec,
   looseSpecKey,
   normaliseSpec,
   parseThreadSize,
+  specAsStored,
   threadSize,
 } from "./spec";
 
@@ -196,5 +198,31 @@ describe("collapseText", () => {
     expect(collapseText("Brass")).toBe("Brass");
     expect(collapseText("   ")).toBeNull();
     expect(collapseText(null)).toBeNull();
+  });
+});
+
+describe("cleanLine", () => {
+  it("turns a tab and a newline into spaces and collapses runs", () => {
+    expect(cleanLine("M3\tx\n8")).toBe("M3 x 8");
+    expect(cleanLine("a   b \t\n c")).toBe("a b c");
+  });
+
+  it("removes a zero-width space and a right-to-left override", () => {
+    expect(cleanLine("M3\u200B×8")).toBe("M3×8");
+    expect(cleanLine("M3\u202E×8")).toBe("M3×8");
+  });
+
+  it("trims the ends", () => {
+    expect(cleanLine("  M3  ")).toBe("M3");
+  });
+});
+
+describe("specAsStored", () => {
+  it("is the spec as the items service stores it", () => {
+    expect(specAsStored("m2 x 4 x 3.2")).toBe("M2×4×3.2");
+    expect(specAsStored("M3 x8")).toBe("M3×8");
+    expect(specAsStored("M2×4.3.2")).toBe("M2×4.3.2");
+    expect(specAsStored(" M3\u200B×8 ")).toBe("M3×8");
+    expect(specAsStored("")).toBe("");
   });
 });

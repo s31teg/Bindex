@@ -62,6 +62,7 @@ export function RunWhat({
                       spec={sample.spec}
                       material={sample.material ?? null}
                       kind="part"
+                      pictureChoice={null}
                       slot={PICTURE}
                     />
                   )}

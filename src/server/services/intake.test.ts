@@ -217,6 +217,7 @@ describe("createIntake, getIntake and updateIntakeDraft", () => {
       quantity: null,
       minQty: null,
       labelQty: null,
+      pictureChoice: null,
       locationId: null,
       primaryPhotoId: null,
       supplier: null,
@@ -1809,5 +1810,137 @@ describe("a draft whose place is gone", () => {
     const place = await makeLocation(t.db, { name: "Box 12" });
     const { id } = await createIntake(t.db, { locationId: place.id });
     expect((await getIntake(t.db, id)).draft.locationId).toBe(place.id);
+  });
+});
+
+// --- A chosen picture ------------------------------------------------------------------------
+
+describe("a chosen picture in the draft", () => {
+  const drawing = {
+    type: "insert",
+    thread: "M2",
+    length: 3,
+    outerDiameter: 4,
+    material: "brass",
+  } as const;
+  const chosen = { source: "drawing", drawing } as const;
+
+  async function setPrefill(id: string, prefill: Record<string, unknown>) {
+    await t.db.update(intakes).set({ prefill }).where(eq(intakes.id, id));
+  }
+
+  it("starts as no choice", async () => {
+    const { id } = await createIntake(t.db);
+    expect((await getIntake(t.db, id)).draft.pictureChoice).toBeNull();
+  });
+
+  it("stores a choice and reads it back, and null lets Bindex decide again", async () => {
+    const { id } = await createIntake(t.db);
+    const saved = await updateIntakeDraft(t.db, id, {
+      pictureChoice: chosen as never,
+    });
+    expect(saved.draft.pictureChoice).toEqual(chosen);
+    expect((await getIntake(t.db, id)).draft.pictureChoice).toEqual(chosen);
+    const none = await updateIntakeDraft(t.db, id, {
+      pictureChoice: { source: "none" },
+    });
+    expect(none.draft.pictureChoice).toEqual({ source: "none" });
+    const cleared = await updateIntakeDraft(t.db, id, { pictureChoice: null });
+    expect(cleared.draft.pictureChoice).toBeNull();
+  });
+
+  it("keeps the choice when another field is patched", async () => {
+    const { id } = await createIntake(t.db);
+    await updateIntakeDraft(t.db, id, { pictureChoice: chosen as never });
+    const after = await updateIntakeDraft(t.db, id, { brand: "B" });
+    expect(after.draft.pictureChoice).toEqual(chosen);
+  });
+
+  it("refuses a choice Bindex cannot draw", async () => {
+    const { id } = await createIntake(t.db);
+    await expect(
+      updateIntakeDraft(t.db, id, {
+        pictureChoice: {
+          source: "drawing",
+          drawing: { ...drawing, length: 3.2 },
+        } as never,
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      updateIntakeDraft(t.db, id, { pictureChoice: "none" as never }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect((await getIntake(t.db, id)).draft.pictureChoice).toBeNull();
+  });
+
+  it("drops a stored value that no longer fits and keeps the other fields", async () => {
+    const { id } = await createIntake(t.db, { name: "Keep", quantity: 4 });
+    await setPrefill(id, {
+      name: "Keep",
+      quantity: 4,
+      pictureChoice: { source: "library", part: "x" },
+    });
+    const view = await getIntake(t.db, id);
+    expect(view.draft).toMatchObject({
+      name: "Keep",
+      quantity: 4,
+      pictureChoice: null,
+    });
+    await setPrefill(id, {
+      name: "Keep",
+      pictureChoice: { source: "drawing", drawing: { ...drawing, length: 30 } },
+    });
+    expect((await getIntake(t.db, id)).draft).toMatchObject({
+      name: "Keep",
+      pictureChoice: null,
+    });
+  });
+
+  it("reads a tool draft's stored choice as null", async () => {
+    const { id } = await createIntake(t.db);
+    await setPrefill(id, {
+      kind: "tool",
+      name: "Hammer",
+      pictureChoice: chosen,
+    });
+    expect((await getIntake(t.db, id)).draft).toMatchObject({
+      kind: "tool",
+      pictureChoice: null,
+    });
+  });
+
+  it("gives the item the draft's choice on commit", async () => {
+    const { intake } = await readyDraft({ pictureChoice: chosen });
+    const item = await commitIntake(t.db, intake.id, "user:abc");
+    expect(item.pictureChoice).toEqual(chosen);
+    const [row] = await t.db.select().from(items).where(eq(items.id, item.id));
+    expect(row?.pictureChoice).toEqual(chosen);
+  });
+
+  it("gives the item a choice of none, and no choice as SQL NULL", async () => {
+    const { intake } = await readyDraft({ pictureChoice: { source: "none" } });
+    expect(
+      (await commitIntake(t.db, intake.id, "user:abc")).pictureChoice,
+    ).toEqual({ source: "none" });
+  });
+
+  it("gives the item no choice as SQL NULL when the draft has none", async () => {
+    const plain = await readyDraft();
+    const item = await commitIntake(t.db, plain.intake.id, "user:abc");
+    expect(item.pictureChoice).toBeNull();
+    const [row] = await t.db.select().from(items).where(eq(items.id, item.id));
+    expect(row?.pictureChoice).toBeNull();
+  });
+
+  it("drops a tool draft's choice on commit", async () => {
+    const { intake } = await readyDraft({
+      kind: "tool",
+      labelQty: null,
+      pictureChoice: chosen,
+    });
+    const item = await commitIntake(t.db, intake.id, "user:abc");
+    expect(item.kind).toBe("tool");
+    expect(item.pictureChoice).toBeNull();
+    const [row] = await t.db.select().from(items).where(eq(items.id, item.id));
+    expect(row?.pictureChoice).toBeNull();
   });
 });

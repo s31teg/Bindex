@@ -68,6 +68,7 @@ function Rows({
           kind={item.kind}
           spec={item.spec}
           material={item.material}
+          pictureChoice={item.pictureChoice}
           location={item.location}
           quantity={item.quantity}
           min={item.min}

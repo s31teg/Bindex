@@ -3,6 +3,7 @@ import type { CategoryFact } from "./category-chips";
 import { categoryIndex } from "./category-chips";
 import { readPart } from "./part-kind/read";
 import { partDrawing } from "./part-picture";
+import type { PictureChoice } from "./picture-choice/choice";
 import { threadSize } from "./spec";
 import { stockState } from "./stock-state";
 import {
@@ -22,6 +23,7 @@ import {
 
 type Seed = {
   name: string;
+  pictureChoice?: PictureChoice | null;
   spec?: string | null;
   material?: string | null;
   qty?: number;
@@ -61,6 +63,7 @@ function seed(input: Seed): { fact: CategoryFact; member: TableMember } {
       name: input.name,
       spec,
       material: input.material ?? null,
+      pictureChoice: input.pictureChoice ?? null,
       quantity,
       minQty,
       state: stockState(quantity, minQty),
@@ -327,6 +330,60 @@ describe("the tables", () => {
     });
     // No member of the SHCS column is drawn: no picture.
     expect(table?.picture[1]).toBeNull();
+  });
+
+  it("a column whose first drawn member chose none takes its head from the next drawn member", () => {
+    const [table] = tableOf([
+      {
+        name: "BHCS Machine Screw",
+        spec: "M3×6",
+        pictureChoice: { source: "none" },
+      },
+      { name: "BHCS Machine Screw", spec: "M3×8" },
+    ]);
+    expect(table?.rows.map((r) => r.label)).toEqual(["×6", "×8"]);
+    expect(table?.picture[0]).toMatchObject({ spec: "M3×8" });
+  });
+
+  it("a column whose every drawn member chose none has no head picture", () => {
+    const [table] = tableOf([
+      {
+        name: "BHCS Machine Screw",
+        spec: "M3×6",
+        pictureChoice: { source: "none" },
+      },
+      {
+        name: "BHCS Machine Screw",
+        spec: "M3×8",
+        pictureChoice: { source: "none" },
+      },
+    ]);
+    expect(table?.picture).toEqual([null]);
+  });
+
+  it("a member with a chosen drawing can head the column, though Bindex would draw nothing for it", () => {
+    const chosen: PictureChoice = {
+      source: "drawing",
+      drawing: {
+        type: "bhcs",
+        thread: "M3",
+        length: 4,
+        outerDiameter: null,
+        material: "steel",
+      },
+    };
+    const [table] = tableOf([
+      {
+        name: "BHCS Machine Screw x100",
+        spec: "M3×4",
+        pictureChoice: chosen,
+      },
+      { name: "BHCS Machine Screw", spec: "M3×8" },
+    ]);
+    expect(table?.picture[0]).toMatchObject({
+      name: "BHCS Machine Screw x100",
+      pictureChoice: chosen,
+    });
   });
 
   it("rows sort by number, not by the order given", () => {

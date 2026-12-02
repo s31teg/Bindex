@@ -68,6 +68,7 @@ export async function ItemPanel({
         kind={item.kind}
         spec={item.spec}
         material={item.material}
+        pictureChoice={item.pictureChoice}
         category={category?.label ?? null}
         categorySource={category?.source}
         code={null}

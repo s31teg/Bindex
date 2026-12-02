@@ -1,6 +1,7 @@
 import { Chip, Qty, StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { type StockState, stockState } from "@/lib/stock-state";
 import { PartPicture, PictureRoom } from "./part-picture";
 import { PhotoFrame } from "./photo-frame";
@@ -21,6 +22,8 @@ export type InventoryRowProps = {
   /** Spec in the mono face, for example "M3×5×4". Parts only. */
   spec?: string | null;
   material?: string | null;
+  /** The owner's chosen picture, or null: Bindex decides. Always given, so a screen cannot forget it. */
+  pictureChoice: PictureChoice | null;
   /**
    * Where it lives. A part shows it as a location chip in its canonical form
    * ("Box 01 / B2"); a tool shows its path as a muted line.
@@ -100,6 +103,7 @@ export function InventoryRow({
   kind,
   spec,
   material,
+  pictureChoice,
   location,
   morePlaces = 0,
   quantity,
@@ -131,6 +135,7 @@ export function InventoryRow({
           spec={spec}
           material={material}
           kind={kind}
+          pictureChoice={pictureChoice}
           slot={slot}
           shownAs={slot}
           fallback={

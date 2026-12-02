@@ -55,6 +55,7 @@ async function EditItem({
       <ItemForm
         action={updateItemAction}
         mode="edit"
+        savedPicture={item.pictureChoice}
         defaults={formFromItem({
           ...item,
           locationId:

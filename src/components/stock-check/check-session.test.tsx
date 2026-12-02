@@ -44,6 +44,7 @@ function line(
     commitQty:
       countedQty === null ? null : Math.max(0, countedQty + movedSinceCount),
     photoSrc: null,
+    itemPictureChoice: null,
   };
 }
 
@@ -66,6 +67,38 @@ const render = (v: CheckView, initialKey: string) =>
   renderToStaticMarkup(<CheckSession view={v} initialKey={initialKey} />);
 
 describe("CheckSession", () => {
+  it("the card draws a chosen picture, and shows the photo thumbnail for a chosen none (amendment 48)", () => {
+    const coupling: CheckLineView = {
+      ...line("c", 10, null),
+      itemName: "Coupling nut",
+      itemSpec: "M4",
+      itemPictureChoice: {
+        source: "drawing",
+        drawing: {
+          type: "nut",
+          thread: "M4",
+          length: null,
+          outerDiameter: null,
+          material: "steel",
+        },
+      },
+    };
+    const drawn = render(view([coupling]), "B2.c");
+    expect(drawn).toContain("<picture");
+    expect(drawn).toContain("type=nut&amp;thread=M4");
+    const hexNut: CheckLineView = {
+      ...line("h", 10, null),
+      itemName: "Hex nut",
+      itemSpec: "M3",
+    };
+    expect(render(view([hexNut]), "B2.h")).toContain("<picture");
+    const none = render(
+      view([{ ...hexNut, itemPictureChoice: { source: "none" } }]),
+      "B2.h",
+    );
+    expect(none).not.toContain("<picture");
+  });
+
   it("shows the snapshot and what the stock is now when they differ, and compares the count with now", () => {
     const html = render(view([line("w", 150, null, 145)]), "B2.w");
     expect(html).toContain("Expected");

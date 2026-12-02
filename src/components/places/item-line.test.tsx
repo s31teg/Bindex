@@ -18,6 +18,7 @@ const part: CompartmentItem = {
   itemId: "11111111-1111-4111-8111-111111111111",
   name: "Heat-set insert",
   spec: "M3×5×4",
+  pictureChoice: null,
   qty: 132,
   minQty: null,
   minQtyInForce: null,

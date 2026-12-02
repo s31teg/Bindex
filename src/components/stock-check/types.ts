@@ -1,3 +1,5 @@
+import type { PictureChoice } from "@/lib/picture-choice/choice";
+
 /** What the stock-check screens receive: plain data, safe to send to the browser. */
 
 export type CheckLineView = {
@@ -26,6 +28,8 @@ export type CheckLineView = {
   photoSrc: string | null;
   /** With the name, spec and kind, decides whether the card shows a picture of the part. */
   itemMaterial?: string | null;
+  /** The owner's chosen picture, or null: Bindex decides. Always given. */
+  itemPictureChoice: PictureChoice | null;
   itemKind?: "part" | "tool";
 };
 

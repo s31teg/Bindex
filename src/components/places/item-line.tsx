@@ -78,6 +78,7 @@ export function ItemLine({
           spec={item.spec}
           material={item.material}
           kind={item.kind}
+          pictureChoice={item.pictureChoice}
           slot={{ width: 40, height: 40 }}
           fallback={alignPictures && <PictureRoom />}
         />

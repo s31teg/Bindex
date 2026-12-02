@@ -120,6 +120,7 @@ describe("sorts that name no locale in text the browser shares", () => {
       name,
       spec: null,
       material: null,
+      pictureChoice: null,
       quantity: 10,
       minQty: null,
       state: stockState(10, null),

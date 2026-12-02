@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui";
 import { BinEditor, HeightCard } from "./bin-editor";
-import { DRAWER_BINS, GRID, tool } from "./bin-fixtures";
+import { bin, DRAWER_BINS, GRID, tool } from "./bin-fixtures";
 import { DrawerScreen, drawerSummary, looseBinRow } from "./drawer-screen";
 import type { LooseCardData } from "./loose-model";
 import { PlaceEditPanel } from "./place-edit";
@@ -566,5 +566,55 @@ describe("Loose in the bins (the place rows of a drawer's bins)", () => {
       detail: "Cables",
       label: "Bin 4: Cables",
     });
+  });
+});
+
+describe("a chosen picture on the drawer's screen", () => {
+  // A name Bindex does not read, with the Hex nut picture chosen for it.
+  const coupling = {
+    ...tool("Coupling nut"),
+    kind: "part" as const,
+    spec: "M4",
+    material: "Steel",
+    pictureChoice: {
+      source: "drawing",
+      drawing: {
+        type: "nut",
+        thread: "M4",
+        length: null,
+        outerDiameter: null,
+        material: "steel",
+      },
+    },
+  } as never;
+  const withNoChoice = {
+    ...(coupling as object),
+    pictureChoice: null,
+  } as never;
+  const drawn = (html: string) => html.match(/type=nut/g)?.length ?? 0;
+
+  it("shows it in the list of what is kept in the drawer itself", () => {
+    const html = render({ kept: [coupling] });
+    expect(html).toContain("Kept in Drawer 2 itself");
+    expect(drawn(html)).toBeGreaterThan(0);
+    expect(html).toContain("thread=M4");
+    expect(drawn(render({ kept: [withNoChoice] }))).toBe(0);
+  });
+
+  it("shows it in the bin's list row", () => {
+    const grid = {
+      ...GRID,
+      bins: [bin("b7", "Bin 7", 0, 0, 1, 1, "A1", [coupling], 6)],
+    };
+    const html = render({ grid, kept: [] });
+    expect(drawn(html)).toBeGreaterThan(0);
+    const none = render({
+      grid: {
+        ...GRID,
+        bins: [bin("b7", "Bin 7", 0, 0, 1, 1, "A1", [withNoChoice], 6)],
+      },
+      kept: [],
+    });
+    expect(drawn(none)).toBe(0);
   });
 });

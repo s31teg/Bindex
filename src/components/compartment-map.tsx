@@ -20,6 +20,7 @@ import {
   spanName,
   spansOverlap,
 } from "@/lib/grid";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import {
   cutVariants,
   type SizeRole,
@@ -58,6 +59,8 @@ export type MapCompartment = {
     /** With the name, size and kind, decides whether the cell shows the part's picture. Only for a cell that holds one part. */
     material?: string | null;
     kind?: string | null;
+    /** The owner's chosen picture. Set with `material` and `kind`, for a cell of one part; left out is the same as null. */
+    pictureChoice?: PictureChoice | null;
   };
   /** How many items the compartment holds; more than one shows "+n". */
   itemCount?: number;
@@ -601,13 +604,19 @@ function CellContent({
   // one line, with the name under it, from the step its length needs, and two
   // lines (broken before a ×) without the name below that.
   const fit = fitClasses(size.length + plus.length);
-  // A cell that holds one part Bindex can draw shows the picture, a strip, in
+  // A cell that holds one part that shows a picture (drawn by Bindex, or chosen) shows it, a strip, in
   // place of the name line, by the same rule: where the size takes one line
   // with 40 px or more beside it, else the size alone, as before.
   const picture =
     more === 0 && !short
       ? partPictureFor(
-          { name, spec: size, material: c.words.material, kind: c.words.kind },
+          {
+            name,
+            spec: size,
+            material: c.words.material,
+            kind: c.words.kind,
+            pictureChoice: c.words.pictureChoice ?? null,
+          },
           STRIP_SLOT,
         )
       : null;
@@ -631,6 +640,7 @@ function CellContent({
             spec={size}
             material={c.words.material}
             kind={c.words.kind}
+            pictureChoice={c.words.pictureChoice ?? null}
             slot={STRIP_SLOT}
             className="justify-center"
             imageClassName={

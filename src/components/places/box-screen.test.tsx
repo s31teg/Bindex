@@ -35,6 +35,7 @@ function item(
     itemId: `0000000${n}-0000-4000-8000-000000000000`,
     name,
     spec,
+    pictureChoice: null,
     qty: 10,
     minQty: null,
     minQtyInForce: null,
@@ -169,6 +170,53 @@ describe("the list 'In the compartments'", () => {
       ]),
     );
     expect(withTool.match(ROOMS)).toHaveLength(1);
+  });
+});
+
+describe("a chosen picture in the list (amendment 48)", () => {
+  const chosenNut = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  } as const;
+  const COUPLING = (
+    n: number,
+    pictureChoice: CompartmentItem["pictureChoice"],
+  ) => item(n, "Coupling nut", "M4", { pictureChoice });
+  const NUT_NONE = (n: number) =>
+    item(n, "Hex nut", "M3", { pictureChoice: { source: "none" } });
+
+  it("draws a chosen drawing on a name Bindex does not read, and keeps the room for the rows beside it", () => {
+    const html = listOf(
+      render([
+        compartment(0, [COUPLING(1, chosenNut)]),
+        compartment(1, [PLAIN(2)]),
+      ]),
+    );
+    expect(html.match(PICTURES)).toHaveLength(1);
+    expect(html).toContain("type=nut&amp;thread=M4");
+    expect(html.match(ROOMS)).toHaveLength(1);
+  });
+
+  it("keeps the room for a chosen-none row when another row has a picture", () => {
+    const html = listOf(
+      render([compartment(0, [DRAWN(1)]), compartment(1, [NUT_NONE(2)])]),
+    );
+    expect(html.match(PICTURES)).toHaveLength(1);
+    expect(html.match(ROOMS)).toHaveLength(1);
+  });
+
+  it("keeps nothing in a list whose only drawable part chose none", () => {
+    const html = listOf(
+      render([compartment(0, [NUT_NONE(1)]), compartment(1, [PLAIN(2)])]),
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).not.toContain("data-picture-space");
   });
 });
 

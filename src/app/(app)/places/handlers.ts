@@ -432,8 +432,9 @@ export async function boxMapHandler(
     };
   }
   const grid = await getBoxGrid(db, data.boxId);
-  // The cells draw a picture of the one part they hold; the material and the
-  // kind decide which picture (a black part is black, a tool has none).
+  // The cells draw a picture of the one part they hold; the material, the kind
+  // and the owner's choice decide which picture (a black part is black, a tool
+  // has none).
   const facts = await itemFacts(
     db,
     grid.compartments.flatMap((c) => c.items.map((item) => item.itemId)),
@@ -448,6 +449,7 @@ export async function boxMapHandler(
         items: c.items.map((item) => ({
           ...item,
           material: facts.get(item.itemId)?.material ?? null,
+          pictureChoice: facts.get(item.itemId)?.pictureChoice ?? null,
           unit: "",
           kind: facts.get(item.itemId)?.kind ?? ("part" as const),
           href: "",

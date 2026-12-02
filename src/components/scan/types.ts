@@ -1,4 +1,5 @@
 import type { LabelSize } from "@/lib/labels/sizes";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import type { StockState } from "@/lib/stock-state";
 
 /** What the scanner shows for an item: plain data, safe to send to the browser. */
@@ -8,6 +9,8 @@ export type ScanItem = {
   spec: string | null;
   /** With the name, spec and kind, decides whether the sheet shows the part's picture. */
   material: string | null;
+  /** The owner's chosen picture, or null: Bindex decides. */
+  pictureChoice: PictureChoice | null;
   kind: "part" | "tool";
   unit: string;
   /** Total across every place. */

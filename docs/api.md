@@ -213,6 +213,7 @@ curl "https://bindex.example.com/api/v1/items?q=m3%20screw&state=low" \
       "unit": "pcs",
       "minQty": 20,
       "minQtyInForce": 20,
+      "pictureChoice": null,
       "quantity": 7,
       "state": "low",
       "locationId": "d14112d4-ae00-4505-a847-e91515e7a79e",
@@ -229,6 +230,8 @@ curl "https://bindex.example.com/api/v1/items?q=m3%20screw&state=low" \
 
 `locationId` and `locationPath` are the place holding the most of it. `match` says which ranking rule found it (`code`, `product_code`, `barcode`, `spec`, `text`, `similar`), or `null` without a query. `barcode` ranks with `product_code`.
 
+`pictureChoice` is the owner's chosen picture: `null` when Bindex decides from the name, spec, material and kind (every item until one is chosen), `{"source":"none"}` for a part that shows no picture, or `{"source":"drawing","drawing":{"type":"insert","thread":"M2","length":3,"outerDiameter":4,"material":"brass"}}`. The drawing has the fields and limits of [Part pictures](#part-pictures). An answer never says what Bindex itself would draw.
+
 ### `POST /items` (write)
 
 Creates an item, gives it a short code and, if `placement` is given, puts it in a place, all in one transaction.
@@ -242,6 +245,7 @@ Creates an item, gives it a short code and, if `placement` is given, puts it in 
 | `unit` | Default `pcs`. |
 | `minQty` | The item's own minimum. At or below it the item is `low`. `null`: a part follows the default minimum when the owner has set one in Settings > Reorder settings; a tool is then never low. `0`: never low. |
 | `labelQty` | Pieces in the bag, printed on the label. Parts only. |
+| `pictureChoice` | Optional. `null` (Bindex decides), `{"source":"none"}` or `{"source":"drawing","drawing":{…}}` with `type`, `thread`, `length`, `outerDiameter` and `material`, `null` where the type has none, each exactly as an address of [Part pictures](#part-pictures) would draw it (a length on its 0.5 mm grid and inside its limits, a finish the type is drawn in). Anything else is `400` naming the field (`pictureChoice.drawing.length`) and the nearest value Bindex draws. Parts only: a tool with a chosen picture is `400`. |
 | `placement` | `{"locationId": id or code, "quantity": n}`. A quantity above 0 writes an `initial` movement. |
 | `supplier` | A supplier link, same fields as [`POST /items/{idOrCode}/supplier-links`](#post-itemsidorcodesupplier-links-write). |
 
@@ -267,6 +271,7 @@ curl -X POST https://bindex.example.com/api/v1/items \
   "unit": "pcs",
   "minQty": 20,
   "minQtyInForce": 20,
+  "pictureChoice": null,
   "quantity": 40,
   "state": "ok",
   "stock": [
@@ -293,7 +298,7 @@ Answers as in the create example.
 
 ### `PATCH /items/{idOrCode}` (write)
 
-Changes the given fields; those left out stay. `null` clears an optional field. Takes the same fields as create except `placement` and `supplier`. Use the stock endpoints to change quantities.
+Changes the given fields; those left out stay. `null` clears an optional field. `pictureChoice: null` lets Bindex decide again. Making a part a tool (`kind: "tool"`) clears its chosen picture, and making a tool a part again starts it with none unless the same request gives one. Takes the same fields as create except `placement` and `supplier`. Use the stock endpoints to change quantities.
 
 ```sh
 curl -X PATCH https://bindex.example.com/api/v1/items/Y2SFJW \
@@ -1307,6 +1312,7 @@ Starts a draft, optionally with fields already known.
 | `kind` | `part` or `tool` (default `part`). |
 | `name`, `spec`, `material`, `category`, `brand`, `notes` | Text. |
 | `quantity`, `minQty`, `labelQty` | Whole numbers. |
+| `pictureChoice` | As for items. Kept with the draft and given to the item on commit; a tool's is dropped on commit. A stored value this version cannot read is left out of the draft, as any other field that no longer fits. |
 | `locationId` | The place's **id** (not a code). The draft keeps it as its place, so a photo flow can start with the place chosen; a place that does not exist or is archived is not refused when the draft is made. When the draft is read, a place that no longer exists, or is archived, is dropped: `locationId` is `null`, as if none had been chosen, and saving the draft as an item (`POST /intakes/{id}/commit`) answers `400` with the issue `choose where it lives`. The web app's own "Take photo" from a place does the same through its action, which leaves out a place that is not usable instead. |
 | `primaryPhotoId` | One of the intake's photos. |
 | `supplier` | `{supplier, productName, productCode, variantId, url, packQty, priceMinor, currency, imageUrl}`, every field optional. |
@@ -1326,7 +1332,7 @@ curl -X POST https://bindex.example.com/api/v1/intakes \
   "id": "2088ae42-a69c-4875-a997-30cce7840af1",
   "status": "draft",
   "createdItemId": null,
-  "draft": { "kind": "part", "name": "M3 screws", "spec": null, "quantity": 100, "minQty": null, "locationId": null, "supplier": null, "...": "..." },
+  "draft": { "kind": "part", "name": "M3 screws", "spec": null, "quantity": 100, "minQty": null, "pictureChoice": null, "locationId": null, "supplier": null, "...": "..." },
   "photos": [],
   "extraction": { "status": "idle", "error": null, "startedAt": null, "result": null },
   "storeProposal": null,
@@ -1483,7 +1489,7 @@ curl "https://bindex.example.com/api/v1/part-pictures?v=2&type=bhcs&thread=M3&le
 
 The answer is `200` with `Content-Type: image/webp`, `Cache-Control: private, max-age=31536000, immutable` and an `ETag`. A request with a matching `If-None-Match` is answered `304` without any drawing. The first request for a picture draws it (a few milliseconds to a few hundred) and stores it; later requests are served from memory or disk. A parameter that is missing, unknown, not in its list or not a plain number is refused with `400` and the standard error body (`validation_error`, `details.field` names the parameter). New pictures are drawn one at a time in a line of at most 200: when it is full the answer is `503` with `Retry-After: 2` and the standard error body, and a picture still waiting when its request is cancelled is not drawn. Ask again shortly; a picture already drawn is never refused.
 
-The address of a dowel pin, magnet, plunger or self-tapping screw has no `thread`: `type=dowel&length=16&od=3&material=steel` (the parameters follow in the order v, type, thread, length, od, material, size, ratio and scheme). The address is built, and a part's type, thread, length and finish are decided, by pure functions in `src/lib/part-picture`: `partDrawing({ name, spec, material, kind })` returns what to draw or `null` (a part that is not recognised gets no picture, never a guess), and `partPictureSet(drawing, { width, height })` returns the displayed size and a `src` and `srcSet` for each colour scheme, for a `<picture>` element.
+The address of a dowel pin, magnet, plunger or self-tapping screw has no `thread`: `type=dowel&length=16&od=3&material=steel` (the parameters follow in the order v, type, thread, length, od, material, size, ratio and scheme). The address is built, and a part's type, thread, length and finish are decided, by pure functions in `src/lib/part-picture`: `partDrawing({ name, spec, material, kind })` returns what to draw or `null` (a part that is not recognised gets no picture, never a guess), and `partPictureSet(drawing, { width, height })` returns the displayed size and a `src` and `srcSet` for each colour scheme, for a `<picture>` element. What an item shows is `itemDrawing` in `src/lib/picture-choice/choice.ts`: the owner's chosen picture when the item has one (`pictureChoice`), otherwise `partDrawing`; a tool shows none.
 
 ## Labels and printing
 
@@ -1719,7 +1725,7 @@ Browser session only. `GET` lists your tokens without their secrets: `id`, `name
 
 ### `GET /export` (read)
 
-Every item with its stock and supplier links, archived ones included. `format` is `json` (default) or `csv`.
+Every item with its stock and supplier links, archived ones included. `format` is `json` (default) or `csv`. Each item in the JSON export carries `pictureChoice`; the CSV does not.
 
 ```sh
 curl "https://bindex.example.com/api/v1/export?format=json" -H "Authorization: Bearer bdx_..." > bindex.json

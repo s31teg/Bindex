@@ -1,5 +1,6 @@
 import { barcodeKey } from "@/lib/barcode";
 import { minimumHelp } from "@/lib/default-minimum";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import type { DraftSnapshot, ItemKind } from "./snapshot";
 
 /** The fields the owner edits, as the form holds them (text stays text until it is saved). */
@@ -15,6 +16,12 @@ export type FormState = {
   /** The quantity printed on the label; null when the part is not kept in a bag. */
   labelQty: number | null;
   locationId: string;
+  /**
+   * The picture the owner chose (design-spec amendment 48); null lets Bindex
+   * decide. It is kept while the kind is Tool and only the draft is sent null,
+   * so switching back to Part brings the choice back.
+   */
+  pictureChoice: PictureChoice | null;
 };
 
 export type FieldKey = keyof FormState;
@@ -30,6 +37,7 @@ export type DraftFields = {
   minQty?: number | null;
   labelQty?: number | null;
   locationId?: string | null;
+  pictureChoice?: PictureChoice | null;
   /** The owner's ticks on the barcodes offered, by barcode key: the whole map, as every field is replaced. */
   barcodeChoices?: Record<string, boolean>;
 };
@@ -45,6 +53,7 @@ export function formFromDraft(draft: DraftSnapshot): FormState {
     minQty: draft.minQty === null ? "" : String(draft.minQty),
     labelQty: draft.labelQty,
     locationId: draft.locationId ?? "",
+    pictureChoice: draft.pictureChoice ?? null,
   };
 }
 
@@ -148,6 +157,11 @@ export function fieldsFor(
       case "kind":
         out.kind = form.kind;
         if (form.kind === "tool") out.labelQty = null;
+        // A tool has no picture: the draft is told so, the form keeps the choice for a switch back.
+        out.pictureChoice = form.kind === "tool" ? null : form.pictureChoice;
+        break;
+      case "pictureChoice":
+        out.pictureChoice = form.kind === "tool" ? null : form.pictureChoice;
         break;
       case "minQty": {
         const parsed = parseMinimum(form.minQty);
@@ -182,6 +196,7 @@ export function allFields(form: FormState): DraftFields {
     "minQty",
     "labelQty",
     "locationId",
+    "pictureChoice",
   ]);
 }
 

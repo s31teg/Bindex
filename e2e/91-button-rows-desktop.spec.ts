@@ -1,4 +1,5 @@
 import {
+  addByHandSuggestion,
   addGrid,
   addRun,
   archiveOrDelete,
@@ -10,6 +11,7 @@ import {
   binPage,
   boxScreen,
   checkDrawer,
+  choosePictureStep2,
   drawerPage,
   emptySplit,
   gridPage,
@@ -105,6 +107,14 @@ const groups = [
   ],
   ["Put away: Which item is this? and Which one came in?", whichSheets],
   ["the Barcodes card: at rest, the field open and a refusal", itemBarcodes],
+  [
+    "Add by hand with a suggestion: Did you mean, Undo, Choose picture, Show no picture",
+    addByHandSuggestion,
+  ],
+  [
+    "Choose picture, step 2: All pictures and the 52 px footer",
+    choosePictureStep2,
+  ],
 ] as const;
 
 for (const [name, states] of groups as readonly Group[]) {

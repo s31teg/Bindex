@@ -167,6 +167,7 @@ function ColumnHead({ grid, col }: { grid: TickGrid; col: number }) {
           spec={sample.spec}
           material={sample.material}
           kind="part"
+          pictureChoice={null}
           slot={HEAD_PICTURE}
         />
         <span aria-hidden="true" className="type-small-strong">

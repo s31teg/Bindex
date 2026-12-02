@@ -81,6 +81,50 @@ const footer = (html: string) =>
 const primaries = (html: string) =>
   html.match(/border-accent bg-accent/g) ?? [];
 
+describe("a chosen picture in the put-away item row (amendment 48)", () => {
+  const coupling = {
+    ...insertItem,
+    name: "Coupling nut",
+    spec: "M4",
+    material: null,
+  };
+
+  it("a chosen drawing replaces the photo frame, on a name Bindex does not read", () => {
+    const html = frame({
+      view: putView({
+        item: {
+          ...coupling,
+          pictureChoice: {
+            source: "drawing",
+            drawing: {
+              type: "nut",
+              thread: "M4",
+              length: null,
+              outerDiameter: null,
+              material: "steel",
+            },
+          },
+        },
+      }),
+    });
+    expect(html).toContain("<picture");
+    expect(html).toContain("type=nut&amp;thread=M4");
+  });
+
+  it("with no choice the same name has no picture, and a chosen none shows the photo frame for a part Bindex draws", () => {
+    expect(frame({ view: putView({ item: coupling }) })).not.toContain(
+      "<picture",
+    );
+    expect(frame()).toContain("<picture");
+    const none = frame({
+      view: putView({
+        item: { ...insertItem, pictureChoice: { source: "none" } },
+      }),
+    });
+    expect(none).not.toContain("<picture");
+  });
+});
+
 describe("M31 before Add", () => {
   const html = frame();
 

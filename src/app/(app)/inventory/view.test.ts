@@ -282,6 +282,7 @@ describe("tableLegends", () => {
     name,
     spec,
     material: null,
+    pictureChoice: null,
     quantity: 5,
     minQty: null,
     state: "ok",

@@ -11,6 +11,7 @@ const render = (node: React.ReactElement) => renderToStaticMarkup(node);
 const ok = {
   name: "Heat-set insert",
   spec: "M3×5×4",
+  pictureChoice: null,
   quantity: 132,
   min: 20,
   location: "Box 01 / B2",
@@ -167,6 +168,67 @@ describe("ScanResultPanel: Reorder wiring", () => {
       "<picture",
     );
   });
+
+  it("a chosen drawing replaces the photo frame, even for a name Bindex does not read", () => {
+    const html = render(
+      <ScanResultPanel
+        {...ok}
+        name="Coupling nut"
+        spec="M4"
+        photo={{ src: null }}
+        pictureChoice={
+          {
+            source: "drawing",
+            drawing: {
+              type: "nut",
+              thread: "M4",
+              length: null,
+              outerDiameter: null,
+              material: "steel",
+            },
+          } as const
+        }
+      />,
+    );
+    expect(html).toContain("<picture");
+    expect(html).toContain("type=nut&amp;thread=M4");
+    expect(html).not.toContain("size-12");
+  });
+
+  it("a chosen none shows the photo frame, though Bindex would draw the part", () => {
+    const html = render(
+      <ScanResultPanel
+        {...ok}
+        photo={{ src: null }}
+        pictureChoice={{ source: "none" }}
+      />,
+    );
+    expect(html).not.toContain("<picture");
+    expect(html).toContain("size-12");
+  });
+
+  it("a tool with a chosen drawing shows no picture", () => {
+    const html = render(
+      <ScanResultPanel
+        {...ok}
+        kind="tool"
+        photo={{ src: null }}
+        pictureChoice={
+          {
+            source: "drawing",
+            drawing: {
+              type: "nut",
+              thread: "M4",
+              length: null,
+              outerDiameter: null,
+              material: "steel",
+            },
+          } as const
+        }
+      />,
+    );
+    expect(html).not.toContain("<picture");
+  });
 });
 
 describe("ScanResultSheet and ScanResultStatic", () => {
@@ -196,6 +258,7 @@ describe("quick amounts order", () => {
     const html = renderToStaticMarkup(
       <ScanResultPanel
         name="Heat-set insert"
+        pictureChoice={null}
         location="Box 01 / B2"
         quantity={50}
         openHref="/i/7K2Q9X"

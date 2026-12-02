@@ -25,6 +25,7 @@ import {
   getItem,
   type ItemDetail,
   insertItem,
+  refusePartOnlyOnTool,
   toTsQuery,
 } from "./items";
 import { getPaths } from "./locations";
@@ -761,11 +762,7 @@ export async function promoteLooseLine(
   const parsed = createItemInputSchema.safeParse(input);
   if (!parsed.success) throw validationFromZod(parsed.error);
   const data = parsed.data;
-  if (data.labelQty != null && data.kind === "tool") {
-    throw new ValidationError("Only parts carry a label quantity", {
-      details: { field: "labelQty" },
-    });
-  }
+  refusePartOnlyOnTool(data);
   const id = await transaction(async (tx) => {
     const { id: made } = await insertItem(tx, data, actor);
     await removeLooseLine(tx, from.locationId, from.line);

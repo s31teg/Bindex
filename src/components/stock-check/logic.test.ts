@@ -36,6 +36,7 @@ function line(
     commitQty:
       countedQty === null ? null : Math.max(0, countedQty + movedSinceCount),
     photoSrc: null,
+    itemPictureChoice: null,
   };
 }
 

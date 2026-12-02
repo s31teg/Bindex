@@ -1283,6 +1283,55 @@ describe("promoteLooseLine", () => {
   });
 });
 
+describe("promoteLooseLine and a chosen picture", () => {
+  const drawing = {
+    type: "insert",
+    thread: "M2",
+    length: 3,
+    outerDiameter: 4,
+    material: "brass",
+  };
+
+  it("stores a chosen drawing on the new item", async () => {
+    const { bin } = await drawerWithBin();
+    await save(bin.id, ["Heat-set insert"]);
+    const made = await promoteLooseLine(
+      t.db,
+      {
+        kind: "part",
+        name: "Heat-set insert",
+        pictureChoice: { source: "drawing", drawing } as never,
+        placement: { locationId: bin.id, quantity: 4 },
+      },
+      { locationId: bin.id, line: "Heat-set insert" },
+      "user:test",
+    );
+    expect(made.pictureChoice).toEqual({ source: "drawing", drawing });
+  });
+
+  it("refuses a tool with a chosen picture and keeps the line", async () => {
+    const { bin } = await drawerWithBin();
+    await save(bin.id, ["Card reader"]);
+    const error = await refusal(
+      promoteLooseLine(
+        t.db,
+        {
+          kind: "tool",
+          name: "Card reader",
+          pictureChoice: { source: "none" },
+        },
+        { locationId: bin.id, line: "Card reader" },
+        "user:test",
+      ),
+    );
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error.details).toEqual({ field: "pictureChoice" });
+    expect((await getLooseContents(t.db, bin.id)).lines).toEqual([
+      "Card reader",
+    ]);
+  });
+});
+
 // --- Never stock -------------------------------------------------------------------------
 
 describe("loose contents are never stock", () => {

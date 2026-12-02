@@ -226,6 +226,7 @@ export function EditCellFace({
             spec: size,
             material: c.words.material,
             kind: c.words.kind,
+            pictureChoice: c.words.pictureChoice ?? null,
           },
           STRIP_SLOT,
         )
@@ -250,6 +251,7 @@ export function EditCellFace({
             spec={size}
             material={c.words.material}
             kind={c.words.kind}
+            pictureChoice={c.words.pictureChoice ?? null}
             slot={STRIP_SLOT}
             className="justify-center"
             imageClassName={

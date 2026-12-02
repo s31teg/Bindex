@@ -228,6 +228,7 @@ export function VariantTable({
                           spec={member.spec}
                           material={member.material}
                           kind={member.kind}
+                          pictureChoice={member.pictureChoice}
                           slot={{
                             width: HEAD_PICTURE_PX,
                             height: HEAD_PICTURE_PX,

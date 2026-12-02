@@ -9,11 +9,15 @@ import {
   StockCell,
 } from "@/components/data-table";
 import { InventoryRow, ROW_PICTURE_PX } from "@/components/inventory-row";
-import { anyPartPicture, PartPicture } from "@/components/part-picture";
+import {
+  anyPartPicture,
+  hasPartPicture,
+  PartPicture,
+} from "@/components/part-picture";
 import { RowList } from "@/components/row-list";
 import { Chip, Qty } from "@/components/ui";
 import type { ItemKind } from "@/lib/domain";
-import { partDrawing } from "@/lib/part-picture";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { isDefaultMinimum, type StockState } from "@/lib/stock-state";
 import { shortPlace } from "./stock-model";
 
@@ -25,6 +29,8 @@ export type InventoryEntry = {
   name: string;
   spec: string | null;
   material: string | null;
+  /** The owner's chosen picture, or null: Bindex decides (`itemDrawing`). */
+  pictureChoice: PictureChoice | null;
   quantity: number;
   /** The item's own minimum. */
   minQty: number | null;
@@ -46,11 +52,14 @@ export function morePlaces(entry: Pick<InventoryEntry, "placeCount">): number {
   return Math.max(0, (entry.placeCount ?? 1) - 1);
 }
 
-/** Whether Bindex can draw this entry: the name, spec, material and kind decide. */
+/** Whether this entry shows a picture: the owner's choice, else what Bindex decides. */
 export function hasPicture(
-  entry: Pick<InventoryEntry, "name" | "spec" | "material" | "kind">,
+  entry: Pick<
+    InventoryEntry,
+    "name" | "spec" | "material" | "kind" | "pictureChoice"
+  >,
 ): boolean {
-  return partDrawing(entry) !== null;
+  return hasPartPicture(entry);
 }
 
 /** The phone's list: 80 px rows, each one link to the item's page. */
@@ -79,6 +88,7 @@ export function InventoryPhoneList({
           name={entry.name}
           spec={entry.spec}
           material={entry.material}
+          pictureChoice={entry.pictureChoice}
           location={
             // A tool keeps its whole path: the row cuts the steps before the drawer, never the drawer.
             entry.kind === "tool"
@@ -138,7 +148,7 @@ type SizingEntry = Pick<
   InventoryEntry,
   "locationPath" | "kind" | "placeCount"
 > &
-  Partial<Pick<InventoryEntry, "name" | "spec" | "material">>;
+  Partial<Pick<InventoryEntry, "name" | "spec" | "material" | "pictureChoice">>;
 
 /** Whether any of these rows has a picture, so the table has the column for it. */
 function picturesIn(entries: readonly SizingEntry[]): boolean {
@@ -150,6 +160,7 @@ function picturesIn(entries: readonly SizingEntry[]): boolean {
         spec: entry.spec ?? null,
         material: entry.material ?? null,
         kind: entry.kind,
+        pictureChoice: entry.pictureChoice ?? null,
       }),
   );
 }
@@ -361,6 +372,7 @@ export function InventoryTable({
           spec={entry.spec}
           material={entry.material}
           kind={entry.kind}
+          pictureChoice={entry.pictureChoice}
           slot={{ width: ROW_PICTURE_PX, height: ROW_PICTURE_PX }}
         />
       ),

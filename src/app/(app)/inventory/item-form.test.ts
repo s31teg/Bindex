@@ -526,3 +526,187 @@ describe("updateItemHandler", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "not_found" } });
   });
 });
+
+describe("the form's chosen picture (design-spec amendment 48)", () => {
+  const hexNut = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  };
+  const insert = {
+    source: "drawing",
+    drawing: {
+      type: "insert",
+      thread: "M2",
+      length: 3,
+      outerDiameter: 4,
+      material: "brass",
+    },
+  };
+  const posted = (choice: unknown) => JSON.stringify(choice);
+  const REFUSED = "That picture cannot be drawn. Choose it again.";
+
+  it("reads the hidden field: nothing for an untouched picture, null for Bindex decides, the choice for a drawing or none", () => {
+    expect(itemFormSchema.parse(form({ picture: "" })).picture).toBeUndefined();
+    expect(itemFormSchema.parse(form()).picture).toBeUndefined();
+    expect(
+      itemFormSchema.parse(form({ picture: "automatic" })).picture,
+    ).toBeNull();
+    expect(
+      itemFormSchema.parse(form({ picture: posted(hexNut) })).picture,
+    ).toEqual(hexNut);
+    expect(
+      itemFormSchema.parse(form({ picture: posted({ source: "none" }) }))
+        .picture,
+    ).toEqual({ source: "none" });
+  });
+
+  it("refuses a picture that cannot be drawn, in words on the picture field", async () => {
+    const dowelOfSeven = {
+      source: "drawing",
+      drawing: {
+        type: "dowel",
+        thread: null,
+        length: 20,
+        outerDiameter: 7,
+        material: "steel",
+      },
+    };
+    for (const picture of [
+      "{",
+      "null",
+      "42",
+      posted(dowelOfSeven),
+      posted({ source: "library" }),
+    ]) {
+      const result = await save(form({ picture }));
+      expect(result).toMatchObject({
+        ok: false,
+        error: { fields: { picture: REFUSED } },
+      });
+    }
+  });
+
+  it("creates a part with the picture the form posted, and with none when it posted none", async () => {
+    const chosen = await save(
+      form({ name: "Coupling nut", picture: posted(hexNut) }),
+    );
+    if (!chosen.ok) throw new Error("not created");
+    expect((await getItem(t.db, chosen.data.id)).pictureChoice).toEqual(hexNut);
+
+    const hidden = await save(
+      form({ name: "Plain label", picture: posted({ source: "none" }) }),
+    );
+    if (!hidden.ok) throw new Error("not created");
+    expect((await getItem(t.db, hidden.data.id)).pictureChoice).toEqual({
+      source: "none",
+    });
+
+    const untouched = await save(form({ name: "Untouched", picture: "" }));
+    if (!untouched.ok) throw new Error("not created");
+    expect((await getItem(t.db, untouched.data.id)).pictureChoice).toBeNull();
+    const automatic = await save(
+      form({ name: "Automatic", picture: "automatic" }),
+    );
+    if (!automatic.ok) throw new Error("not created");
+    expect((await getItem(t.db, automatic.data.id)).pictureChoice).toBeNull();
+  });
+
+  it("saves no picture for a tool, whatever the form posted", async () => {
+    const result = await save(
+      form({ kind: "tool", name: "Flush cutters", picture: posted(hexNut) }),
+    );
+    if (!result.ok) throw new Error("not created");
+    expect((await getItem(t.db, result.data.id)).pictureChoice).toBeNull();
+  });
+
+  it("an edit that did not touch the picture leaves the stored one, 'automatic' clears it, a choice replaces it", async () => {
+    const created = await save(
+      form({ name: "Edited", spec: "M2×4.3.2", picture: posted(insert) }),
+    );
+    if (!created.ok) throw new Error("not created");
+    const id = created.data.id;
+    const edit = (over: Partial<FormValues>) =>
+      runAction(
+        itemFormSchema,
+        { ...form({ name: "Edited", spec: "M2×4.3.2" }), itemId: id, ...over },
+        updateItemHandler,
+        signedIn(),
+      );
+
+    expect((await edit({ notes: "kept", picture: "" })).ok).toBe(true);
+    expect((await getItem(t.db, id)).pictureChoice).toEqual(insert);
+
+    expect((await edit({ picture: posted({ source: "none" }) })).ok).toBe(true);
+    expect((await getItem(t.db, id)).pictureChoice).toEqual({ source: "none" });
+
+    expect((await edit({ picture: "automatic" })).ok).toBe(true);
+    expect((await getItem(t.db, id)).pictureChoice).toBeNull();
+
+    expect((await edit({ picture: posted(hexNut) })).ok).toBe(true);
+    expect((await getItem(t.db, id)).pictureChoice).toEqual(hexNut);
+  });
+
+  it("refuses a bad picture on an edit and changes nothing", async () => {
+    const created = await save(form({ name: "Kept", picture: posted(hexNut) }));
+    if (!created.ok) throw new Error("not created");
+    const result = await runAction(
+      itemFormSchema,
+      { ...form({ name: "Renamed" }), itemId: created.data.id, picture: "{" },
+      updateItemHandler,
+      signedIn(),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { fields: { picture: REFUSED } },
+    });
+    expect(await getItem(t.db, created.data.id)).toMatchObject({
+      name: "Kept",
+      pictureChoice: hexNut,
+    });
+  });
+
+  it("saving the part as a tool clears its chosen picture", async () => {
+    const created = await save(
+      form({ name: "Becomes a tool", picture: posted(hexNut) }),
+    );
+    if (!created.ok) throw new Error("not created");
+    const result = await runAction(
+      itemFormSchema,
+      {
+        ...form({ kind: "tool", name: "Becomes a tool" }),
+        itemId: created.data.id,
+      },
+      updateItemHandler,
+      signedIn(),
+    );
+    expect(result.ok).toBe(true);
+    expect(await getItem(t.db, created.data.id)).toMatchObject({
+      kind: "tool",
+      pictureChoice: null,
+    });
+  });
+
+  it("makes an item from a line of loose contents with its chosen picture", async () => {
+    const bin = await place();
+    await saveLooseLines(t.db, bin.id, { lines: ["Coupling nut"], rev: 0 });
+    const result = await save(
+      form({
+        name: "Coupling nut",
+        locationId: bin.id,
+        picture: posted(hexNut),
+      }),
+      (data, context) =>
+        createItemHandler(data, context, {
+          looseLine: { locationId: bin.id, line: "Coupling nut" },
+        }),
+    );
+    if (!result.ok) throw new Error("not created");
+    expect((await getItem(t.db, result.data.id)).pictureChoice).toEqual(hexNut);
+  });
+});

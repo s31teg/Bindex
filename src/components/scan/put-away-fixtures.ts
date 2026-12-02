@@ -7,6 +7,7 @@ export const insertItem: ScanItem & { code: string | null; archived: boolean } =
     name: "Heat-set insert",
     spec: "M3×5×4",
     material: "Brass",
+    pictureChoice: null,
     kind: "part",
     unit: "pcs",
     quantity: 132,

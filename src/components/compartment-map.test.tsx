@@ -876,6 +876,90 @@ describe("a cell with a picture", () => {
   });
 });
 
+describe("a cell with a chosen picture (amendment 48)", () => {
+  const chosen = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  } as const;
+  const base: Partial<MapCompartment> = {
+    state: "occupied",
+    quantity: 20,
+    itemName: "Coupling nut M4",
+    itemCount: 1,
+  };
+
+  it("draws the strip at the chosen drawing's address for a name Bindex does not read", () => {
+    const html = one({
+      ...base,
+      words: {
+        size: "M4",
+        name: "Coupling nut",
+        kind: "part",
+        pictureChoice: chosen,
+      },
+    });
+    expect(html).toContain("<picture");
+    expect(html).toContain(
+      "type=nut&amp;thread=M4&amp;material=steel&amp;size=44x24",
+    );
+  });
+
+  it("shows the name line, as today, with no choice or with a chosen none", () => {
+    for (const pictureChoice of [
+      null,
+      undefined,
+      { source: "none" } as const,
+    ]) {
+      const html = one({
+        ...base,
+        words: {
+          size: "M4",
+          name: "Coupling nut",
+          kind: "part",
+          pictureChoice,
+        },
+      });
+      expect(html).not.toContain("<picture");
+      expect(html).toContain("Coupling nut");
+    }
+  });
+
+  it("a chosen none on a part Bindex would draw shows the name line, not the strip", () => {
+    const html = one({
+      ...base,
+      itemName: "Hex Nut M3",
+      words: {
+        size: "M3",
+        name: "Hex Nut",
+        kind: "part",
+        pictureChoice: { source: "none" },
+      },
+    });
+    expect(html).not.toContain("<picture");
+    expect(html).toContain("Hex Nut");
+  });
+
+  it("a cell of several items draws no picture whatever the field says", () => {
+    const html = one({
+      ...base,
+      itemCount: 2,
+      words: {
+        size: "M4",
+        name: "Coupling nut",
+        kind: "part",
+        pictureChoice: chosen,
+      },
+    });
+    expect(html).not.toContain("<picture");
+  });
+});
+
 describe("fitClasses with a smaller room", () => {
   it("steps from 36 for the picture and from 48 for the name", () => {
     expect(fitClasses(2, 36)?.name).toBe("@min-[36px]:block");

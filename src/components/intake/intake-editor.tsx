@@ -21,6 +21,7 @@ import {
   updateDraft,
 } from "@/app/(app)/add/actions";
 import { ActionBar, useFixedBarOffset } from "@/components/action-bar";
+import { PictureField } from "@/components/picture-choice/picture-field";
 import { PlacePicker } from "@/components/places/place-picker";
 import {
   Button,
@@ -213,6 +214,9 @@ export function IntakeEditor({
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
   const [typedIn, setTypedIn] = useState(false);
+  // Changes whenever the Picture field must read Name, Spec and Material at once: a field left, Find, a tap, Undo.
+  const [pictureFlush, setPictureFlush] = useState(0);
+  const flushPicture = useCallback(() => setPictureFlush((k) => k + 1), []);
   const autoStarted = useRef(false);
   const bagDecided = useRef(false);
 
@@ -489,7 +493,10 @@ export function IntakeEditor({
   /** An empty name or size that Find filled in on the server is filled in the form too, even one the owner cleared. */
   const takeFound = (next: IntakeSnapshot) => {
     const changes = filledByMatch(formRef.current, next.draft, snapshot.draft);
-    if (Object.keys(changes).length > 0) update(changes);
+    if (Object.keys(changes).length > 0) {
+      update(changes);
+      flushPicture();
+    }
   };
 
   const lookUp = async (text: string) => {
@@ -760,6 +767,7 @@ export function IntakeEditor({
                   value={form.name}
                   error={errors.name}
                   onChange={(event) => update({ name: event.target.value })}
+                  onBlur={flushPicture}
                 />
               </WithSource>
             </div>
@@ -772,6 +780,7 @@ export function IntakeEditor({
                 onBlur={() => {
                   const spec = formatSpec(form.spec);
                   if (spec !== form.spec) update({ spec });
+                  flushPicture();
                 }}
               />
             </WithSource>
@@ -781,6 +790,7 @@ export function IntakeEditor({
                 autoComplete="off"
                 value={form.material}
                 onChange={(event) => update({ material: event.target.value })}
+                onBlur={flushPicture}
               />
             </WithSource>
             <div className="flex flex-col gap-2">
@@ -802,6 +812,23 @@ export function IntakeEditor({
                 }
               />
             </div>
+            <PictureField
+              typed={{
+                name: form.name,
+                spec: form.spec,
+                material: form.material,
+              }}
+              kind={form.kind}
+              choice={form.pictureChoice}
+              flushKey={pictureFlush}
+              onChoose={(next) =>
+                update({ pictureChoice: next }, { immediate: true })
+              }
+              onUseSpec={(text) => {
+                update({ spec: text }, { immediate: true });
+                flushPicture();
+              }}
+            />
             <WithSource source={src("category", form.category)}>
               <TextField
                 label="Category"

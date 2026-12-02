@@ -15,6 +15,7 @@ const item = (
   itemId: id,
   name,
   spec,
+  pictureChoice: null,
   qty,
   minQty: low ? 20 : null,
   minQtyInForce: low ? 20 : null,

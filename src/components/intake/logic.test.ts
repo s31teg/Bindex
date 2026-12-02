@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import {
   allFields,
   bagQuantity,
@@ -494,7 +495,11 @@ describe("form state", () => {
 
   it("clears the label quantity when the kind becomes a tool", () => {
     const form = { ...formFromDraft(draft()), kind: "tool" as const };
-    expect(fieldsFor(form, ["kind"])).toEqual({ kind: "tool", labelQty: null });
+    expect(fieldsFor(form, ["kind"])).toEqual({
+      kind: "tool",
+      labelQty: null,
+      pictureChoice: null,
+    });
   });
 
   it("sends every field for a save", () => {
@@ -506,6 +511,7 @@ describe("form state", () => {
       "material",
       "minQty",
       "name",
+      "pictureChoice",
       "quantity",
       "spec",
     ]);
@@ -546,5 +552,83 @@ describe("intakeMinimumHelp", () => {
     expect(intakeMinimumHelp("tool", 10)).toBe(PLAIN);
     expect(intakeMinimumHelp("part", null)).toBe(PLAIN);
     expect(intakeMinimumHelp("tool", null)).toBe(PLAIN);
+  });
+});
+
+describe("the chosen picture in the draft's form (design-spec amendment 48)", () => {
+  const hexNut: PictureChoice = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M3",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  };
+  const withChoice = (choice: PictureChoice | null) => ({
+    ...formFromDraft(draft({ pictureChoice: choice })),
+  });
+
+  it("is read from the draft, and null when the draft has none", () => {
+    expect(withChoice(hexNut).pictureChoice).toEqual(hexNut);
+    expect(withChoice({ source: "none" }).pictureChoice).toEqual({
+      source: "none",
+    });
+    expect(formFromDraft(draft()).pictureChoice).toBeNull();
+  });
+
+  it("goes to the draft as it is held, and as null for a tool", () => {
+    expect(fieldsFor(withChoice(hexNut), ["pictureChoice"])).toEqual({
+      pictureChoice: hexNut,
+    });
+    expect(fieldsFor(withChoice(null), ["pictureChoice"])).toEqual({
+      pictureChoice: null,
+    });
+    const tool = { ...withChoice(hexNut), kind: "tool" as const };
+    expect(fieldsFor(tool, ["pictureChoice"])).toEqual({ pictureChoice: null });
+  });
+
+  it("is sent as null when the kind becomes a tool, and again when it goes back to a part, the form keeping it throughout", () => {
+    const part = withChoice(hexNut);
+    const tool = { ...part, kind: "tool" as const };
+    expect(fieldsFor(tool, ["kind"])).toEqual({
+      kind: "tool",
+      labelQty: null,
+      pictureChoice: null,
+    });
+    // The form still holds the choice, so the way back sends it again.
+    expect(tool.pictureChoice).toEqual(hexNut);
+    expect(fieldsFor({ ...tool, kind: "part" }, ["kind"])).toEqual({
+      kind: "part",
+      pictureChoice: hexNut,
+    });
+  });
+
+  it("is in every field a save sends", () => {
+    expect(allFields(withChoice(hexNut)).pictureChoice).toEqual(hexNut);
+    expect(
+      allFields({ ...withChoice(hexNut), kind: "tool" }).pictureChoice,
+    ).toBeNull();
+  });
+
+  it("is never changed by what the server says: a reading does not write it", () => {
+    const form = withChoice(hexNut);
+    const server = draft({
+      name: "From photo",
+      pictureChoice: { source: "none" },
+    });
+    expect(followServer(form, server, new Set()).pictureChoice).toEqual(hexNut);
+    expect(
+      followServer(withChoice(null), server, new Set()).pictureChoice,
+    ).toBeNull();
+  });
+
+  it("reaches the snapshot from the draft's view, null when the view has none", () => {
+    expect(
+      toSnapshot(view({ draft: draft({ pictureChoice: hexNut }) })).draft
+        .pictureChoice,
+    ).toEqual(hexNut);
+    expect(toSnapshot(view()).draft.pictureChoice).toBeNull();
   });
 });

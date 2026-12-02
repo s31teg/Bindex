@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "@/server/db/types";
 import { resetEnvCache } from "@/server/env";
 import { createApiFixtures } from "@/server/http/test-harness";
-import { archiveItem, createItem } from "@/server/services/items";
+import { archiveItem, createItem, updateItem } from "@/server/services/items";
 import { createLocation } from "@/server/services/locations";
 import { setDefaultMinQty } from "@/server/services/minimum";
 import { clearSetting } from "@/server/services/settings";
@@ -364,6 +364,26 @@ describe("GET /export", () => {
       (await api.call(exportRoute.GET, { path: "/export", as: "read" })).body
         .count,
     ).toBe(3);
+  });
+
+  it("carries each item's chosen picture in the JSON, and none in the CSV", async () => {
+    const { screw } = await seed();
+    const choice = { source: "none" } as const;
+    await updateItem(t.db, screw.id, { pictureChoice: choice });
+    const json = await api.call(exportRoute.GET, {
+      path: "/export?format=json",
+      as: "read",
+    });
+    const rows = json.body.items as { id: string; pictureChoice: unknown }[];
+    expect(rows.find((i) => i.id === screw.id)?.pictureChoice).toEqual(choice);
+    expect(
+      rows.filter((i) => i.id !== screw.id).map((i) => i.pictureChoice),
+    ).toEqual([null, null]);
+    const csv = await api.call(exportRoute.GET, {
+      path: "/export?format=csv",
+      as: "read",
+    });
+    expect(csv.text.split("\r\n")[0]).not.toMatch(/picture/i);
   });
 
   it("exports CSV with one row per item and place, quoted and safe to open in a spreadsheet", async () => {

@@ -192,6 +192,7 @@ export function CheckSession({ view, initialKey }: CheckSessionProps) {
                     spec={current.itemSpec}
                     material={current.itemMaterial}
                     kind={current.itemKind}
+                    pictureChoice={current.itemPictureChoice}
                     slot={{ width: 48, height: 48 }}
                     shownAs={{ width: 48, height: 48 }}
                     loading="eager"

@@ -6,7 +6,7 @@ import {
   LEVER_NUMBERS,
 } from "@/lib/part-kind/kinds";
 import { type PartReading, readPartMemo } from "@/lib/part-kind/read";
-import { partDrawing } from "@/lib/part-picture";
+import { itemDrawing, type PictureChoice } from "@/lib/picture-choice/choice";
 import { normaliseSpec } from "@/lib/spec";
 
 /**
@@ -26,6 +26,8 @@ export type TableMember = {
   name: string;
   spec: string | null;
   material: string | null;
+  /** The owner's chosen picture, or null: Bindex decides (`itemDrawing`). */
+  pictureChoice: PictureChoice | null;
   quantity: number;
   minQty: number | null;
   state: "ok" | "low" | "out";
@@ -652,7 +654,7 @@ export type VariantTable = {
   /** [row][col] */
   cells: VariantCell[][];
   /**
-   * Per column: the first member (in row order) that `partDrawing` draws, or
+   * Per column: the first member (in row order) that `itemDrawing` draws, or
    * null. A table of dowel pins takes every column's head from one row (the
    * first in which all columns have a drawn member), since two diameters of
    * one proportion draw the same picture.
@@ -761,7 +763,7 @@ export function buildTables(
     const drawnIn = (r: number, c: number): TableMember | null => {
       const cell = cells[r]?.[c];
       if (cell?.type !== "items") return null;
-      return cell.members.find((m) => partDrawing(m) !== null) ?? null;
+      return cell.members.find((m) => itemDrawing(m) !== null) ?? null;
     };
     const picture = cols.map((_, c) => {
       for (let r = 0; r < rows.length; r++) {

@@ -39,6 +39,7 @@ const part = (id: string) => ({
   itemId: id,
   name: "Heat-set insert",
   spec: "M3×5×4",
+  pictureChoice: null,
   qty: 132,
   minQty: null,
   minQtyInForce: null,

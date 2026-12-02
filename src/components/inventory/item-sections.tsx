@@ -9,6 +9,7 @@ import { PhotoFrame } from "@/components/photo-frame";
 import { ReorderBlock } from "@/components/reorder-block";
 import { Card } from "@/components/ui";
 import type { ItemKind, MovementReason } from "@/lib/domain";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { DefaultMinimumLine } from "./default-minimum-line";
 import { ReorderTarget } from "./reorder-anchor";
 import {
@@ -30,6 +31,8 @@ export type ItemHeroProps = {
   kind: ItemKind;
   spec: string | null;
   material: string | null;
+  /** The owner's chosen picture, or null: Bindex decides. */
+  pictureChoice: PictureChoice | null;
   category: string | null;
   /**
    * Where the category came from (`shownCategory`): "typed" is a chip as it
@@ -54,7 +57,7 @@ export type ItemHeroProps = {
 };
 
 /**
- * The picture of the part, when Bindex can draw it: 120 px on the page (96 px
+ * The picture of the part, when it shows one: 120 px on the page (96 px
  * under 360 px of window) and 96 px in the desktop panel.
  */
 const HERO_PICTURE = {
@@ -67,7 +70,8 @@ const HERO_PICTURE = {
 
 /**
  * The picture, the name, the spec large in the mono face, and the material and
- * category chips. A part Bindex can draw leads with its picture; the packaging
+ * category chips. A part that shows a picture (Bindex draws it, or the owner
+ * chose one) leads with its picture; the packaging
  * photo then follows as a 48 px thumbnail under the chips (still a link to the
  * full photo) and the empty photo placeholder is left out, since the picture
  * fills its place. A part it cannot draw keeps the photo frame as before.
@@ -77,6 +81,7 @@ export function ItemHero({
   kind,
   spec,
   material,
+  pictureChoice,
   category,
   categorySource = "typed",
   code,
@@ -89,7 +94,10 @@ export function ItemHero({
 }: ItemHeroProps) {
   const Name = nameAs;
   const hero = HERO_PICTURE[photoSize === 72 ? "panel" : "page"];
-  const drawn = partPictureFor({ name, spec, material, kind }, hero.slot);
+  const drawn = partPictureFor(
+    { name, spec, material, kind, pictureChoice },
+    hero.slot,
+  );
   const frame = (
     <PhotoFrame
       src={photoId ? `/media/${photoId}/thumb.webp` : null}
@@ -118,6 +126,7 @@ export function ItemHero({
           spec={spec}
           material={material}
           kind={kind}
+          pictureChoice={pictureChoice}
           slot={hero.slot}
           loading="eager"
           imageClassName={hero.className}

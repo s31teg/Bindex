@@ -75,6 +75,42 @@ describe("loadCheckView", () => {
     );
   });
 
+  it("carries each item's chosen picture on its line, null when there is none (amendment 48)", async () => {
+    const room = await makeLocation(t.db, { kind: "room", name: "Garage" });
+    const box = await createBox(t.db, {
+      name: "Box 01",
+      rows: 1,
+      cols: 3,
+      parentId: room.id,
+    });
+    const chosen = {
+      source: "drawing",
+      drawing: {
+        type: "nut",
+        thread: "M4",
+        length: null,
+        outerDiameter: null,
+        material: "steel",
+      },
+    } as const;
+    const [a1, b1, c1] = box.compartments.map((c) => c.id);
+    for (const [cell, name, pictureChoice] of [
+      [a1, "Coupling nut", chosen],
+      [b1, "Socket cap screw", { source: "none" }],
+      [c1, "Hex nut", null],
+    ] as const) {
+      const item = await makeItem(t.db, { name, pictureChoice });
+      await makeMovement(t.db, item.id, cell as string, 5);
+    }
+    const check = await startCheck(t.db, { scopeLocationId: room.id }, actor);
+    const view = await loadCheckView(t.db, check.id);
+    const choiceOf = (name: string) =>
+      view.lines.find((l) => l.itemName === name)?.itemPictureChoice;
+    expect(choiceOf("Coupling nut")).toEqual(chosen);
+    expect(choiceOf("Socket cap screw")).toEqual({ source: "none" });
+    expect(choiceOf("Hex nut")).toBeNull();
+  });
+
   it("keeps an organiser box's map as it was, and a bin of a drawer beside it", async () => {
     const room = await makeLocation(t.db, { kind: "room", name: "Garage" });
     const box = await createBox(t.db, {

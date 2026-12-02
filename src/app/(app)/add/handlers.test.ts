@@ -935,6 +935,77 @@ describe("saveHandler", () => {
     expect(row).toMatchObject({ name: "Hex nut", minQty: 50 });
   });
 
+  it("gives the item the picture the draft's fields carry", async () => {
+    const { draft } = await readyDraft();
+    const hexNut = {
+      source: "drawing",
+      drawing: {
+        type: "nut",
+        thread: "M3",
+        length: null,
+        outerDiameter: null,
+        material: "steel",
+      },
+    };
+    const result = await saveHandler(
+      saveSchema.parse({
+        id: draft.id,
+        print: false,
+        fields: { name: "Coupling nut", pictureChoice: hexNut },
+      }),
+      context(),
+    );
+    const [row] = await t.db
+      .select()
+      .from(items)
+      .where(eq(items.id, result.itemId));
+    expect(row).toMatchObject({
+      name: "Coupling nut",
+      pictureChoice: hexNut,
+    });
+  });
+
+  it("gives the item no picture when the fields carry none, or a refused one", async () => {
+    const { draft } = await readyDraft();
+    const none = await saveHandler(
+      saveSchema.parse({
+        id: draft.id,
+        print: false,
+        fields: { pictureChoice: null },
+      }),
+      context(),
+    );
+    const [row] = await t.db
+      .select()
+      .from(items)
+      .where(eq(items.id, none.itemId));
+    expect(row?.pictureChoice).toBeNull();
+    expect(() =>
+      saveSchema.parse({
+        id: draft.id,
+        print: false,
+        fields: { pictureChoice: { source: "drawing" } },
+      }),
+    ).toThrow();
+  });
+
+  it("drops a tool's picture on the way in, even when the browser still sends one", async () => {
+    const { draft } = await readyDraft();
+    const result = await saveHandler(
+      saveSchema.parse({
+        id: draft.id,
+        print: false,
+        fields: { kind: "tool", pictureChoice: { source: "none" } },
+      }),
+      context(),
+    );
+    const [row] = await t.db
+      .select()
+      .from(items)
+      .where(eq(items.id, result.itemId));
+    expect(row).toMatchObject({ kind: "tool", pictureChoice: null });
+  });
+
   it("does not print a quantity on a tool's label", async () => {
     const { draft } = await readyDraft({ labelQty: 20 });
     const result = await saveHandler(

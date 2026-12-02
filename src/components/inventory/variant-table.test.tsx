@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { stockState } from "@/lib/stock-state";
 import {
   buildTables,
@@ -12,6 +13,7 @@ const render = (node: React.ReactElement) => renderToStaticMarkup(node);
 
 type Seed = {
   name: string;
+  pictureChoice?: PictureChoice | null;
   spec?: string | null;
   material?: string | null;
   qty?: number;
@@ -35,6 +37,7 @@ function member(input: Seed): TableMember {
     name: input.name,
     spec: input.spec ?? null,
     material: input.material ?? null,
+    pictureChoice: input.pictureChoice ?? null,
     quantity,
     minQty,
     state: stockState(quantity, minQty),
@@ -219,6 +222,46 @@ describe("VariantTable", () => {
 
   it("a table with no Unnamed column has no hint line", () => {
     expect(html(tableOf(SCREWS))).not.toContain("does not say which head");
+  });
+
+  it("a head takes the next drawn member when the first chose none, and draws a chosen drawing", () => {
+    const none = html(
+      tableOf([
+        {
+          name: "BHCS Machine Screw",
+          spec: "M3×6",
+          pictureChoice: { source: "none" },
+          step: "A1",
+        },
+        { name: "BHCS Machine Screw", spec: "M3×8", step: "B1" },
+      ]),
+    );
+    // One head, drawn from the M3×8 (the M3×6's choice of none is kept).
+    expect(none.match(/<picture/g)).toHaveLength(1);
+    expect(none).toContain("length=8");
+    expect(none).not.toContain("length=6&");
+    const chosen = html(
+      tableOf([
+        {
+          name: "BHCS Machine Screw x100",
+          spec: "M3×4",
+          pictureChoice: {
+            source: "drawing",
+            drawing: {
+              type: "bhcs",
+              thread: "M3",
+              length: 4,
+              outerDiameter: null,
+              material: "steel",
+            },
+          },
+          step: "A1",
+        },
+        { name: "BHCS Machine Screw", spec: "M3×8", step: "B1" },
+      ]),
+    );
+    expect(chosen.match(/<picture/g)).toHaveLength(1);
+    expect(chosen).toContain("type=bhcs&amp;thread=M3&amp;length=4");
   });
 
   it("the head of a table of dowel pins is a picture of a dowel", () => {

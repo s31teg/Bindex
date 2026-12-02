@@ -146,6 +146,7 @@ function ContentsList({
                     spec={item.spec}
                     material={item.material}
                     kind={item.kind}
+                    pictureChoice={item.pictureChoice}
                     slot={LIST_PICTURE}
                     // Under 360 px the name needs the room more.
                     className="max-[359px]:hidden"

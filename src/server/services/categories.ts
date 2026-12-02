@@ -167,6 +167,7 @@ export async function tableMembers(
       name: item.name,
       spec: item.spec,
       material: item.material,
+      pictureChoice: item.pictureChoice,
       quantity: item.quantity,
       minQty: item.minQty,
       state: item.state,

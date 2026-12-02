@@ -1,9 +1,9 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CODE_PATTERN } from "@/lib/codes";
 import { threadSize } from "@/lib/spec";
 import { stockState } from "@/lib/stock-state";
-import { resetData, setupTestDb } from "../../../test/helpers/db";
+import { resetData, rowsOf, setupTestDb } from "../../../test/helpers/db";
 import {
   makeItem,
   makeLocation,
@@ -1375,5 +1375,316 @@ describe("insertItem", () => {
       }),
     ).rejects.toThrow("stop");
     expect((await searchItems(t.db, { query: "rolled back" })).total).toBe(0);
+  });
+});
+
+describe("chosen pictures", () => {
+  const drawing = {
+    type: "insert",
+    thread: "M2",
+    length: 3,
+    outerDiameter: 4,
+    material: "brass",
+  } as const;
+  const chosen = { source: "drawing", drawing } as const;
+
+  /** The stored column as SQL sees it: the jsonb text, or null. */
+  async function stored(id: string): Promise<string | null> {
+    const rows = rowsOf<{ v: string | null }>(
+      await t.db.execute(
+        sql`select picture_choice::text as v from items where id = ${id}`,
+      ),
+    );
+    return rows[0]?.v ?? null;
+  }
+
+  async function setRaw(id: string, json: string | null) {
+    await t.db.execute(
+      json === null
+        ? sql`update items set picture_choice = null where id = ${id}`
+        : sql`update items set picture_choice = ${json}::jsonb where id = ${id}`,
+    );
+  }
+
+  /** The item through every reader that carries a choice. */
+  async function readers(id: string) {
+    const detail = await getItem(t.db, id);
+    const found = await searchItems(t.db, { within: [id] });
+    const summaries = await getItemSummaries(t.db, [id]);
+    return {
+      getItem: detail.pictureChoice,
+      findItem: (await findItem(t.db, id))?.pictureChoice,
+      searchItems: found.items.map((row) => row.pictureChoice),
+      getItemSummaries: summaries.map((row) => row.pictureChoice),
+    };
+  }
+
+  it("round trips null, none and a drawing through every reader", async () => {
+    for (const choice of [null, { source: "none" }, chosen] as const) {
+      const made = await createItem(
+        t.db,
+        {
+          kind: "part",
+          name: "Heat-set insert",
+          pictureChoice: choice as never,
+        },
+        actor,
+      );
+      expect(made.pictureChoice).toEqual(choice);
+      expect(await readers(made.id)).toEqual({
+        getItem: choice,
+        findItem: choice,
+        searchItems: [choice],
+        getItemSummaries: [choice],
+      });
+    }
+  });
+
+  it("writes SQL NULL for no choice, and leaves the column alone when none is given", async () => {
+    const plain = await createItem(
+      t.db,
+      { kind: "part", name: "Hex nut" },
+      actor,
+    );
+    expect(plain.pictureChoice).toBeNull();
+    expect(await stored(plain.id)).toBeNull();
+    const asNull = await createItem(
+      t.db,
+      { kind: "part", name: "Hex nut", pictureChoice: null },
+      actor,
+    );
+    expect(await stored(asNull.id)).toBeNull();
+  });
+
+  it("stores exactly what the check accepts", async () => {
+    const made = await createItem(
+      t.db,
+      { kind: "part", name: "Heat-set insert", pictureChoice: chosen as never },
+      actor,
+    );
+    expect(JSON.parse((await stored(made.id)) ?? "null")).toEqual(chosen);
+    expect(
+      await createItem(
+        t.db,
+        { kind: "part", name: "Nut", pictureChoice: { source: "none" } },
+        actor,
+      ).then((item) => stored(item.id)),
+    ).toBe('{"source": "none"}');
+  });
+
+  it("refuses a choice Bindex cannot draw, naming the field", async () => {
+    await expect(
+      createItem(
+        t.db,
+        {
+          kind: "part",
+          name: "Heat-set insert",
+          pictureChoice: {
+            source: "drawing",
+            drawing: { ...drawing, length: 3.2 },
+          } as never,
+        },
+        actor,
+      ),
+    ).rejects.toMatchObject({
+      name: "ValidationError",
+      details: expect.anything(),
+    });
+    await expect(
+      createItem(
+        t.db,
+        { kind: "part", name: "Nut", pictureChoice: "none" as never },
+        actor,
+      ),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  it("updateItem: undefined leaves the choice, null clears it, a drawing sets it", async () => {
+    const made = await createItem(
+      t.db,
+      { kind: "part", name: "Heat-set insert", pictureChoice: chosen as never },
+      actor,
+    );
+    const renamed = await updateItem(t.db, made.id, { name: "Insert" });
+    expect(renamed.pictureChoice).toEqual(chosen);
+    const cleared = await updateItem(t.db, made.id, { pictureChoice: null });
+    expect(cleared.pictureChoice).toBeNull();
+    expect(await stored(made.id)).toBeNull();
+    const set = await updateItem(t.db, made.id, {
+      pictureChoice: chosen as never,
+    });
+    expect(set.pictureChoice).toEqual(chosen);
+    const none = await updateItem(t.db, made.id, {
+      pictureChoice: { source: "none" },
+    });
+    expect(none.pictureChoice).toEqual({ source: "none" });
+    await expect(
+      updateItem(t.db, made.id, {
+        pictureChoice: {
+          source: "drawing",
+          drawing: { ...drawing, outerDiameter: 50 },
+        } as never,
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect((await getItem(t.db, made.id)).pictureChoice).toEqual({
+      source: "none",
+    });
+  });
+
+  it("refuses a tool created with a choice", async () => {
+    const error = await createItem(
+      t.db,
+      { kind: "tool", name: "Hammer", pictureChoice: { source: "none" } },
+      actor,
+    ).catch((caught) => caught);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error.details).toEqual({ field: "pictureChoice" });
+    expect(error.message).toBe("Only parts have a chosen picture");
+    // Null is no choice, and a tool may be made with it.
+    const tool = await createItem(
+      t.db,
+      { kind: "tool", name: "Hammer", pictureChoice: null },
+      actor,
+    );
+    expect(tool.pictureChoice).toBeNull();
+  });
+
+  it("keeps the label quantity message of a tool unchanged", async () => {
+    const error = await createItem(
+      t.db,
+      {
+        kind: "tool",
+        name: "Hammer",
+        labelQty: 3,
+        pictureChoice: { source: "none" },
+      },
+      actor,
+    ).catch((caught) => caught);
+    expect(error.message).toBe("Only parts carry a label quantity");
+    expect(error.details).toEqual({ field: "labelQty" });
+  });
+
+  it("clears the choice of a part made a tool, and refuses one given to a tool", async () => {
+    const part = await createItem(
+      t.db,
+      { kind: "part", name: "Heat-set insert", pictureChoice: chosen as never },
+      actor,
+    );
+    const tool = await updateItem(t.db, part.id, { kind: "tool" });
+    expect(tool.pictureChoice).toBeNull();
+    expect(await stored(part.id)).toBeNull();
+
+    const error = await updateItem(t.db, part.id, {
+      pictureChoice: { source: "none" },
+    }).catch((caught) => caught);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(error.details).toEqual({ field: "pictureChoice" });
+    const together = await updateItem(t.db, part.id, {
+      kind: "part",
+      pictureChoice: { source: "none" },
+    });
+    expect(together.pictureChoice).toEqual({ source: "none" });
+    await expect(
+      updateItem(t.db, part.id, {
+        kind: "tool",
+        pictureChoice: { source: "none" },
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+  });
+
+  describe("a stored value this version cannot read", () => {
+    const unreadable: [string, string][] = [
+      ["a source of a later version", '{"source":"library","part":"x"}'],
+      ["a string", '"text"'],
+      [
+        "a double-encoded choice",
+        JSON.stringify(JSON.stringify({ source: "none" })),
+      ],
+      ["an array", "[1]"],
+      ["a JSON null", "null"],
+      [
+        "a dowel of 3.5",
+        JSON.stringify({
+          source: "drawing",
+          drawing: {
+            type: "dowel",
+            thread: null,
+            length: 16,
+            outerDiameter: 3.5,
+            material: "steel",
+          },
+        }),
+      ],
+    ];
+
+    it.each(unreadable)("reads %s as Bindex decides", async (_label, json) => {
+      const item = await seed("Heat-set insert", {});
+      await setRaw(item.id, json);
+      expect(await readers(item.id)).toEqual({
+        getItem: null,
+        findItem: null,
+        searchItems: [null],
+        getItemSummaries: [null],
+      });
+    });
+  });
+
+  describe("a tool's stored value", () => {
+    it("reads as no choice, and any update of the tool clears it", async () => {
+      const tool = await createItem(
+        t.db,
+        { kind: "tool", name: "Hammer" },
+        actor,
+      );
+      await setRaw(tool.id, '{"source":"none"}');
+      expect(await stored(tool.id)).toBe('{"source": "none"}');
+      expect(await readers(tool.id)).toEqual({
+        getItem: null,
+        findItem: null,
+        searchItems: [null],
+        getItemSummaries: [null],
+      });
+      await updateItem(t.db, tool.id, { notes: "x" });
+      expect(await stored(tool.id)).toBeNull();
+    });
+
+    it("a tool made a part again comes back with no choice, not the stale one", async () => {
+      const tool = await createItem(
+        t.db,
+        { kind: "tool", name: "Hammer" },
+        actor,
+      );
+      await setRaw(tool.id, JSON.stringify(chosen));
+      const part = await updateItem(t.db, tool.id, { kind: "part" });
+      expect(part.kind).toBe("part");
+      expect(part.pictureChoice).toBeNull();
+      expect(await stored(tool.id)).toBeNull();
+      expect((await getItem(t.db, tool.id)).pictureChoice).toBeNull();
+    });
+
+    it("a tool made a part with a choice in the same patch keeps that choice", async () => {
+      const tool = await createItem(
+        t.db,
+        { kind: "tool", name: "Hammer" },
+        actor,
+      );
+      await setRaw(tool.id, JSON.stringify(chosen));
+      const part = await updateItem(t.db, tool.id, {
+        kind: "part",
+        pictureChoice: { source: "none" },
+      });
+      expect(part.pictureChoice).toEqual({ source: "none" });
+    });
+
+    it("an empty patch writes nothing", async () => {
+      const tool = await createItem(
+        t.db,
+        { kind: "tool", name: "Hammer" },
+        actor,
+      );
+      await setRaw(tool.id, '{"source":"none"}');
+      await updateItem(t.db, tool.id, {});
+      expect(await stored(tool.id)).toBe('{"source": "none"}');
+    });
   });
 });

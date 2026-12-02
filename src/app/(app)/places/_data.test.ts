@@ -137,3 +137,70 @@ describe("a place's rows carry the minimum in force (default minimum)", () => {
     });
   });
 });
+
+describe("the owner's chosen picture reaches the places pages (amendment 48)", () => {
+  const chosen = {
+    source: "drawing",
+    drawing: {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    },
+  } as const;
+  const choosing = (name: string, locationId: string, pictureChoice: unknown) =>
+    createItem(
+      t.db,
+      {
+        kind: "part",
+        name,
+        pictureChoice: pictureChoice as never,
+        placement: { locationId, quantity: 5 },
+      },
+      actor,
+    );
+
+  it("the box page's link() carries it for a part in a compartment, null when there is none", async () => {
+    const { box, compartments } = await createBox(t.db, {
+      name: "Box 06",
+      rows: 1,
+      cols: 3,
+    });
+    const [a1, b1, c1] = compartments;
+    if (!a1 || !b1 || !c1) throw new Error("no compartments");
+    await choosing("Coupling nut", a1.id, chosen);
+    await choosing("Screw", b1.id, { source: "none" });
+    await choosing("Hex nut", c1.id, null);
+    const view = await loadBoxView(t.db, await getBoxGrid(t.db, box.id));
+    const byName = new Map(view.all.map((i) => [i.name, i.pictureChoice]));
+    expect(byName.get("Coupling nut")).toEqual(chosen);
+    expect(byName.get("Screw")).toEqual({ source: "none" });
+    expect(byName.get("Hex nut")).toBeNull();
+  });
+
+  it("the box page's link() carries it for a part kept in the box itself", async () => {
+    const { box } = await createBox(t.db, { name: "Box 07", rows: 1, cols: 1 });
+    await choosing("Coupling nut", box.id, chosen);
+    const view = await loadBoxView(t.db, await getBoxGrid(t.db, box.id));
+    expect(view.loose.map((i) => i.pictureChoice)).toEqual([chosen]);
+  });
+
+  it("the drawer page's link() carries it for a part in a bin", async () => {
+    const room = await createLocation(t.db, { kind: "room", name: "Garage" });
+    const drawer = await createLocation(t.db, {
+      kind: "drawer",
+      name: "Drawer 2",
+      parentId: room.id,
+    });
+    await addGrid(t.db, drawer.id, 12, 18);
+    const made = await arrangeBins(t.db, drawer.id, [
+      { op: "add", rect: { rowIdx: 0, colIdx: 0, rowSpan: 4, colSpan: 4 } },
+    ]);
+    const bin = made.bins[0];
+    if (!bin) throw new Error("no bin");
+    await choosing("Coupling nut", bin.id, chosen);
+    const view = await loadBinView(t.db, await getBinGrid(t.db, drawer.id));
+    expect(view.all.map((i) => i.pictureChoice)).toEqual([chosen]);
+  });
+});

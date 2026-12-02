@@ -2493,3 +2493,210 @@ describe("the test label follows the roll (design-spec amendment 49)", () => {
     );
   });
 });
+
+describe("Choosing a part's picture is in the documents (design-spec amendment 48)", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+
+  it("has amendment 48 after amendment 47 (and after 46 when it is there), and recipe 7.40 before section 8", () => {
+    expect(spec).toMatch(
+      /^48\. \*\*Choosing a part's picture, and a spec Bindex offers to correct\./m,
+    );
+    const at48 = spec.indexOf("\n48. **Choosing a part's picture");
+    expect(at48).toBeGreaterThan(spec.indexOf("\n47. **A default minimum"));
+    const at46 = spec.indexOf("\n46. **");
+    if (at46 !== -1) expect(at48).toBeGreaterThan(at46);
+    expect(at48).toBeLessThan(spec.indexOf("\n49. **"));
+    const at740 = spec.indexOf("### 7.40 Picture field and Choose picture");
+    expect(at740).toBeGreaterThan(spec.indexOf("### 7.39 "));
+    expect(at740).toBeLessThan(spec.indexOf("## 8. Screen recipes"));
+  });
+
+  it("names the two flows, the suggestion's test and the rule's test, and they exist", () => {
+    for (const file of [
+      "e2e/58-picture-choice.spec.ts",
+      "e2e/58-picture-choice-desktop.spec.ts",
+      "src/lib/picture-choice/suggest.test.ts",
+      "test/picture-rule.test.ts",
+    ]) {
+      expect(spec, file).toContain(file);
+      expect(existsSync(join(root, file)), file).toBe(true);
+    }
+  });
+
+  it("has M36, M37 and D12 in screens.md, in order, with their sample data, and the sentences that M3 and Pictures of parts gain", () => {
+    expect(screens).toMatch(/^### M36 /m);
+    expect(screens).toMatch(/^### M37 /m);
+    expect(screens).toMatch(/^### D12 /m);
+    expect(screens.indexOf("### M36 ")).toBeGreaterThan(
+      screens.indexOf("### M35 "),
+    );
+    expect(screens.indexOf("### M37 ")).toBeGreaterThan(
+      screens.indexOf("### M36 "),
+    );
+    expect(screens.indexOf("### D12 ")).toBeGreaterThan(
+      screens.indexOf("### D11 "),
+    );
+    expect(screens).toContain("### Sample data for the picture screens");
+    const pictures = screens.slice(
+      screens.indexOf("## Pictures of parts"),
+      screens.indexOf("## Categories"),
+    );
+    expect(pictures).toContain("choose a part's picture");
+    expect(pictures).toContain("a tool never shows one. ");
+    expect(screens).toContain(
+      'After Kind, the Picture field (design-spec 7.40): Heat-set insert, M3×5×4, Brass is "Drawn as: heat-set insert, M3, 5 mm across, 4 mm long, brass."',
+    );
+  });
+
+  it("has section 8's rows for M36, M37 and D12, and the icon row's new use", () => {
+    expect(spec).toContain("| Add by hand and Edit item (M36) |");
+    expect(spec).toContain("| Choose picture (M37) |");
+    expect(spec).toContain("| Edit item (D12) |");
+    expect(spec).toContain(
+      '| chevron-left | `icons/chevron-left.svg` | Back; "All pictures" in Choose picture |',
+    );
+    expect(spec).toContain(
+      "name, spec, material, kind, picture (7.40), category, quantity,",
+    );
+  });
+
+  it("says in the manual exactly what the app says (the words of src/lib/picture-choice/words.ts)", async () => {
+    const words = await import("@/lib/picture-choice/words");
+    const insert = {
+      type: "insert",
+      thread: "M3",
+      length: 4,
+      outerDiameter: 5,
+      material: "brass",
+    } as const;
+    const insertM2 = {
+      ...insert,
+      thread: "M2",
+      length: 3,
+      outerDiameter: 4,
+    } as const;
+    const hexM4 = {
+      type: "nut",
+      thread: "M4",
+      length: null,
+      outerDiameter: null,
+      material: "steel",
+    } as const;
+    const socket = {
+      type: "shcs",
+      thread: "M3",
+      length: 23,
+      outerDiameter: null,
+      material: "steel",
+    } as const;
+    const sentences = [
+      words.NO_PICTURE_YET,
+      words.NO_PICTURE_YET_CAPTION,
+      words.drawnAs(words.describeDrawing(insert)),
+      words.drawnAs(words.describeDrawing(insertM2)),
+      words.BINDEX_DECIDES_CAPTION,
+      words.NO_PICTURE,
+      words.specCaption("insert"),
+      words.METAL_CAPTION,
+      words.NEODYMIUM_CAPTION,
+      words.materialCaption("Nylon"),
+      words.NAME_CAPTION,
+      words.DID_YOU_MEAN,
+      words.specWas("M2×4.3.2"),
+      words.UNDO,
+      words.chosenLine(words.describeDrawing(hexM4)),
+      words.CHOSEN_CAPTION,
+      words.NONE_CHOSEN_LINE,
+      words.wouldDraw(words.describeDrawing(socket)),
+      words.WOULD_NOT_DRAW,
+      words.CHOOSE_PICTURE,
+      words.SHOW_NO_PICTURE,
+      words.LET_BINDEX_DECIDE,
+      words.sheetDescription("Heat-Insert Nut", "insert"),
+      words.numberError(2, 25),
+      words.PREVIEW_INVALID,
+      words.ALL_PICTURES,
+      words.USE_THIS_PICTURE,
+    ];
+    const recipe = spec.slice(
+      spec.indexOf("### 7.40 Picture field and Choose picture"),
+      spec.indexOf("## 8. Screen recipes"),
+    );
+    for (const sentence of sentences) {
+      expect(recipe + screens + spec, sentence).toContain(sentence);
+    }
+    // Every state of recipe 7.40 that quotes the field's words quotes them as the app does.
+    expect(recipe).toContain(
+      `"${words.NO_PICTURE}" / "${words.specCaption("insert")}"`,
+    );
+    expect(recipe).toContain(
+      `"${words.chosenLine(words.describeDrawing(hexM4))}" / "${words.CHOSEN_CAPTION}"`,
+    );
+    expect(recipe).toContain(
+      `"${words.NONE_CHOSEN_LINE}" / "${words.wouldDraw(words.describeDrawing(socket))}"`,
+    );
+    expect(recipe).toContain(
+      `"${words.NONE_CHOSEN_LINE}" / "${words.WOULD_NOT_DRAW}"`,
+    );
+    // The eight group headings and the fourteen pictures' names are the ones the sheet shows.
+    for (const group of words.TYPE_GROUPS) {
+      expect(screens, group.heading).toContain(group.heading);
+    }
+  });
+
+  it("states the rule in docs/architecture.md, docs/migrations.md, docs/api.md, docs/mcp.md and SECURITY.md", () => {
+    const architecture = read("docs/architecture.md");
+    expect(architecture).toContain(
+      "### What an item shows: its chosen picture, or the decision",
+    );
+    expect(architecture).toContain("`itemDrawing`");
+    expect(architecture).toContain("picture-choice/");
+    expect(read("docs/migrations.md")).toContain(
+      "`items.picture_choice` (0008)",
+    );
+    expect(read("docs/api.md")).toContain("`pictureChoice`");
+    expect(read("docs/mcp.md")).toContain("`none-chosen`");
+    expect(read("SECURITY.md")).toContain("chosen picture");
+  });
+
+  it("has the paragraph 'Choosing a picture.' in the README's Pictures of parts, and the pinned sentences still there", () => {
+    const readme = read("README.md");
+    const section = readme.slice(
+      readme.indexOf("## Pictures of parts"),
+      readme.indexOf("## Labels and the printer"),
+    );
+    expect(section).toContain("**Choosing a picture.**");
+    expect(section).toContain("A part Bindex cannot recognise gets no picture");
+    expect(section).toContain("**Let Bindex decide**");
+    expect(readme).toContain("add-phone.png");
+  });
+
+  it("has the board picture-choice.html, named in the file table and drawn from the app (no script, no address)", () => {
+    expect(existsSync(join(root, "design/boards/picture-choice.html"))).toBe(
+      true,
+    );
+    expect(spec).toContain("`boards/picture-choice.html`");
+    const board = read("design/boards/picture-choice.html");
+    expect(board).not.toMatch(/<script|onclick=|127\.0\.0\.1|localhost/);
+    expect(board.length).toBeLessThan(1_000_000);
+    for (const text of [
+      "Did you mean:",
+      "Choose picture",
+      "Show no picture",
+      "Let Bindex decide",
+      "Nearest to the name: Heat-set insert.",
+      "Enter a number from 2 to 25.",
+    ]) {
+      expect(board, text).toContain(text);
+    }
+  });
+
+  it("changes no label and no part of the engine (the files stay as they were)", async () => {
+    const { PICTURE_VERSION } = await import("@/lib/part-picture");
+    expect(PICTURE_VERSION).toBe(2);
+    expect(
+      existsSync(join(root, "src/server/printing/label-pin.test.ts")),
+    ).toBe(true);
+  });
+});

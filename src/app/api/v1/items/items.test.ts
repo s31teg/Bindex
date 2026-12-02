@@ -516,3 +516,174 @@ describe("supplier links", () => {
     expect(missing.status).toBe(404);
   });
 });
+
+describe("a chosen picture", () => {
+  const drawing = {
+    type: "insert",
+    thread: "M2",
+    length: 3,
+    outerDiameter: 4,
+    material: "brass",
+  };
+  const patch = (id: string, body: Record<string, unknown>) =>
+    api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      params: { idOrCode: id },
+      body,
+    });
+
+  it("is null in a created item, in the list and in a read of one", async () => {
+    const item = await createItem({
+      kind: "part",
+      name: "Hex nut",
+      spec: "M4",
+    });
+    expect(item.pictureChoice).toBeNull();
+    const list = await api.call(collection.GET, { path: "/items" });
+    expect(
+      list.body.items.map(
+        (row: { pictureChoice: unknown }) => row.pictureChoice,
+      ),
+    ).toEqual([null]);
+    const read = await api.call(one.GET, {
+      path: "/x",
+      params: { idOrCode: item.id },
+    });
+    expect(read.body.pictureChoice).toBeNull();
+  });
+
+  it("is created with a drawing and answered in 201", async () => {
+    const item = await createItem({
+      kind: "part",
+      name: "Heat-set insert",
+      spec: "M2×4×3",
+      pictureChoice: { source: "drawing", drawing },
+    });
+    expect(item.pictureChoice).toEqual({ source: "drawing", drawing });
+    const list = await api.call(collection.GET, { path: "/items" });
+    expect(list.body.items[0].pictureChoice).toEqual({
+      source: "drawing",
+      drawing,
+    });
+  });
+
+  it("is created with a choice of none", async () => {
+    const item = await createItem({
+      kind: "part",
+      name: "Hex nut",
+      pictureChoice: { source: "none" },
+    });
+    expect(item.pictureChoice).toEqual({ source: "none" });
+  });
+
+  it("refuses a dowel of 7, naming the field and giving the picture route's message", async () => {
+    const answer = await api.call(collection.POST, {
+      method: "POST",
+      path: "/items",
+      body: {
+        kind: "part",
+        name: "Dowel pin",
+        pictureChoice: {
+          source: "drawing",
+          drawing: {
+            type: "dowel",
+            thread: null,
+            length: 16,
+            outerDiameter: 7,
+            material: "steel",
+          },
+        },
+      },
+    });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error.details.issues[0]).toMatchObject({
+      path: "pictureChoice.drawing.outerDiameter",
+      message:
+        "The diameter of a dowel pin must be one of 2, 2.5, 3, 4, 5, 6, 8, 10.",
+    });
+  });
+
+  it("refuses a length that is not on the grid, and says the nearest", async () => {
+    const answer = await api.call(collection.POST, {
+      method: "POST",
+      path: "/items",
+      body: {
+        kind: "part",
+        name: "Heat-set insert",
+        pictureChoice: {
+          source: "drawing",
+          drawing: { ...drawing, length: 3.2 },
+        },
+      },
+    });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error.details.issues[0]).toMatchObject({
+      path: "pictureChoice.drawing.length",
+      message:
+        "3.2 is not a length Bindex draws for this picture; the nearest it draws is 3.",
+    });
+  });
+
+  it("refuses text and an unknown source", async () => {
+    for (const pictureChoice of ["none", { source: "library" }]) {
+      const answer = await api.call(collection.POST, {
+        method: "POST",
+        path: "/items",
+        body: { kind: "part", name: "Hex nut", pictureChoice },
+      });
+      expect(answer.status).toBe(400);
+    }
+  });
+
+  it("refuses a tool with a chosen picture", async () => {
+    const answer = await api.call(collection.POST, {
+      method: "POST",
+      path: "/items",
+      body: { kind: "tool", name: "Pliers", pictureChoice: { source: "none" } },
+    });
+    expect(answer.status).toBe(400);
+    expect(answer.body.error.details).toMatchObject({ field: "pictureChoice" });
+    const part = await createItem({ kind: "part", name: "Hex nut" });
+    const patched = await patch(part.id, {
+      kind: "tool",
+      pictureChoice: { source: "none" },
+    });
+    expect(patched.status).toBe(400);
+  });
+
+  it("PATCH sets, clears and leaves a choice", async () => {
+    const item = await createItem({ kind: "part", name: "Heat-set insert" });
+    const set = await patch(item.id, {
+      pictureChoice: { source: "drawing", drawing },
+    });
+    expect(set.status).toBe(200);
+    expect(set.body.pictureChoice).toEqual({ source: "drawing", drawing });
+    const renamed = await patch(item.id, { notes: "x" });
+    expect(renamed.body.pictureChoice).toEqual({ source: "drawing", drawing });
+    const cleared = await patch(item.id, { pictureChoice: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.pictureChoice).toBeNull();
+    const bad = await patch(item.id, {
+      pictureChoice: {
+        source: "drawing",
+        drawing: { ...drawing, outerDiameter: 50 },
+      },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.issues[0].path).toBe(
+      "pictureChoice.drawing.outerDiameter",
+    );
+  });
+
+  it("PATCH making a part a tool clears its choice", async () => {
+    const item = await createItem({
+      kind: "part",
+      name: "Heat-set insert",
+      pictureChoice: { source: "drawing", drawing },
+    });
+    const patched = await patch(item.id, { kind: "tool" });
+    expect(patched.status).toBe(200);
+    expect(patched.body).toMatchObject({ kind: "tool", pictureChoice: null });
+  });
+});

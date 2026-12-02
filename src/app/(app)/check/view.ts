@@ -57,6 +57,7 @@ export async function loadCheckView(
       commitQty: line.commitQty,
       photoSrc: photoOf.get(line.itemId) ?? null,
       itemMaterial: summaryOf.get(line.itemId)?.material ?? null,
+      itemPictureChoice: summaryOf.get(line.itemId)?.pictureChoice ?? null,
       itemKind: summaryOf.get(line.itemId)?.kind,
     })),
   );

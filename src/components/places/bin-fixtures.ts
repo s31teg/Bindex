@@ -8,6 +8,7 @@ export const tool = (name: string): CompartmentItem => ({
   name,
   spec: null,
   material: null,
+  pictureChoice: null,
   qty: 1,
   minQty: null,
   minQtyInForce: null,

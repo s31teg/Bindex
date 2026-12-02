@@ -1,6 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import { ITEM_KINDS } from "@/lib/domain";
+import { decodeFormPicture } from "@/lib/picture-choice/field";
+import { PICTURE_REFUSED } from "@/lib/picture-choice/words";
 import { formatSpec } from "@/lib/spec";
 import type { ActionContext } from "@/server/actions";
 import { isAppError, NotFoundError, ValidationError } from "@/server/errors";
@@ -92,6 +94,22 @@ export const itemFormSchema = z
     packQty: whole(1),
     /** A new item only: the barcode of the packet Put away did not know. */
     barcode: text(200),
+    /**
+     * The picture the owner chose: undefined when it was not touched (a new
+     * item stores none, an edit leaves what is stored), null for "Bindex
+     * decides", or a choice the picture route would answer.
+     */
+    picture: z
+      .string()
+      .trim()
+      .transform((text, ctx) => {
+        const decoded = decodeFormPicture(text);
+        if (!decoded.ok) {
+          ctx.addIssue({ code: "custom", message: PICTURE_REFUSED });
+          return z.NEVER;
+        }
+        return decoded.value;
+      }),
   })
   .superRefine((data, ctx) => {
     const issue = (path: string, message: string) =>
@@ -129,7 +147,7 @@ function storeLink(data: ItemFormData) {
   };
 }
 
-/** Fields shared by creating and editing; a tool has no minimum and no bag. */
+/** Fields shared by creating and editing; a tool has no minimum, no bag and no chosen picture. */
 function itemFields(data: ItemFormData) {
   const part = data.kind === "part";
   return {
@@ -141,6 +159,7 @@ function itemFields(data: ItemFormData) {
     notes: data.notes,
     minQty: part ? data.minQty : null,
     labelQty: part && data.bagged ? data.labelQty : null,
+    pictureChoice: part ? data.picture : null,
   };
 }
 

@@ -196,6 +196,7 @@ function Group({
 function PartRow({ part, selected }: { part: Part; selected?: boolean }) {
   return (
     <InventoryRow
+      pictureChoice={null}
       href={`#${part.id}`}
       kind="part"
       name={part.name}
@@ -340,6 +341,7 @@ function toolIn(name: string): BinData["items"] {
       name,
       spec: null,
       material: null,
+      pictureChoice: null,
       qty: 1,
       minQty: null,
       minQtyInForce: null,
@@ -539,6 +541,7 @@ export function PhoneComposites() {
           <PartRow part={PARTS[2]} />
           <PartRow part={PARTS[3]} />
           <InventoryRow
+            pictureChoice={null}
             href="#hex-driver"
             kind="tool"
             name="2.5 mm hex driver"
@@ -555,6 +558,7 @@ export function PhoneComposites() {
         <RowList label="Selected row">
           <PartRow part={PARTS[0]} selected />
           <InventoryRow
+            pictureChoice={null}
             href="#bearing"
             kind="part"
             name="Ball bearing"
@@ -580,6 +584,7 @@ export function PhoneComposites() {
             <RowList className="rounded-none border-0">
               {TOOLS.map((tool) => (
                 <InventoryRow
+                  pictureChoice={null}
                   key={tool}
                   href={`#${tool}`}
                   kind="tool"
@@ -662,6 +667,7 @@ export function PhoneComposites() {
         className="flex flex-col gap-4"
       >
         <ScanResultStatic
+          pictureChoice={null}
           name="Heat-set insert"
           spec="M3×5×4"
           photo={{ src: null }}
@@ -671,6 +677,7 @@ export function PhoneComposites() {
           openHref="#open-insert"
         />
         <ScanResultStatic
+          pictureChoice={null}
           name="Socket cap screw"
           spec="M3×23"
           photo={{ src: null }}
@@ -681,6 +688,7 @@ export function PhoneComposites() {
           reorderHref="#reorder-socket"
         />
         <ScanResultStatic
+          pictureChoice={null}
           name="Button head screw"
           spec="M3×12"
           photo={{ src: null }}

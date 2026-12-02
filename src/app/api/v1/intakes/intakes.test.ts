@@ -151,6 +151,57 @@ describe("POST, GET and PATCH /intakes", () => {
     expect(range.status).toBe(400);
   });
 
+  it("keeps a chosen picture with the draft, and refuses one Bindex cannot draw", async () => {
+    const draft = await create();
+    expect(draft.draft.pictureChoice).toBeNull();
+    const choice = {
+      source: "drawing",
+      drawing: {
+        type: "insert",
+        thread: "M2",
+        length: 3,
+        outerDiameter: 4,
+        material: "brass",
+      },
+    };
+    const set = await api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      ...id(draft.id),
+      body: { pictureChoice: choice },
+    });
+    expect(set.status).toBe(200);
+    expect(set.body.draft.pictureChoice).toEqual(choice);
+    const read = await api.call(one.GET, {
+      path: "/x",
+      ...id(draft.id),
+      as: "read",
+    });
+    expect(read.body.draft.pictureChoice).toEqual(choice);
+    const bad = await api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      ...id(draft.id),
+      body: {
+        pictureChoice: {
+          source: "drawing",
+          drawing: { ...choice.drawing, length: 3.2 },
+        },
+      },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.issues[0].path).toBe(
+      "pictureChoice.drawing.length",
+    );
+    const cleared = await api.call(one.PATCH, {
+      method: "PATCH",
+      path: "/x",
+      ...id(draft.id),
+      body: { pictureChoice: null },
+    });
+    expect(cleared.body.draft.pictureChoice).toBeNull();
+  });
+
   it("answers 404 for an unknown or malformed id and lists open drafts", async () => {
     expect(
       (

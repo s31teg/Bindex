@@ -208,6 +208,7 @@ export function OverlayDemos() {
         open={scan !== null}
         onClose={() => setScan(null)}
         {...SCAN_DEMOS[scan ?? "ok"]}
+        pictureChoice={null}
         photo={{ src: null }}
         openHref="#open-item"
         onReorder={() => setScan(null)}

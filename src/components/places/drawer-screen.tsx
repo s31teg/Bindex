@@ -202,6 +202,7 @@ function InTheBins({
                     spec={item.spec}
                     material={item.material}
                     kind={item.kind}
+                    pictureChoice={item.pictureChoice}
                     slot={LIST_PICTURE}
                     className="max-[359px]:hidden"
                     fallback={
@@ -574,6 +575,7 @@ export function DrawerScreen({
                     spec={item.spec}
                     material={item.material}
                     kind={item.kind}
+                    pictureChoice={item.pictureChoice}
                     slot={LIST_PICTURE}
                     fallback={
                       <span className="box-border flex size-11 flex-none items-center justify-center rounded-md border border-wall text-ink">

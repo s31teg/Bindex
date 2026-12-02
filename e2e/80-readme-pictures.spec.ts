@@ -112,7 +112,9 @@ const HEIGHT = {
   itemLabelPhone: 844,
   boxPhone: 1085,
   scanPhone: 844,
-  addPhone: 940,
+  // 940 before the Picture field (design-spec amendment 48) and its 156 px and
+  // the 16 px gap below it: the frame still ends where it ended, after Category.
+  addPhone: 940 + 156 + 16,
   checkPhone: 880,
   cabinetPhone: 824,
   categoryPhone: 844,
@@ -1346,7 +1348,8 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
           );
           await addPage.waitForTimeout(2500);
           await addPage.evaluate(() => window.scrollTo(0, 0));
-          await settle(addPage);
+          // The Picture field's one picture (Bindex draws the insert it types).
+          await settle(addPage, 1);
           await save("add-phone.png", await shoot(addPage), {
             width: 780,
             height: HEIGHT.addPhone * 2,

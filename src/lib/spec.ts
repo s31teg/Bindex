@@ -48,6 +48,26 @@ export function formatSpec(spec: string): string {
 }
 
 /**
+ * One line of text for a name or a spec: control characters (newline, tab,
+ * BEL, ...) become spaces; bidirectional overrides and zero-width spaces are
+ * dropped; runs of whitespace collapse. Joiners used by real scripts stay.
+ */
+const HIDDEN_FORMAT_CHARS =
+  /[\u200B\u200E\u200F\u2060\uFEFF\u061C\u202A-\u202E\u2066-\u2069]/gu;
+export function cleanLine(value: string): string {
+  return value
+    .replace(/\p{Cc}/gu, " ")
+    .replace(HIDDEN_FORMAT_CHARS, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The spec as the items service stores it: what a live picture must read. */
+export function specAsStored(text: string): string {
+  return formatSpec(cleanLine(text));
+}
+
+/**
  * `normaliseSpec` with space, hyphen and slash all ignored, so a bearing typed
  * "608 2rs", "608-2RS" or "608/2RS" gives one key. Used on both sides of a
  * search comparison, never stored (the stored key is bindex_spec_norm()).

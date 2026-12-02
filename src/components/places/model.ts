@@ -13,6 +13,7 @@ import {
   spanName,
   spansOverlap,
 } from "@/lib/grid";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import type { StockState } from "@/lib/stock-state";
 
 /** The kinds a person can add from the "Add place" form. */
@@ -178,6 +179,8 @@ export type CompartmentItem = {
   spec: string | null;
   /** With the name, spec and kind, decides whether the part has a picture. Left out: none is looked for beyond what the name says. */
   material?: string | null;
+  /** The owner's chosen picture, or null: Bindex decides. Always given, so a screen cannot forget it. */
+  pictureChoice: PictureChoice | null;
   qty: number;
   /** The item's own minimum. */
   minQty: number | null;
@@ -249,7 +252,11 @@ export function toMapCompartments(
               name: first.name,
               // A picture of the part, only when the cell holds that one part.
               ...(only
-                ? { material: only.material ?? null, kind: only.kind }
+                ? {
+                    material: only.material ?? null,
+                    kind: only.kind,
+                    pictureChoice: only.pictureChoice,
+                  }
                 : {}),
             },
             itemCount: c.items.length,

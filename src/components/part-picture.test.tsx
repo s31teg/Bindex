@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { PictureChoice } from "@/lib/picture-choice/choice";
 import {
   anyPartPicture,
+  DrawingPicture,
+  hasPartPicture,
   PartPicture,
   PictureRoom,
   partPictureFor,
@@ -15,6 +18,7 @@ describe("PartPicture", () => {
   it("renders a <picture> with a dark source, srcset for 1x, 2x and 3x and an empty alt", () => {
     const html = render(
       <PartPicture
+        pictureChoice={null}
         name="Socket Head Cap Screw"
         spec="M3×8"
         material="Black Oxide"
@@ -39,6 +43,7 @@ describe("PartPicture", () => {
   it("takes eager loading when asked, and a shown size smaller than the file's", () => {
     const html = render(
       <PartPicture
+        pictureChoice={null}
         name="Hex Nut"
         spec="M3"
         slot={{ width: 44, height: 24 }}
@@ -62,21 +67,37 @@ describe("PartPicture", () => {
       ["Hex Nut", "M7"],
       ["Hex Nut", null],
     ] as const) {
-      expect(render(<PartPicture name={name} spec={spec} slot={slot} />)).toBe(
-        "",
-      );
+      expect(
+        render(
+          <PartPicture
+            pictureChoice={null}
+            name={name}
+            spec={spec}
+            slot={slot}
+          />,
+        ),
+      ).toBe("");
     }
   });
 
   it("renders nothing for a tool, whatever its name", () => {
     expect(
-      render(<PartPicture name="Hex Nut" spec="M3" kind="tool" slot={slot} />),
+      render(
+        <PartPicture
+          pictureChoice={null}
+          name="Hex Nut"
+          spec="M3"
+          kind="tool"
+          slot={slot}
+        />,
+      ),
     ).toBe("");
   });
 
   it("shows the fallback, and only the fallback, when there is no picture", () => {
     const html = render(
       <PartPicture
+        pictureChoice={null}
         name="Compression Spring"
         slot={slot}
         fallback={<span data-fallback>photo</span>}
@@ -85,6 +106,7 @@ describe("PartPicture", () => {
     expect(html).toBe('<span data-fallback="true">photo</span>');
     const drawn = render(
       <PartPicture
+        pictureChoice={null}
         name="Hex Nut"
         spec="M3"
         slot={slot}
@@ -99,6 +121,7 @@ describe("PartPicture, the newer types", () => {
   it("renders a picture for Round Magnet 10×3 Neodymium N52, with no thread in its address", () => {
     const html = render(
       <PartPicture
+        pictureChoice={null}
         name="Round Magnet"
         spec="10×3 mm"
         material="Neodymium N52"
@@ -143,7 +166,13 @@ describe("PartPicture, the newer types", () => {
       ],
     ] as const) {
       const html = render(
-        <PartPicture name={name} spec={spec} material={material} slot={slot} />,
+        <PartPicture
+          pictureChoice={null}
+          name={name}
+          spec={spec}
+          material={material}
+          slot={slot}
+        />,
       );
       expect(html, name).toContain(want);
     }
@@ -152,12 +181,18 @@ describe("PartPicture, the newer types", () => {
   it("draws Self Tapping Screw BT3×8 as a button head and Self Locking Nut M3 as a nylon-insert nut", () => {
     expect(
       render(
-        <PartPicture name="Self Tapping Screw" spec="BT3×8" slot={slot} />,
+        <PartPicture
+          pictureChoice={null}
+          name="Self Tapping Screw"
+          spec="BT3×8"
+          slot={slot}
+        />,
       ),
     ).toContain("type=btbhcs&amp;length=8&amp;od=3&amp;material=steel");
     expect(
       render(
         <PartPicture
+          pictureChoice={null}
           name="Self Locking Nut"
           spec="M3"
           material="Carbon Steel"
@@ -170,12 +205,22 @@ describe("PartPicture, the newer types", () => {
   it("renders nothing for a self-tapping screw whose name speaks of a cap but not which head, or for a self-locking nut that says it is all metal", () => {
     expect(
       render(
-        <PartPicture name="Cap Self Tapping Screw" spec="BT3×8" slot={slot} />,
+        <PartPicture
+          pictureChoice={null}
+          name="Cap Self Tapping Screw"
+          spec="BT3×8"
+          slot={slot}
+        />,
       ),
     ).toBe("");
     expect(
       render(
-        <PartPicture name="Metal Self Locking Nut" spec="M3" slot={slot} />,
+        <PartPicture
+          pictureChoice={null}
+          name="Metal Self Locking Nut"
+          spec="M3"
+          slot={slot}
+        />,
       ),
     ).toBe("");
   });
@@ -183,10 +228,15 @@ describe("PartPicture, the newer types", () => {
 
 describe("partPictureFor", () => {
   it("gives the drawing and the addresses, or null", () => {
-    const found = partPictureFor({ name: "Flat Washer", spec: "M5" }, slot);
+    const found = partPictureFor(
+      { name: "Flat Washer", spec: "M5", pictureChoice: null },
+      slot,
+    );
     expect(found?.drawing).toMatchObject({ type: "washer", thread: "M5" });
     expect(found?.set.light.src).toContain("type=washer&thread=M5");
-    expect(partPictureFor({ name: "Tape" }, slot)).toBeNull();
+    expect(
+      partPictureFor({ name: "Tape", pictureChoice: null }, slot),
+    ).toBeNull();
   });
 });
 
@@ -195,12 +245,14 @@ const drawnPart = {
   spec: "M3×5×4",
   material: "Brass",
   kind: "part" as const,
+  pictureChoice: null,
 };
 const plainPart = {
   name: "Compression spring",
   spec: "8×20",
   material: null,
   kind: "part" as const,
+  pictureChoice: null,
 };
 const toolPart = { ...drawnPart, kind: "tool" as const };
 
@@ -235,5 +287,194 @@ describe("PictureRoom", () => {
     expect(
       renderToStaticMarkup(<PictureRoom className="max-[359px]:hidden" />),
     ).toContain("max-[359px]:hidden");
+  });
+});
+
+const chosenNut: PictureChoice = {
+  source: "drawing",
+  drawing: {
+    type: "nut",
+    thread: "M4",
+    length: null,
+    outerDiameter: null,
+    material: "steel",
+  },
+};
+const chosenNone: PictureChoice = { source: "none" };
+
+describe("a chosen picture (amendment 48)", () => {
+  it("draws the chosen drawing for a name Bindex does not read, at that drawing's address", () => {
+    const html = render(
+      <PartPicture
+        name="Coupling nut"
+        spec="M4"
+        kind="part"
+        pictureChoice={chosenNut}
+        slot={slot}
+      />,
+    );
+    expect(html).toMatch(/^<picture/);
+    expect(html).toContain("type=nut&amp;thread=M4");
+    expect(html).toContain('alt=""');
+    // Nothing marks it as chosen.
+    expect(html).not.toMatch(/chosen/i);
+  });
+
+  it("looks like Bindex's own picture of the same drawing", () => {
+    const own = render(
+      <PartPicture
+        name="Hex nut"
+        spec="M4"
+        kind="part"
+        pictureChoice={null}
+        slot={slot}
+      />,
+    );
+    const chosen = render(
+      <PartPicture
+        name="Coupling nut"
+        spec="M4"
+        kind="part"
+        pictureChoice={chosenNut}
+        slot={slot}
+      />,
+    );
+    expect(chosen).toBe(own);
+  });
+
+  it("renders the fallback for a chosen none, even on a part Bindex would draw", () => {
+    const html = render(
+      <PartPicture
+        name="Hex Nut"
+        spec="M3"
+        kind="part"
+        pictureChoice={chosenNone}
+        slot={slot}
+        fallback={<span data-fallback>photo</span>}
+      />,
+    );
+    expect(html).toBe('<span data-fallback="true">photo</span>');
+    expect(
+      render(
+        <PartPicture
+          name="Hex Nut"
+          spec="M3"
+          kind="part"
+          pictureChoice={chosenNone}
+          slot={slot}
+        />,
+      ),
+    ).toBe("");
+  });
+
+  it("renders nothing for a tool with a chosen drawing", () => {
+    expect(
+      render(
+        <PartPicture
+          name="Hex Nut"
+          spec="M4"
+          kind="tool"
+          pictureChoice={chosenNut}
+          slot={slot}
+        />,
+      ),
+    ).toBe("");
+  });
+
+  it("partPictureFor and hasPartPicture follow the choice", () => {
+    const coupling = {
+      name: "Coupling nut",
+      spec: "M4",
+      kind: "part" as const,
+    };
+    expect(
+      partPictureFor({ ...coupling, pictureChoice: null }, slot),
+    ).toBeNull();
+    expect(
+      partPictureFor({ ...coupling, pictureChoice: chosenNut }, slot)?.set.light
+        .src,
+    ).toContain("type=nut&thread=M4");
+    expect(hasPartPicture({ ...coupling, pictureChoice: chosenNut })).toBe(
+      true,
+    );
+    expect(hasPartPicture({ ...coupling, pictureChoice: chosenNone })).toBe(
+      false,
+    );
+    expect(
+      hasPartPicture({
+        name: "Hex nut",
+        spec: "M3",
+        kind: "part",
+        pictureChoice: chosenNone,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("anyPartPicture with a choice", () => {
+  const coupling = {
+    name: "Coupling nut",
+    spec: "M4",
+    material: null,
+    kind: "part" as const,
+  };
+  const hexNut = {
+    name: "Hex nut",
+    spec: "M3",
+    material: null,
+    kind: "part" as const,
+  };
+
+  it("is true for a list whose only picture is a chosen one", () => {
+    expect(
+      anyPartPicture([
+        { ...coupling, pictureChoice: chosenNut },
+        { ...plainPart, pictureChoice: null },
+      ]),
+    ).toBe(true);
+  });
+
+  it("is false for a list whose only drawable part chose none", () => {
+    expect(
+      anyPartPicture([
+        { ...hexNut, pictureChoice: chosenNone },
+        { ...plainPart, pictureChoice: null },
+      ]),
+    ).toBe(false);
+  });
+});
+
+describe("DrawingPicture", () => {
+  it("renders the drawing it is given and decides nothing", () => {
+    const html = render(
+      <DrawingPicture
+        drawing={{
+          type: "nut",
+          thread: "M5",
+          length: null,
+          outerDiameter: null,
+          material: "black",
+        }}
+        slot={slot}
+      />,
+    );
+    expect(html).toMatch(/^<picture/);
+    expect(html).toContain("type=nut&amp;thread=M5&amp;material=black");
+    expect(html).toContain('alt=""');
+  });
+
+  it("takes a shown size and loading, as PartPicture does", () => {
+    const html = render(
+      <DrawingPicture
+        drawing={
+          chosenNut.source === "drawing" ? chosenNut.drawing : (null as never)
+        }
+        slot={{ width: 120, height: 120 }}
+        shownAs={{ width: 100, height: 100 }}
+        loading="eager"
+      />,
+    );
+    expect(html).toContain('width="100"');
+    expect(html).toContain('loading="eager"');
   });
 });
