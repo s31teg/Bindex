@@ -42,6 +42,7 @@ import {
   addSheetTitle,
   afterDialogClose,
   barShown,
+  focusAfterClose,
   nextPlaceActions,
   PLACE_ACTIONS_START,
   type PlaceActionsEvent,
@@ -113,6 +114,54 @@ export function PlaceActionsProvider({
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("touchstart", touched, true);
     };
+  }, []);
+  // The Add sheet and the sheets it hands over to give focus back, when they close, to the element that was focused when
+  // they opened (the shell does it). The page behind can change while one is open: it is drawn again and the sheet's
+  // dialog is mounted anew (the shell then remembers the body), or the opener is replaced, or it is no longer drawn
+  // (the window grew across 1024 px). Focus then falls to the body. So when such a dialog has closed and focus is lost,
+  // it goes to the opener if it is still there and drawn and otherwise to the "Add here" in view (`focusAfterClose`).
+  // A close event does not bubble: a capture listener sees it first, and the one it adds to the dialog runs after the
+  // shell's own (added when the dialog mounted) and after the hand-over to the next sheet.
+  const sheetOpen = state.add || state.sheet !== null;
+  const armed = useRef(false);
+  useEffect(() => {
+    if (sheetOpen) armed.current = true;
+  }, [sheetOpen]);
+  useEffect(() => {
+    const settle = () => {
+      // Lost: on the body, or on an element that is not drawn (the closed dialog's own title, until the browser moves focus on).
+      const focused = document.activeElement;
+      if (
+        focused &&
+        focused !== document.body &&
+        focused.getClientRects().length > 0
+      ) {
+        return;
+      }
+      const drawn = (element: HTMLElement) => ({
+        element,
+        visible: element.getClientRects().length > 0,
+      });
+      const target = focusAfterClose({
+        opener: opener.current ? drawn(opener.current) : null,
+        addHere: [
+          ...document.querySelectorAll<HTMLElement>("[data-add-here]"),
+        ].map(drawn),
+      });
+      if (!target) return;
+      opener.current = target;
+      target.focus();
+    };
+    const closed = (event: Event) => {
+      const dialog = event.target;
+      // A dialog that is open again is the shell tearing one down for a remount: not a close.
+      if (!armed.current || !(dialog instanceof HTMLDialogElement)) return;
+      if (dialog.open) return;
+      armed.current = false;
+      dialog.addEventListener("close", settle, { once: true });
+    };
+    window.addEventListener("close", closed, true);
+    return () => window.removeEventListener("close", closed, true);
   }, []);
   // The router keeps a page it has left, and with it this state (Activity); a sheet that was open when a link in it
   // was followed must not open again by itself when Back shows the page. The cleanup runs when the page is hidden

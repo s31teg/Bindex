@@ -2769,6 +2769,15 @@ describe("one Add here on a place's page (design-spec amendment 50)", () => {
     expect(m27).toContain("one that holds bags lists them as any box does");
   });
 
+  it("says that closing the sheet returns focus to the Add here on the page at that moment, even after a redraw", () => {
+    expect(spec).toContain(
+      "Closing the Add sheet, or a sheet it opened, puts focus on the Add here that is on the page at that moment",
+    );
+    expect(spec).toContain(
+      "when the page behind was drawn again or the window crossed 1024 px while the sheet was open",
+    );
+  });
+
   it("says that a press is a touch by the pointerdown that began it (WebKit says mouse on the click)", () => {
     expect(amendment).toContain(
       "What makes a press a touch is the pointerdown (or touchstart) that began it, not the click",

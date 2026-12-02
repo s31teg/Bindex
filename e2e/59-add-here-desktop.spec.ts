@@ -1,7 +1,13 @@
 import type { Locator, Page } from "@playwright/test";
 import { createBox, createPlace, tag } from "./support/data";
+import {
+  holdNext,
+  installFlightHold,
+  releaseAll,
+  waitUntilHeld,
+} from "./support/flight-hold";
 import { type App, expect, test } from "./support/test";
-import { addHere } from "./support/ui";
+import { addHere, toast } from "./support/ui";
 
 /**
  * Flow 59 on a desktop (1440 x 900, and 1024 and 1280 px where a test says):
@@ -261,6 +267,147 @@ test("the Add sheet is a centred dialog, and Place inside hands over as on a pho
   await expect(inside).toBeHidden();
   await expect(headerButton(page)).toBeFocused();
 });
+
+/** The names of the rows of the sheet, in order: each row's noun, read through its aria-labelledby. */
+async function rowNouns(sheet: Locator): Promise<string[]> {
+  return sheet.locator("li > :is(a, button)").evaluateAll((els) =>
+    els.map((el) => {
+      const id = el.getAttribute("aria-labelledby") ?? "";
+      return (document.getElementById(id)?.textContent ?? "").trim();
+    }),
+  );
+}
+
+/**
+ * The desktop's twin of the phone's tests of a page that is drawn again while
+ * the Add sheet is open (59-add-here.spec.ts). A grid is added to a shelf and
+ * the page's redraw is held back after the answer of the press, for as long as
+ * the test says and not for as long as the machine takes. "Add here" is opened
+ * before the page behind has changed; the redraw then lands with the sheet
+ * open, the header's button is drawn again as a new element, and closing the
+ * sheet gives focus to the button that is in the header now.
+ */
+async function shelfWithRedrawHeld(app: App, page: Page): Promise<Place> {
+  await installFlightHold(page);
+  const made = await arrange(app);
+  const { shelf } = made;
+  await visit(app, shelf);
+  await addHere(page, "Grid");
+  const gridSheet = sheetOf(page, `Add a grid to ${shelf.name}`);
+  await expect(titleOf(gridSheet)).toBeFocused();
+  await gridSheet.getByLabel("Units across").fill("9");
+  await gridSheet.getByLabel("Units front to back").fill("6");
+  await holdNext(page, {
+    request: "action",
+    cuts: [{ pattern: "(^|\\n)1:", at: "end" }],
+  });
+  await gridSheet
+    .getByRole("button", { name: "Add grid", exact: true })
+    .click();
+  await waitUntilHeld(page);
+  await expect(toast(page, `grid to ${shelf.name}.`)).toBeVisible();
+  await expect(gridSheet).toBeHidden();
+  return shelf;
+}
+
+/** Lets the held redraw through; resolves when the open sheet's rows follow the page (a grid is there, so no Grid row). */
+async function redrawLands(page: Page, sheet: Locator) {
+  await releaseAll(page);
+  await expect
+    .poll(() => rowNouns(sheet))
+    .toEqual(["Part", "Tool", "Place inside"]);
+}
+
+for (const closer of ["Escape", "Close"] as const) {
+  test(`Add here opened before the page was redrawn: ${closer} gives focus to the header's Add here as it is now`, async ({
+    app,
+    page,
+  }) => {
+    await shelfWithRedrawHeld(app, page);
+    try {
+      await expect(headerButton(page)).toBeFocused();
+      const before = await headerButton(page).elementHandle();
+      if (!before) throw new Error("no header button");
+      const sheet = await addHere(page);
+      const dialog = await sheet.elementHandle();
+      if (!dialog) throw new Error("no sheet");
+      expect(await rowNouns(sheet)).toContain("Grid");
+      await redrawLands(page, sheet);
+      const replaced = !(await before.evaluate((el) => el.isConnected));
+      test.info().annotations.push({
+        type: "header button is a new element after the redraw",
+        description: String(replaced),
+      });
+      test.info().annotations.push({
+        type: "the sheet's dialog is a new element after the redraw",
+        description: String(!(await dialog.evaluate((el) => el.isConnected))),
+      });
+      if (closer === "Escape") await page.keyboard.press("Escape");
+      else await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toBeHidden();
+      await expect(headerButton(page)).toBeFocused();
+    } finally {
+      await releaseAll(page);
+    }
+  });
+}
+
+test("a sheet opened from the Add sheet after the redraw gives focus back to the header's Add here as it is now", async ({
+  app,
+  page,
+}) => {
+  const shelf = await shelfWithRedrawHeld(app, page);
+  try {
+    const sheet = await addHere(page);
+    await redrawLands(page, sheet);
+    await sheet
+      .getByRole("button", { name: "Place inside", exact: true })
+      .click();
+    await expect(sheet).toBeHidden();
+    const inside = sheetOf(page, `Add place inside ${shelf.name}`);
+    await expect(inside).toBeVisible();
+    await expect(titleOf(inside)).toBeFocused();
+    await inside.getByRole("button", { name: "Cancel" }).click();
+    await expect(inside).toBeHidden();
+    await expect(headerButton(page)).toBeFocused();
+  } finally {
+    await releaseAll(page);
+  }
+});
+
+/**
+ * A window that grows across 1024 px while the sheet is open (a tablet turned
+ * on its side): the bar's button that opened the sheet is still in the document
+ * but no longer drawn, and cannot take focus. Closing the sheet gives focus to
+ * the header's button, which is what the page shows now.
+ */
+for (const closer of ["Escape", "Close"] as const) {
+  test(`the window grows across 1024 px while the Add sheet is open: ${closer} gives focus to the header's Add here`, async ({
+    app,
+    page,
+  }) => {
+    const made = await arrange(app);
+    await page.setViewportSize({ width: 820, height: 900 });
+    await visit(app, made.shelf);
+    const bar = page.locator("[data-bar]").getByRole("button", {
+      name: "Add here",
+      exact: true,
+    });
+    const sheet = await addHere(page);
+    await expect(bar).toBeVisible();
+    const opener = await bar.elementHandle();
+    if (!opener) throw new Error("no bar button");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(bar).toBeHidden();
+    await expect(sheet).toBeVisible();
+    // The opener is still in the document; it is not drawn.
+    expect(await opener.evaluate((el) => el.isConnected)).toBe(true);
+    if (closer === "Escape") await page.keyboard.press("Escape");
+    else await sheet.getByRole("button", { name: "Close" }).click();
+    await expect(sheet).toBeHidden();
+    await expect(headerButton(page)).toBeFocused();
+  });
+}
 
 test("the row reads in full words where it has room", async ({ app, page }) => {
   const made = await arrange(app);

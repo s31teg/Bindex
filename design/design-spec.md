@@ -2855,6 +2855,7 @@ The one button that adds to a place, and the sheet it opens (M38, D13, amendment
 - Captions appear only when both groups have rows; with one group the list is named "Items" or "Places" for a screen reader.
 - The bar is not drawn while the Edit panel is open (the panel's buttons are secondary, so the page then has no primary); the header's button stays.
 - A row that opens a sheet closes this one, and the next opens when this one's `close` event has fired; focus goes to the next sheet's title, and closing that sheet returns it to Add here. Two sheets are never open together.
+- Closing the Add sheet, or a sheet it opened, puts focus on the Add here that is on the page at that moment: the button that opened it, and when the page behind was drawn again or the window crossed 1024 px while the sheet was open, the bar's or the header's button in view.
 - On an archived place the button keeps its place and cannot act (amendment 43); Close returns focus to it.
 
 **Snippet (light)**

@@ -411,6 +411,34 @@ export function afterDialogClose(
   close();
 }
 
+/** What `focusAfterClose` needs to know of an element: whether it is in the document. */
+type Focusable = { isConnected: boolean };
+
+/** An element that may take focus, and whether it is drawn now (an element with `display: none` cannot take focus). */
+type Candidate<T> = { element: T; visible: boolean };
+
+/**
+ * Where focus goes when the Add sheet closes, or a sheet it handed over to
+ * closes back to it. The shell gives focus back to the element that was
+ * focused when the dialog opened. The page behind a sheet can change while it
+ * is open: it is drawn again (a grid was added, a place changed) and the button
+ * that opened the sheet is then a new element, the old one having left the
+ * document; or the window is resized across 1024 px and the opener is no longer
+ * drawn. Focus then falls to the page's body. The rule is: the opener, if it is
+ * still in the document and drawn; otherwise the "Add here" that is in view now
+ * (the bar's below 1024 px, the header's from it); otherwise null, and focus is
+ * left to the shell. `addHere` lists every "Add here" control of the page.
+ */
+export function focusAfterClose<T extends Focusable>(input: {
+  opener: Candidate<T> | null;
+  addHere: readonly Candidate<T>[];
+}): T | null {
+  const usable = (candidate: Candidate<T>) =>
+    candidate.visible && candidate.element.isConnected;
+  if (input.opener && usable(input.opener)) return input.opener.element;
+  return input.addHere.find(usable)?.element ?? null;
+}
+
 /** The state the page keeps: whether the Add sheet is open, which sub-sheet is open, whether the Edit panel is open. */
 export type PlaceActionsState = {
   add: boolean;

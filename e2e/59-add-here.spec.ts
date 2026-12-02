@@ -8,6 +8,12 @@ import {
   tag,
 } from "./support/data";
 import { putLooseList } from "./support/drawn";
+import {
+  holdNext,
+  installFlightHold,
+  releaseAll,
+  waitUntilHeld,
+} from "./support/flight-hold";
 import { type App, expect, test } from "./support/test";
 import { addHere, startsWith, toast } from "./support/ui";
 
@@ -295,6 +301,119 @@ test("a shelf: one primary, its sheet says what fits, and each row goes where it
   await page.keyboard.press("Escape");
   await expect(after).toBeHidden();
   await expect(barButton(page)).toBeFocused();
+});
+
+/**
+ * A shelf whose grid has been added while the page's own redraw is still on its
+ * way: the answer of the "Add grid" press has reached the page (the sheet is
+ * closed and the toast is up) and the new page behind it is held back, for as
+ * long as the test says and not for as long as the machine takes. It is the
+ * window a slow phone opens; nothing here depends on speed. The page still
+ * shows the shelf as it was (a Grid row among its rows), and the bar's button
+ * in it is the one that was drawn before the grid was added.
+ */
+async function shelfWithRedrawHeld(app: App, page: Page) {
+  const id = tag();
+  await installFlightHold(page);
+  await signedIn(app);
+  const room = await createPlace(app.api, { kind: "room", name: `Room ${id}` });
+  const shelf = await createPlace(app.api, {
+    kind: "shelf",
+    name: `Wall rack ${id}`,
+    parentId: room.id,
+  });
+  await visit(app, shelf);
+  await addHere(page, "Grid");
+  const gridSheet = sheetOf(page, `Add a grid to ${shelf.name}`);
+  await expect(titleOf(gridSheet)).toBeFocused();
+  await gridSheet.getByLabel("Units across").fill("9");
+  await gridSheet.getByLabel("Units front to back").fill("6");
+  // The answer's first row is the result (the toast and the closed sheet); the rest, the page's new data, is held.
+  await holdNext(page, {
+    request: "action",
+    cuts: [{ pattern: "(^|\\n)1:", at: "end" }],
+  });
+  await gridSheet
+    .getByRole("button", { name: "Add grid", exact: true })
+    .click();
+  await waitUntilHeld(page);
+  await expect(toast(page, `grid to ${shelf.name}.`)).toBeVisible();
+  await expect(gridSheet).toBeHidden();
+  return shelf;
+}
+
+/** Lets the held redraw through; resolves when the open sheet's rows follow the page (a grid is there, so no Grid row). */
+async function redrawLands(page: Page, sheet: Locator) {
+  await releaseAll(page);
+  await expect
+    .poll(() => rowNouns(sheet))
+    .toEqual(["Part", "Tool", "Place inside"]);
+}
+
+/**
+ * Add here is pressed while the page behind has not changed yet. The redraw
+ * then lands with the sheet open, and the page's tree changes with the grid:
+ * the bar's button is drawn again, as a new element, and the one the sheet
+ * remembers as its opener has left the document. Closing the sheet gives focus
+ * to the Add here that is on the page now, by Escape and by Close alike.
+ */
+for (const closer of ["Escape", "Close"] as const) {
+  test(`Add here opened before the page was redrawn: ${closer} gives focus to the Add here on the page now`, async ({
+    app,
+    page,
+  }) => {
+    await shelfWithRedrawHeld(app, page);
+    try {
+      await expect(barButton(page)).toBeFocused();
+      const before = await barButton(page).elementHandle();
+      if (!before) throw new Error("no bar button");
+      const sheet = await addHere(page);
+      const dialog = await sheet.elementHandle();
+      if (!dialog) throw new Error("no sheet");
+      // The page behind has not changed: the sheet still offers a Grid.
+      expect(await rowNouns(sheet)).toContain("Grid");
+      await redrawLands(page, sheet);
+      const replaced = !(await before.evaluate((el) => el.isConnected));
+      test.info().annotations.push({
+        type: "bar button is a new element after the redraw",
+        description: String(replaced),
+      });
+      test.info().annotations.push({
+        type: "the sheet's dialog is a new element after the redraw",
+        description: String(!(await dialog.evaluate((el) => el.isConnected))),
+      });
+      if (closer === "Escape") await page.keyboard.press("Escape");
+      else await sheet.getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toBeHidden();
+      await expect(barButton(page)).toBeFocused();
+      await expect(primaries(page)).toHaveCount(1);
+    } finally {
+      await releaseAll(page);
+    }
+  });
+}
+
+test("a sheet opened from the Add sheet after the redraw gives focus back to the Add here on the page now", async ({
+  app,
+  page,
+}) => {
+  const shelf = await shelfWithRedrawHeld(app, page);
+  try {
+    const sheet = await addHere(page);
+    await redrawLands(page, sheet);
+    await sheet
+      .getByRole("button", { name: "Place inside", exact: true })
+      .click();
+    await expect(sheet).toBeHidden();
+    const inside = sheetOf(page, `Add place inside ${shelf.name}`);
+    await expect(inside).toBeVisible();
+    await expect(titleOf(inside)).toBeFocused();
+    await inside.getByRole("button", { name: "Cancel" }).click();
+    await expect(inside).toBeHidden();
+    await expect(barButton(page)).toBeFocused();
+  } finally {
+    await releaseAll(page);
+  }
 });
 
 /** One kind of place: where to find its page and what it offers. */

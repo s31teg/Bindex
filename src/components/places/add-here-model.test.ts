@@ -22,6 +22,7 @@ import {
   BLOCKED_LABEL,
   barShown,
   checkStartHref,
+  focusAfterClose,
   nextPlaceActions,
   openArchivedLabel,
   PLACE_ACTIONS_START,
@@ -636,6 +637,98 @@ describe("handing over from the Add sheet to the next", () => {
     ]);
     dialog.dispatchEvent(new Event("close"));
     expect(order.filter((step) => step === "next sheet opens")).toHaveLength(1);
+  });
+});
+
+describe("where focus goes when the Add sheet, or a sheet it handed over to, closes", () => {
+  /** An element of the page: whether it is in the document and whether it is drawn. */
+  const el = (name: string, isConnected = true, visible = true) => ({
+    element: { name, isConnected },
+    visible,
+  });
+
+  it("is the opener while it is in the document and drawn, even with another Add here in view", () => {
+    const opener = el("bar button");
+    expect(
+      focusAfterClose({
+        opener,
+        addHere: [opener, el("header button")],
+      }),
+    ).toBe(opener.element);
+    // A card's button that opened the sheet (a blocked place) is the opener as well.
+    const card = el("Put something here");
+    expect(
+      focusAfterClose({ opener: card, addHere: [el("header button")] }),
+    ).toBe(card.element);
+  });
+
+  it("is the Add here in view when the opener has left the document (the page was drawn again)", () => {
+    const bar = el("new bar button");
+    // Below 1024 px the header's button is not drawn, and from 1024 px the bar's is not.
+    expect(
+      focusAfterClose({
+        opener: el("old bar button", false),
+        addHere: [bar, el("new header button", true, false)],
+      }),
+    ).toBe(bar.element);
+    const header = el("new header button");
+    expect(
+      focusAfterClose({
+        opener: el("old header button", false),
+        addHere: [el("new bar button", true, false), header],
+      }),
+    ).toBe(header.element);
+  });
+
+  it("is the Add here in view when the opener is in the document but no longer drawn (the window was resized across 1024 px)", () => {
+    const header = el("header button");
+    expect(
+      focusAfterClose({
+        opener: el("bar button", true, false),
+        addHere: [el("bar button", true, false), header],
+      }),
+    ).toBe(header.element);
+  });
+
+  it("is the Add here in view where a card's button opened the sheet and is gone", () => {
+    const bar = el("bar button");
+    expect(
+      focusAfterClose({
+        opener: el("Put something here", false),
+        addHere: [bar],
+      }),
+    ).toBe(bar.element);
+  });
+
+  it("skips an Add here that has left the document", () => {
+    const header = el("header button");
+    expect(
+      focusAfterClose({
+        opener: el("old bar button", false),
+        addHere: [el("a button that left", false), header],
+      }),
+    ).toBe(header.element);
+  });
+
+  it("is an Add here in view when nothing was remembered as the opener", () => {
+    const bar = el("bar button");
+    expect(focusAfterClose({ opener: null, addHere: [bar] })).toBe(bar.element);
+  });
+
+  it("is nothing when the opener is gone and no Add here is in view: focus is left to the shell", () => {
+    const gone = el("old bar button", false);
+    expect(
+      focusAfterClose({
+        opener: gone,
+        addHere: [el("hidden button", true, false)],
+      }),
+    ).toBeNull();
+    expect(focusAfterClose({ opener: gone, addHere: [] })).toBeNull();
+    expect(focusAfterClose({ opener: null, addHere: [] })).toBeNull();
+    // In the document but not drawn, and nothing else: nothing to focus either.
+    expect(
+      focusAfterClose({ opener: el("bar button", true, false), addHere: [] }),
+    ).toBeNull();
   });
 });
 
