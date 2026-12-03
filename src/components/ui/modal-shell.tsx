@@ -1,11 +1,30 @@
 "use client";
 
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { cx } from "./cx";
 import { IconButton } from "./icon-button";
 import { footerRoom, isUnderFooter } from "./modal-footer";
-import { createModalController, isBackdropClick } from "./modal-logic";
+import {
+  createLeaveWatch,
+  createModalController,
+  isBackdropClick,
+} from "./modal-logic";
+import {
+  currentOpener,
+  listenForPresses,
+  releaseContainerFocus,
+} from "./opener";
+
+// Safari does not focus a button that is pressed: remember presses, so a sheet has an opener to return focus to.
+listenForPresses();
 
 /*
  * What shows beside a sticky footer. The footer is as wide as the column of
@@ -61,6 +80,12 @@ export type ModalShellProps = {
   stickyFooter?: boolean;
   /** Close when the scrim is clicked. Defaults to true. */
   dismissOnBackdrop?: boolean;
+  /**
+   * By default a sheet that is open when its page is left (a link in it, the
+   * browser's back) tells its owner to close, so it is not open when the page
+   * is shown again. Put away is designed to stay open and be drawn again.
+   */
+  keepWhenLeft?: boolean;
   className?: string;
 };
 
@@ -81,6 +106,7 @@ export function ModalShell({
   variant,
   dismissOnBackdrop = true,
   stickyFooter = false,
+  keepWhenLeft = false,
   className,
 }: ModalShellProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -95,12 +121,30 @@ export function ModalShell({
       .join(" ") || undefined;
   const sheet = variant === "sheet";
   const [controller] = useState(createModalController);
+  const [leave] = useState(createLeaveWatch);
+  const latest = useRef({ open, keepWhenLeft, onClose });
+  latest.current = { open, keepWhenLeft, onClose };
+
+  // The page that holds this sheet was left (Activity hid it): tell the owner to close it. A dialog that has left the
+  // document instead was drawn again with its page, not left: the owner keeps it open.
+  useLayoutEffect(
+    () =>
+      leave.mount(() => {
+        const dialog = ref.current;
+        return {
+          ...latest.current,
+          attached: () => dialog === null || dialog.isConnected,
+        };
+      }),
+    [leave],
+  );
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     controller.sync(dialog, open, {
-      activeElement: () => document.activeElement as HTMLElement | null,
+      activeElement: currentOpener,
+      settleFocus: releaseContainerFocus,
       focusTitle: () => titleRef.current?.focus(),
     });
   }, [open, controller]);

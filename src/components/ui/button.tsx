@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentPropsWithoutRef, MouseEvent } from "react";
 import { cx } from "./cx";
 import { Icon } from "./icon";
-import { Pressable } from "./pressable";
+import { type LinkNavigation, Pressable } from "./pressable";
 
 export type ButtonVariant =
   | "primary"
@@ -47,10 +47,8 @@ type ButtonOwnProps = {
 
 export type ButtonProps = ButtonOwnProps &
   (
-    | ({ href: string; disabled?: boolean } & Omit<
-        ComponentPropsWithoutRef<"a">,
-        "href"
-      >)
+    | ({ href: string; disabled?: boolean } & LinkNavigation &
+        Omit<ComponentPropsWithoutRef<"a">, "href">)
     | ({ href?: undefined } & ComponentPropsWithoutRef<"button">)
   );
 

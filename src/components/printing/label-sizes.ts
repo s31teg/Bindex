@@ -1,4 +1,5 @@
 import { type LabelSize, sizeWords } from "@/lib/labels/sizes";
+import { withFrom } from "@/lib/navigation/from";
 
 /** The sizes in the order the buttons, the previews and the browser row have them. */
 export const SIZES_IN_ORDER: readonly LabelSize[] = ["35x15", "50x40"];
@@ -36,16 +37,18 @@ export function mergeWarnings(
 
 /**
  * The address of Print in browser. With one size it is exactly what it always
- * was; with two it names the size.
+ * was; with two it names the size. `from` is the page the block is drawn on,
+ * when that is not the label's own page: the print page's Back returns there.
  */
 export function browserHref(
   kind: "item" | "place",
   code: string,
   copies: number,
   size: LabelSize | null,
+  from?: string | null,
 ): string {
   const base = `/labels/print?${kind}=${encodeURIComponent(code)}&copies=${copies}`;
-  return size === null ? base : `${base}&size=${size}`;
+  return withFrom(size === null ? base : `${base}&size=${size}`, from);
 }
 
 /**

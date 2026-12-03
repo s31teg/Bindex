@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import type { ComponentPropsWithoutRef } from "react";
 import { cx } from "./cx";
 import { Icon } from "./icon";
-import { Pressable } from "./pressable";
+import { type LinkNavigation, Pressable } from "./pressable";
 
 type IconButtonOwnProps = {
   icon: LucideIcon;
@@ -14,10 +14,8 @@ type IconButtonOwnProps = {
 
 export type IconButtonProps = IconButtonOwnProps &
   (
-    | ({ href: string; disabled?: boolean } & Omit<
-        ComponentPropsWithoutRef<"a">,
-        "href" | "aria-label"
-      >)
+    | ({ href: string; disabled?: boolean } & LinkNavigation &
+        Omit<ComponentPropsWithoutRef<"a">, "href" | "aria-label">)
     | ({ href?: undefined } & Omit<
         ComponentPropsWithoutRef<"button">,
         "aria-label"

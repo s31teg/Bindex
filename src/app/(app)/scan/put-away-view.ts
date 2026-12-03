@@ -7,6 +7,7 @@ import type {
   PutPlace,
 } from "@/components/scan/types";
 import { formatLooseDate } from "@/lib/loose";
+import { withFrom } from "@/lib/navigation/from";
 import type { Database } from "@/server/db/types";
 import { ValidationError } from "@/server/errors";
 import { itemLabelHistory } from "@/server/printing/item-labels";
@@ -84,7 +85,11 @@ async function labelOf(
     ...common,
     print: {
       kind: "browser",
-      href: `/labels/print?item=${encodeURIComponent(detail.code ?? itemId)}&size=35x15`,
+      // Opened from the scanner: the print page's Back comes back to /scan, with the sheet drawn again.
+      href: withFrom(
+        `/labels/print?item=${encodeURIComponent(detail.code ?? itemId)}&size=35x15`,
+        "/scan",
+      ),
     },
   };
 }

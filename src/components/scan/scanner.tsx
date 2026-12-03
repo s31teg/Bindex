@@ -701,6 +701,7 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
         return;
       }
       const { movementId } = done.data;
+      let undoing = false;
       setResult({ kind: "item", item: done.data.item });
       setStatus({
         kind: "ok",
@@ -709,6 +710,10 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
             ? `Removed ${-amount}. ${done.data.item.quantity} left.`
             : `Added ${amount}. ${done.data.item.quantity} left.`,
         undo: async () => {
+          // One press: a second while this one is under way (a double tap) is not sent, or its answer
+          // ("already undone") would replace the green note of the first.
+          if (undoing) return;
+          undoing = true;
           try {
             const undone = await undoFromScan({ movementId, itemId: item.id });
             if (undone.ok) {
@@ -725,6 +730,8 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
               kind: "error",
               message: "Could not undo. Check the connection.",
             });
+          } finally {
+            undoing = false;
           }
         },
       });

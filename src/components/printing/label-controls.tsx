@@ -110,6 +110,8 @@ export type LabelControlsProps = Partial<LabelSizesProps> & {
   rollActions?: RollActions;
   /** Delay before a typed bag quantity is saved. */
   saveDelayMs?: number;
+  /** The page the block is drawn on, when it is not the label's own page: Print in browser's Back returns there. */
+  from?: string | null;
 };
 
 /**
@@ -144,6 +146,7 @@ export function LabelControls({
   large = null,
   roll = null,
   afterPrint = "close",
+  from = null,
 }: LabelControlsProps) {
   const [copies, setCopies] = useState(Math.max(1, defaultCopies));
   const [bagOn, setBagOn] = useState(bag?.on ?? false);
@@ -179,7 +182,7 @@ export function LabelControls({
   // With no printer, nothing says which roll is in: the 35 × 15 mm label leads.
   const primarySize: LabelSize = roll?.primary ?? "35x15";
   const hrefFor = (size: LabelSize | null) =>
-    browserHref(kind, code, copies, size);
+    browserHref(kind, code, copies, size, from);
   const browserHrefOne = hrefFor(null);
 
   const inBar = primary && barLead !== undefined;

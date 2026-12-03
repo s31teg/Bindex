@@ -34,7 +34,7 @@ test("places: room, shelf, box with merged cells, cabinet with a drawer", async 
   await choosePlace(sheet, {
     label: "Inside",
     search: room,
-    result: `Room ${room}`,
+    result: room,
   });
   await sheet.getByRole("button", { name: "Add place" }).click();
   await expect(toast(page, `Added ${shelf}.`)).toBeVisible();
@@ -46,7 +46,7 @@ test("places: room, shelf, box with merged cells, cabinet with a drawer", async 
   await choosePlace(sheet, {
     label: "Inside",
     search: shelf,
-    result: `Shelf ${shelf}`,
+    result: shelf,
   });
   await sheet.getByRole("spinbutton", { name: "Columns" }).fill("6");
   await sheet.getByRole("spinbutton", { name: "Rows" }).fill("4");
@@ -95,7 +95,7 @@ test("places: room, shelf, box with merged cells, cabinet with a drawer", async 
   await choosePlace(sheet, {
     label: "Inside",
     search: room,
-    result: `Room ${room}`,
+    result: room,
   });
   await sheet.getByRole("button", { name: "Add place" }).click();
   await expect(toast(page, `Added ${cabinet}.`)).toBeVisible();
@@ -107,7 +107,7 @@ test("places: room, shelf, box with merged cells, cabinet with a drawer", async 
   await choosePlace(sheet, {
     label: "Inside",
     search: cabinet,
-    result: `Cabinet ${cabinet}`,
+    result: cabinet,
   });
   await sheet.getByRole("button", { name: "Add place" }).click();
   await expect(toast(page, `Added ${drawer}.`)).toBeVisible();
@@ -116,20 +116,18 @@ test("places: room, shelf, box with merged cells, cabinet with a drawer", async 
   await app.visit("/places");
   const tree = page.getByRole("navigation", { name: "Places" });
   await expect(
-    tree.getByRole("link", { name: new RegExp(`^Room ${room}`) }),
+    tree.getByRole("link", { name: new RegExp(`^${room}`) }),
   ).toBeVisible();
   await expect(
-    tree.getByRole("link", { name: new RegExp(`^Shelf ${shelf}`) }),
+    tree.getByRole("link", { name: new RegExp(`^${shelf}`) }),
   ).toBeVisible();
   await expect(
     tree.getByRole("link", { name: new RegExp(`^Organiser box ${box}`) }),
   ).toBeVisible();
   await expect(
-    tree.getByRole("link", { name: new RegExp(`^Cabinet ${cabinet}`) }),
+    tree.getByRole("link", { name: new RegExp(`^${cabinet}`) }),
   ).toBeVisible();
-  await tree
-    .getByRole("link", { name: new RegExp(`^Drawer ${drawer}`) })
-    .click();
+  await tree.getByRole("link", { name: new RegExp(`^${drawer}`) }).click();
   await expect(
     page.getByRole("heading", { name: drawer, level: 1 }),
   ).toBeVisible();

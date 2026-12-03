@@ -4,14 +4,7 @@ import { Info, Merge, Printer } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  type ReactNode,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { CompartmentMap } from "@/components/compartment-map";
 import { CompartmentMapKey } from "@/components/compartment-map-key";
 import {
@@ -35,6 +28,7 @@ import type { PlaceOption } from "@/lib/place-options";
 import { isDefaultMinimum } from "@/lib/stock-state";
 import { AddHereSheet, usePlaceEditing } from "./add-here";
 import { type ArchivedPlace, addHerePage } from "./add-here-model";
+import { useAddressChoice } from "./address-choice";
 import { CheckAction } from "./check-action";
 import { ItemLine } from "./item-line";
 import { LooseContentsCard } from "./loose-contents-card";
@@ -243,11 +237,11 @@ export function BoxScreen({
     () => findCompartment(compartments, initialCell)?.id ?? null,
   );
 
-  // A new address (a scanned compartment label, a link) selects its cell.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the address changes, not when stock changes under it
-  useEffect(() => {
-    setSelectedId(findCompartment(compartments, initialCell)?.id ?? null);
-  }, [initialCell]);
+  // The compartment chosen is the one the address names (see useAddressChoice): a tap writes it there, so
+  // Back shows the one chosen last, and a scanned label or a link shows its own.
+  useAddressChoice("cell", initialCell, (named) =>
+    setSelectedId(findCompartment(compartments, named)?.id ?? null),
+  );
 
   const mapCells = useMemo(
     () => toMapCompartments(compartments),

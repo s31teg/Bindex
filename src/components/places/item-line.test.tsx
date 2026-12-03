@@ -55,6 +55,30 @@ describe("unitOf", () => {
   });
 });
 
+describe("ItemLine's Open link", () => {
+  /** The words a screen reader hears for a link: its text, the sr-only included, tags dropped. */
+  const heard = (html: string) =>
+    html
+      .replace(/<[^>]+>/g, "")
+      .replace(/&amp;/g, "&")
+      .replace(/\s+/g, " ");
+  const link = (html: string) =>
+    /<a [^>]*href="\/i\/[^"]*"[^>]*>[\s\S]*?<\/a>/.exec(html)?.[0] ?? "";
+
+  it("says which item it opens: 'Open Heat-set insert M3×5×4', the visible word still 'Open'", () => {
+    const anchor = link(render(part));
+    expect(anchor).toContain('href="/i/7K2Q9X"');
+    expect(anchor).toContain(
+      'Open<span class="sr-only"> Heat-set insert M3×5×4</span>',
+    );
+    expect(heard(anchor).trim()).toBe("Open Heat-set insert M3×5×4");
+  });
+
+  it("an item with no spec is named without a trailing space", () => {
+    expect(heard(link(render(tool))).trim()).toBe("Open Calipers");
+  });
+});
+
 describe("ItemLine quantity", () => {
   it("shows a tool's count with no unit, as a tool's count is shown everywhere else", () => {
     const html = render(tool);

@@ -51,6 +51,12 @@ export function readForm(formData: FormData): FormValues {
 /** What a failed save hands back: where to show each message, and what was typed. */
 export type ItemFormState =
   | { status: "idle" }
+  /**
+   * The item is saved and the form has nothing to show: the form goes back to
+   * the page Cancel names (it was posted `after=back`), once for this result.
+   * Without a script the action redirects instead and this is never seen.
+   */
+  | { status: "saved" }
   | {
       status: "error";
       /** A message for the whole form, when it belongs to no field. */

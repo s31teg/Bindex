@@ -1,8 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { archivedWords } from "@/lib/archived-words";
 import type { Database } from "@/server/db/types";
 import { createApiFixtures } from "@/server/http/test-harness";
 import { createItem } from "@/server/services/items";
-import { createBox, createLocation } from "@/server/services/locations";
+import {
+  archiveLocation,
+  createBox,
+  createLocation,
+} from "@/server/services/locations";
 import { resetData, setupTestDb } from "../../../../../test/helpers/db";
 import { makeUser } from "../../../../../test/helpers/factories";
 import * as abandon from "./[id]/abandon/route";
@@ -77,6 +82,41 @@ describe("POST /stock-checks", () => {
     expect(second.status).toBe(409);
     expect(second.body.error.code).toBe("conflict");
     expect(second.body.error.details.checkId).toBe(first.body.id);
+  });
+
+  it("answers 409 for an archived place, and for a place inside one, with the reason and the place", async () => {
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Old shelf",
+    });
+    const inside = await createLocation(t.db, {
+      kind: "box",
+      name: "Inside box",
+      parentId: shelf.id,
+    });
+    await archiveLocation(t.db, inside.id);
+    await archiveLocation(t.db, shelf.id);
+    const own = await start(shelf.id);
+    expect(own.status).toBe(409);
+    expect(own.body.error.code).toBe("conflict");
+    expect(own.body.error.message).toBe(archivedWords("Old shelf", "count"));
+    expect(own.body.error.details).toMatchObject({
+      reason: "archived",
+      id: shelf.id,
+    });
+    // The nearest archived place is named: the box, not the shelf above it.
+    const below = await start(inside.id);
+    expect(below.status).toBe(409);
+    expect(below.body.error.details).toMatchObject({
+      reason: "archived",
+      id: inside.id,
+    });
+    // Nothing was started.
+    const all = await api.call(collection.GET, {
+      path: "/stock-checks",
+      as: "read",
+    });
+    expect(all.body.items).toHaveLength(0);
   });
 
   it("answers 404 for an unknown place and 403 for a read token", async () => {

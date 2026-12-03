@@ -435,7 +435,7 @@ describe("the label of the view", () => {
     const { view: v } = await view({ itemId: w.insert.id });
     expect(v.label.print).toEqual({
       kind: "browser",
-      href: `/labels/print?item=${w.insert.code}&size=35x15`,
+      href: `/labels/print?item=${w.insert.code}&size=35x15&from=%2Fscan`,
     });
   });
 

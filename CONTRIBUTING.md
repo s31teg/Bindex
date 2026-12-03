@@ -92,6 +92,27 @@ E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e npm run e2e
 
 **The database is wiped on every run, so its name must end in `_e2e`.** The suite refuses any other name. Specs are in `e2e/`, the phone project runs at an iPhone-sized 390 x 844 screen and the desktop project at 1440 x 900. A failure keeps a trace and a screenshot in `test-results/` and an HTML report in `playwright-report/`.
 
+### The WebKit run of the Back specs
+
+Back is meant to agree with the browser's back, and an iPhone's browser is WebKit, so the Back specs (flow 62) can also be run in Playwright's WebKit build. `playwright.webkit.config.ts` runs `e2e/01-first-run.spec.ts` (it makes the account, as it does in the whole suite) and every `e2e/62-back*.spec.ts`. Neither `npm run e2e` nor CI uses it: the suite GitHub runs is Chrome's, unchanged. It needs a WebKit build that Playwright has installed (`npx playwright install webkit`). This project's Playwright may expect a newer build than the one you have, so the configuration starts the build you name:
+
+```sh
+npm run build
+PLAYWRIGHT_WEBKIT_PATH=<the pw_run.sh of the installed WebKit build> \
+E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e \
+npx playwright test -c playwright.webkit.config.ts
+```
+
+`pw_run.sh` is in the build's folder in Playwright's browser cache (`ms-playwright/webkit-<number>/`). Without `PLAYWRIGHT_WEBKIT_PATH` the configuration stops with one sentence. The phone project runs at 390 x 844 with touch, the desktop project at 1440 x 900 for the `desktop` files; `isMobile` stays off because the WebKit runner does not support it. `e2e/62-archived-place.spec.ts` is not part of this run.
+
+Three things to know when you write a Back spec:
+
+- WebKit reports a request that a navigation cut off ("... due to access control checks") as an uncaught page error as well as a console error, and the page catches the failure itself. The WebKit run, and only it, does not count that one message when it follows a navigation the test made. The pattern is `WEBKIT_CUT_OFF` in `test/helpers/webkit-noise.ts`, with the reasons; every other page error still fails the test, and each forgiven message is recorded as an annotation of type `webkit-cut-off` (count them with `--reporter=json`).
+- A real pointer click within half a second of a Back, Cancel, Save or Delete that went back is swallowed on purpose (the restored page is drawn under the finger); a click made with a key never is. A spec that clicks right after one uses `pressUntil` in `e2e/support/back.ts`, which presses again until what the press should do shows, and never a fixed wait.
+- Wait for the Back to be the final, hydrated link before pressing it (`hydratedBack`, `hydratedClose`): a press before then is a plain link, a full page load, which is right but is not what the spec measures.
+
+What Playwright cannot show in either engine: a restore from the browser's back-forward cache, an iPhone's swipe, and iOS itself.
+
 ### The pictures of the README
 
 The pictures in `docs/screenshots` (the screens, the labels and the preview of the insert generator) are made by one spec, `e2e/80-readme-pictures.spec.ts`, from the sample data of `design/screens.md`. It uses the same stack as the suite (the production build, the throw-away database, the fake printer, a clip played as the camera) and writes the files only when asked, so a normal `npm run e2e` never changes one:

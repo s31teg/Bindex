@@ -12,7 +12,10 @@ export const metadata: Metadata = { title: "Settings" };
 export default function Page() {
   return (
     <>
-      <PageHeader title="Settings" back={{ href: "/more", label: "More" }} />
+      <PageHeader
+        title="Settings"
+        back={{ href: "/more", to: "More", desktop: false }}
+      />
       <PageBody>
         {/* The same rows as More: icon, label, chevron, so they read as links. */}
         <SettingsRows className="lg:hidden" />

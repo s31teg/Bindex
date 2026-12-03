@@ -57,6 +57,25 @@ describe("browserHref", () => {
   });
 });
 
+describe("browserHref from", () => {
+  it("names the page the block is drawn on, after the size", () => {
+    expect(browserHref("item", "7K2Q9X", 1, null, "/places/B01X7Q")).toBe(
+      "/labels/print?item=7K2Q9X&copies=1&from=%2Fplaces%2FB01X7Q",
+    );
+    expect(browserHref("item", "7K2Q9X", 2, "50x40", "/scan")).toBe(
+      "/labels/print?item=7K2Q9X&copies=2&size=50x40&from=%2Fscan",
+    );
+  });
+  it("is unchanged for no from, and for one the allow-list refuses", () => {
+    expect(browserHref("item", "7K2Q9X", 1, null, null)).toBe(
+      "/labels/print?item=7K2Q9X&copies=1",
+    );
+    expect(browserHref("item", "7K2Q9X", 1, null, "//evil.example.com")).toBe(
+      "/labels/print?item=7K2Q9X&copies=1",
+    );
+  });
+});
+
 describe("sizeButtonRole", () => {
   it("makes the roll's size the primary, only on a screen that has a primary", () => {
     expect(sizeButtonRole("35x15", "35x15", true)).toBe("primary");

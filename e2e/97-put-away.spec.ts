@@ -20,6 +20,8 @@ import {
   codeField,
   copiesSent,
   escapeSheet,
+  expectGreenNote,
+  expectNotGreen,
   expectStatusInView,
   footerFacts,
   ledgerOf,
@@ -75,7 +77,7 @@ test("a known barcode typed: where it goes, Print sends one label, Add writes on
   // The words of 11.3, in order: the item as one link, found by its barcode, where it goes in large letters.
   await expect(
     sheet.getByRole("link", { name: `Open ${world.insertName}` }),
-  ).toHaveAttribute("href", `/i/${world.insert.code}`);
+  ).toHaveAttribute("href", `/i/${world.insert.code}?from=%2Fscan`);
   await expect(sheet.getByText(`Found by its barcode ${code}`)).toBeVisible();
   await expect(sheet.getByText("Goes in", { exact: true })).toBeVisible();
   // The visual lines are hidden from a screen reader beside one spoken sentence.
@@ -430,13 +432,16 @@ for (const [width, height] of [
       "an empty status line has no height",
     ).toBe(0);
     await endClears("empty status");
-    // (f) With no sentence the footer is exactly as tall as before the status line moved into it: 16 px of room above
-    // and below Add's 52 px, and the 1 px rule above.
+    // (f) With no sentence the footer is exactly as tall as before the status line moved into it: Add, its room
+    // above and below and the 1 px rule, 29 px in all around the button. That is 81 px when Add's words fit one line
+    // (52 px); a long place name wraps them, and the footer then grows by exactly what Add grew.
     const emptyFooter = await footerFacts(sheet);
+    const addHeight = (await add.boundingBox())?.height ?? 0;
+    expect(addHeight, "Add is at least 52 px").toBeGreaterThanOrEqual(52);
     expect(
       emptyFooter.footer?.height ?? 0,
-      "an empty status line leaves the footer as tall as it was (81 px)",
-    ).toBeCloseTo(81, 0);
+      "an empty status line leaves the footer as tall as it was (Add and the 29 px around it: 81 px for one line)",
+    ).toBeCloseTo(addHeight + 29, 0);
 
     // (c) A reader's scan while the sheet is open before Add.
     const other = ean13();
@@ -465,6 +470,12 @@ for (const [width, height] of [
     );
     await expect(putStatus(sheet)).toBeFocused();
     await expectStatusInView(sheet, "after Add", { undo: true });
+    // The note is the green bar: the footer takes it and its 52 px Undo (68 px with its padding).
+    await expectGreenNote(
+      putStatus(sheet),
+      `Added 20 to Box ${world.id} / B2. 152 there now.`,
+      { undo: 52 },
+    );
     await expect(sheet.getByRole("button", { name: "Done" })).toBeInViewport({
       ratio: 1,
     });
@@ -480,6 +491,10 @@ for (const [width, height] of [
       "the row is at least as tall as its Undo",
     ).toBeGreaterThanOrEqual(52);
     expect(
+      said.status?.height ?? 0,
+      "the green note is its 52 px Undo with 8 px above and below it (the footer's rule wins)",
+    ).toBeGreaterThanOrEqual(68);
+    expect(
       (await footerFacts(sheet)).footer?.height ?? 0,
       "a sentence with Undo makes the footer 81 + 8 + its row",
     ).toBeCloseTo(81 + 8 + (said.status?.height ?? 0), 0);
@@ -494,6 +509,9 @@ for (const [width, height] of [
     await expect(unavailable).toHaveAttribute("aria-disabled", "true");
     await unavailable.click({ force: true });
     await expect(putStatus(sheet)).toHaveText("Choose where it goes first.");
+    // A refusal stays an alert in ink: no green, no Check icon.
+    await expect(putStatus(sheet)).toHaveAttribute("role", "alert");
+    await expectNotGreen(putStatus(sheet));
     await expectStatusInView(sheet, "no place, a press of Add");
     await expect(unavailable).toBeInViewport({ ratio: 1 });
     await endClears("no place");
@@ -577,7 +595,18 @@ test("T1: when the footer grows while a place chip has focus (a reader's scan), 
   await settled(sheet);
   const footer = sheet.locator("[data-modal-footer]");
   const quiet = (await footer.boundingBox())?.height ?? 0;
-  expect(quiet, "no sentence yet: the footer is 81 px").toBeCloseTo(81, 0);
+  // Add is 52 px when its words fit one line (the footer is then 81 px); a long place name wraps them.
+  const addHeight =
+    (
+      await sheet
+        .getByRole("button", { name: `Add 20 to Box ${world.id} / B2` })
+        .boundingBox()
+    )?.height ?? 0;
+  expect(addHeight, "Add is at least 52 px").toBeGreaterThanOrEqual(52);
+  expect(
+    quiet,
+    "no sentence yet: the footer is Add and the 29 px around it (81 px for one line)",
+  ).toBeCloseTo(addHeight + 29, 0);
   const chip = sheet
     .getByRole("group", { name: "Where it goes" })
     .getByRole("button", { name: `Box ${world.id} / B2, 132` });
@@ -1379,9 +1408,16 @@ test("the sheet's Undo after Add takes the stock back and gives the sheet back; 
   await sheet
     .getByRole("button", { name: `Add 20 to Box ${world.id} / B2` })
     .click();
-  await expect(putStatus(sheet)).toContainText("152 there now.");
+  await expectGreenNote(
+    putStatus(sheet),
+    `Added 20 to Box ${world.id} / B2. 152 there now.`,
+    { undo: 52 },
+  );
   await putStatus(sheet).getByRole("button", { name: "Undo" }).click();
-  await expect(putStatus(sheet)).toContainText("Undone. 132 in B2 now.");
+  // Undone is something that has just happened too: the green note, with nothing more to take back.
+  await expectGreenNote(putStatus(sheet), "Undone. 132 in B2 now.", {
+    undo: false,
+  });
   await expect(putStatus(sheet)).toBeFocused();
   await expect(
     sheet.getByRole("spinbutton", { name: "How many came in" }),
@@ -1510,7 +1546,7 @@ test("an archived item is found by its label: the sheet says so, offers Open ite
   ).toBeVisible();
   await expect(sheet.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    `/i/${old.code}`,
+    `/i/${old.code}?from=%2Fscan`,
   );
   await expect(sheet.locator('[data-put="add"]')).toHaveCount(0);
   await expect(sheet.getByRole("spinbutton")).toHaveCount(0);

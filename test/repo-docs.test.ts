@@ -10,7 +10,14 @@ import {
   BLOCKED_LABEL,
   SHOW_UNARCHIVE,
 } from "../src/components/places/add-here-model";
+import {
+  addedStatus,
+  rememberedStatus,
+  unpairedStatus,
+} from "../src/components/scan/put-away-model";
+import { archivedWords } from "../src/lib/archived-words";
 import { LOCATION_KINDS } from "../src/lib/domain";
+import { NO_NAVIGATION_WORDS } from "../src/lib/navigation/back";
 import { INSERT_PICTURES, README_PICTURES } from "./helpers/readme-pictures";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -1198,6 +1205,38 @@ describe("installing, backing up and restoring: what Compose and the documents s
       }
     }
     expect(hidden).toEqual([]);
+  });
+
+  it("gives the image's build no TypeScript file of the root that imports a file the build is not given", () => {
+    // The image's build type-checks every TypeScript file it is given. A file
+    // of the root that imports another has to be hidden with it or shown with
+    // it: the WebKit configuration imports the main one, which the image is
+    // not given, and with only that one hidden the image did not build.
+    const ignored = new Set(
+      read(".dockerignore")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(
+          (line) => line && !line.startsWith("#") && !line.startsWith("!"),
+        ),
+    );
+    const shown = readdirSync(root).filter(
+      (name) => /\.(ts|tsx|mts)$/.test(name) && !ignored.has(name),
+    );
+    expect(shown).toContain("next.config.ts");
+    const broken: string[] = [];
+    for (const file of shown) {
+      for (const match of read(file).matchAll(
+        /(?:from|import)\s*\(?\s*["']\.\/([^"'/]+)["']/g,
+      )) {
+        const name = match[1] as string;
+        const hidden = [name, `${name}.ts`, `${name}.tsx`, `${name}.mts`];
+        if (hidden.some((candidate) => ignored.has(candidate))) {
+          broken.push(`${file} imports ./${name}`);
+        }
+      }
+    }
+    expect(broken).toEqual([]);
   });
 
   it("has a Deploying with Portainer section that says what has not been tried", () => {
@@ -2712,7 +2751,11 @@ describe("Choosing a part's picture is in the documents (design-spec amendment 4
 describe("one Add here on a place's page (design-spec amendment 50)", () => {
   const spec = read("design/design-spec.md");
   const screens = read("design/screens.md");
-  const amendment = spec.slice(spec.indexOf("\n50. **"));
+  // Amendment 50 alone: up to the next amendment, so that a sentence of a later one cannot stand in for it.
+  const amendment = spec.slice(
+    spec.indexOf("\n50. **"),
+    spec.indexOf("\n51. **"),
+  );
   // The put-here label is "Something in" and the compartment's name.
   const labels = Object.entries(ADD_ROW_WORDS).map(([key, words]) =>
     key === "put-here" ? `${words.label} B2` : words.label,
@@ -2872,6 +2915,230 @@ describe("one Add here on a place's page (design-spec amendment 50)", () => {
       "</svg>Add a run</a>",
     ]) {
       expect(board, old).not.toContain(old);
+    }
+  });
+});
+
+describe("Back goes back, and a scanner success is a green note (design-spec amendments 51 and 52)", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+  const architecture = read("docs/architecture.md");
+  const contributing = read("CONTRIBUTING.md");
+  const readme = read("README.md");
+  /** Source text that holds a template placeholder, written with `@{` so that the test file has none. */
+  const code = (text: string) => text.replaceAll("@{", "${");
+
+  const amendment = (n: number) => {
+    const start = spec.indexOf(`\n${n}. **`);
+    expect(start, `amendment ${n}`).toBeGreaterThan(-1);
+    const next = spec.indexOf("\n\n", start + 1);
+    return spec.slice(start, next === -1 ? undefined : next);
+  };
+
+  it("has amendments 51 and 52 after amendment 49, and recipe 7.43 after 7.40 and before section 8", () => {
+    expect(spec).toMatch(
+      /^51\. \*\*Back goes back; links say where they go\./m,
+    );
+    expect(spec).toMatch(
+      /^52\. \*\*A success in the scanner's sheets is the green note\./m,
+    );
+    const at51 = spec.indexOf("\n51. **");
+    const at52 = spec.indexOf("\n52. **");
+    expect(at51).toBeGreaterThan(spec.indexOf("\n49. **"));
+    expect(at52).toBeGreaterThan(at51);
+    const at743 = spec.indexOf("### 7.43 Back");
+    expect(at743).toBeGreaterThan(
+      spec.indexOf("### 7.40 Picture field and Choose picture"),
+    );
+    expect(at743).toBeLessThan(spec.indexOf("## 8. Screen recipes"));
+    expect(spec.split("### 7.43 ").length, "recipe 7.43 once").toBe(2);
+  });
+
+  it("names the flow's files and the rules' tests, and they exist, with the WebKit configuration", () => {
+    const text = amendment(51);
+    for (const file of [
+      "e2e/62-back.spec.ts",
+      "e2e/62-back-forms.spec.ts",
+      "e2e/62-back-desktop.spec.ts",
+      "e2e/62-back-foundation.spec.ts",
+      "e2e/62-back-foundation-desktop.spec.ts",
+      "e2e/62-back-focus.spec.ts",
+      "e2e/62-archived-place.spec.ts",
+      "src/lib/navigation/back.test.ts",
+      "src/lib/navigation/from.test.ts",
+      "src/lib/navigation/pages.test.ts",
+      "playwright.webkit.config.ts",
+    ]) {
+      expect(text, file).toContain(
+        file.replace(/^.*\/(?=[^/]+\.test\.ts$)/, ""),
+      );
+      expect(existsSync(join(root, file)), file).toBe(true);
+    }
+    const config = read("playwright.webkit.config.ts");
+    expect(config).toContain("PLAYWRIGHT_WEBKIT_PATH");
+    expect(config).toContain("**/01-first-run.spec.ts");
+    expect(config).toContain("**/62-back*.spec.ts");
+  });
+
+  it("says the quiet line of a browser with no Navigation API as the code does, on More and Account", () => {
+    expect(amendment(51)).toContain(NO_NAVIGATION_WORDS);
+    expect(screens).toContain(NO_NAVIGATION_WORDS);
+    expect(read("src/components/back/no-navigation-note.tsx")).toContain(
+      "NO_NAVIGATION_WORDS",
+    );
+    expect(read("src/app/(app)/more/page.tsx")).toContain("<NoNavigationNote");
+    expect(read("src/app/(app)/settings/account/page.tsx")).toContain(
+      "<NoNavigationNote",
+    );
+    expect(amendment(51)).toContain(
+      "More (under the line with the app's version)",
+    );
+    expect(amendment(51)).toContain("Account (at the end of its content)");
+  });
+
+  it("says the archived sentences and the two tool screens as the code does", () => {
+    const text = amendment(51);
+    expect(text).toContain(archivedWords("<name>", "count"));
+    expect(text).toContain(archivedWords("<name>", "add"));
+    const screen = read("src/components/status/place-tool-screens.tsx");
+    for (const sentence of [
+      "has no compartments to merge or split",
+      "Merge and split are for an organiser box with a grid.",
+      "has no bins to arrange",
+      "Arrange bins is for a drawer, shelf or other place with a Gridfinity grid. Add one on its page.",
+    ]) {
+      expect(screen, sentence).toContain(sentence);
+      expect(text, sentence).toContain(sentence);
+    }
+    const start = read("src/app/(app)/check/start/archived-screen.tsx");
+    expect(start).toContain("Could not start the check");
+    expect(text).toContain("Could not start the check");
+    expect(text).toContain("Back to stock checks");
+    expect(read("docs/api.md")).toContain('"archived"');
+  });
+
+  it("says where Delete ends and what the browser's forward shows, in the words of the not-found screens", () => {
+    const text = amendment(51);
+    expect(text).toContain("Delete ends where Back goes");
+    expect(text).toContain(
+      "the browser's forward shows the deleted item's page as the app's own not-found page",
+    );
+    expect(text).toContain("it never shows the item as if it were still there");
+    expect(text).toContain("under one key");
+    expect(read("src/components/inventory/item-menu.tsx")).toContain(
+      "leaveDeleted(",
+    );
+    expect(architecture).toContain("`leaveDeleted`");
+    const notFound = read("src/components/status/not-found-screens.tsx");
+    expect(notFound).toContain("No item or place has this code");
+    expect(text).toContain("No item or place has this code");
+    expect(read("src/app/(app)/inventory/item-panel.tsx")).toContain(
+      "Nothing has the code",
+    );
+    expect(text).toContain(
+      "Nothing has the code <code>. It may have been deleted.",
+    );
+  });
+
+  it("has the Back rules in the recipes it changes, and the words of the Back as BackLink makes them", () => {
+    expect(spec).toContain(
+      "**A sheet closes when its page is left** (amendment 51)",
+    );
+    expect(spec).toContain("**Close details goes back** (amendment 51)");
+    expect(spec).toContain(
+      "**A success inside a sheet is the green note** (amendment 52, 7.14)",
+    );
+    expect(spec).toContain(
+      "**Back** is the link of recipe 7.43 (amendment 51)",
+    );
+    expect(read("src/components/back/back-link.tsx")).toContain(
+      code("`Back to @{to}`"),
+    );
+    expect(read("src/components/back/back-link.tsx")).toContain("min-h-11");
+    expect(read("src/components/back/back-link.tsx")).toContain("text-accent");
+    expect(architecture).toContain(
+      "**Back.** The app's Back and the browser's back agree.",
+    );
+    for (const name of [
+      "backDistance",
+      "traverseTo",
+      "ScrollKeeper",
+      "keepWhenLeft",
+    ]) {
+      expect(architecture, name).toContain(name);
+    }
+    expect(screens).toContain("- Back: every pushed screen has one Back");
+  });
+
+  it("says every success line of the scanner's sheets as the code says it, and keeps the toasts out", () => {
+    const text = amendment(52);
+    expect(text).toContain(rememberedStatus("5012345678900", true));
+    expect(text).toContain(unpairedStatus("5012345678900"));
+    expect(text).toContain(addedStatus(20, "Box 01 / B2", 152));
+    expect(text).toContain("Undone. 132 in B2 now.");
+    expect(text).toContain(rememberedStatus("5012345678900", false));
+    const put = read("src/components/scan/put-away-sheet.tsx");
+    expect(put).toContain(
+      code(
+        "Undone. @{fresh.data.view.target?.quantity ?? 0} in @{at.name} now.",
+      ),
+    );
+    expect(put).toContain("DoneNote");
+    const scanner = read("src/components/scan/scanner.tsx");
+    for (const line of [
+      code("`Removed @{-amount}. @{done.data.item.quantity} left.`"),
+      code("`Added @{amount}. @{done.data.item.quantity} left.`"),
+      code("`Undone. @{undone.data.item.quantity} left.`"),
+    ]) {
+      expect(scanner, line).toContain(line);
+    }
+    for (const line of [
+      "Removed 5. 4 left.",
+      "Added 1. 5 left.",
+      "Undone. 5 left.",
+    ]) {
+      expect(text, line).toContain(line);
+      expect(screens, line).toContain(line);
+    }
+    expect(read("src/components/scan/scan-sheet.tsx")).toContain("DoneNote");
+    expect(existsSync(join(root, "src/components/scan/done-note.tsx"))).toBe(
+      true,
+    );
+    expect(text).toContain("The scanner's pop-up messages are unchanged");
+    expect(text).toContain("which amendment 35 keeps in ink");
+    expect(screens).toContain(
+      'the green note "Added 20 to Box 01 / B2. 152 there now." with [Undo] inside it',
+    );
+  });
+
+  it("tells a contributor how to run the WebKit run, and the README says what was and was not checked", () => {
+    for (const word of [
+      "playwright.webkit.config.ts",
+      "PLAYWRIGHT_WEBKIT_PATH",
+      "pressUntil",
+      "webkit-cut-off",
+      "WEBKIT_CUT_OFF",
+      "hydratedBack",
+    ]) {
+      expect(contributing, word).toContain(word);
+    }
+    expect(read("test/helpers/webkit-noise.ts")).toContain("WEBKIT_CUT_OFF");
+    expect(read("e2e/support/back.ts")).toContain(
+      "export async function pressUntil",
+    );
+    expect(read("e2e/support/test.ts")).toContain("webkit-cut-off");
+    expect(readme).toContain("Playwright's WebKit build on macOS");
+    expect(readme).toContain("nothing was checked on an iPhone");
+  });
+
+  it("holds no machine path in what it adds", () => {
+    for (const [name, text] of [
+      ["design-spec", amendment(51) + amendment(52)],
+      ["CONTRIBUTING", contributing],
+      ["architecture", architecture],
+      ["README", readme],
+    ] as const) {
+      expect(text, name).not.toMatch(/\/Users\/|\/private\/tmp|\/home\/[a-z]/);
     }
   });
 });

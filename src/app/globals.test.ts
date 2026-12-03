@@ -215,3 +215,27 @@ describe("components set no font size outside the type roles (amendment 41)", ()
     expect(offenders.map((file) => file.slice(root.length + 1))).toEqual([]);
   });
 });
+
+describe("the window's scroll padding", () => {
+  it("is the height of the sticky desktop top bar, from the width that shows the bar", () => {
+    const desktop =
+      /@media \(min-width: 64rem\)\s*{\s*html\s*{([^}]*)}/.exec(css)?.[1] ?? "";
+    expect(desktop.replace(/\s+/g, "")).toBe("scroll-padding-top:4rem;");
+    // The bar is h-16 (4rem) and shows from lg (64rem).
+    const bar = readFileSync(join(root, "src/components/top-bar.tsx"), "utf8");
+    expect(bar).toContain(" h-16 ");
+    const frame = readFileSync(
+      join(root, "src/app/(app)/_components/app-frame.tsx"),
+      "utf8",
+    );
+    expect(frame).toContain("hidden lg:sticky lg:top-0 lg:block");
+  });
+
+  it("is not set below that width, where no bar covers the top", () => {
+    const outside = css.replace(
+      /@media \(min-width: 64rem\)\s*{[\s\S]*?}\s*}/,
+      "",
+    );
+    expect(outside).not.toContain("scroll-padding-top");
+  });
+});

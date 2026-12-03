@@ -63,7 +63,7 @@ test("two labels in the square: nothing is taken by itself, a tap on one marker 
   await expect(sheet).not.toContainText(first.name);
   await expect(sheet.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    "/i/SCANB2",
+    "/i/SCANB2?from=%2Fscan",
   );
 
   await app.check();

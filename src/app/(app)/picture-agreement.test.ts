@@ -201,7 +201,11 @@ describe("every reader carries the choice, so every screen draws the same pictur
   });
 
   it("the box page: loadBoxView, and the map's cells (toMapCompartments)", async () => {
-    const view = await loadBoxView(t.db, await getBoxGrid(t.db, boxId));
+    const view = await loadBoxView(
+      t.db,
+      await getBoxGrid(t.db, boxId),
+      "/places/BOX0001",
+    );
     expectDrawings("loadBoxView", view.all);
     const cells = toMapCompartments(view.compartments);
     const withWords = cells.filter((c) => c.words);
@@ -223,7 +227,11 @@ describe("every reader carries the choice, so every screen draws the same pictur
   });
 
   it("the drawer page: loadBinView", async () => {
-    const view = await loadBinView(t.db, await getBinGrid(t.db, drawerId));
+    const view = await loadBinView(
+      t.db,
+      await getBinGrid(t.db, drawerId),
+      "/places/BIN0001",
+    );
     expect(view.all).toHaveLength(1);
     expect(view.all[0]?.itemId).toBe(binCouplingId);
     expectDrawings("loadBinView", view.all, 1);

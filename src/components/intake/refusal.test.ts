@@ -94,6 +94,25 @@ describe("refusalLink", () => {
     ).toEqual({ href: "/i/item-1", label: "Open that item" });
   });
 
+  it("names the start page as where the item was reached from", () => {
+    expect(
+      refusalLink({ name: "a.jpg", message: "m", itemId: "item-1" }, "/add"),
+    ).toEqual({ href: "/i/item-1?from=%2Fadd", label: "Open that item" });
+    // The start page's own place and the packet's way back are kept; its barcode is not.
+    expect(
+      refusalLink(
+        { name: "a.jpg", message: "m", itemId: "item-1" },
+        "/add?place=ABCD234&barcode=5012345678900&back=scan",
+      )?.href,
+    ).toBe("/i/item-1?from=%2Fadd%3Fplace%3DABCD234%26back%3Dscan");
+    expect(
+      refusalLink(
+        { name: "a.jpg", message: "m", itemId: "item-1" },
+        "//evil.example.com",
+      )?.href,
+    ).toBe("/i/item-1");
+  });
+
   it("opens the draft that holds the photo", () => {
     expect(
       refusalLink({ name: "a.jpg", message: "m", draftId: "draft-a" }),

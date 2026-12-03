@@ -2,7 +2,7 @@
 
 import type { Route } from "next";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { RedirectType, redirect } from "next/navigation";
 import {
   errorState,
   type FormState,
@@ -51,7 +51,8 @@ export async function loginAction(
   }
   await setSessionCookie(result.data.token);
   await setDeviceCookie(result.data.deviceToken);
-  redirect(next as Route);
+  // Replace the sign-in page: the browser's back must not bounce forward through /login.
+  redirect(next as Route, RedirectType.replace);
 }
 
 /**

@@ -49,7 +49,10 @@ test("reorder: a low item with a store link shows Open store page", async ({
   const row = page
     .getByRole("list", { name: "Items to buy" })
     .getByRole("listitem")
-    .filter({ has: page.getByRole("link", { name, exact: true }) });
+    // The row's link says the size for a screen reader, so two rows of one name are told apart.
+    .filter({
+      has: page.getByRole("link", { name: `${name} M3×5×4`, exact: true }),
+    });
   await expect(row).toContainText("6 pcs left, minimum 20");
   await expect(row).toContainText("Bambu Lab");
   await expect(row).toContainText("Buy 1 pack of 20 (20 pcs)");
@@ -77,5 +80,7 @@ test("reorder: a low item with a store link shows Open store page", async ({
     reason: "receive",
   });
   await app.visit("/reorder");
-  await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: `${name} M3×5×4`, exact: true }),
+  ).toHaveCount(0);
 });

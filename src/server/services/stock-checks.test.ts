@@ -1,15 +1,16 @@
 import { and, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { archivedWords } from "@/lib/archived-words";
 import { resetData, setupTestDb } from "../../../test/helpers/db";
 import {
   makeItem,
   makeLocation,
   makeMovement,
 } from "../../../test/helpers/factories";
-import { stock, stockMovements } from "../db/schema";
+import { stock, stockChecks, stockMovements } from "../db/schema";
 import { ConflictError, NotFoundError, ValidationError } from "../errors";
 import { archiveItem } from "./items";
-import { archiveLocation } from "./locations";
+import { archiveLocation, unarchiveLocation } from "./locations";
 import { getLooseContents, saveLooseLines } from "./loose-contents";
 import { adjustStock } from "./stock";
 import {
@@ -1579,5 +1580,97 @@ describe("getCheckChanges", () => {
       { itemId: s.nut.id, locationId: s.a1.id, delta: 2, after: 12 },
     ]);
     expect(await qtyAt(s.nut.id, s.a1.id)).toBe(15);
+  });
+});
+
+describe("startCheck of an archived place", () => {
+  /** A drawer holding a box, both at 0 so they can be archived. */
+  async function archivedBox() {
+    const drawer = await makeLocation(t.db, {
+      name: "Old drawer",
+      kind: "drawer",
+    });
+    const box = await makeLocation(t.db, {
+      name: "Spare box",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    return { drawer, box };
+  }
+  const checkCount = async () => (await t.db.select().from(stockChecks)).length;
+
+  it("refuses an archived place, in the words, with the reason and the place", async () => {
+    const { box } = await archivedBox();
+    await archiveLocation(t.db, box.id);
+    const before = await checkCount();
+    const refusal = await startCheck(
+      t.db,
+      { scopeLocationId: box.id },
+      actor,
+    ).catch((error) => error);
+    expect(refusal).toBeInstanceOf(ConflictError);
+    expect(refusal.message).toBe(archivedWords("Spare box", "count"));
+    expect(refusal.message).toBe(
+      "Spare box is archived, so its stock cannot be checked. Unarchive it first.",
+    );
+    expect(refusal.details).toMatchObject({
+      reason: "archived",
+      id: box.id,
+      scopeLocationId: box.id,
+    });
+    expect(await checkCount()).toBe(before);
+  });
+
+  it("refuses a place inside an archived place and names the archived one", async () => {
+    const { drawer, box } = await archivedBox();
+    await archiveLocation(t.db, drawer.id);
+    const before = await checkCount();
+    const refusal = await startCheck(
+      t.db,
+      { scopeLocationId: box.id },
+      actor,
+    ).catch((error) => error);
+    expect(refusal).toBeInstanceOf(ConflictError);
+    expect(refusal.message).toBe(archivedWords("Old drawer", "count"));
+    expect(refusal.details).toMatchObject({
+      reason: "archived",
+      id: drawer.id,
+      scopeLocationId: box.id,
+    });
+    expect(await checkCount()).toBe(before);
+    expect(await totalMovements()).toBe(0);
+  });
+
+  it("names the nearest archived place when two are archived", async () => {
+    const { drawer, box } = await archivedBox();
+    await archiveLocation(t.db, box.id);
+    await archiveLocation(t.db, drawer.id);
+    const cell = await makeLocation(t.db, {
+      name: "Under the box",
+      parentId: box.id,
+    });
+    await expect(
+      startCheck(t.db, { scopeLocationId: cell.id }, actor),
+    ).rejects.toMatchObject({
+      message: archivedWords("Spare box", "count"),
+      details: { id: box.id },
+    });
+  });
+
+  it("starts again once the place is unarchived, and a place next to it was never refused", async () => {
+    const { drawer, box } = await archivedBox();
+    const sibling = await makeLocation(t.db, {
+      name: "Other box",
+      kind: "box",
+      parentId: drawer.id,
+    });
+    await archiveLocation(t.db, box.id);
+    expect(
+      (await startCheck(t.db, { scopeLocationId: sibling.id }, actor)).id,
+    ).toBeTruthy();
+    await unarchiveLocation(t.db, box.id);
+    expect(
+      (await startCheck(t.db, { scopeLocationId: box.id }, actor)).id,
+    ).toBeTruthy();
   });
 });

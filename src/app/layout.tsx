@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { ScrollKeeper } from "@/components/back/scroll-keeper";
 import { FreshnessNotice } from "@/components/freshness/freshness-notice";
 import { archivo, martianMono } from "./fonts";
 import "./globals.css";
@@ -39,6 +40,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         {children}
         <FreshnessNotice />
+        <ScrollKeeper />
       </body>
     </html>
   );

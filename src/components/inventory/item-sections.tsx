@@ -8,6 +8,7 @@ import { PartPicture, partPictureFor } from "@/components/part-picture";
 import { PhotoFrame } from "@/components/photo-frame";
 import { ReorderBlock } from "@/components/reorder-block";
 import { Card } from "@/components/ui";
+import { NEW_TAB_WORDS } from "@/components/ui/pressable";
 import type { ItemKind, MovementReason } from "@/lib/domain";
 import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { DefaultMinimumLine } from "./default-minimum-line";
@@ -110,7 +111,7 @@ export function ItemHero({
       href={`/media/${photoId}/full.jpg`}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label={`Open the full photo of ${name}`}
+      aria-label={`Open the full photo of ${name}${NEW_TAB_WORDS}`}
       className={drawn ? "w-fit rounded-md" : "flex-none rounded-md"}
     >
       {frame}

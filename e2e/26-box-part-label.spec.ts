@@ -299,7 +299,10 @@ test("with no printer set up the sheet offers Print in browser for that item", a
     await expect(browser).toBeVisible();
     await expect(browser).toHaveAttribute(
       "href",
-      new RegExp(`^/labels/print\\?item=${insert.code}&copies=1$`),
+      // Drawn on the box's page, the print page's Back comes back to the box (design: Back goes where the visitor came from).
+      new RegExp(
+        `^/labels/print\\?item=${insert.code}&copies=1&from=%2Fplaces%2F${box.box.code}$`,
+      ),
     );
     await expect(
       sheet.getByRole("button", { name: "Print label", exact: true }),
@@ -393,7 +396,7 @@ test("at 320 px every button of the compartment card and of the row of three is 
       );
     }
     // Print label sits under its pair, as wide as the pair together.
-    const open = cardButtons.find((b) => b.name === "Open");
+    const open = cardButtons.find((b) => b.name.startsWith("Open "));
     const takeOut = cardButtons.find((b) => b.name === "Take out 1");
     const printFirst = cardButtons.find((b) =>
       b.name.startsWith("Print label for"),

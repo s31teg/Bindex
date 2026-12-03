@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ToastProvider } from "@/components/ui";
+import { NEW_TAB_WORDS } from "@/components/ui/pressable";
 import { ItemHero, ItemMovements, ItemReorder, TagChip } from "./item-sections";
 
 const render = (node: React.ReactElement) => renderToStaticMarkup(node);
@@ -27,6 +28,14 @@ describe("ItemHero", () => {
     expect(html).toContain(">Brass<");
     expect(html).toContain(">Inserts<");
     expect(html).toContain("Part · 7K2Q9X");
+  });
+
+  it("the photo's link says it opens a new tab", () => {
+    const html = render(<ItemHero {...base} photoId="photo-1" />);
+    expect(html).toContain(
+      `aria-label="Open the full photo of Heat-set insert${NEW_TAB_WORDS}"`,
+    );
+    expect(html).toContain('target="_blank"');
   });
 
   it("a read category says read from its name and size; a typed one does not", () => {

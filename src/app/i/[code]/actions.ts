@@ -57,9 +57,13 @@ export async function unarchiveItemAction(input: unknown) {
   return refreshed(await runAction(itemIdSchema, input, unarchiveHandler));
 }
 
-/** Delete sends the person away from a page that no longer exists, so it does not refresh it. */
+/**
+ * Delete sends the person away from a page that no longer exists, so the page
+ * that called it is not what matters: the refresh empties the router's cache,
+ * so the list the visitor goes back to is drawn again without the item.
+ */
 export async function deleteItemAction(input: unknown) {
-  return runAction(itemIdSchema, input, deleteHandler);
+  return refreshed(await runAction(itemIdSchema, input, deleteHandler));
 }
 
 export async function saveSupplierLinkAction(input: unknown) {

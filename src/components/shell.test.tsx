@@ -362,16 +362,43 @@ describe("PhoneHeader", () => {
     const html = render(
       <PhoneHeader
         title="Heat-set insert, brass"
-        back={{ href: "/inventory" }}
+        back={{ href: "/inventory", to: "Inventory" }}
         actions={<span>act</span>}
       />,
     );
-    expect(html).toContain('aria-label="Back"');
+    expect(html).toContain('aria-label="Back to Inventory"');
     expect(html).toContain('href="/inventory"');
     expect(html).toContain("size-11");
     expect(html).toContain("type-h3");
     expect(html).toContain("truncate");
     expect(html).toContain("act");
+  });
+
+  it("a Back that says where it goes is named for it, and still a real link", () => {
+    const html = render(
+      <PhoneHeader
+        title="Heat-set insert, brass"
+        back={{ href: "/inventory", to: "Inventory" }}
+      />,
+    );
+    expect(html).toContain('aria-label="Back to Inventory"');
+    expect(html).toContain('href="/inventory"');
+    expect(html).toContain("data-back");
+    expect(html).toContain("size-11");
+  });
+
+  it("an explicit label wins over the name built from `to`", () => {
+    const html = render(
+      <PhoneHeader
+        title="x"
+        back={{
+          href: "/check/1",
+          to: "Stock check",
+          label: "Back to counting",
+        }}
+      />,
+    );
+    expect(html).toContain('aria-label="Back to counting"');
   });
 
   it("is hidden from 1024 px up unless told otherwise", () => {
@@ -404,6 +431,35 @@ describe("PageHeader", () => {
     const html = render(<PageHeader title="Places" />);
     expect(html.match(/<h1/g)).toHaveLength(2);
     expect(html).toContain("hidden items-center");
+  });
+
+  it("a pushed page with a named Back draws a second Back in the desktop block, above the title, with the words", () => {
+    const html = render(
+      <PageHeader
+        title="Heat-set insert M3×5×4"
+        back={{ href: "/inventory", to: "Inventory" }}
+      />,
+    );
+    expect(html.match(/data-back/g)).toHaveLength(2);
+    expect(html.match(/aria-label="Back to Inventory"/g)).toHaveLength(2);
+    const desktop = html.slice(html.indexOf("hidden items-center"));
+    expect(desktop).toContain("<span>Inventory</span>");
+    expect(desktop.indexOf("data-back")).toBeLessThan(desktop.indexOf("<h1"));
+    // The block's top padding is 16 px instead of 24 when it carries the row.
+    expect(desktop).toContain("pt-4");
+    expect(desktop).not.toContain("pt-6");
+  });
+
+  it("desktop: false leaves it out; a page without a Back has none", () => {
+    const off = render(
+      <PageHeader
+        title="x"
+        back={{ href: "/inventory", to: "Inventory", desktop: false }}
+      />,
+    );
+    expect(off.match(/data-back/g)).toHaveLength(1);
+    expect(off).toContain("pt-6");
+    expect(render(<PageHeader title="x" />)).not.toContain("data-back");
   });
 });
 

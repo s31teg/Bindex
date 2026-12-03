@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { connection } from "next/server";
 import { Suspense } from "react";
+import { NoNavigationNote } from "@/components/back/no-navigation-note";
 import { MoreAccountRowView } from "@/components/more-account-row";
 import { MoreRow, SettingsRows } from "@/components/more-row";
 import { PageBody, PageHeader } from "@/components/page-header";
@@ -62,6 +63,7 @@ export default function Page() {
         </RowList>
 
         <p className="type-caption m-0 text-muted">Bindex {version}</p>
+        <NoNavigationNote />
       </PageBody>
     </>
   );

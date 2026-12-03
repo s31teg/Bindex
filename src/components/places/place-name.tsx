@@ -12,8 +12,8 @@ import { spokenKind } from "./model";
  * least 6rem is left for it, and is cut there with an ellipsis; with less
  * room it drops to a line of its own under the name (the dash stays at the
  * end of the name's line), where it is cut only if it is longer than the row.
- * The kind is said to screen readers before the name, except for a storage box
- * or a bag whose name already begins with it ("Bag 1" is not heard as "Bag Bag 1").
+ * The kind is said to screen readers before the name, except for a place whose
+ * name already begins with it ("Bag 1" is not heard as "Bag Bag 1").
  */
 export function PlaceName({
   kind,

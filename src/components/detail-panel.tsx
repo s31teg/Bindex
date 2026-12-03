@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { type ReactNode, useId } from "react";
+import { BackLink } from "@/components/back/back-link";
 import { DockBehaviour } from "@/components/dock-behaviour";
 import { IconButton } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
@@ -9,7 +10,7 @@ export type DetailPanelProps = {
   eyebrow?: string;
   /** The panel's title, used as its accessible name. */
   title: string;
-  /** Close as a link (works in a Server Component); focus returns with the page. */
+  /** Close as a link (works in a Server Component): it goes back to the list when that is the entry before, else it replaces the entry and keeps the list's scroll. */
   closeHref?: string;
   /** Close as a button, from a Client Component. */
   onClose?: () => void;
@@ -46,11 +47,19 @@ export function DetailPanel({
         <span className="type-caps-label text-muted">
           {eyebrow ?? "Details"}
         </span>
-        <IconButton
-          icon={X}
-          label="Close details"
-          {...(closeHref ? { href: closeHref } : { onClick: onClose })}
-        />
+        {closeHref ? (
+          // Goes back to the list when the list is the entry before; otherwise replaces this entry and leaves the list where it is.
+          <BackLink
+            variant="close"
+            href={closeHref}
+            to="the list"
+            label="Close details"
+            replace
+            scroll={false}
+          />
+        ) : (
+          <IconButton icon={X} label="Close details" onClick={onClose} />
+        )}
       </div>
       <h2 id={titleId} className="type-h2 m-0">
         {title}

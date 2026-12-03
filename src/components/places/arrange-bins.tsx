@@ -565,7 +565,7 @@ export function ArrangeBins({
       <PageHeader
         title="Arrange bins"
         subtitle={grid.name}
-        back={{ href: placeHref, label: grid.name }}
+        back={{ href: placeHref, to: grid.name }}
         actions={<div className="flex items-center pr-2">{halfButton}</div>}
         desktopActions={halfButton}
       />

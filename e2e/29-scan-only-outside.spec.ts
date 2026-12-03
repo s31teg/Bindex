@@ -46,7 +46,7 @@ test("a label outside the square is not taken by itself, and a tap on its marker
   await expect(sheet).toContainText(only.name);
   await expect(sheet.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    "/i/SCAND1",
+    "/i/SCAND1?from=%2Fscan",
   );
   await app.check();
   expect(violations, "Content-Security-Policy violations").toEqual([]);

@@ -6,10 +6,10 @@ import { LabelsSettingsPage } from "./labels-settings-page";
 
 export const metadata: Metadata = { title: "Label settings" };
 
-export default function Page() {
+export default function Page({ searchParams }: PageProps<"/settings/labels">) {
   return (
     <Suspense fallback={<LabelsSettingsSkeleton />}>
-      <LabelsSettingsPage />
+      <LabelsSettingsPage searchParams={searchParams} />
     </Suspense>
   );
 }
@@ -19,7 +19,7 @@ function LabelsSettingsSkeleton() {
     <>
       <PageHeader
         title="Label settings"
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings", to: "Settings", desktop: false }}
       />
       <PageBody>
         <Skeleton className="h-96 w-full" />

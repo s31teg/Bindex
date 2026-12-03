@@ -6,6 +6,7 @@ import {
   codeField,
   copiesSent,
   escapeSheet,
+  expectGreenNote,
   ledgerOf,
   makeWorld,
   openPutAway,
@@ -105,8 +106,11 @@ test("a reader on a desktop: keys with nothing focused and an Enter open the she
   await sheet
     .getByRole("button", { name: `Add 20 to Box ${world.id} / B2` })
     .click();
-  await expect(putStatus(sheet)).toContainText(
+  // The success is the green note in the centred dialog too, with its Undo inside at the footer's 52 px.
+  await expectGreenNote(
+    putStatus(sheet),
     `Added 20 to Box ${world.id} / B2. 152 there now.`,
+    { undo: 52 },
   );
   expect(
     (await ledgerOf(app, world.insert)).filter((m) => m.reason === "receive"),

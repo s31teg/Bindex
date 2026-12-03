@@ -18,7 +18,7 @@ export async function ReorderSettingsPage() {
     <>
       <PageHeader
         title="Reorder settings"
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings", to: "Settings", desktop: false }}
       />
       <PageBody className="lg:gap-6">
         <DefaultMinimumForm stored={stored} preview={preview} />

@@ -26,10 +26,16 @@ type Params = Promise<{ id: string }>;
 type SearchParams = PageProps<"/add/[id]">["searchParams"];
 
 /** The header and the page body; Back goes to the place the draft was started from, else to /add. */
-function Shell({ back, body }: { back: string; body: ReactNode }) {
+function Shell({
+  back,
+  body,
+}: {
+  back: { href: string; to: string };
+  body: ReactNode;
+}) {
   return (
     <>
-      <PageHeader title="Add item" back={{ href: back }} />
+      <PageHeader title="Add item" back={back} />
       <PageBody className="lg:max-w-5xl">{body}</PageBody>
     </>
   );
@@ -78,10 +84,19 @@ async function Draft({
   ]);
   return (
     <Shell
-      back={backTarget(
-        carry,
-        fromPlace?.code ? `/places/${fromPlace.code}` : "/add",
-      )}
+      back={{
+        href: backTarget(
+          carry,
+          fromPlace?.code ? `/places/${fromPlace.code}` : "/add",
+        ),
+        to:
+          carry.back === "scan"
+            ? "Scan"
+            : fromPlace?.code
+              ? (flattenPlaces(tree).find((p) => p.id === fromPlace.id)?.name ??
+                "Add item")
+              : "Add item",
+      }}
       body={
         <div className="grid grid-cols-1 gap-4 pb-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-x-6">
           <IntakeEditor
@@ -112,7 +127,14 @@ function DraftSkeleton() {
 
 export default function Page({ params, searchParams }: PageProps<"/add/[id]">) {
   return (
-    <Suspense fallback={<Shell back="/add" body={<DraftSkeleton />} />}>
+    <Suspense
+      fallback={
+        <Shell
+          back={{ href: "/add", to: "Add item" }}
+          body={<DraftSkeleton />}
+        />
+      }
+    >
       <Draft params={params} searchParams={searchParams} />
     </Suspense>
   );

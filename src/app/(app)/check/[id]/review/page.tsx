@@ -19,7 +19,10 @@ export default function Page({ params }: PageProps<"/check/[id]/review">) {
     <Suspense
       fallback={
         <>
-          <PageHeader title="Review" back={{ href: "/check" }} />
+          <PageHeader
+            title="Review"
+            back={{ href: "/check", to: "Stock checks" }}
+          />
           <PageBody>
             <Skeleton className="h-6 w-full" />
             <Skeleton className="h-48 w-full" />
@@ -59,7 +62,11 @@ async function ReviewContent({
       <PageHeader
         title="Review"
         subtitle={view.scopeName}
-        back={{ href: `/check/${id}`, label: "Back to counting" }}
+        back={{
+          href: `/check/${id}`,
+          to: "Counting",
+          label: "Back to counting",
+        }}
       />
       <PageBody className="lg:max-w-3xl">
         <Review view={view} />

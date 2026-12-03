@@ -1,4 +1,5 @@
 import { cell, createBox, createItem, tag } from "./support/data";
+import { expectGreenNote, expectNotGreen } from "./support/put-away";
 import { expect, test } from "./support/test";
 
 /**
@@ -69,9 +70,41 @@ test("scan without a camera: type the code, get the quick amounts", async ({
   // A quick amount works from here.
   await amounts.getByRole("button", { name: "−5", exact: true }).click();
   await expect(sheet).toContainText(/4\s*left in/);
+  // What just happened is the green note (the Check icon and the words say it), with its Undo inside. The Undo is on
+  // a line of the sheet's content, so it is 44 px, not the 52 px of a footer.
+  const said = sheet.locator('[data-scan="status"]');
+  await expectGreenNote(said, "Removed 5. 4 left.", { undo: 44 });
+  await said.getByRole("button", { name: "Undo" }).click();
+  await expect(sheet).toContainText(/9\s*left in/);
+  await expectGreenNote(said, "Undone. 9 left.", { undo: false });
+  // A double press on Undo undoes once: the second answer does not replace the green note with a refusal.
+  await amounts.getByRole("button", { name: "−1", exact: true }).click();
+  await expectGreenNote(said, "Removed 1. 8 left.", { undo: 44 });
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.headers()["next-action"]) {
+      sent += 1;
+    }
+  });
+  await said.getByRole("button", { name: "Undo" }).dblclick();
+  await expectGreenNote(said, "Undone. 9 left.", { undo: false });
+  expect(sent, "the second press sent nothing").toBe(1);
+  await expect(said).not.toContainText("already undone");
+  // A failure keeps its look: ink, an alert, no Check icon (the connection is cut for one press).
+  app.allowConsoleError(/ERR_INTERNET_DISCONNECTED/);
+  await page.context().setOffline(true);
+  await amounts.getByRole("button", { name: "−1", exact: true }).click();
+  await expect(said).toHaveAttribute("role", "alert");
+  await expect(said).toContainText("Could not reach Bindex.");
+  await expectNotGreen(said);
+  await page.context().setOffline(false);
+  // And −5 again leaves the stock the next lines expect.
+  await amounts.getByRole("button", { name: "−5", exact: true }).click();
+  await expect(sheet).toContainText(/4\s*left in/);
+  await expectGreenNote(said, "Removed 5. 4 left.", { undo: 44 });
   await expect(sheet.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    `/i/${item.code}`,
+    `/i/${item.code}?from=%2Fscan`,
   );
 
   // The change is real.

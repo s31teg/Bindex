@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { pressUntil } from "./support/back";
 import {
   barcodesOf,
   cell,
@@ -21,6 +22,8 @@ import {
   alertIn,
   codeField,
   escapeSheet,
+  expectGreenNote,
+  expectNotGreen,
   expectStatusInView,
   footerFacts,
   ledgerOf,
@@ -91,12 +94,11 @@ test("the owner's path: a packet nothing knows, Which item is this?, Scan its Bi
   const sheet = putSheet(page);
   await expect(sheet).toBeVisible();
   await settled(sheet);
-  await expect(putStatus(sheet)).toContainText(
+  await expectGreenNote(
+    putStatus(sheet),
     `Remembered ${packet} for this item.`,
+    { undo: 52 },
   );
-  await expect(
-    putStatus(sheet).getByRole("button", { name: "Undo" }),
-  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Cancel scanning a label" }),
   ).toHaveCount(0);
@@ -152,7 +154,7 @@ test("the owner's path: a packet nothing knows, Which item is this?, Scan its Bi
   await expect(found).toContainText(world.insert.name);
   await expect(found.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    `/i/${world.insert.code}`,
+    `/i/${world.insert.code}?from=%2Fscan`,
   );
   await page.keyboard.press("Escape");
   // Put the stored mode back for the specs that follow.
@@ -293,14 +295,18 @@ test("a name search in Which item is this?: choose, Remembered, Undo forgets, ch
 
   const sheet = putSheet(page);
   await expect(sheet).toBeVisible();
-  await expect(putStatus(sheet)).toContainText(
+  await expectGreenNote(
+    putStatus(sheet),
     `Remembered ${packet} for this item.`,
+    { undo: 52 },
   );
   expect((await barcodesOf(app.api, nut)).map((b) => b.text)).toEqual([packet]);
-  // Undo forgets it.
+  // Undo forgets it, and says so in the green note, with nothing more to take back.
   await putStatus(sheet).getByRole("button", { name: "Undo" }).click();
-  await expect(putStatus(sheet)).toContainText(
+  await expectGreenNote(
+    putStatus(sheet),
     `Bindex no longer pairs ${packet} with this item.`,
+    { undo: false },
   );
   expect(await barcodesOf(app.api, nut)).toEqual([]);
   await escapeSheet(page);
@@ -341,6 +347,41 @@ test("a name search in Which item is this?: choose, Remembered, Undo forgets, ch
   expect(await barcodesOf(app.api, nut)).toEqual([
     expect.objectContaining({ text: packet, source: "scan" }),
   ]);
+});
+
+test('"Bindex already pairs ..." is a plain line in ink: nothing just happened, so it is not the green note and has no Undo', async ({
+  app,
+  page,
+}) => {
+  await app.signIn("/inventory");
+  const world = await makeWorld(app);
+  const nut = await createItem(app.api, {
+    name: `Hex nut ${world.id}`,
+    spec: "M4",
+    tags: [world.id],
+    placement: { locationId: cell(world.box, "A1").id, quantity: 40 },
+  });
+  const packet = ean13();
+  await openPutAway(app);
+  await typeCode(page, packet);
+  const which = whichItemSheet(page);
+  await expect(which).toBeVisible();
+  await settled(which);
+  // While the sheet asks which item this is, the packet is paired with the nut from somewhere else.
+  await rememberBarcode(app.api, nut, packet);
+  await which.getByLabel("Find the item").fill(`Hex nut ${world.id}`);
+  await which
+    .getByRole("button", { name: new RegExp(`Hex nut ${world.id}`) })
+    .click();
+  const sheet = putSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(putStatus(sheet)).toContainText(
+    `Bindex already pairs ${packet} with this item.`,
+  );
+  await expect(putStatus(sheet)).toHaveAttribute("role", "status");
+  await expectNotGreen(putStatus(sheet));
+  await expect(putStatus(sheet).getByRole("button")).toHaveCount(0);
+  await app.check();
 });
 
 // L11: "Remembered ... for this item." and its Undo are in view when the sheet opens, above the Add button.
@@ -790,7 +831,10 @@ test("the Barcodes card: Add a barcode refuses a Bindex code and words, adds a n
   const alsoOn = card.getByRole("link", {
     name: new RegExp(`Hex nut ${world.id}`),
   });
-  await expect(alsoOn).toHaveAttribute("href", `/i/${other.code}`);
+  await expect(alsoOn).toHaveAttribute(
+    "href",
+    new RegExp(`^/i/${other.code}\\?from=%2Fi%2F${world.insert.code}`),
+  );
   // The field stays open for the next one; the same number again says it is already there.
   await expect(field).toHaveValue("");
   await field.fill(typed);
@@ -831,7 +875,7 @@ test("the Barcodes card: Add a barcode refuses a Bindex code and words, adds a n
 
   // The "Also on" link opens the other item, whose card links back.
   await alsoOn.click();
-  await expect(page).toHaveURL(new RegExp(`/i/${other.code}$`));
+  await expect(page).toHaveURL(new RegExp(`/i/${other.code}\\?from=`));
   const otherCard = page.locator("section", {
     has: page.getByRole("heading", { name: "Barcodes", level: 2 }),
   });
@@ -839,7 +883,10 @@ test("the Barcodes card: Add a barcode refuses a Bindex code and words, adds a n
     otherCard.getByRole("link", {
       name: new RegExp(`Heat-set insert ${world.id}`),
     }),
-  ).toHaveAttribute("href", `/i/${world.insert.code}`);
+  ).toHaveAttribute(
+    "href",
+    new RegExp(`^/i/${world.insert.code}\\?from=%2Fi%2F${other.code}`),
+  );
 
   // An archived item keeps its rows and Remove, and has no Add.
   await app.api.post(`/api/v1/items/${other.id}/archive`);
@@ -889,15 +936,22 @@ test("Add it to Bindex and Add by hand instead carry the barcode: the page says 
     new RegExp(`/add\\?barcode=${packet}&back=scan`),
   );
   await expect(page.getByText(sentence)).toBeVisible();
-  await page.getByRole("link", { name: "Back", exact: true }).first().click();
+  await page
+    .getByRole("link", { name: "Back to Scan", exact: true })
+    .first()
+    .click();
   await expect(page).toHaveURL(/\/scan\?mode=put-away/);
   // The scanner keeps its state while the owner is away, but what Which item is this? said is not kept: it is closed.
   await expect(codeField(page)).toBeVisible();
   await expect(which).toHaveCount(0);
 
   // Add by hand instead: the same sentence above the fields, and the quantity saved is what arrived.
-  await typeCode(page, packet);
-  await expect(which).toBeVisible();
+  // Back went back to the scanner, and a press in the half second after that is swallowed on purpose: press Find again until it takes.
+  await pressUntil(
+    page,
+    () => typeCode(page, packet),
+    () => expect(which).toBeVisible({ timeout: 1500 }),
+  );
   await which.getByRole("link", { name: "Add by hand instead" }).click();
   await expect(page).toHaveURL(
     new RegExp(`/inventory/new\\?barcode=${packet}&back=scan`),

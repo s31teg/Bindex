@@ -375,6 +375,7 @@ function RunSession({
         title={titleOf(step, kind)}
         step={stepIndex(step) + 1}
         backHref={step === "what" ? setup.backHref : undefined}
+        backTo={setup.place?.name ?? "Inventory"}
         onBack={back}
       />
       <div className="flex flex-col gap-4 px-4 pt-2 md:px-6">

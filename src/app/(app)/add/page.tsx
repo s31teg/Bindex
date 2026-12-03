@@ -17,16 +17,22 @@ import { Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { listOpenIntakes } from "@/server/services/intake";
-import { findPlaceForNewItem } from "@/server/services/locations";
+import { findPlaceForNewItem, getLocation } from "@/server/services/locations";
 import { isVisionEnabled } from "@/server/services/vision";
 
 export const metadata: Metadata = { title: "Add item" };
 
-/** The header and the page body; Back goes to the scanner when the screen came from Put away, else to the list. */
-function Shell({ back, body }: { back: string; body: ReactNode }) {
+/** The header and the page body; Back goes to the scanner when the screen came from Put away, else to the place it was opened from, else to the list. */
+function Shell({
+  back,
+  body,
+}: {
+  back: { href: string; to: string };
+  body: ReactNode;
+}) {
   return (
     <>
-      <PageHeader title="Add item" back={{ href: back }} />
+      <PageHeader title="Add item" back={back} />
       <PageBody className="lg:max-w-xl">{body}</PageBody>
     </>
   );
@@ -94,7 +100,14 @@ async function Start({
       </p>
     </>
   );
-  return <Shell back={backTarget(carry, "/inventory")} body={body} />;
+  const named = place ? await getLocation(db, place.id) : null;
+  const back =
+    carry.back === "scan"
+      ? { href: backTarget(carry, "/inventory"), to: "Scan" }
+      : place?.code && named
+        ? { href: `/places/${place.code}`, to: named.name }
+        : { href: "/inventory", to: "Inventory" };
+  return <Shell back={back} body={body} />;
 }
 
 function StartSkeleton() {
@@ -109,7 +122,14 @@ function StartSkeleton() {
 
 export default function Page({ searchParams }: PageProps<"/add">) {
   return (
-    <Suspense fallback={<Shell back="/inventory" body={<StartSkeleton />} />}>
+    <Suspense
+      fallback={
+        <Shell
+          back={{ href: "/inventory", to: "Inventory" }}
+          body={<StartSkeleton />}
+        />
+      }
+    >
       <Start searchParams={searchParams} />
     </Suspense>
   );

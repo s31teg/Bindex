@@ -57,21 +57,39 @@ export function createModalController() {
     sync(
       dialog: DialogLike,
       open: boolean,
-      env: { activeElement: () => Focusable | null; focusTitle: () => void },
+      env: {
+        activeElement: () => Focusable | null;
+        focusTitle: () => void;
+        /**
+         * Runs after the opener is known and before the dialog opens: lets the
+         * page let go of a container the browser focused instead of the pressed
+         * button (see opener.ts), so the native dialog does not restore focus
+         * to it, with a ring, when it closes.
+         */
+        settleFocus?: () => void;
+      },
     ) {
       if (open && !dialog.open) {
         opener ??= env.activeElement();
+        env.settleFocus?.();
         dialog.showModal();
         env.focusTitle();
       } else if (!open && dialog.open) {
         dialog.close();
       }
     },
-    /** The cleanup of the mount effect: never leave the page inert. */
+    /**
+     * The cleanup of the mount effect: never leave the page inert. A shell
+     * that goes away while it is open (an owner that gives it a new key when
+     * it closes) also gives the focus back, as `handleClose` does for a shell
+     * that stays; a hidden or removed opener takes none. The opener is kept,
+     * for the reopen after StrictMode's rehearsal.
+     */
     dispose(dialog: DialogLike) {
       if (!dialog.open) return;
       swallow += 1;
       dialog.close();
+      restoreFocus(opener);
     },
     /**
      * The native `close` event (Escape, `close()`). Restores focus and says
@@ -86,6 +104,61 @@ export function createModalController() {
       restoreFocus(opener);
       opener = null;
       return open;
+    },
+  };
+}
+
+/** What the leave watch reads from the shell, at the moment the page is left. */
+export type LeaveSnapshot = {
+  open: boolean;
+  /** Put away's opt-out: the sheet stays open across a navigation. */
+  keepWhenLeft: boolean;
+  onClose: () => void;
+  /**
+   * Whether the shell's dialog is still in the document. A page that Activity
+   * hides keeps its elements (hidden); a sheet whose page is only drawn again
+   * is taken out and mounted anew, and its owner keeps it open. Left out, the
+   * dialog counts as there.
+   */
+  attached?: () => boolean;
+};
+
+/**
+ * Tells a shell's owner to close it when the page that holds it is left, kept
+ * apart from React so it can be tested without a browser.
+ *
+ * With Cache Components Next keeps a page the visitor has left, hidden with
+ * React Activity, state and all. A sheet that was open stays open in that
+ * state and is drawn again, modal over the page, when the visitor comes back.
+ * Activity runs a hidden page's layout-effect cleanups, so the shell's layout
+ * effect returns what `mount` gives: a cleanup that, when the shell was open,
+ * schedules a close. It is a microtask, not a call, because StrictMode (in
+ * development) runs the cleanup and the mount again at once: the next `mount`
+ * bumps the generation, and a close scheduled by an older one is dropped. The
+ * native dialog itself is already closed by the controller's dispose. A shell
+ * whose dialog has been removed from the document by then was not left but
+ * drawn again, and tells nobody.
+ */
+export function createLeaveWatch(
+  schedule: (task: () => void) => void = queueMicrotask,
+) {
+  let generation = 0;
+  return {
+    /** The layout effect of a shell; `read` gives its latest props. Returns the cleanup. */
+    mount(read: () => LeaveSnapshot): () => void {
+      generation += 1;
+      const mine = generation;
+      return () => {
+        const { open, keepWhenLeft, attached } = read();
+        if (!open || keepWhenLeft) return;
+        schedule(() => {
+          if (generation !== mine) return;
+          // Taken out of the document, not hidden: the page was drawn again and this sheet is mounted anew (a place that
+          // gains a grid swaps its view). Its owner still wants it open.
+          if (attached && !attached()) return;
+          read().onClose();
+        });
+      };
     },
   };
 }

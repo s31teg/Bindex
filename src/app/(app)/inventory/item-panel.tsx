@@ -12,8 +12,12 @@ import { ItemHero, ItemReorder } from "@/components/inventory/item-sections";
 import { ItemStock } from "@/components/inventory/item-stock";
 import { Button, Skeleton } from "@/components/ui";
 import { shownCategory } from "@/lib/category";
+import { withFrom } from "@/lib/navigation/from";
 import { isDefaultMinimum, isLowByDefault } from "@/lib/stock-state";
 import { getDb } from "@/server/db/client";
+import { getCodeFor } from "@/server/services/codes";
+import type { InventoryQuery } from "./query";
+import { inventoryHref } from "./query";
 
 /** The desktop detail panel's placeholder while the item loads. */
 export function ItemPanelSkeleton({ closeHref }: { closeHref: string }) {
@@ -35,9 +39,12 @@ export function ItemPanelSkeleton({ closeHref }: { closeHref: string }) {
  */
 export async function ItemPanel({
   code,
+  query,
   closeHref,
 }: {
   code: string;
+  /** The list's own query: the panel's links to other pages say they came from this list with this panel open. */
+  query: InventoryQuery;
   closeHref: string;
 }) {
   const db = getDb();
@@ -51,11 +58,16 @@ export async function ItemPanel({
       </DetailPanel>
     );
   }
+  const code0 = await getCodeFor(db, { itemId: target.itemId });
+  // This list with this item's panel open: what the item's page, Edit and Print in browser come back to.
+  const listHref = inventoryHref(query, { item: code0 ?? target.itemId });
   const { item, places, destinations, link, barcodes } = await loadItemPage(
     db,
     target.itemId,
+    listHref,
   );
   const address = item.code ?? item.id;
+  const editHref = withFrom(`/i/${address}/edit`, listHref);
   const category = shownCategory(item);
   return (
     <DetailPanel
@@ -86,7 +98,7 @@ export async function ItemPanel({
         packQty={packSizeOf(link)}
         places={places}
         destinations={destinations}
-        editHref={`/i/${address}/edit`}
+        editHref={editHref}
         variant="panel"
       />
       <ItemReorder
@@ -95,17 +107,23 @@ export async function ItemPanel({
         minimum={item.minQtyInForce}
         minimumByDefault={isDefaultMinimum(item)}
         lowByDefault={isLowByDefault(item)}
-        editHref={`/i/${address}/edit`}
+        editHref={editHref}
       />
       <Suspense fallback={<Skeleton className="h-64 w-full" />}>
-        <LabelPanel target={{ itemId: item.id }} />
+        <LabelPanel target={{ itemId: item.id }} from={listHref} />
       </Suspense>
       <ItemBarcodes
         itemId={item.id}
         rows={barcodes}
         archived={item.archivedAt !== null}
+        here={listHref}
       />
-      <Button href={`/i/${address}`} variant="ghost" icon={ArrowUpRight} block>
+      <Button
+        href={withFrom(`/i/${address}`, listHref)}
+        variant="ghost"
+        icon={ArrowUpRight}
+        block
+      >
         Open the item page
       </Button>
     </DetailPanel>

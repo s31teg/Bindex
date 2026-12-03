@@ -7,7 +7,6 @@ import { createLocation } from "@/server/services/locations";
 import { adjustStock, listMovements, setCount } from "@/server/services/stock";
 import { setupTestDb } from "../../../../test/helpers/db";
 import {
-  backToList,
   barcodeRows,
   loadItemPage,
   resolveTarget,
@@ -181,6 +180,15 @@ describe("the Barcodes card's rows", () => {
     expect(rows[1]?.alsoOn).toEqual([
       { name: "Hex nut M4", href: `/i/${other.code}` },
     ]);
+    // Drawn on a page, the other item's address says which page: its Back comes back here.
+    const here = `/i/${item.code}?from=%2Fplaces%2F4BQRA3`;
+    const onPage = await barcodeRows(t.db, item.id, here);
+    expect(onPage[1]?.alsoOn[0]?.href).toBe(
+      `/i/${other.code}?from=${encodeURIComponent(here)}`,
+    );
+    expect(
+      (await loadItemPage(t.db, item.id, here)).barcodes[1]?.alsoOn,
+    ).toEqual(onPage[1]?.alsoOn);
   });
 });
 
@@ -230,36 +238,5 @@ describe("summariseMovements", () => {
     });
     expect(rows[0]?.detail).toContain("Undo");
     expect(rows[1]?.detail).toContain("Undone");
-  });
-});
-
-describe("backToList", () => {
-  it("returns to the search the person came from", () => {
-    expect(backToList("/inventory?q=m3&filter=low")).toBe(
-      "/inventory?q=m3&filter=low",
-    );
-    expect(backToList("/inventory")).toBe("/inventory");
-  });
-
-  it("returns to the place an item was added from", () => {
-    expect(backToList("/places/ZJCD4C")).toBe("/places/ZJCD4C");
-    expect(backToList("/places/ZJCD4C/../x")).toBe("/inventory");
-    expect(backToList("/places/ZJCD4C?x=//evil.example")).toBe("/inventory");
-  });
-
-  it("falls back to the plain list for anything else", () => {
-    for (const value of [
-      undefined,
-      "",
-      "https://example.com/inventory",
-      "//example.com",
-      "/inventoryx",
-      "/places",
-      "/inventory?q=a#frag",
-      "/inventory?next=//example.com",
-    ]) {
-      expect(backToList(value)).toBe("/inventory");
-    }
-    expect(backToList(["/inventory?q=m3"])).toBe("/inventory?q=m3");
   });
 });

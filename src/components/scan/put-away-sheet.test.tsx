@@ -501,7 +501,7 @@ describe("M31 after Add, with a label still wanted", () => {
     view,
     phase: "added",
     status: {
-      kind: "status",
+      kind: "done",
       text: "Added 20 to Box 01 / B2. 152 there now.",
       undo: noop,
     },
@@ -515,17 +515,24 @@ describe("M31 after Add, with a label still wanted", () => {
     expect(status).toContain("lucide-undo-2");
   });
 
-  it("draws the status line's Undo as the ghost button at 52 px, like every button in a sheet's footer (amendment 40)", () => {
+  it("draws the sentence as the green note, with its Undo inside at 52 px like every button in a sheet's footer (amendment 40)", () => {
     const status =
-      html.match(/<div[^>]*data-put="status"[\s\S]*?<\/div>/)?.[0] ?? "";
+      html.match(/<div[^>]*data-put="status"[\s\S]*?<\/button>/)?.[0] ?? "";
+    const region = tag(status, /<div[^>]*data-put="status"[^>]*>/);
+    expect(region).toContain("bg-ok-fill");
+    expect(region).toContain("text-on-ok-fill");
+    expect(region).toContain('role="status"');
+    expect(region).toContain('aria-atomic="true"');
+    expect(status).toContain("lucide-check");
     const undo = tag(status, /<button[^>]*>/);
-    expect(undo).toContain('data-size="lg"');
-    expect(undo).toContain("border-transparent bg-transparent");
-    // And it is in the footer, so every button there has the one height.
+    expect(undo).toContain("h-13");
+    expect(undo).toContain("border-on-ok-fill");
+    expect(undo).not.toContain("h-11");
+    // The other buttons of the footer keep their 52 px: Done and Print 1 label.
     const sizes = [...footer(html).matchAll(/data-size="(\w+)"/g)].map(
       (m) => m[1],
     );
-    expect(sizes).toEqual(["lg", "lg", "lg"]);
+    expect(sizes).toEqual(["lg", "lg"]);
   });
 
   it("ends with Done and Print 1 label side by side, both 52 px, and Print is the one primary", () => {
@@ -744,7 +751,7 @@ describe("the footer stays in view (the lead's decision D1)", () => {
     expect(
       frame({
         phase: "added",
-        status: { kind: "status", text: "Added 20.", undo: noop },
+        status: { kind: "done", text: "Added 20.", undo: noop },
       }),
     ).toMatch(stuck);
     const none = putView({ places: [], target: null });
@@ -831,5 +838,93 @@ describe("the label line after a failed press", () => {
     );
     expect(tag(html, /<button[^>]*data-print-size="35x15"[^>]*>/)).toBe("");
     expect(words(html)).not.toContain("Print again");
+  });
+});
+
+describe("the green note (the status line when something has just succeeded)", () => {
+  const region = (html: string) =>
+    tag(html, /<div[^>]*data-put="status"[^>]*>/);
+  const inside = (html: string) =>
+    html.match(/<div[^>]*data-put="status"[\s\S]*?<\/div>/)?.[0] ?? "";
+
+  it.each([
+    ["Remembered 5012345678900 for this item.", noop],
+    ["Bindex no longer pairs 5012345678900 with this item.", undefined],
+    ["Added 20 to Box 01 / B2. 152 there now.", noop],
+    ["Undone. 132 in B2 now.", undefined],
+    ["Undone.", undefined],
+  ])("draws %j as the green bar with the Check icon, one live region, no Index Blue", (text, undo) => {
+    const html = frame({
+      status: { kind: "done", text, undo },
+    });
+    const tagged = region(html);
+    expect(tagged).toContain('role="status"');
+    expect(tagged).toContain('aria-atomic="true"');
+    expect(tagged).toContain('tabindex="-1"');
+    expect(tagged).toContain("bg-ok-fill");
+    expect(tagged).toContain("text-on-ok-fill");
+    expect(tagged).toContain("min-h-13");
+    expect(tagged).toContain("rounded-md");
+    expect(tagged).toContain("outline-none");
+    expect(tagged).not.toContain("accent");
+    expect(html.match(/data-put="status"/g)).toHaveLength(1);
+    const said = inside(html);
+    expect(said).toContain("lucide-check");
+    expect(words(said)).toContain(text);
+    expect(said).toContain("type-body-strong");
+    // The sentence is the words; the green is never the only sign.
+    expect(said).not.toContain("type-small");
+  });
+
+  it("has the Undo inside the note when there is one, and none when there is not", () => {
+    const withUndo = inside(
+      frame({ status: { kind: "done", text: "Added 20.", undo: noop } }),
+    );
+    expect(withUndo).toContain("lucide-undo-2");
+    expect(words(withUndo)).toContain("Undo");
+    const without = inside(
+      frame({ status: { kind: "done", text: "Undone.", undo: undefined } }),
+    );
+    expect(without).not.toContain("<button");
+  });
+
+  it("keeps a plain status ink at the small size, with no icon and no green", () => {
+    const html = frame({
+      status: {
+        kind: "status",
+        text: "Bindex already pairs 5012345678900 with this item.",
+      },
+    });
+    const tagged = region(html);
+    expect(tagged).toContain("type-small");
+    expect(tagged).toContain("text-ink");
+    expect(tagged).not.toContain("bg-ok-fill");
+    expect(tagged).toContain('role="status"');
+    expect(inside(html)).not.toContain("lucide-check");
+  });
+
+  it("keeps an alert ink with role alert and a ghost retry Undo, never green", () => {
+    const html = frame({
+      status: { kind: "alert", text: "Could not undo.", undo: noop },
+    });
+    const tagged = region(html);
+    expect(tagged).toContain('role="alert"');
+    expect(tagged).not.toContain("bg-ok-fill");
+    expect(inside(html)).not.toContain("lucide-check");
+    expect(inside(html)).toContain('data-size="lg"');
+  });
+
+  it("takes no room when it says nothing", () => {
+    const tagged = region(frame());
+    expect(tagged).not.toContain("bg-ok-fill");
+    expect(tagged).not.toContain("min-h-13");
+    expect(tagged).not.toContain("mb-2");
+  });
+
+  it("leaves a gap above the ending row, as the plain line does", () => {
+    const tagged = region(
+      frame({ status: { kind: "done", text: "Undone.", undo: undefined } }),
+    );
+    expect(tagged).toContain("mb-2");
   });
 });

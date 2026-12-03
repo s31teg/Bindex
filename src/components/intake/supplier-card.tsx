@@ -3,6 +3,7 @@
 import { ExternalLink, Link2 } from "lucide-react";
 import { useState } from "react";
 import { Button, Card, Icon } from "@/components/ui";
+import { NEW_TAB_WORDS } from "@/components/ui/pressable";
 import type {
   StoreSnapshot,
   SupplierSnapshot,
@@ -134,6 +135,7 @@ export function SupplierCard({
             >
               <Icon icon={ExternalLink} size={20} />
               Open store page
+              <span className="sr-only">{NEW_TAB_WORDS}</span>
             </a>
           )}
         </div>

@@ -23,7 +23,7 @@ export default function Page() {
     <>
       <PageHeader
         title="API & MCP"
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings", to: "Settings", desktop: false }}
       />
       <PageBody className="lg:gap-6">
         <Suspense fallback={<ApiSkeleton />}>

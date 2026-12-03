@@ -72,7 +72,7 @@ export async function BoxView({
     getRemovalState(db, place.id),
     loadLoose(db, place.id),
   ]);
-  const view = await loadBoxView(db, grid);
+  const view = await loadBoxView(db, grid, placeHref(place));
   const hiddenNotice = await noticeFor(db, place.id, hidden);
   const parent = parentOf(place);
   const parentHref = parent ? placeHref(parent) : "/places";
@@ -90,7 +90,7 @@ export async function BoxView({
       <PageHeader
         title={place.name}
         subtitle={firstLine(place.notes) ?? "Organiser box"}
-        back={{ href: parentHref, label: parent?.name ?? "Places" }}
+        back={{ href: parentHref, to: parent?.name ?? "Places" }}
         desktopActions={<AddHereButton placement="header" />}
       />
       <PageBody className="lg:gap-6">

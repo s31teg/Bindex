@@ -89,6 +89,25 @@ describe("ReorderList", () => {
     expect(html).toMatch(/<a class="[^"]*min-h-11[^"]*" href="\/i\/7K2Q9X"/);
   });
 
+  it("names the list it is on in the item's link and in Add store link", () => {
+    const html = render(
+      <ReorderList entries={[linked, bare]} from="/reorder?show=links" />,
+    );
+    expect(html).toContain('href="/i/7K2Q9X?from=%2Freorder%3Fshow%3Dlinks"');
+    expect(html).toContain(
+      'href="/i/AAAAAA?from=%2Freorder%3Fshow%3Dlinks#reorder"',
+    );
+  });
+
+  it("tells two rows of one name apart by their size, for a screen reader, in the link", () => {
+    const html = render(<ReorderList entries={[linked]} />);
+    expect(html).toMatch(
+      />Socket cap screw<span class="sr-only"> M3×23<\/span><\/a>/,
+    );
+    // The visible size line stays.
+    expect(html).toContain('<span class="type-spec text-muted">M3×23</span>');
+  });
+
   it("sends an item with no store link to its page to add one", () => {
     const html = render(<ReorderList entries={[bare]} />);
     expect(html).toContain("No store link yet.");

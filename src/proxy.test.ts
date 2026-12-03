@@ -196,9 +196,8 @@ describe("proxy and the scanner's decoder (/wasm/)", () => {
     for (const path of ["/wasm", "/wasmx/zxing_reader.wasm", "/Wasm/x.wasm"]) {
       const response = call(path);
       expect(response.status, path).toBe(307);
-      expect(target(response), path).toBe(
-        `/login?next=${encodeURIComponent(path)}`,
-      );
+      // Not a page of the app, so signing in leads to the start page, not back here.
+      expect(target(response), path).toBe("/login?next=%2F");
     }
   });
 

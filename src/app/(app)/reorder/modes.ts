@@ -1,3 +1,5 @@
+import { withFrom } from "@/lib/navigation/from";
+
 /**
  * The two lists the Reorder page can show, and the words that name them. One
  * place, so the control, the summary line and the empty state use the same
@@ -23,3 +25,12 @@ export type ReorderMode = keyof typeof REORDER_MODES;
 
 /** The empty low list offers the other one by its name. */
 export const SHOW_LINKS_ACTION = `Show ${REORDER_MODES.links.label.toLowerCase()}`;
+
+/**
+ * A mode's address, keeping where the page was reached from (the scanner's
+ * Reorder link): the chips and the empty state's link carry the page's own
+ * `from`, so Back still names that page after one.
+ */
+export function modeHref(mode: ReorderMode, from: string | null): string {
+  return withFrom(REORDER_MODES[mode].href, from);
+}

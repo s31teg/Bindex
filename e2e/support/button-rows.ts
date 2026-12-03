@@ -31,7 +31,7 @@ export const WAY_FORWARD: readonly { path: string; names: string }[] = [
   { path: "^/check$", names: "^Start check$" },
   { path: "^/check/[^/]+$", names: "^(Back to stock checks|Open .+)$" },
   { path: "^/inventory/run/done$", names: "^(Open .+|Open Inventory)$" },
-  { path: "^/labels/print$", names: "^(Print label|Back to labels)$" },
+  { path: "^/labels/print$", names: "^(Print label|Back to .+)$" },
   { path: "^/scan$", names: "^(Take a photo of the label|Find)$" },
   { path: "^/add$", names: "^Choose photos$" },
 ];

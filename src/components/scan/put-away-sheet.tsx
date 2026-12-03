@@ -52,9 +52,11 @@ import {
   useToast,
   VisuallyHidden,
 } from "@/components/ui";
+import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
 import type { LabelSize } from "@/lib/labels/sizes";
 import type { PlaceOption } from "@/lib/place-options";
+import { DONE_REGION, DoneNote } from "./done-note";
 import {
   type AddButton,
   addButton,
@@ -98,9 +100,12 @@ import type { PutAwayView, PutPlace } from "./types";
 
 // --- What the sheet says in its one status line ------------------------------------------------
 
-/** The status line: one region that is always there. `alert` for a refusal or no answer. */
+/**
+ * The status line: one region that is always there. `done` is something that has just succeeded (the green note),
+ * `status` a plain sentence in which nothing just happened, `alert` a refusal or no answer.
+ */
 export type StatusLine = {
-  kind: "none" | "status" | "alert";
+  kind: "none" | "status" | "done" | "alert";
   text: string;
   /** A change that can be taken back, with the button's own words. */
   undo?: () => void;
@@ -434,6 +439,7 @@ function LabelSection({
       {line.notice && (
         <div className="flex flex-col gap-2">
           <LabelBlockNotice
+            from="/scan"
             block={
               line.notice === "no-address"
                 ? { status: "no-address" }
@@ -738,6 +744,8 @@ export function PutAwayFrame(props: PutAwayFrameProps) {
       open={props.open}
       onClose={props.onClose}
       title="Put away"
+      // Designed to stay open across a navigation and be drawn again (M31): every other sheet closes when its page is left.
+      keepWhenLeft
       // The sheet is tall: its ending row stays at the bottom edge, in view when the sheet opens (D1).
       stickyFooter
       footer={
@@ -750,31 +758,41 @@ export function PutAwayFrame(props: PutAwayFrameProps) {
             role={props.status.kind === "alert" ? "alert" : "status"}
             aria-atomic="true"
             className={
-              props.status.text
-                ? "type-small mb-2 flex min-h-11 items-center justify-between gap-3 text-ink outline-none"
-                : "type-small outline-none"
+              props.status.kind === "done" && props.status.text
+                ? cx(DONE_REGION, "mb-2")
+                : props.status.text
+                  ? "type-small mb-2 flex min-h-11 items-center justify-between gap-3 text-ink outline-none"
+                  : "type-small outline-none"
             }
           >
-            {props.status.text && (
-              <>
-                <span
-                  className={
-                    props.status.kind === "alert" ? "font-semibold" : ""
-                  }
-                >
-                  {props.status.text}
-                </span>
-                {props.status.undo && (
-                  <Button
-                    variant="ghost"
-                    size="lg"
-                    icon={Undo2}
-                    onClick={props.status.undo}
+            {props.status.kind === "done" && props.status.text ? (
+              <DoneNote
+                text={props.status.text}
+                undo={props.status.undo}
+                place="footer"
+              />
+            ) : (
+              props.status.text && (
+                <>
+                  <span
+                    className={
+                      props.status.kind === "alert" ? "font-semibold" : ""
+                    }
                   >
-                    Undo
-                  </Button>
-                )}
-              </>
+                    {props.status.text}
+                  </span>
+                  {props.status.undo && (
+                    <Button
+                      variant="ghost"
+                      size="lg"
+                      icon={Undo2}
+                      onClick={props.status.undo}
+                    >
+                      Undo
+                    </Button>
+                  )}
+                </>
+              )
             )}
           </div>
           <Ending view={view} props={props} add={add} ending={ending} />
@@ -960,7 +978,7 @@ export function PutAwaySheet({
     }
     const { id: barcodeId, text } = paired;
     setStatus({
-      kind: "status",
+      kind: "done",
       text: rememberedStatus(text, true),
       undo: async () => {
         try {
@@ -970,7 +988,7 @@ export function PutAwaySheet({
           });
           setStatus(
             done.ok
-              ? { kind: "status", text: unpairedStatus(text) }
+              ? { kind: "done", text: unpairedStatus(text) }
               : { kind: "alert", text: done.error.message },
           );
         } catch {
@@ -1123,16 +1141,16 @@ export function PutAwaySheet({
           setView(fresh.data.view);
           setTargetId(fresh.data.view.target?.locationId ?? at.locationId);
           setStatus({
-            kind: "status",
+            kind: "done",
             text: `Undone. ${fresh.data.view.target?.quantity ?? 0} in ${at.name} now.`,
           });
         } else {
           setView(before.current);
-          setStatus({ kind: "status", text: "Undone." });
+          setStatus({ kind: "done", text: "Undone." });
         }
       } catch {
         setView(before.current);
-        setStatus({ kind: "status", text: "Undone." });
+        setStatus({ kind: "done", text: "Undone." });
       }
       focusStatus.current = true;
     },
@@ -1209,7 +1227,7 @@ export function PutAwaySheet({
         return;
       }
       setStatus({
-        kind: "status",
+        kind: "done",
         text: addedStatus(result.added, result.place, result.there),
         undo: () => void undoAdd(done, row, target),
       });

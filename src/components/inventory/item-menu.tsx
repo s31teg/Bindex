@@ -7,6 +7,7 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import type { Route } from "next";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import {
@@ -14,6 +15,7 @@ import {
   deleteItemAction,
   unarchiveItemAction,
 } from "@/app/i/[code]/actions";
+import { leaveDeleted } from "@/components/back/back-press";
 import { BottomSheet, Button, IconButton, useToast } from "@/components/ui";
 
 export type ItemMenuProps = {
@@ -23,6 +25,16 @@ export type ItemMenuProps = {
   /** Only an item with no history can be deleted; any other is archived. */
   canDelete: boolean;
   archived: boolean;
+  /**
+   * Where a Delete ends: the page's own Back target (the one value the header's Back
+   * uses), and, when that is the Inventory list with this item's panel open (the
+   * desktop's "Open the item page"), the item, so the list is left as it stands with
+   * the panel closed and no entry is left showing the deleted item.
+   */
+  afterDelete: {
+    href: string;
+    panel: { code: string | null; id: string } | null;
+  };
 };
 
 export type ItemMenuStep = "menu" | "archive" | "delete";
@@ -75,6 +87,7 @@ export function ItemMenu({
   editHref,
   canDelete,
   archived,
+  afterDelete,
 }: ItemMenuProps) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>("menu");
@@ -120,9 +133,14 @@ export function ItemMenu({
         close();
         return;
       }
-      // The page is gone, so there is nowhere to leave a toast: go to the list.
+      // The page is gone, so there is nowhere to leave a toast. The sheet closes first, then the
+      // visitor leaves as Cancel does: back to the page Back names when it is the entry before,
+      // else that page replaces this one. The deleted item's page is never left behind.
       close();
-      router.push("/inventory");
+      leaveDeleted(afterDelete.href, {
+        ...(afterDelete.panel ? { panel: afterDelete.panel } : {}),
+        replace: (href) => router.replace(href as Route),
+      });
     });
   }
 

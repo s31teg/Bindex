@@ -21,6 +21,7 @@ import {
   updateDraft,
 } from "@/app/(app)/add/actions";
 import { ActionBar, useFixedBarOffset } from "@/components/action-bar";
+import { goBack } from "@/components/back/back-press";
 import { PictureField } from "@/components/picture-choice/picture-field";
 import { PlacePicker } from "@/components/places/place-picker";
 import {
@@ -37,6 +38,7 @@ import {
   useToast,
 } from "@/components/ui";
 import type { BarcodeTick } from "@/lib/barcode";
+import { withFrom } from "@/lib/navigation/from";
 import type { PlaceOption } from "@/lib/place-options";
 import { filledByStoreLine } from "@/lib/product-code";
 import { formatSpec } from "@/lib/spec";
@@ -615,14 +617,20 @@ export function IntakeEditor({
           : "info",
       durationMs: 8000,
     });
-    // From Put away the save goes back to the scanner; the toast is the same.
-    router.push(
-      back === "scan"
-        ? (SCAN_PUT_AWAY_HREF as Route)
-        : (itemPath({
-            id: result.data.itemId,
-            code: result.data.code,
-          }) as Route),
+    // The draft is not left in the history: the item replaces it (the start page /add stays behind
+    // it, and the item's Back steps over that). From Put away the save goes back to the scanner,
+    // over the draft and the start page, or replaces the draft with it when it cannot go back.
+    if (back === "scan") {
+      if (!goBack(SCAN_PUT_AWAY_HREF)) {
+        router.replace(SCAN_PUT_AWAY_HREF as Route);
+      }
+      return;
+    }
+    router.replace(
+      withFrom(
+        itemPath({ id: result.data.itemId, code: result.data.code }),
+        placeCode ? `/places/${placeCode}` : null,
+      ) as Route,
     );
   };
 

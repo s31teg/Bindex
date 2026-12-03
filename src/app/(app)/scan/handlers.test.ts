@@ -197,7 +197,7 @@ describe("lookupHandler", () => {
         quantity: 132,
         state: "ok",
         location: "Box 01 / B1",
-        href: `/i/${code}`,
+        href: `/i/${code}?from=%2Fscan`,
         // The item page's order: smallest take-out first, then the pack.
         amounts: [-1, -5, -10, 20],
       });

@@ -310,6 +310,7 @@ async function InventoryContent({
                 <InventoryTable
                   entries={entries}
                   selected={query.item}
+                  replace={Boolean(query.item)}
                   hrefFor={(entry) =>
                     inventoryHref(query, { item: entry.code })
                   }
@@ -335,7 +336,11 @@ async function InventoryContent({
         <div className="hidden lg:contents">
           <DetailDock className={DOCK_TO_BOTTOM}>
             <Suspense fallback={<ItemPanelSkeleton closeHref={closeHref} />}>
-              <ItemPanel code={query.item} closeHref={closeHref} />
+              <ItemPanel
+                code={query.item}
+                query={query}
+                closeHref={closeHref}
+              />
             </Suspense>
           </DetailDock>
         </div>
@@ -431,6 +436,7 @@ function CategoryBody({
             <InventoryTable
               entries={entries}
               selected={query.item}
+              replace={Boolean(query.item)}
               hrefFor={(entry) => inventoryHref(query, { item: entry.code })}
               caption={listName}
             />

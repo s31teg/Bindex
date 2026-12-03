@@ -31,6 +31,7 @@ export async function LabelPanel({
   target,
   primary = false,
   barLead,
+  from,
 }: {
   target: LabelTarget;
   /**
@@ -44,6 +45,11 @@ export async function LabelPanel({
    * out for Print label to stay in the card.
    */
   barLead?: ReactNode;
+  /**
+   * The page the block is drawn on when it is not the label's own page (the
+   * Inventory panel): Print in browser and Label settings return there.
+   */
+  from?: string;
 }) {
   await connection();
   const block = await loadLabelBlock(getDb(), target);
@@ -52,7 +58,7 @@ export async function LabelPanel({
   if (block.status !== "ready") {
     return (
       <Card eyebrow="Label">
-        <LabelBlockNotice block={block} />
+        <LabelBlockNotice block={block} from={from} />
       </Card>
     );
   }
@@ -62,6 +68,7 @@ export async function LabelPanel({
         {...block.controls}
         primary={primary}
         barLead={barLead}
+        from={from}
         printAction={printLabelAction}
         saveQtyAction={saveLabelQtyAction}
         rollActions={{

@@ -22,7 +22,12 @@ async function RunPage({ searchParams }: { searchParams: SearchParams }) {
 function RunSkeleton() {
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-col lg:pt-2">
-      <RunHeader title="Add a run" step={1} backHref="/inventory" />
+      <RunHeader
+        title="Add a run"
+        step={1}
+        backHref="/inventory"
+        backTo="Inventory"
+      />
       <div className="flex flex-col gap-4 px-4 pt-2 md:px-6">
         <Skeleton className="h-16 w-full" />
         <Skeleton className="h-96 w-full" />

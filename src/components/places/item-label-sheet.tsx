@@ -21,6 +21,7 @@ import {
   useToast,
   VisuallyHidden,
 } from "@/components/ui";
+import { fromOfHref } from "@/lib/navigation/from";
 import {
   asSentence,
   itemLabelTitle,
@@ -147,7 +148,14 @@ export function LabelSheetFailure({
 }
 
 /** The sheet's content. Mounted only while the sheet is open, so each opening loads current data. */
-function LabelSheetBody({ target }: { target: LabelSheetTarget }) {
+function LabelSheetBody({
+  target,
+  from,
+}: {
+  target: LabelSheetTarget;
+  /** The page the sheet is drawn on: Print in browser and Label settings come back to it. */
+  from: string | null;
+}) {
   const { state, reload, tryAgain } = useLabelBlock(target);
   const [stale, setStale] = useState(false);
   const body = useRef<HTMLDivElement>(null);
@@ -186,6 +194,7 @@ function LabelSheetBody({ target }: { target: LabelSheetTarget }) {
         saveQtyAction={saveQtyAction}
         rollActions={rollActions}
         stale={stale}
+        from={from}
       />
     </div>
   );
@@ -197,12 +206,14 @@ function LabelSheetContent({
   saveQtyAction,
   rollActions,
   stale,
+  from,
 }: {
   state: Loaded;
   onTryAgain: () => void;
   saveQtyAction: Parameters<typeof LabelControls>[0]["saveQtyAction"];
   rollActions: Parameters<typeof LabelControls>[0]["rollActions"];
   stale: boolean;
+  from: string | null;
 }) {
   if (state.phase === "loading") return <LabelSheetLoading />;
   if (state.phase === "failed") {
@@ -220,6 +231,7 @@ function LabelSheetContent({
           printAction={printLabelAction}
           saveQtyAction={saveQtyAction}
           rollActions={rollActions}
+          from={from}
         />
         {stale && <ResultNote note={{ tone: "warn", text: STALE_PREVIEW }} />}
       </div>
@@ -230,7 +242,7 @@ function LabelSheetContent({
   }
   return (
     <div className="flex flex-col gap-3">
-      <LabelBlockNotice block={block} />
+      <LabelBlockNotice block={block} from={from} />
     </div>
   );
 }
@@ -273,7 +285,11 @@ export function ItemLabelSheet({ item }: { item: CompartmentItem }) {
       >
         {open && (
           <LabelSheetContext.Provider value={sheet}>
-            <LabelSheetBody target={itemTarget} />
+            <LabelSheetBody
+              target={itemTarget}
+              // The item's link names the page this card is drawn on.
+              from={fromOfHref(item.href)}
+            />
           </LabelSheetContext.Provider>
         )}
       </BottomSheet>
@@ -289,9 +305,12 @@ export function ItemLabelSheet({ item }: { item: CompartmentItem }) {
 export function BinLabelSheet({
   binId,
   binName,
+  from,
 }: {
   binId: string;
   binName: string;
+  /** The drawer's own address with this bin chosen: Print in browser comes back to it. */
+  from: string;
 }) {
   const [open, setOpen] = useState(false);
   const toast = useToast();
@@ -319,7 +338,7 @@ export function BinLabelSheet({
       <BottomSheet open={open} onClose={() => setOpen(false)} title="Bin label">
         {open && (
           <LabelSheetContext.Provider value={sheet}>
-            <LabelSheetBody target={target} />
+            <LabelSheetBody target={target} from={from} />
           </LabelSheetContext.Provider>
         )}
       </BottomSheet>

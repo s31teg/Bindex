@@ -2,12 +2,17 @@
 
 import { Button } from "@/components/ui";
 import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { withFrom } from "@/lib/navigation/from";
 import { InventoryRow } from "../inventory-row";
 import { RowList } from "../row-list";
 import { ScanResultPanel } from "../scan-result-sheet";
+import { DONE_REGION, DoneNote } from "./done-note";
 import type { ScanItem, ScanLookup } from "./types";
 
-/** What the sheet says about the last quick amount. */
+/**
+ * What the sheet says about the last quick amount. `ok` is a change that has just been made (or taken back): the
+ * green note. `error` is a refusal or no answer and keeps its look.
+ */
 export type SheetStatus = {
   kind: "ok" | "error";
   message: string;
@@ -94,22 +99,36 @@ export function ScanSheet({
             amounts={result.item.amounts}
             onAmount={(amount) => onAmount(result.item, amount)}
             openHref={result.item.href}
-            reorderHref="/reorder"
+            reorderHref={withFrom("/reorder", "/scan")}
           />
           {status && (
-            <p
+            <div
               role={status.kind === "error" ? "alert" : "status"}
-              className="type-small m-0 flex min-h-11 items-center justify-between gap-3 text-ink"
+              aria-atomic="true"
+              data-scan="status"
+              className={
+                status.kind === "ok"
+                  ? DONE_REGION
+                  : "type-small flex min-h-11 items-center justify-between gap-3 text-ink"
+              }
             >
-              <span className={status.kind === "error" ? "font-semibold" : ""}>
-                {status.message}
-              </span>
-              {status.undo && (
-                <Button variant="ghost" onClick={status.undo}>
-                  Undo
-                </Button>
+              {status.kind === "ok" ? (
+                <DoneNote
+                  text={status.message}
+                  undo={status.undo}
+                  place="line"
+                />
+              ) : (
+                <>
+                  <span className="font-semibold">{status.message}</span>
+                  {status.undo && (
+                    <Button variant="ghost" onClick={status.undo}>
+                      Undo
+                    </Button>
+                  )}
+                </>
               )}
-            </p>
+            </div>
           )}
         </>
       )}

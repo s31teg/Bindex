@@ -30,7 +30,7 @@ export function CheckSummary({
       <PageHeader
         title="Stock check"
         subtitle={view.scopeName}
-        back={{ href: "/check", label: "Stock checks" }}
+        back={{ href: "/check", to: "Stock checks" }}
       />
       <PageBody className="lg:max-w-3xl">
         <Card>

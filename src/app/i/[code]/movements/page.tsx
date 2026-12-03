@@ -6,11 +6,17 @@ import { PageBody, PageHeader } from "@/components/page-header";
 import { RowList } from "@/components/row-list";
 import { ItemNotFoundScreen } from "@/components/status/not-found-screens";
 import { EmptyState, Skeleton } from "@/components/ui";
+import { readFrom, withFrom } from "@/lib/navigation/from";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
 import { listMovements, type MovementView } from "@/server/services/stock";
-import { loadItemPage, resolveTarget, summariseMovements } from "../item-data";
+import {
+  loadItemPage,
+  ownPaths,
+  resolveTarget,
+  summariseMovements,
+} from "../item-data";
 
 export const metadata: Metadata = { title: "Movements" };
 
@@ -25,7 +31,10 @@ export default function Page({
     <Suspense
       fallback={
         <>
-          <PageHeader title="Movements" back={{ href: "/inventory" }} />
+          <PageHeader
+            title="Movements"
+            back={{ href: "/inventory", to: "Inventory" }}
+          />
           <PageBody className="lg:max-w-3xl">
             <Skeleton className="h-64 w-full" />
           </PageBody>
@@ -65,7 +74,8 @@ async function Movements({
 }) {
   await requireUserOrRedirect();
   const { code } = await params;
-  const raw = (await searchParams).pages;
+  const query = await searchParams;
+  const raw = query.pages;
   const parsed = Number.parseInt(
     Array.isArray(raw) ? (raw[0] ?? "") : (raw ?? ""),
     10,
@@ -79,6 +89,8 @@ async function Movements({
   if (target?.type !== "item") return <ItemNotFoundScreen />;
   const { item, places } = await loadItemPage(db, target.itemId);
   const address = item.code ?? item.id;
+  // Back goes to the item, which keeps where it was reached from; Load more keeps it too.
+  const from = readFrom(query.from, { not: ownPaths(code, item) });
   const { movements, hasMore } = await loadMovements(db, item.id, pages);
   const rows = summariseMovements(movements, places, { showPlace: true });
   const now = new Date();
@@ -88,7 +100,10 @@ async function Movements({
       <PageHeader
         title="Movements"
         subtitle={item.spec ? `${item.name} · ${item.spec}` : item.name}
-        back={{ href: `/i/${address}` }}
+        back={{
+          href: withFrom(`/i/${address}`, from, "/inventory"),
+          to: item.spec ? `${item.name} ${item.spec}` : item.name,
+        }}
       />
       <PageBody className="lg:max-w-3xl">
         {rows.length === 0 ? (
@@ -113,7 +128,13 @@ async function Movements({
         {hasMore && (
           <div className="flex justify-center">
             <Link
-              href={`/i/${address}/movements?pages=${pages + 1}` as Route}
+              href={
+                withFrom(
+                  `/i/${address}/movements?pages=${pages + 1}`,
+                  from,
+                  "/inventory",
+                ) as Route
+              }
               scroll={false}
               className="type-button inline-flex h-11 min-w-11 items-center justify-center rounded-md border border-wall bg-surface px-4 text-ink active:bg-surface-2"
             >

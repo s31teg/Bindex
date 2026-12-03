@@ -19,7 +19,7 @@ function ReorderSettingsSkeleton() {
     <>
       <PageHeader
         title="Reorder settings"
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings", to: "Settings", desktop: false }}
       />
       <PageBody>
         <Skeleton className="h-72 w-full" />

@@ -2,6 +2,7 @@ import { PartPicture } from "@/components/part-picture";
 import { StockGlyph } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { Pressable } from "@/components/ui/pressable";
+import { withFrom } from "@/lib/navigation/from";
 import { readPartMemo } from "@/lib/part-kind/read";
 import {
   type Axis,
@@ -33,9 +34,7 @@ const capital = (text: string) =>
 
 /** The address of an item's page; Back returns to the list it came from, as the list's rows do. */
 function itemHref(member: TableMember, from: string): string {
-  const back =
-    from && from !== "/inventory" ? `?from=${encodeURIComponent(from)}` : "";
-  return `/i/${member.code ?? member.id}${back}`;
+  return withFrom(`/i/${member.code ?? member.id}`, from, "/inventory");
 }
 
 /** The colour word of a ferrule ("Grey"): it leads the place line, because colour never gives the size. */

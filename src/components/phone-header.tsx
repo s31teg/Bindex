@@ -1,7 +1,26 @@
-import { ChevronLeft } from "lucide-react";
 import type { ReactNode } from "react";
-import { IconButton, Mark } from "@/components/ui";
+import { BackLink } from "@/components/back/back-link";
+import { Mark } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+
+/** The Back of a pushed screen (recipe 7.43). */
+export type HeaderBack = {
+  /** Where it goes when there is no entry to go back to: the page's logical parent, or where the visitor came from. */
+  href: string;
+  /** The target's name ("Inventory", "Box 05"): the accessible name "Back to …" and, on the desktop, the visible words. */
+  to: string;
+  /** An accessible name of its own; without it, "Back to <to>". */
+  label?: string;
+  /** The fallback link replaces the entry instead of pushing one (a form's Cancel). */
+  replace?: boolean;
+  /** Drawn on the desktop too (default true). Off for the sidebar's own destinations (Labels, Reorder, Settings). */
+  desktop?: boolean;
+};
+
+/** The accessible name of a header's Back. */
+export function backLabel(back: HeaderBack): string {
+  return back.label ?? `Back to ${back.to}`;
+}
 
 export type PhoneHeaderProps = {
   /** The screen title. */
@@ -12,7 +31,7 @@ export type PhoneHeaderProps = {
    * A pushed screen: Back link at the left and an h3 title. Without it the
    * header is top level: the mark and an h1 title.
    */
-  back?: { href: string; label?: string };
+  back?: HeaderBack;
   /** Up to two 44 px icon actions (IconButton). */
   actions?: ReactNode;
   /** Hide from 1024 px up, where the sidebar and top bar replace it (default true). */
@@ -43,10 +62,11 @@ export function PhoneHeader({
       )}
     >
       {back ? (
-        <IconButton
+        <BackLink
           href={back.href}
-          icon={ChevronLeft}
-          label={back.label ?? "Back"}
+          to={back.to}
+          label={backLabel(back)}
+          replace={back.replace}
         />
       ) : (
         <Mark size={24} />

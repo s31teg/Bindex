@@ -112,7 +112,7 @@ test("the place picker: a drawer opens its map, a tap chooses a bin, a bin is no
   await search.fill(made.drawer.name);
   await sheet
     .getByRole("list", { name: "Matching places" })
-    .getByRole("button", { name: new RegExp(`^Drawer ${made.drawer.name}`) })
+    .getByRole("button", { name: new RegExp(`^${made.drawer.name}`) })
     .click();
   await expect(
     sheet.getByText("Tap a bin, or keep the whole drawer."),
@@ -345,7 +345,7 @@ test("a scanned bin label opens the bin's page, and the place tree says how many
   // The place tree: the drawer says "5 bins", and no bin is a row of it.
   await app.visit("/places");
   const row = page
-    .getByRole("link", { name: new RegExp(`Drawer ${made.drawer.name}`) })
+    .getByRole("link", { name: new RegExp(`${made.drawer.name}`) })
     .last();
   await expect(row).toContainText("5 bins · 1 item");
   await expect(page.getByRole("link", { name: /^Bin \d/ })).toHaveCount(0);

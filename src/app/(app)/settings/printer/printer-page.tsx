@@ -113,7 +113,7 @@ function Header() {
   return (
     <PageHeader
       title="Printer"
-      back={{ href: "/settings", label: "Settings" }}
+      back={{ href: "/settings", to: "Settings", desktop: false }}
     />
   );
 }

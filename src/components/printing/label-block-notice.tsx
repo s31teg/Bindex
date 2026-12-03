@@ -1,4 +1,6 @@
+import type { Route } from "next";
 import Link from "next/link";
+import { withFrom } from "@/lib/navigation/from";
 import type { LabelBlockData } from "./label-block";
 
 const LINK =
@@ -11,9 +13,13 @@ const LINK =
  */
 export function LabelBlockNotice({
   block,
+  from,
 }: {
   block: Exclude<LabelBlockData, { status: "ready" } | { status: "not-found" }>;
+  /** The page the notice is drawn on: Label settings' Back returns there. */
+  from?: string | null;
 }) {
+  const settings = withFrom("/settings/labels", from) as Route;
   if (block.status === "no-address") {
     return (
       <>
@@ -22,7 +28,7 @@ export function LabelBlockNotice({
           address this app is reached at.
         </p>
         <p className="m-0">
-          <Link href="/settings/labels" className={LINK}>
+          <Link href={settings} className={LINK}>
             Set the label address
           </Link>
         </p>
@@ -41,7 +47,7 @@ export function LabelBlockNotice({
           ))}
         </ul>
         <p className="m-0">
-          <Link href="/settings/labels" className={LINK}>
+          <Link href={settings} className={LINK}>
             Change the label address
           </Link>
         </p>

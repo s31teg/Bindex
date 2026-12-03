@@ -168,9 +168,10 @@ test("desktop: place page with the compartment map", async ({ app, page }) => {
   await expect(
     page.getByRole("heading", { name: "Compartment B2" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Open", exact: true }),
-  ).toHaveAttribute("href", new RegExp(`/i/${item.code}`));
+  await expect(page.getByRole("link", { name: /^Open / })).toHaveAttribute(
+    "href",
+    new RegExp(`/i/${item.code}`),
+  );
   await page.getByRole("button", { name: "Take out 1" }).click();
   await expect(
     toast(page, /^Removed 1 from .* \/ B2\. 11 left\./),

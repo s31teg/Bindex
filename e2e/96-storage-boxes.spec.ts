@@ -299,9 +299,13 @@ test("4. Print labels with 50 × 40 mm labels off: one section, four labels, one
       `50 × 40 mm labels are turned off in Settings, Labels, so ${m.box.name}'s label is 35 × 15 mm too.`,
     ),
   ).toBeVisible();
+  // Label settings' Back comes back to the box: the link says which page it was followed from.
   await expect(
     small.getByRole("link", { name: "Turn on 50 × 40 mm labels" }),
-  ).toHaveAttribute("href", "/settings/labels");
+  ).toHaveAttribute(
+    "href",
+    `/settings/labels?from=${encodeURIComponent(`/places/${m.box.code}`)}`,
+  );
   await expect(
     small.getByText("BAG 1 · USB CABLES", { exact: true }),
   ).toBeVisible();

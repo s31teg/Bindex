@@ -37,7 +37,7 @@ function PrinterSkeleton() {
     <>
       <PageHeader
         title="Printer"
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings", to: "Settings", desktop: false }}
       />
       <PageBody>
         <Skeleton className="h-72 w-full" />

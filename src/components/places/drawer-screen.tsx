@@ -7,7 +7,6 @@ import { usePathname } from "next/navigation";
 import {
   type CSSProperties,
   type ReactNode,
-  useEffect,
   useId,
   useMemo,
   useRef,
@@ -51,6 +50,7 @@ import { isDefaultMinimum } from "@/lib/stock-state";
 import { usePlaceEditing } from "./add-here";
 import type { ArchivedPlace } from "./add-here-model";
 import { addHereBlock } from "./add-here-model";
+import { useAddressChoice } from "./address-choice";
 import {
   type BinData,
   type BinGridData,
@@ -357,11 +357,10 @@ export function DrawerScreen({
   const [putting, setPutting] = useState<CompartmentItem | null>(null);
   const [freeNote, setFreeNote] = useState<string | null>(null);
 
-  // A new address (a link from a bin's page) selects its bin.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the address changes, not when stock changes under it
-  useEffect(() => {
-    setSelectedId(findBin(grid.bins, initialBin)?.id ?? null);
-  }, [initialBin]);
+  // The bin chosen is the one the address names (see useAddressChoice), as the box's compartment is.
+  useAddressChoice("bin", initialBin, (named) =>
+    setSelectedId(findBin(grid.bins, named)?.id ?? null),
+  );
 
   const placed = useMemo(() => placedSpans(grid.bins), [grid.bins]);
   const axes = useMemo(
@@ -385,15 +384,13 @@ export function DrawerScreen({
   const selectedAligned = anyPartPicture(selected?.items ?? []);
   const arrangeHref = `/places/${drawer.code ?? drawer.id}/bins`;
 
-  function select(id: string) {
-    if (putting) {
-      const bin = grid.bins.find((b) => b.id === id);
-      if (bin) putItemIn(putting, bin);
-      return;
-    }
-    const next = id === selectedId ? null : id;
+  /**
+   * Chooses a bin (or none) and writes it into the address without a page
+   * load, so the address always names the bin shown: a tap and "Put in a bin"
+   * both go through here.
+   */
+  function choose(next: string | null) {
     setSelectedId(next);
-    setFreeNote(null);
     const bin = grid.bins.find((b) => b.id === next);
     window.history.replaceState(
       null,
@@ -402,6 +399,16 @@ export function DrawerScreen({
         ? `${pathname}?bin=${encodeURIComponent(bin.code ?? bin.name)}`
         : pathname,
     );
+  }
+
+  function select(id: string) {
+    if (putting) {
+      const bin = grid.bins.find((b) => b.id === id);
+      if (bin) putItemIn(putting, bin);
+      return;
+    }
+    choose(id === selectedId ? null : id);
+    setFreeNote(null);
   }
 
   function startPutting(item: CompartmentItem) {
@@ -421,7 +428,7 @@ export function DrawerScreen({
         }),
       (answer) => {
         setPutting(null);
-        setSelectedId(bin.id);
+        choose(bin.id);
         toast.show({
           message: `Put ${item.name} in ${bin.name}.`,
           action: {
@@ -561,7 +568,11 @@ export function DrawerScreen({
                 variant="bin-card"
               />
             )}
-            <BinLabelSheet binId={selected.id} binName={selected.name} />
+            <BinLabelSheet
+              binId={selected.id}
+              binName={selected.name}
+              from={`${pathname}?bin=${encodeURIComponent(selected.code ?? selected.id)}`}
+            />
             <Link href={placeHref(selected) as Route} className={LINK_ACTION}>
               Open {selected.name}
             </Link>

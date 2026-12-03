@@ -20,7 +20,10 @@ export async function LabelsPage({ before }: { before: number | null }) {
 
   return (
     <>
-      <PageHeader title="Labels" back={{ href: "/more" }} />
+      <PageHeader
+        title="Labels"
+        back={{ href: "/more", to: "More", desktop: false }}
+      />
       <PageBody className="lg:gap-6">
         {printer ? (
           <LabelsStatusStrip

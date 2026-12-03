@@ -1,8 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { emptyForm } from "./form-defaults";
 import { ItemForm } from "./item-form";
+
+// The form goes back after a save through the router; a static render has none.
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+}));
 
 const render = (
   values = emptyForm("part"),
@@ -260,5 +265,53 @@ describe("the Picture field of the item form (design-spec amendment 48)", () => 
     const html = render(emptyForm("tool"));
     expect(html).not.toContain(">Picture</span>");
     expect(html).toContain('name="picture"');
+  });
+});
+
+describe("how the form leaves the page (Cancel and Save)", () => {
+  const edit = (cancelHref: string) =>
+    renderToStaticMarkup(
+      <ItemForm
+        action={async () => ({ status: "idle" })}
+        defaults={emptyForm("part")}
+        places={[]}
+        defaultMinQty={null}
+        mode="edit"
+        cancelHref={cancelHref}
+      />,
+    );
+  const create = (extra: { back?: "scan"; fromPlace?: string } = {}) =>
+    renderToStaticMarkup(
+      <ItemForm
+        action={async () => ({ status: "idle" })}
+        defaults={emptyForm("part")}
+        places={[]}
+        defaultMinQty={null}
+        mode="create"
+        cancelHref="/places/4BQRA3"
+        {...extra}
+      />,
+    );
+
+  it("Cancel is a real link to the page it names, so it works before the script runs and without it", () => {
+    expect(edit("/i/ABC123?from=%2Fscan")).toMatch(
+      /<a[^>]*href="\/i\/ABC123\?from=%2Fscan"[^>]*>Cancel<\/a>/,
+    );
+  });
+
+  it("an edit posts the address Cancel names as `return`, and an empty `after` that the script fills", () => {
+    const html = edit("/i/ABC123?from=%2Fscan");
+    expect(html).toContain(
+      'type="hidden" name="return" value="/i/ABC123?from=%2Fscan"',
+    );
+    // Empty in the server markup: a post without a script must carry no `after`.
+    expect(html).toMatch(/<input[^>]*name="after"[^>]*value=""/);
+  });
+
+  it("adding by hand posts neither, except from Put away where it posts `after`", () => {
+    const plain = create({ fromPlace: "4BQRA3" });
+    expect(plain).not.toContain('name="after"');
+    expect(plain).not.toContain('name="return"');
+    expect(create({ back: "scan" })).toMatch(/<input[^>]*name="after"/);
   });
 });

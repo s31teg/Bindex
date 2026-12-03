@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { NEW_TAB_WORDS } from "@/components/ui/pressable";
 import { CodesList, TICKS_NOTE } from "./codes-list";
 import { DraftList, photoCountText } from "./draft-list";
 import { withBarcodeTick } from "./form-state";
@@ -337,6 +338,10 @@ describe("SupplierCard", () => {
     expect(link).toContain('target="_blank"');
     expect(link).toMatch(/rel="[^"]*noopener/);
     expect(link).toContain("Open store page");
+    // It opens a new tab, and says so to a screen reader.
+    expect(link).toContain(
+      `Open store page<span class="sr-only">${NEW_TAB_WORDS}</span>`,
+    );
     expect(link).toMatch(/\bmin-h-11\b/);
     expect(link).toMatch(/\btext-accent\b/);
     expect(html.indexOf("AB012 · Pack of 20")).toBeLessThan(

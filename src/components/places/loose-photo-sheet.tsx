@@ -3,6 +3,7 @@
 import { Camera, ExternalLink, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { BottomSheet, Button, Dialog, Icon } from "@/components/ui";
+import { NEW_TAB_WORDS } from "@/components/ui/pressable";
 import {
   photoAlt,
   photoSheetDescription,
@@ -100,6 +101,7 @@ export function LoosePhotoSheet({
             >
               <Icon icon={ExternalLink} size={20} />
               Open full size
+              <span className="sr-only">{NEW_TAB_WORDS}</span>
             </a>
           </div>
         )}

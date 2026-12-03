@@ -53,6 +53,7 @@ import {
 import { Pressable } from "@/components/ui/pressable";
 import { binPlace, binSize, binSizeAndHeight } from "@/lib/bin-grid";
 import { isBinGrid, type Span } from "@/lib/grid";
+import { withFrom } from "@/lib/navigation/from";
 import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { isDefaultMinimum } from "@/lib/stock-state";
 import { getDb } from "@/server/db/client";
@@ -188,10 +189,14 @@ export async function PlainPlaceView({
     row,
     material: facts.get(row.itemId)?.material ?? null,
     pictureChoice: facts.get(row.itemId)?.pictureChoice ?? null,
-    href: itemHref({
-      code: facts.get(row.itemId)?.code ?? null,
-      id: row.itemId,
-    }),
+    // The item's Back comes back to this page.
+    href: withFrom(
+      itemHref({
+        code: facts.get(row.itemId)?.code ?? null,
+        id: row.itemId,
+      }),
+      placeHref(place),
+    ),
   }));
   // A row of a part that shows a picture (drawn, or chosen) has one; the others keep its space so the names line up (`anyPartPicture`, amendment 30).
   const partOf = ({
@@ -309,7 +314,7 @@ export async function PlainPlaceView({
       case "print-set":
         return (
           <BoxLabelsButton
-            box={{ id: place.id, name: place.name }}
+            box={{ id: place.id, name: place.name, code: place.code }}
             label={
               <RowLabel
                 icon={Printer}
@@ -378,7 +383,7 @@ export async function PlainPlaceView({
             ? `Bin · ${binWhere ?? "off the grid"} · ${binSize(place)} units${place.heightUnits === null ? "" : ` · ${place.heightUnits}U`}`
             : (firstLine(place.notes) ?? kindLabel(place.kind))
         }
-        back={{ href: parentHref, label: parent?.name ?? "Places" }}
+        back={{ href: parentHref, to: parent?.name ?? "Places" }}
         {...(add.shown
           ? { desktopActions: <AddHereButton placement="header" /> }
           : {})}

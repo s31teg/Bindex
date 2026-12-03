@@ -95,7 +95,7 @@ async function longNameInPicker(app: App, page: Page) {
   await page.getByRole("searchbox", { name: "Search places" }).fill(id);
   const list = page.getByRole("list", { name: "Matching places" });
   const hit = list.getByRole("button", {
-    name: /^Organiser box Organiser box/,
+    name: /^Organiser box for small fasteners/,
   });
   await expect(hit).toHaveCount(1);
   const m = await hit.evaluate((button) => {
@@ -362,9 +362,9 @@ test.describe("phone 320", () => {
       ),
       shelf: row(
         page,
-        new RegExp(`^Shelf Shelf A ?, Left wall, above the bench ${id}`),
+        new RegExp(`^Shelf A ?, Left wall, above the bench ${id}`),
       ),
-      drawer: row(page, new RegExp(`^Drawer Drawer 2 ?, Hex & Torx ${id}`)),
+      drawer: row(page, new RegExp(`^Drawer 2 ?, Hex & Torx ${id}`)),
       box: row(
         page,
         new RegExp(`^Organiser box Box 07 ?, Screws & Nuts ${id}`),

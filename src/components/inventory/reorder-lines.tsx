@@ -2,6 +2,7 @@ import { ExternalLink } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { Button, Chip, StockGlyph } from "@/components/ui";
+import { withFrom } from "@/lib/navigation/from";
 import { isDefaultMinimum, minimumPhrase } from "@/lib/stock-state";
 import { buyText, type ReorderEntry } from "./reorder-text";
 
@@ -13,7 +14,14 @@ const isWebUrl = (value: string): boolean => /^https?:\/\//i.test(value);
  * product, code, pack size), how many packs, and "Open store page". An item
  * with no store link says so and sends you to its page to add one.
  */
-export function ReorderLine({ entry }: { entry: ReorderEntry }) {
+export function ReorderLine({
+  entry,
+  from,
+}: {
+  entry: ReorderEntry;
+  /** This list's own address: the item's Back, and the "Add store link" page's, come back to it. */
+  from?: string;
+}) {
   const address = entry.code ?? entry.itemId;
   const buy = buyText(entry);
   const supplier = entry.supplier;
@@ -24,10 +32,11 @@ export function ReorderLine({ entry }: { entry: ReorderEntry }) {
         <StockGlyph state={entry.state} size={24} className="mt-0.5" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <Link
-            href={`/i/${address}` as Route}
+            href={withFrom(`/i/${address}`, from) as Route}
             className="type-body-strong -my-2 flex min-h-11 items-center text-ink no-underline [overflow-wrap:anywhere] hover:underline"
           >
             {entry.name}
+            {entry.spec && <span className="sr-only"> {entry.spec}</span>}
           </Link>
           {entry.spec && (
             <span className="type-spec text-muted">{entry.spec}</span>
@@ -83,7 +92,7 @@ export function ReorderLine({ entry }: { entry: ReorderEntry }) {
             Open store page
           </Button>
         ) : (
-          <Button href={`/i/${address}#reorder`} block>
+          <Button href={withFrom(`/i/${address}#reorder`, from)} block>
             Add store link
           </Button>
         )}
@@ -93,14 +102,20 @@ export function ReorderLine({ entry }: { entry: ReorderEntry }) {
 }
 
 /** The list card holding the lines. */
-export function ReorderList({ entries }: { entries: readonly ReorderEntry[] }) {
+export function ReorderList({
+  entries,
+  from,
+}: {
+  entries: readonly ReorderEntry[];
+  from?: string;
+}) {
   return (
     <ul
       aria-label="Items to buy"
       className="m-0 flex list-none flex-col divide-y divide-line overflow-hidden rounded-lg border border-wall bg-surface p-0 text-ink"
     >
       {entries.map((entry) => (
-        <ReorderLine key={entry.itemId} entry={entry} />
+        <ReorderLine key={entry.itemId} entry={entry} from={from} />
       ))}
     </ul>
   );

@@ -12,6 +12,8 @@ import {
 } from "@/components/inventory/stock-model";
 import { extractCode } from "@/lib/codes";
 import { formatLooseDate } from "@/lib/loose";
+import { panelOfItem } from "@/lib/navigation/back";
+import { withFrom } from "@/lib/navigation/from";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import type { Database } from "@/server/db/types";
 import { listBarcodes } from "@/server/services/barcodes";
@@ -79,11 +81,14 @@ export function packSizeOf(link: SupplierLink | null): number | null {
  * An item's remembered barcodes as the Barcodes card shows them: how each came
  * and when (the date written here, in the server's time zone, and sent as text:
  * docs/architecture.md, "A time or a date on a screen"), and the other live
- * items that carry the same barcode, each with its page's address.
+ * items that carry the same barcode, each with its page's address. `here` is
+ * the address of the page that draws the card (the item's own, with its own
+ * `from`, or the Inventory panel's); the other item's Back goes there.
  */
 export async function barcodeRows(
   db: Database,
   itemId: string,
+  here?: string | null,
 ): Promise<BarcodeRow[]> {
   const rows = await listBarcodes(db, itemId);
   return rows.map((row) => ({
@@ -93,7 +98,7 @@ export async function barcodeRows(
     came: cameWords(row.source, formatLooseDate(row.createdAt)),
     alsoOn: row.alsoOn.map((other) => ({
       name: other.spec ? `${other.name} ${other.spec}` : other.name,
-      href: `/i/${other.code ?? other.id}`,
+      href: withFrom(`/i/${other.code ?? other.id}`, here),
     })),
   }));
 }
@@ -101,6 +106,7 @@ export async function barcodeRows(
 export async function loadItemPage(
   db: Database,
   itemId: string,
+  here?: string | null,
 ): Promise<ItemPageData> {
   const item = await getItem(db, itemId);
   const [paths, tree, barcodes] = await Promise.all([
@@ -109,7 +115,7 @@ export async function loadItemPage(
       item.stock.map((row) => row.locationId),
     ),
     getTree(db),
-    barcodeRows(db, itemId),
+    barcodeRows(db, itemId, here),
   ]);
   const places: PlaceStock[] = item.stock.map((row) => {
     const steps = paths.get(row.locationId) ?? [];
@@ -171,23 +177,29 @@ export function summariseMovements(
   });
 }
 
-const PLACE_BACK = /^\/places\/[A-Za-z0-9]{4,16}$/;
+/**
+ * The addresses an item's pages are known by: its short code, its id and the
+ * parameter the visitor used (any case, with or without hyphens). A `from`
+ * that names one of them is the page itself, and is refused.
+ */
+export function ownPaths(
+  param: string,
+  item: { code: string | null; id: string },
+): string[] {
+  const names = new Set<string>([param, item.id]);
+  if (item.code) names.add(item.code);
+  return [...names].map((name) => `/i/${name}`);
+}
 
 /**
- * Where the item page's Back goes: the list the person came from (carried as
- * `?from=/inventory?q=m3`, so the search survives), the place an item was added
- * from (`?from=/places/7K2Q9X`), or the plain list. Only those two kinds of
- * address are accepted, so the parameter cannot send anyone elsewhere.
+ * Whether a `from` is the Inventory list with this item's panel open: the
+ * desktop panel's "Open the item page" and Edit link carry it, and Back from
+ * the item goes there.
  */
-export function backToList(from: string | string[] | undefined): string {
-  const value = Array.isArray(from) ? from[0] : from;
-  if (
-    typeof value === "string" &&
-    /^\/inventory(?:\?[^#\\]*)?$/.test(value) &&
-    !value.includes("//")
-  ) {
-    return value;
-  }
-  if (typeof value === "string" && PLACE_BACK.test(value)) return value;
-  return "/inventory";
+export function isPanelOf(
+  from: string | null,
+  item: { code: string | null; id: string },
+): boolean {
+  if (!from) return false;
+  return panelOfItem(new URL(from, "http://bindex.invalid"), item);
 }

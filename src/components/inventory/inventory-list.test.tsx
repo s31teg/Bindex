@@ -128,6 +128,34 @@ describe("InventoryPhoneList", () => {
   });
 });
 
+describe("Inventory rows carry where they were reached from", () => {
+  it("the phone's rows say which list, and leave the plain list out", () => {
+    const withSearch = render(
+      <InventoryPhoneList entries={[entry()]} from="/inventory?q=insert" />,
+    );
+    expect(withSearch).toContain(
+      'href="/i/7K2Q9X?from=%2Finventory%3Fq%3Dinsert"',
+    );
+    const plain = render(
+      <InventoryPhoneList entries={[entry()]} from="/inventory" />,
+    );
+    expect(plain).toContain('href="/i/7K2Q9X"');
+  });
+
+  it("the table's row link says the size for a screen reader, and keeps replace for an open panel", () => {
+    const html = render(
+      <InventoryTable
+        entries={[entry()]}
+        hrefFor={(e) => `/inventory?item=${e.code}`}
+        replace
+      />,
+    );
+    expect(html).toMatch(
+      /Heat-set insert<span class="sr-only"> M3×5×4<\/span>/,
+    );
+  });
+});
+
 describe("InventoryTable places", () => {
   it("the Place column says +1 and names the other places in its title", () => {
     const html = render(

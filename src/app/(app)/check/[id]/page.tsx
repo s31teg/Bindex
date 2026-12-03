@@ -26,7 +26,10 @@ export default function Page({
     <Suspense
       fallback={
         <>
-          <PageHeader title="Stock check" back={{ href: "/check" }} />
+          <PageHeader
+            title="Stock check"
+            back={{ href: "/check", to: "Stock checks" }}
+          />
           <PageBody>
             <Skeleton className="h-6 w-full" />
             <Skeleton className="h-72 w-full" />

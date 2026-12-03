@@ -51,6 +51,7 @@
     "src/components/ui/modal-footer.ts",
     "src/components/ui/modal-logic.ts",
     "src/components/ui/modal-shell.tsx",
+    "src/components/ui/opener.ts",
     "src/components/ui/pressable.tsx",
     "src/components/ui/progress.tsx",
     "src/components/ui/qty.tsx",

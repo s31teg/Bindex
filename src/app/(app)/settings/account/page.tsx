@@ -8,6 +8,7 @@ import { DeviceList } from "@/components/account/device-list";
 import { SignInCard } from "@/components/account/sign-in-card";
 import { reopensWithoutPassword } from "@/components/account/sign-in-view";
 import { SignOutButton } from "@/components/account/sign-out-button";
+import { NoNavigationNote } from "@/components/back/no-navigation-note";
 import { formatMovementWhen } from "@/components/movement-row";
 import { PageBody, PageHeader } from "@/components/page-header";
 import { Card, Skeleton } from "@/components/ui";
@@ -24,12 +25,13 @@ export default function Page() {
     <>
       <PageHeader
         title="Account"
-        back={{ href: "/settings", label: "Settings" }}
+        back={{ href: "/settings", to: "Settings", desktop: false }}
       />
       <PageBody className="lg:gap-6">
         <Suspense fallback={<AccountSkeleton />}>
           <AccountContent />
         </Suspense>
+        <NoNavigationNote />
       </PageBody>
     </>
   );

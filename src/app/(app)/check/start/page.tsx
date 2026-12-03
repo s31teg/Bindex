@@ -4,15 +4,17 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
+import { placeHref } from "@/components/places/model";
 import { Button, EmptyState, Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { mustConfirmStart } from "@/server/auth/sign-in";
 import { getDb } from "@/server/db/client";
 import { ConflictError, isAppError } from "@/server/errors";
-import { getLocation } from "@/server/services/locations";
+import { ancestorsOf, getLocation } from "@/server/services/locations";
 import { startCheck } from "@/server/services/stock-checks";
 import { confirmStartCheckAction } from "../actions";
 import { overlapWording } from "../overlap";
+import { ArchivedStartScreen } from "./archived-screen";
 
 export const metadata: Metadata = { title: "Start a stock check" };
 
@@ -27,7 +29,10 @@ export default function Page({ searchParams }: PageProps<"/check/start">) {
     <Suspense
       fallback={
         <>
-          <PageHeader title="Stock check" back={{ href: "/check" }} />
+          <PageHeader
+            title="Stock check"
+            back={{ href: "/check", to: "Stock checks" }}
+          />
           <PageBody>
             <Skeleton className="h-24 w-full" />
           </PageBody>
@@ -42,7 +47,10 @@ export default function Page({ searchParams }: PageProps<"/check/start">) {
 function Problem({ children }: { children: string }) {
   return (
     <>
-      <PageHeader title="Stock check" back={{ href: "/check" }} />
+      <PageHeader
+        title="Stock check"
+        back={{ href: "/check", to: "Stock checks" }}
+      />
       <PageBody className="lg:max-w-3xl">
         <EmptyState
           title="Could not start the check"
@@ -64,7 +72,10 @@ function Problem({ children }: { children: string }) {
 function ConfirmStart({ placeId, path }: { placeId: string; path: string }) {
   return (
     <>
-      <PageHeader title="Stock check" back={{ href: "/check" }} />
+      <PageHeader
+        title="Stock check"
+        back={{ href: "/check", to: "Stock checks" }}
+      />
       <PageBody className="lg:max-w-3xl">
         <EmptyState
           title="Start a stock check?"
@@ -100,7 +111,10 @@ function Overlap({
   const words = overlapWording(requestedPath, openPath);
   return (
     <>
-      <PageHeader title="Stock check" back={{ href: "/check" }} />
+      <PageHeader
+        title="Stock check"
+        back={{ href: "/check", to: "Stock checks" }}
+      />
       <PageBody className="lg:max-w-3xl">
         <EmptyState
           title={words.title}
@@ -138,6 +152,21 @@ async function Starter({
   const db = getDb();
   const found = await getLocation(db, wanted);
   if (!found) return <Problem>That place was not found.</Problem>;
+  // Before the confirm page, which would offer to start it: an archived place,
+  // or a place inside one, is not counted. The service refuses it as well.
+  const archived = (await ancestorsOf(db, found.id)).find((n) => n.archived);
+  if (archived) {
+    const place =
+      archived.id === found.id ? found : await getLocation(db, archived.id);
+    return (
+      <ArchivedStartScreen
+        archived={{
+          name: archived.name,
+          href: placeHref(place ?? { code: null, id: archived.id }),
+        }}
+      />
+    );
+  }
   if (await mustConfirmStart(db, await headers())) {
     return <ConfirmStart placeId={found.id} path={found.pathText} />;
   }

@@ -140,6 +140,15 @@ describe("MovementList", () => {
     expect(html).toContain("Show all");
   });
 
+  it("Show all says what it shows to a screen reader: 'Show all movements'", () => {
+    const html = render(
+      <MovementList showAllHref="/i/7K2Q9X/movements">
+        <MovementRow delta={-4} reason="consume" when="Today 14:02" />
+      </MovementList>,
+    );
+    expect(html).toContain('Show all<span class="sr-only"> movements</span>');
+  });
+
   it("leaves out Show all when there is nowhere to go", () => {
     expect(
       render(

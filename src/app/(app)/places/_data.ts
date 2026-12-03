@@ -16,6 +16,7 @@ import {
 import type { LocationKind } from "@/lib/domain";
 import { gridKind, isBinGrid } from "@/lib/grid";
 import { formatLooseDate } from "@/lib/loose";
+import { withFrom } from "@/lib/navigation/from";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import { getDb } from "@/server/db/client";
 import type { Database } from "@/server/db/types";
@@ -139,10 +140,15 @@ export type BoxView = {
   all: BoxCompartment["items"];
 };
 
-/** A box's grid with each item linked to its page. */
+/**
+ * A box's grid with each item linked to its page. `from` is the address of the
+ * page that shows the view: each item's page names it as where it was reached
+ * from, so its Back comes back here.
+ */
 export async function loadBoxView(
   db: Database,
   grid: BoxGrid,
+  from: string,
 ): Promise<BoxView> {
   const ids = [
     ...grid.items.map((i) => i.itemId),
@@ -161,10 +167,13 @@ export async function loadBoxView(
     state: item.state,
     unit: facts.get(item.itemId)?.unit ?? "pcs",
     kind: facts.get(item.itemId)?.kind ?? "part",
-    href: itemHref({
-      code: facts.get(item.itemId)?.code ?? null,
-      id: item.itemId,
-    }),
+    href: withFrom(
+      itemHref({
+        code: facts.get(item.itemId)?.code ?? null,
+        id: item.itemId,
+      }),
+      from,
+    ),
   });
   const compartments = grid.compartments.map((c) => ({
     rowIdx: c.rowIdx,
@@ -194,10 +203,15 @@ export type BinGridView = {
   all: CompartmentItem[];
 };
 
-/** A bin grid with each item linked to its page and its facts: the data a client screen needs. */
+/**
+ * A bin grid with each item linked to its page and its facts: the data a
+ * client screen needs. `from` is the address of the page that shows the view
+ * (see loadBoxView).
+ */
 export async function loadBinView(
   db: Database,
   grid: BinGrid,
+  from: string,
 ): Promise<BinGridView> {
   const everyBin: BinView[] = [...grid.bins, ...grid.offGrid];
   const facts = await itemFacts(
@@ -216,10 +230,13 @@ export async function loadBinView(
     state: item.state,
     unit: facts.get(item.itemId)?.unit ?? "pcs",
     kind: facts.get(item.itemId)?.kind ?? "part",
-    href: itemHref({
-      code: facts.get(item.itemId)?.code ?? null,
-      id: item.itemId,
-    }),
+    href: withFrom(
+      itemHref({
+        code: facts.get(item.itemId)?.code ?? null,
+        id: item.itemId,
+      }),
+      from,
+    ),
   });
   const bin = (b: BinView) => ({
     id: b.id,

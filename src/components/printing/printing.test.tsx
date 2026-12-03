@@ -425,6 +425,24 @@ describe("LabelControls", () => {
       html.indexOf("Print in browser"),
     );
   });
+  it("with a from, Print in browser names the page the block is drawn on", () => {
+    const html = render(
+      <LabelControls
+        {...base}
+        primary
+        printerName="Workshop Zebra"
+        from="/inventory?item=7K2Q9X"
+      />,
+    );
+    expect(html).toContain(
+      'href="/labels/print?item=7K2Q9X&amp;copies=1&amp;from=%2Finventory%3Fitem%3D7K2Q9X"',
+    );
+    const bare = render(
+      <LabelControls {...base} primary printerName="Workshop Zebra" />,
+    );
+    expect(bare).not.toContain("from=");
+  });
+
   it("on a phone the action bar carries Print label, so the card does not repeat it", () => {
     const html = render(
       <LabelControls

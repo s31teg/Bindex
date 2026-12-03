@@ -1,6 +1,7 @@
 "use client";
 
 import { Printer } from "lucide-react";
+import type { Route } from "next";
 import Link from "next/link";
 import {
   type ReactNode,
@@ -31,6 +32,7 @@ import {
   useToast,
   VisuallyHidden,
 } from "@/components/ui";
+import { withFrom } from "@/lib/navigation/from";
 import {
   type BoxLabelsData,
   describeRow,
@@ -55,6 +57,7 @@ import {
   reloadingAfterSave,
   UNREACHABLE_LOAD,
 } from "./item-label-logic";
+import { placeHref } from "./model";
 
 /**
  * "Print labels" on a storage box: the sheet "Labels for Box 07". It lists the
@@ -114,12 +117,15 @@ export function BoxLabelsFailure({
 
 function Section({
   section,
+  from,
   onTick,
   onInstead,
   rollActions,
   onRollNote,
 }: {
   section: SheetSection;
+  /** The box's own page: Label settings' Back returns there. */
+  from?: string | null;
   onTick: (locationId: string, on: boolean) => void;
   onInstead: () => void;
   rollActions?: RollActions;
@@ -139,7 +145,10 @@ function Section({
         <>
           <p className="type-small m-0 text-muted">{section.largeOffLine}</p>
           <p className="m-0">
-            <Link href="/settings/labels" className={LINK}>
+            <Link
+              href={withFrom("/settings/labels", from) as Route}
+              className={LINK}
+            >
               Turn on 50 × 40 mm labels
             </Link>
           </p>
@@ -222,6 +231,8 @@ export type BoxLabelsBodyProps = {
   onKeepOpen: () => void;
   /** A roll was said to be in: the section's note is replaced by this one. */
   onRollNote: (note: Note) => void;
+  /** The box's own page: Label settings' Back returns there. */
+  from?: string | null;
 };
 
 /** The sheet's content, drawn from the plan, the ticks and the last press's note. */
@@ -239,6 +250,7 @@ export function BoxLabelsBody({
   onTryAgain,
   onKeepOpen,
   onRollNote,
+  from,
 }: BoxLabelsBodyProps) {
   if (state.phase === "loading") return <BoxLabelsLoading />;
   if (state.phase === "failed") {
@@ -248,7 +260,7 @@ export function BoxLabelsBody({
   if (!plan.address) {
     return (
       <div className="flex flex-col gap-3">
-        <LabelBlockNotice block={{ status: "no-address" }} />
+        <LabelBlockNotice block={{ status: "no-address" }} from={from} />
       </div>
     );
   }
@@ -277,6 +289,7 @@ export function BoxLabelsBody({
         <Section
           key={section.size}
           section={section}
+          from={from}
           onTick={onTick}
           onInstead={onInstead}
           rollActions={rollActions}
@@ -412,7 +425,7 @@ function BoxLabelsSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  box: { id: string; name: string };
+  box: { id: string; name: string; code?: string | null };
 }) {
   const { state, memory, reload, change, tryAgain } = usePlan(open, box.id);
   const [note, setNote] = useState<Note | null>(null);
@@ -548,6 +561,7 @@ function BoxLabelsSheet({
           closing={closing}
           resultRef={region}
           rollActions={rollActions}
+          from={placeHref({ code: box.code ?? null, id: box.id })}
           onTick={(locationId, on) => change((m) => tick(m, locationId, on))}
           onInstead={() => {
             if (!plan) return;
@@ -581,7 +595,7 @@ export function BoxLabelsButton({
   variant = "secondary",
   className,
 }: {
-  box: { id: string; name: string };
+  box: { id: string; name: string; code?: string | null };
   /** The button's content; the row of a place page passes its `RowLabel`. */
   label?: ReactNode;
   /** The button's accessible name, when `label` is shorter than it. Given, the button draws no icon of its own. */

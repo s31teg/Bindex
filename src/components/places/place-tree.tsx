@@ -9,7 +9,12 @@ import { RowMarker } from "@/components/row-list";
 import { EmptyState, Icon } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 import { KindIcon } from "./kind-icon";
-import { holdingText, type PlaceTreeNode, placeHref } from "./model";
+import {
+  holdingText,
+  type PlaceTreeNode,
+  placeHref,
+  placeRowName,
+} from "./model";
 import { PlaceName } from "./place-name";
 import { revealRow } from "./scroll-row";
 
@@ -64,6 +69,7 @@ function Rows({
               {isSelected && <RowMarker />}
               <Link
                 href={placeHref(node) as Route}
+                aria-label={placeRowName(node)}
                 aria-current={isSelected ? "true" : undefined}
                 className="box-border flex min-h-18 min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-ink no-underline focus-visible:outline-offset-[-2px] active:bg-surface-2"
                 style={{ paddingLeft: `${16 + depth * 20}px` }}

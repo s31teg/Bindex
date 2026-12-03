@@ -237,7 +237,7 @@ test("place pages: Add here and one row of three, never clipped, from 246 to 768
   // The selected-compartment card: "Put something here" is as wide as the pair above it.
   await page.setViewportSize({ width: 390, height: 900 });
   await app.visit(`/places/${box.box.code}?cell=B1`);
-  const open = page.getByRole("link", { name: "Open", exact: true });
+  const open = page.getByRole("link", { name: /^Open / });
   const takeOut = page.getByRole("button", { name: "Take out 1" });
   const put = page.getByRole("button", { name: "Put something here" });
   await expect(put).toBeVisible();
@@ -266,6 +266,53 @@ test("place pages: Add here and one row of three, never clipped, from 246 to 768
   ).toHaveCount(0);
   await expect(page.locator("[data-bar]")).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Edit place" })).toBeFocused();
+});
+
+test("a place row in the tree is heard as one phrase: the kind said once, a comma straight after the name and before the counts, no space before a comma", async ({
+  app,
+  page,
+}) => {
+  const id = tag();
+  await app.signIn("/places");
+  const room = await createPlace(app.api, {
+    kind: "room",
+    name: `Garage ${id}`,
+  });
+  const drawer = await createPlace(app.api, {
+    kind: "drawer",
+    name: "Drawer 1",
+    parentId: room.id,
+    notes: `Drivers ${id}`,
+  });
+  const shelf = await createPlace(app.api, {
+    kind: "shelf",
+    name: `Shelf ${id}`,
+    parentId: room.id,
+  });
+  await createItem(app.api, {
+    name: `Tape ${id}`,
+    placement: { locationId: shelf.id, quantity: 2 },
+  });
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await app.visit("/places");
+    const named = (code: string | null) =>
+      page.locator(`a[href="/places/${code}"]`).filter({ visible: true });
+    const at = `${viewport.width} px`;
+    // "Drawer Drawer 1 , Drivers Empty" before: the kind twice and a space before each comma.
+    await expect(named(drawer.code), at).toHaveAccessibleName(
+      `Drawer 1, Drivers ${id}, Empty`,
+    );
+    await expect(named(room.code), at).toHaveAccessibleName(
+      new RegExp(`^Room Garage ${id}, 1 item$`),
+    );
+    await expect(named(shelf.code), at).toHaveAccessibleName(
+      `Shelf ${id}, 1 item`,
+    );
+  }
 });
 
 test("an expanded drawer's Open row is a link row: label, chevron, 44 px or more, the whole row", async ({

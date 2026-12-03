@@ -82,7 +82,7 @@ test("the camera reads a product barcode and Put away opens the sheet of the ite
   ).toBeVisible();
   await expect(
     sheet.getByRole("link", { name: `Open ${world.insertName}` }),
-  ).toHaveAttribute("href", `/i/${world.insert.code}`);
+  ).toHaveAttribute("href", `/i/${world.insert.code}?from=%2Fscan`);
   await expect(
     sheet.getByRole("button", { name: `Add 20 to Box ${world.id} / B2` }),
   ).toBeVisible();

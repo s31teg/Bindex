@@ -4,6 +4,7 @@ import { Printer } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useState } from "react";
+import { onBackNavigate } from "@/components/back/back-press";
 import { type Note, ResultNote } from "@/components/printing/note";
 import { useBusyNote } from "@/components/printing/use-busy-note";
 import { Button } from "@/components/ui";
@@ -11,6 +12,8 @@ import { type LabelSize, sizeWords } from "@/lib/labels/sizes";
 import { finishJobsAction, recordBrowserPrintAction } from "../actions";
 
 export type PrintToolbarProps = {
+  /** Where the page's Back goes, with its words: the header's own answer, so the button agrees with it. */
+  back: { href: string; to: string };
   /** What was drawn, for the print history. */
   labels: {
     target: { itemId: string } | { locationId: string };
@@ -33,6 +36,7 @@ export type PrintToolbarProps = {
  * window.print() straight from a tap.
  */
 export function PrintToolbar({
+  back,
   labels,
   jobIds,
   count,
@@ -55,8 +59,15 @@ export function PrintToolbar({
         <Button variant="primary" size="lg" icon={Printer} onClick={print}>
           {count === 1 ? "Print label" : `Print ${count} labels`}
         </Button>
-        <Button variant="ghost" size="lg" href="/labels">
-          Back to labels
+        <Button
+          variant="ghost"
+          size="lg"
+          // The words hold a name the owner chose (an item, a place): they wrap instead of widening the page.
+          wrap
+          href={back.href}
+          onNavigate={onBackNavigate(back.href)}
+        >
+          {`Back to ${back.to}`}
         </Button>
       </div>
       <p className="type-small text-muted">

@@ -160,7 +160,7 @@ test("desktop: the default minimum in Settings, the table's Minimum cell and the
     const own = panel.getByRole("link", { name: "Set its own minimum" });
     await expect(own).toHaveAttribute(
       "href",
-      new RegExp(`/i/${spacer.code}/edit$`),
+      new RegExp(`/i/${spacer.code}/edit\\?from=%2Finventory`),
     );
     const ownBox = await box(own);
     expect(ownBox.height).toBeGreaterThanOrEqual(43.5);

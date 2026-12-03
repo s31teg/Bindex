@@ -1,3 +1,4 @@
+import { withFrom } from "@/lib/navigation/from";
 import { itemPath } from "./item-path";
 import type { StartRefusal } from "./pending-files";
 
@@ -45,13 +46,18 @@ export function refusedStart(
   };
 }
 
-/** The link under a refusal: to the item that holds the photo, or to the draft that does. */
+/**
+ * The link under a refusal: to the item that holds the photo, or to the draft
+ * that does. `from` is the start page's own address: the item's Back comes back
+ * to it.
+ */
 export function refusalLink(
   refusal: StartRefusal,
+  from?: string | null,
 ): { href: string; label: string } | null {
   if (refusal.itemId) {
     return {
-      href: itemPath({ id: refusal.itemId, code: null }),
+      href: withFrom(itemPath({ id: refusal.itemId, code: null }), from),
       label: "Open that item",
     };
   }

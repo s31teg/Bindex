@@ -8,7 +8,10 @@ import { type App, expect, test } from "./support/test";
  * Flow 88: opening a thing that is not there. An address that no item, place,
  * draft or stock check has shows its screen ("No item or place has this
  * code", "No place with that code", "Page not found") and nothing else: the
- * browser reports no error.
+ * browser reports no error. A place that exists but has no grid for the page
+ * asked for (the bins of a box, the grid of a shelf) says what it lacks
+ * instead ("<name> has no bins to arrange"): it is not "No place with that
+ * code", the place is there (flow 62, the archived place and the place tools).
  *
  * Each page is opened twice. Plainly, and with its HTML held back where it
  * used to go wrong: these pages answer with a first part and a stream, the
@@ -32,6 +35,13 @@ const BEFORE_FIRST_COMPLETION_ROW: DocumentCut = {
 };
 
 type Screen = { heading: string; level: number; link: string; href: string };
+type Context = {
+  shelf: string;
+  box: string;
+  draft: string;
+  shelfName: string;
+  boxName: string;
+};
 
 const ITEM: Screen = {
   heading: "No item or place has this code",
@@ -54,8 +64,8 @@ const PAGE: Screen = {
 
 type Missing = {
   name: string;
-  path: (ctx: { shelf: string; box: string; draft: string }) => string;
-  screen: Screen;
+  path: (ctx: Context) => string;
+  screen: Screen | ((ctx: Context) => Screen);
   cuts?: DocumentCut[];
 };
 
@@ -84,7 +94,12 @@ const MISSING: Missing[] = [
   {
     name: "the bins of a box, which has no bin grid",
     path: ({ box }) => `/places/${box}/bins`,
-    screen: PLACE,
+    screen: ({ box, boxName }) => ({
+      heading: `${boxName} has no bins to arrange`,
+      level: 2,
+      link: `Open ${boxName}`,
+      href: `/places/${box}`,
+    }),
   },
   {
     name: "the grid of an unknown place",
@@ -94,7 +109,12 @@ const MISSING: Missing[] = [
   {
     name: "the grid of a shelf, which is not a box",
     path: ({ shelf }) => `/places/${shelf}/grid`,
-    screen: PLACE,
+    screen: ({ shelf, shelfName }) => ({
+      heading: `${shelfName} has no compartments to merge or split`,
+      level: 2,
+      link: `Open ${shelfName}`,
+      href: `/places/${shelf}`,
+    }),
   },
   {
     name: "a draft that is gone",
@@ -133,21 +153,21 @@ async function expectScreen(page: Page, screen: Screen): Promise<void> {
   );
 }
 
-const context = async (app: App) => {
+const screenOf = (missing: Missing, ctx: Context): Screen =>
+  typeof missing.screen === "function" ? missing.screen(ctx) : missing.screen;
+
+const context = async (app: App): Promise<Context> => {
   const id = tag();
-  const shelf = await createPlace(app.api, {
-    kind: "shelf",
-    name: `Missing things shelf ${id}`,
-  });
-  const box = await createBox(app.api, {
-    name: `Missing things box ${id}`,
-    rows: 2,
-    cols: 2,
-  });
+  const shelfName = `Missing things shelf ${id}`;
+  const boxName = `Missing things box ${id}`;
+  const shelf = await createPlace(app.api, { kind: "shelf", name: shelfName });
+  const box = await createBox(app.api, { name: boxName, rows: 2, cols: 2 });
   return {
     shelf: shelf.code as string,
     box: box.box.code as string,
     draft: crypto.randomUUID(),
+    shelfName,
+    boxName,
   };
 };
 
@@ -161,7 +181,7 @@ test.describe("a thing that is not there", () => {
       const ctx = await context(app);
       const path = missing.path(ctx);
       await app.visit(path);
-      await expectScreen(page, missing.screen);
+      await expectScreen(page, screenOf(missing, ctx));
       await app.check();
     });
 
@@ -178,7 +198,7 @@ test.describe("a thing that is not there", () => {
         path,
         missing.cuts ?? [BEFORE_FIRST_COMPLETION_ROW],
         async () => {
-          await expectScreen(page, missing.screen);
+          await expectScreen(page, screenOf(missing, ctx));
           // An error React reports at the end of its work comes a moment after the screen.
           await page.waitForTimeout(1500);
           await app.check();

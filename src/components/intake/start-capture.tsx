@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui";
 import { type StartRefusal, takeRefusal } from "./pending-files";
-import type { CarryRef, PlaceRef } from "./place-links";
+import { addHref, type CarryRef, type PlaceRef } from "./place-links";
 import { refusalLink } from "./refusal";
 import { useStartDraft } from "./use-start-draft";
 
@@ -72,7 +72,8 @@ export function StartCapture({
     void begin(files);
   };
 
-  const link = refusal ? refusalLink(refusal) : null;
+  // The item it opens names this page as where it was reached from.
+  const link = refusal ? refusalLink(refusal, addHref(place, carry)) : null;
   return (
     <div className="flex flex-col gap-3">
       <input

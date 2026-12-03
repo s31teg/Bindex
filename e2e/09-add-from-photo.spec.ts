@@ -256,7 +256,10 @@ test("add from a photo: a photo that is already on an item links to that item", 
     page.getByRole("button", { name: "Take photo", exact: true }),
   ).toBeEnabled();
   const open = page.getByRole("link", { name: "Open that item" });
-  await expect(open).toHaveAttribute("href", new RegExp(`/i/${itemId}$`));
+  await expect(open).toHaveAttribute(
+    "href",
+    new RegExp(`/i/${itemId}\\?from=%2Fadd`),
+  );
   await open.click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
 });

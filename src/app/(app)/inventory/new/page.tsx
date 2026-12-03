@@ -23,17 +23,30 @@ export const metadata: Metadata = { title: "Add item" };
 
 export default function Page({ searchParams }: PageProps<"/inventory/new">) {
   return (
-    <Suspense fallback={<Shell back="/inventory" body={<FormSkeleton />} />}>
+    <Suspense
+      fallback={
+        <Shell
+          back={{ href: "/inventory", to: "Inventory" }}
+          body={<FormSkeleton />}
+        />
+      }
+    >
       <NewItem searchParams={searchParams} />
     </Suspense>
   );
 }
 
 /** The header and the page body; Back goes to the place the form was opened from. */
-function Shell({ back, body }: { back: string; body: ReactNode }) {
+function Shell({
+  back,
+  body,
+}: {
+  back: { href: string; to: string };
+  body: ReactNode;
+}) {
   return (
     <>
-      <PageHeader title="Add item" back={{ href: back }} />
+      <PageHeader title="Add item" back={back} />
       <PageBody className="lg:max-w-2xl lg:pb-6">{body}</PageBody>
     </>
   );
@@ -89,9 +102,15 @@ async function NewItem({
     fromPlace ? `/places/${fromPlace}` : "/inventory",
   );
   if (carry.barcode) defaults.barcode = carry.barcode;
+  const backTo =
+    carry.back === "scan"
+      ? "Scan"
+      : fromPlace && placeName
+        ? placeName
+        : "Inventory";
   return (
     <Shell
-      back={back}
+      back={{ href: back, to: backTo }}
       body={
         <>
           {resolved?.type === "location" && (

@@ -19,6 +19,7 @@ docker-compose.yml
 # The end-to-end suite and its output are not part of the image.
 e2e
 playwright.config.ts
+playwright.webkit.config.ts
 test-results
 playwright-report
 *.tsbuildinfo

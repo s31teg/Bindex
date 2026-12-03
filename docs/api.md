@@ -1210,6 +1210,8 @@ curl -X POST https://bindex.example.com/api/v1/stock-checks \
 }
 ```
 
+A place that is archived, or inside an archived place, cannot be counted: the answer is `409` with `error.details.reason` `"archived"` and `error.details.id` the archived place (the nearest one, when two are archived). The message names it: `Spare box is archived, so its stock cannot be checked. Unarchive it first.` Nothing is written.
+
 If an open check already covers that place, the answer is `409`. `error.details.checkId` is the open check and `error.details.scopeLocationId` is its scope. The open check is either for the same place (the message says so, and a client can resume it) or for a place that contains it or sits inside it (the message says the places overlap; the client should show that check or ask for it to be finished or abandoned first, not resume it silently as if it were this one).
 
 ### `GET /stock-checks` (read)

@@ -71,6 +71,64 @@ export const whichOneSheet = (page: Page): Locator =>
 export const putStatus = (sheet: Locator): Locator =>
   sheet.locator('[data-put="status"]');
 
+/** okFill, the green of the note (the same in both themes). */
+export const OK_FILL = "rgb(61, 190, 110)";
+/** onOkFill, the colour of the words and the icon on it. */
+export const ON_OK_FILL = "rgb(14, 15, 18)";
+
+/**
+ * A scanner sheet's success line, drawn as the green note (amendment 52): one live region with the green fill, the
+ * Check icon and the words, and the Undo inside it when the change can be taken back. `undo` is its height (52 px in
+ * a sheet's footer, 44 px on a line of the content), or false for a note without one.
+ */
+export async function expectGreenNote(
+  region: Locator,
+  text: string | RegExp,
+  options: { undo: number | false },
+): Promise<void> {
+  await expect(region).toContainText(text);
+  await expect(region).toHaveAttribute("role", "status");
+  await expect(region).toHaveAttribute("aria-atomic", "true");
+  await expect(region).toHaveCSS("background-color", OK_FILL);
+  await expect(region).toHaveCSS("color", ON_OK_FILL);
+  await expect(
+    region.locator("svg.lucide-check"),
+    "the Check icon says it as well as the colour",
+  ).toHaveCount(1);
+  const buttons = region.getByRole("button", { name: "Undo" });
+  if (options.undo === false) {
+    await expect(region.getByRole("button")).toHaveCount(0);
+    return;
+  }
+  await expect(buttons).toHaveCount(1);
+  // One measurement of both boxes in the same frame: a sheet that is still sliding in moves them together.
+  const facts = await region.evaluate((el) => {
+    const note = el.getBoundingClientRect();
+    const undo = el.querySelector("button")?.getBoundingClientRect();
+    return {
+      noteTop: note.top,
+      noteBottom: note.bottom,
+      undoTop: undo?.top ?? 0,
+      undoBottom: undo?.bottom ?? 0,
+    };
+  });
+  expect(facts.undoBottom - facts.undoTop, "the Undo's height").toBeCloseTo(
+    options.undo,
+    0,
+  );
+  expect(facts.undoTop, "the Undo is inside the note").toBeGreaterThanOrEqual(
+    facts.noteTop,
+  );
+  expect(facts.undoBottom).toBeLessThanOrEqual(facts.noteBottom + 0.5);
+  await expect(buttons).toHaveCSS("border-top-color", ON_OK_FILL);
+}
+
+/** A sentence that is a refusal, or plain: ink, no green and no Check icon. */
+export async function expectNotGreen(region: Locator): Promise<void> {
+  await expect(region).not.toHaveCSS("background-color", OK_FILL);
+  await expect(region.locator("svg.lucide-check")).toHaveCount(0);
+}
+
 export type PutWorld = {
   id: string;
   room: { id: string; code: string | null; name: string };
@@ -304,7 +362,8 @@ export async function statusFacts(sheet: Locator): Promise<StatusFacts> {
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
     };
     const status = dialog.querySelector<HTMLElement>('[data-put="status"]');
-    const words = status?.querySelector("span") ?? null;
+    // The sentence is a span in a plain line and a paragraph in the green note.
+    const words = status?.querySelector("span, p") ?? null;
     const undo = status?.querySelector("button") ?? null;
     const ending = dialog.querySelector<HTMLElement>(
       '[data-put="add"], [data-put="done"]',

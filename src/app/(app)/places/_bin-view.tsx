@@ -78,7 +78,7 @@ export async function BinGridView({
     loadLooseMarks(),
   ]);
   const [view, loose] = await Promise.all([
-    loadBinView(db, grid),
+    loadBinView(db, grid, placeHref(place)),
     loadLooseForDrawer(
       db,
       place.id,
@@ -107,7 +107,7 @@ export async function BinGridView({
       <PageHeader
         title={place.name}
         subtitle={firstLine(place.notes) ?? kindLabel(place.kind)}
-        back={{ href: parentHref, label: parent?.name ?? "Places" }}
+        back={{ href: parentHref, to: parent?.name ?? "Places" }}
         desktopActions={<AddHereButton placement="header" />}
       />
       <PageBody className="lg:gap-6">

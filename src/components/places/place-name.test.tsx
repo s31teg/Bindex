@@ -24,21 +24,29 @@ describe("PlaceName", () => {
     ).toBe("Bag ");
   });
 
-  it("leaves an existing kind as it was", () => {
+  it("says the kind once for every kind: 'Drawer 2' is not heard as 'Drawer Drawer 2'", () => {
     expect(
       spoken(renderToStaticMarkup(<PlaceName kind="drawer" name="Drawer 2" />)),
+    ).toBeUndefined();
+    expect(
+      spoken(renderToStaticMarkup(<PlaceName kind="box" bin name="Bin 4" />)),
+    ).toBeUndefined();
+    expect(
+      spoken(
+        renderToStaticMarkup(<PlaceName kind="drawer" name="Parts drawer" />),
+      ),
     ).toBe("Drawer ");
     expect(
       spoken(renderToStaticMarkup(<PlaceName kind="box" name="Box 01" />)),
     ).toBe("Organiser box ");
     expect(
-      spoken(renderToStaticMarkup(<PlaceName kind="box" bin name="Bin 4" />)),
+      spoken(renderToStaticMarkup(<PlaceName kind="box" bin name="Corner" />)),
     ).toBe("Bin ");
   });
 });
 
 describe("spokenKind", () => {
-  it("skips the word only for the two new kinds, and only at the start of the name", () => {
+  it("skips the word when the name begins with it, for every kind, and only at the start of the name", () => {
     expect(spokenKind({ kind: "bag", name: "Bag 12" })).toBe("");
     expect(spokenKind({ kind: "bag", name: "bag" })).toBe("");
     expect(spokenKind({ kind: "bag", name: "Bag7" })).toBe("");
@@ -46,6 +54,10 @@ describe("spokenKind", () => {
       "",
     );
     expect(spokenKind({ kind: "bag", name: "Baggage" })).toBe("Bag");
-    expect(spokenKind({ kind: "drawer", name: "Drawer 2" })).toBe("Drawer");
+    expect(spokenKind({ kind: "drawer", name: "Drawer 2" })).toBe("");
+    expect(spokenKind({ kind: "shelf", name: "Shelf A" })).toBe("");
+    expect(spokenKind({ kind: "room", name: "Room 3" })).toBe("");
+    expect(spokenKind({ kind: "room", name: "Garage" })).toBe("Room");
+    expect(spokenKind({ kind: "drawer", name: "Drawers" })).toBe("Drawer");
   });
 });

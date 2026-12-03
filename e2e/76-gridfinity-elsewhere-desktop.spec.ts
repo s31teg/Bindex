@@ -40,7 +40,7 @@ test("desktop: the left column says '3 bins' for the drawer and lists no bin", a
   await app.visit(`/places/${drawer.code}`);
   const tree = page.getByLabel("Place tree");
   const row = tree
-    .getByRole("link", { name: new RegExp(`Drawer ${drawer.name}`) })
+    .getByRole("link", { name: new RegExp(`${drawer.name}`) })
     .last();
   await expect(row).toContainText("3 bins · 1 item");
   await expect(row).toHaveAttribute("aria-current", "true");

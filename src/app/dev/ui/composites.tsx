@@ -888,7 +888,7 @@ export function PhoneComposites() {
             phoneOnly={false}
             title="Box 01"
             subtitle="Inserts & nuts"
-            back={{ href: "#back" }}
+            back={{ href: "#back", to: "Inventory" }}
             actions={<IconButton icon={Printer} label="Print box label" />}
           />
         </div>
@@ -990,7 +990,7 @@ export function PhoneComposites() {
             phoneOnly={false}
             title="Box 01"
             subtitle="Inserts & nuts"
-            back={{ href: "#back" }}
+            back={{ href: "#back", to: "Inventory" }}
           />
           <div className="flex flex-col gap-3 px-4 pb-4">
             <Breadcrumb

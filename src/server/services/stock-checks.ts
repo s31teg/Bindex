@@ -1,6 +1,7 @@
 import "server-only";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { archivedWords } from "@/lib/archived-words";
 import type { StockCheckStatus } from "@/lib/domain";
 import { STOCK_CHECK_STATUSES } from "@/lib/domain";
 import { isGridSpace, spanName } from "@/lib/grid";
@@ -15,6 +16,7 @@ import {
 } from "@/server/db/schema";
 import type { Database } from "@/server/db/types";
 import { ConflictError, NotFoundError, ValidationError } from "@/server/errors";
+import { ancestorsOf } from "./locations";
 import {
   assertActiveLocation,
   isUuid,
@@ -474,6 +476,10 @@ async function findOverlappingOpen(
  * Starts a check over a place and everything inside it, with one line per
  * stock row in the subtree (a row at quantity 0 included: "lives here, empty"),
  * leaving out an archived place and everything beneath it.
+ * A scope that is archived, or inside an archived place, is refused with a
+ * ConflictError whose `details.reason` is "archived" and `details.id` the
+ * nearest archived place (nothing is written); every road to a check, the
+ * page, the confirm action and the REST API, passes through here.
  * When the scope, one of its ancestors or one of its descendants already has
  * an open check, throws a ConflictError whose `details.checkId` is that check,
  * so the caller can resume it.
@@ -505,6 +511,18 @@ export async function startCheck(
       if (!scope) {
         throw new NotFoundError("Location not found", {
           details: { locationId: scopeId },
+        });
+      }
+      // An archived place, or a place inside one, is not counted: the nearest
+      // archived place is named, with the words the place's own page uses.
+      const archived = (await ancestorsOf(tx, scopeId)).find((n) => n.archived);
+      if (archived) {
+        throw new ConflictError(archivedWords(archived.name, "count"), {
+          details: {
+            reason: "archived",
+            id: archived.id,
+            scopeLocationId: scopeId,
+          },
         });
       }
       // Starts are serialised so two overlapping scopes cannot both slip past

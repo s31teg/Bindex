@@ -54,9 +54,9 @@ export function kindLabel(kind: LocationKind): string {
 }
 
 /**
- * The kind word a screen reader hears before a place's name: "Drawer Drawer 2",
- * "Storage box Box 07". A storage box or a bag whose name already begins with its
- * kind word ("Bag 1") is not said twice. Empty when the name says it.
+ * The kind word a screen reader hears before a place's name: "Room Garage",
+ * "Storage box Box 07". A place whose name already begins with its kind word
+ * ("Bag 1", "Drawer 2") is not said twice. Empty when the name says it.
  */
 export function spokenKind(option: {
   kind: LocationKind;
@@ -64,12 +64,10 @@ export function spokenKind(option: {
   name: string;
 }): string {
   const word = optionKindLabel(option);
-  if (option.kind === "storage_box" || option.kind === "bag") {
-    const name = option.name.trim().toLowerCase();
-    const lead = word.toLowerCase();
-    if (name === lead || name.startsWith(`${lead} `)) return "";
-    if (name.startsWith(lead) && /^\d/.test(name.slice(lead.length))) return "";
-  }
+  const name = option.name.trim().toLowerCase();
+  const lead = word.toLowerCase();
+  if (name === lead || name.startsWith(`${lead} `)) return "";
+  if (name.startsWith(lead) && /^\d/.test(name.slice(lead.length))) return "";
   return word;
 }
 
@@ -141,6 +139,35 @@ export function holdingText(node: {
   if (node.lowCount > 0) parts.push(`${node.lowCount} low`);
   if (node.outCount > 0) parts.push(`${node.outCount} out`);
   return parts.join(" · ");
+}
+
+/**
+ * What a screen reader hears for a place's row in the tree, as one phrase:
+ * the kind said once, then the name, the description and what it holds, each
+ * after a comma: "Drawer 1, Drivers, Empty", "Room Garage, 7 items · 2 out".
+ * It is the link's own accessible name. Built from the parts as a string
+ * because the engines put a space before the comma of a hidden span in the
+ * markup (measured in Chrome: "Drawer 1 , Drivers , Empty").
+ */
+export function placeRowName(node: {
+  kind: LocationKind;
+  name: string;
+  description: string | null;
+  itemCount: number;
+  lowCount: number;
+  outCount: number;
+  binCount?: number;
+  bagCount?: number;
+  hasLoose?: boolean;
+}): string {
+  const kind = spokenKind({ kind: node.kind, name: node.name });
+  return [
+    kind ? `${kind} ${node.name}` : node.name,
+    node.description,
+    holdingText(node),
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** The page of a place. Falls back to the id when a row has no code yet. */

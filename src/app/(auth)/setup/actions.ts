@@ -2,7 +2,7 @@
 
 import type { Route } from "next";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { RedirectType, redirect } from "next/navigation";
 import {
   errorState,
   type FormState,
@@ -40,9 +40,11 @@ export async function setupAction(
       }),
   );
   if (!result.ok) {
-    if (result.error.code === "conflict") redirect("/login" as Route);
+    if (result.error.code === "conflict")
+      redirect("/login" as Route, RedirectType.replace);
     return errorState(result, { code, username });
   }
   await setSessionCookie(result.data.token);
-  redirect("/");
+  // Replace the setup page: it is not left behind in the history.
+  redirect("/", RedirectType.replace);
 }

@@ -14,7 +14,10 @@ import { Button, EmptyState } from "@/components/ui";
 export function ItemNotFoundScreen() {
   return (
     <>
-      <PageHeader title="Inventory" back={{ href: "/inventory" }} />
+      <PageHeader
+        title="Inventory"
+        back={{ href: "/inventory", to: "Inventory" }}
+      />
       <PageBody className="lg:max-w-3xl">
         <EmptyState
           title="No item or place has this code"
@@ -35,7 +38,7 @@ export function ItemNotFoundScreen() {
 export function PlaceNotFoundScreen() {
   return (
     <>
-      <PageHeader title="Places" back={{ href: "/places" }} />
+      <PageHeader title="Places" back={{ href: "/places", to: "Places" }} />
       <PageBody>
         <EmptyState
           title="No place with that code"

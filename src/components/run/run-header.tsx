@@ -1,4 +1,5 @@
 import { ChevronLeft } from "lucide-react";
+import { BackLink } from "@/components/back/back-link";
 import { IconButton } from "@/components/ui";
 
 /**
@@ -11,6 +12,7 @@ export function RunHeader({
   title,
   step,
   backHref,
+  backTo,
   onBack,
 }: {
   title: string;
@@ -18,12 +20,18 @@ export function RunHeader({
   step: number;
   /** A link, on step 1. */
   backHref?: string;
+  /** Where that link goes, in words: its name is then "Back to <backTo>". */
+  backTo?: string;
   onBack?: () => void;
 }) {
   return (
     <header className="box-border flex min-h-14 w-full items-center gap-1 bg-bg pt-[env(safe-area-inset-top)] pr-2 pl-1 text-ink md:pr-4 md:pl-3">
       {backHref !== undefined ? (
-        <IconButton href={backHref} icon={ChevronLeft} label="Back" />
+        <BackLink
+          href={backHref}
+          to={backTo ?? ""}
+          label={backTo ? `Back to ${backTo}` : "Back"}
+        />
       ) : (
         <IconButton icon={ChevronLeft} label="Back" onClick={onBack} />
       )}

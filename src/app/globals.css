@@ -161,6 +161,20 @@
     -webkit-text-size-adjust: 100%;
   }
 
+  /*
+   * From 1024 px the 64 px top bar (h-16) sticks over the top of the window,
+   * so the first 64 px are not room for content. Next decides whether a page
+   * a link pushed is "in view" by reading this padding: with none, a page that
+   * the browser has left a few pixels down (it clamped the old scroll to a
+   * loading page that was barely taller than the window) counts as in view and
+   * is not scrolled up, and its first row stays under the bar.
+   */
+  @media (min-width: 64rem) {
+    html {
+      scroll-padding-top: 4rem;
+    }
+  }
+
   /* Placeholders use the muted token at full opacity (6.9:1 light, 7.3:1 dark). */
   ::placeholder {
     color: var(--muted);

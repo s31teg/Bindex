@@ -17,6 +17,7 @@ import {
 import { RowList } from "@/components/row-list";
 import { Chip, Qty } from "@/components/ui";
 import type { ItemKind } from "@/lib/domain";
+import { withFrom } from "@/lib/navigation/from";
 import type { PictureChoice } from "@/lib/picture-choice/choice";
 import { isDefaultMinimum, type StockState } from "@/lib/stock-state";
 import { shortPlace } from "./stock-model";
@@ -83,7 +84,7 @@ export function InventoryPhoneList({
       {entries.map((entry) => (
         <InventoryRow
           key={entry.id}
-          href={`/i/${entry.code ?? entry.id}${from && from !== "/inventory" ? `?from=${encodeURIComponent(from)}` : ""}`}
+          href={withFrom(`/i/${entry.code ?? entry.id}`, from, "/inventory")}
           kind={entry.kind}
           name={entry.name}
           spec={entry.spec}
@@ -352,12 +353,15 @@ export function InventoryTable({
   entries,
   selected,
   hrefFor,
+  replace = false,
   caption = "Inventory",
 }: {
   entries: readonly InventoryEntry[];
   selected?: string | null;
   /** The address that selects an entry (the list with `?item=<code>`). */
   hrefFor: (entry: InventoryEntry) => string;
+  /** Choosing a row replaces the panel's entry (a panel is already open) instead of adding one. */
+  replace?: boolean;
   /** The table's name: "Inventory", or "Also in Machine screws". */
   caption?: string;
 }) {
@@ -376,7 +380,12 @@ export function InventoryTable({
           slot={{ width: ROW_PICTURE_PX, height: ROW_PICTURE_PX }}
         />
       ),
-      name: <RowLink href={hrefFor(entry)}>{entry.name}</RowLink>,
+      name: (
+        <RowLink href={hrefFor(entry)} replace={replace}>
+          {entry.name}
+          {entry.spec && <span className="sr-only"> {entry.spec}</span>}
+        </RowLink>
+      ),
       spec: entry.spec ? (
         <span className="type-spec block truncate text-muted">
           {entry.spec}

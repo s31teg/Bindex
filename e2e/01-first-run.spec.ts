@@ -1,3 +1,4 @@
+import { entriesOf } from "./support/back";
 import { e2eEnv, OWNER_USERNAME } from "./support/env";
 import { expect, test } from "./support/test";
 
@@ -37,6 +38,10 @@ test("first run: setup, sign out, sign in, return to the address", async ({
     page.getByRole("heading", { name: "Inventory", level: 1 }),
   ).toBeVisible();
   await app.check();
+  // The setup page was replaced by the app: it is not left behind in the history.
+  expect(
+    (await entriesOf(page)).urls.filter((url) => url.startsWith("/setup")),
+  ).toEqual([]);
 
   // Sign out (More, then Sign out on a phone).
   await page.getByRole("link", { name: "More" }).click();
@@ -68,4 +73,10 @@ test("first run: setup, sign out, sign in, return to the address", async ({
     "aria-current",
     /.*/,
   );
+  // The sign-in page that was asked for with an address was replaced by that address.
+  expect(
+    (await entriesOf(page)).urls.filter((url) =>
+      url.startsWith("/login?next="),
+    ),
+  ).toEqual([]);
 });

@@ -15,6 +15,7 @@ import {
   rememberBarcodeAction,
 } from "@/app/i/[code]/actions";
 import { Button, Card, TextField, useToast } from "@/components/ui";
+import { withFrom } from "@/lib/navigation/from";
 import {
   type AddOutcome,
   addFlow,
@@ -193,10 +194,13 @@ export function ItemBarcodes({
   itemId,
   rows,
   archived,
+  here,
 }: {
   itemId: string;
   rows: readonly BarcodeRow[];
   archived: boolean;
+  /** The address of the page that draws the card: the other items' Back comes back to it. */
+  here?: string | null;
 }) {
   const toast = useToast();
   const router = useRouter();
@@ -249,8 +253,22 @@ export function ItemBarcodes({
     }
   }
 
+  /** An action's answer carries plain addresses: the page's own say where they came from. */
+  const onThisPage = (
+    answered: readonly BarcodeRow[],
+  ): readonly BarcodeRow[] =>
+    here
+      ? answered.map((row) => ({
+          ...row,
+          alsoOn: row.alsoOn.map((other) => ({
+            ...other,
+            href: withFrom(other.href, here),
+          })),
+        }))
+      : answered;
+
   function showAdded(outcome: Exclude<AddOutcome, { kind: "refused" }>) {
-    setShown((now) => ({ from: now.from, rows: outcome.rows }));
+    setShown((now) => ({ from: now.from, rows: onThisPage(outcome.rows) }));
     toast.show(outcome.toast);
   }
 
@@ -281,7 +299,7 @@ export function ItemBarcodes({
       router.refresh();
       return;
     }
-    setShown((now) => ({ from: now.from, rows: outcome.rows }));
+    setShown((now) => ({ from: now.from, rows: onThisPage(outcome.rows) }));
     focusLater("after-remove");
     toast.show({
       message: outcome.toast.message,

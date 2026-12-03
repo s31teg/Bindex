@@ -1,7 +1,14 @@
 "use client";
 
+import type { Route } from "next";
+import { useRouter } from "next/navigation";
 import { useActionState, useEffect, useRef, useState } from "react";
 import { ActionBar } from "@/components/action-bar";
+import {
+  canGoBackTo,
+  goBack,
+  onBackNavigate,
+} from "@/components/back/back-press";
 import { carriedBarcodeSentence } from "@/components/intake/place-links";
 import { PictureField } from "@/components/picture-choice/picture-field";
 import { PlacePicker } from "@/components/places/place-picker";
@@ -60,7 +67,12 @@ export type ItemFormProps = {
    * owner has not touched, so what is stored stays as it is.
    */
   savedPicture?: PictureChoice | null;
-  /** Where Cancel goes. */
+  /**
+   * Where Cancel goes, and where a save goes back to: the form posts it as
+   * `return` (edit), and `after=back` when, once the script has run, that page
+   * is the entry before this one in the tab, so the save goes back to it
+   * instead of leaving this form in the history.
+   */
   cancelHref: string;
   /** The code of the place's page the form was opened from; the save comes back to it. */
   fromPlace?: string;
@@ -118,6 +130,29 @@ export function ItemForm({
   const labelQtyTyped = useRef(values.labelQty.trim() !== "");
   const part = kind === "part";
   const formRef = useRef<HTMLFormElement>(null);
+  const router = useRouter();
+
+  // Save goes back to the page Cancel names when that is the entry before this one. The value is
+  // set once the script runs (and again as the form is sent), so the server markup is the same
+  // and a post without a script carries none: the action then redirects, replacing this entry.
+  const afterRef = useRef<HTMLInputElement>(null);
+  const setAfter = () => {
+    if (afterRef.current) {
+      afterRef.current.value = canGoBackTo(cancelHref) ? "back" : "";
+    }
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once the script has run
+  useEffect(setAfter, []);
+  // The action's answer "saved" goes back to that page: once per answer. A page kept hidden by the
+  // router shows this form again with its answer (the browser's forward); without the ref that
+  // would bounce the visitor back to the item. The same ref covers StrictMode's second run.
+  const handled = useRef<ItemFormState | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the answer to a save arrives
+  useEffect(() => {
+    if (state.status !== "saved" || handled.current === state) return;
+    handled.current = state;
+    if (!goBack(cancelHref)) router.replace(cancelHref as Route);
+  }, [state]);
 
   // The Picture field: what is typed in Name, Spec and Material, which it reads, and the owner's choice.
   const [choice, setChoice] = useState<PictureChoice | null>(savedPicture);
@@ -163,6 +198,8 @@ export function ItemForm({
       className="flex flex-col gap-4"
       // The server checks everything; a native "required" bubble would hide its words.
       noValidate
+      // The entries may differ from when the page was drawn: decide again as the form is sent.
+      onSubmit={setAfter}
       onInput={(event) => {
         if (readsPicture(event.target)) readTyped();
       }}
@@ -180,6 +217,12 @@ export function ItemForm({
         name="picture"
         value={pictureTouched ? encodeFormPicture(choice) : ""}
       />
+      {mode === "edit" && (
+        <input type="hidden" name="return" value={cancelHref} />
+      )}
+      {(mode === "edit" || back === "scan") && (
+        <input ref={afterRef} type="hidden" name="after" defaultValue="" />
+      )}
       {fromPlace && <input type="hidden" name="fromPlace" value={fromPlace} />}
       {back === "scan" && <input type="hidden" name="back" value="scan" />}
       {mode === "create" && values.barcode && (
@@ -429,7 +472,13 @@ export function ItemForm({
       )}
 
       <ActionBar label="Save">
-        <Button href={cancelHref} variant="ghost" size="lg">
+        <Button
+          href={cancelHref}
+          replace
+          onNavigate={onBackNavigate(cancelHref)}
+          variant="ghost"
+          size="lg"
+        >
           Cancel
         </Button>
         <Button

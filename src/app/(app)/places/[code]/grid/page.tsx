@@ -4,6 +4,7 @@ import { PageBody, PageHeader } from "@/components/page-header";
 import { GridTools } from "@/components/places/grid-tools";
 import { placeHref } from "@/components/places/model";
 import { PlaceNotFoundScreen } from "@/components/status/not-found-screens";
+import { PlaceToolNotHereScreen } from "@/components/status/place-tool-screens";
 import { Skeleton } from "@/components/ui";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
@@ -30,7 +31,7 @@ function GridSkeleton() {
     <>
       <PageHeader
         title="Merge or split"
-        back={{ href: "/places", label: "Places" }}
+        back={{ href: "/places", to: "Places" }}
       />
       <PageBody>
         <Skeleton className="h-72 w-full" />
@@ -43,7 +44,8 @@ function GridSkeleton() {
 /**
  * /places/<code>/grid: merge and split the compartments of an organiser box
  * (design/screens.md M14). A page of its own, so the back gesture leaves it and
- * it opens at the top. Anything that is not an organiser box has no such page.
+ * it opens at the top. Anything that is not an organiser box has no such page:
+ * a place that exists says what it lacks, one that does not says so.
  */
 async function GridContent({ params, searchParams }: Props) {
   await requireUserOrRedirect();
@@ -51,12 +53,13 @@ async function GridContent({ params, searchParams }: Props) {
   const { cell } = await searchParams;
   const db = getDb();
   const place = await getLocation(db, decodeURIComponent(code));
-  if (!place || place.kind !== "box" || place.gridRows === null) {
-    return <PlaceNotFoundScreen />;
+  if (!place) return <PlaceNotFoundScreen />;
+  if (place.kind !== "box" || place.gridRows === null) {
+    return <PlaceToolNotHereScreen place={place} tool="grid" />;
   }
   const grid = await getBoxGrid(db, place.id);
-  const view = await loadBoxView(db, grid);
   const href = placeHref(place);
+  const view = await loadBoxView(db, grid, href);
   // The box itself, then the places above it, nearest first: the first archived
   // one is what the service names when it refuses a change.
   let archivedBy: { name: string; href: string } | null = place.archivedAt
@@ -74,7 +77,7 @@ async function GridContent({ params, searchParams }: Props) {
       <PageHeader
         title="Merge or split"
         subtitle={place.name}
-        back={{ href, label: place.name }}
+        back={{ href, to: place.name }}
       />
       <PageBody className="lg:gap-6">
         <GridTools

@@ -159,8 +159,10 @@ test("put something here: Take photo opens a draft with this compartment as its 
   await expect(printAfter).not.toBeChecked();
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
-  // The item is in that compartment.
-  await expect(page).toHaveURL(/\/i\/[0-9A-Z]{6}$/);
+  // The item is in that compartment. The draft was started from a place, so the item names it: its Back goes there.
+  await expect(page).toHaveURL(
+    new RegExp(`/i/[0-9A-Z]{6}\\?from=%2Fplaces%2F${code}$`),
+  );
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   await expect(
     // Exact: the box's name carries a random tag, which can contain these two characters.

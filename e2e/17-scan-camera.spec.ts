@@ -95,7 +95,7 @@ test("the live scanner reads a label from the camera under the production CSP", 
   await expect(sheet).toContainText(`Camera insert ${id}`);
   await expect(sheet.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    `/i/${SCAN_CODE}`,
+    `/i/${SCAN_CODE}?from=%2Fscan`,
   );
   await expect(
     page

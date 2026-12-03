@@ -1,7 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import { toBinMap } from "@/components/places/bin-model";
-import { PLACE_KINDS, toMapCompartments } from "@/components/places/model";
+import {
+  PLACE_KINDS,
+  placeHref,
+  toMapCompartments,
+} from "@/components/places/model";
 import { cleanDescription, DESCRIPTION_MAX, isBagOrBox } from "@/lib/bags";
 import type { LocationKind } from "@/lib/domain";
 import { isBinGrid, type Span } from "@/lib/grid";
@@ -423,7 +427,11 @@ export async function boxMapHandler(
 ) {
   const place = await getLocation(db, data.boxId);
   if (place && isBinGrid(place)) {
-    const view = await loadBinView(db, await getBinGrid(db, place.id));
+    const view = await loadBinView(
+      db,
+      await getBinGrid(db, place.id),
+      placeHref(place),
+    );
     return {
       gridKind: "bins" as const,
       rows: view.data.rows,

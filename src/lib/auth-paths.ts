@@ -8,6 +8,8 @@
  * built-ins).
  */
 
+import { isAppPagePath } from "@/lib/navigation/pages";
+
 export const SESSION_COOKIE_NAME = "bindex_session";
 
 /**
@@ -153,10 +155,11 @@ const CONTROL_OR_BACKSLASH = /[\u0000-\u001f\u007f\\]/;
 
 /**
  * A post-login destination that is safe to redirect to: a same-site relative
- * path ("/inventory?q=m3"). Anything else ("//host", "https://host",
- * "/\host", a path that loops back into /login, /setup or /enter, control
- * characters)
- * becomes "/". Use it for every `next` value, from the proxy and the login form.
+ * path that is a page of the app ("/inventory?q=m3"). Anything else ("//host",
+ * "https://host", "/\host", a path that loops back into /login, /setup or
+ * /enter, control characters, an address that is no page: /api/v1/items, /mcp,
+ * a file) becomes "/". Use it for every `next` value, from the proxy and the
+ * login form.
  */
 export function safeNextPath(value: string | null | undefined): string {
   if (typeof value !== "string" || value.length === 0 || value.length > 2048) {
@@ -174,7 +177,9 @@ export function safeNextPath(value: string | null | undefined): string {
   if (/^\/(?:login|setup|enter)(?:\/|$)/.test(parsed.pathname)) return "/";
   const result = `${parsed.pathname}${parsed.search}`;
   // Dot segments can collapse "/a/..//host" into "//host".
-  return result.startsWith("//") ? "/" : result;
+  if (result.startsWith("//")) return "/";
+  // Only a page: signing in is not followed into an API route, the MCP endpoint or a file.
+  return isAppPagePath(parsed.pathname) ? result : "/";
 }
 
 /** The `Location` for a signed-out request: `/login?next=<path and query>`. */

@@ -104,6 +104,11 @@ export function ItemLine({
       <div className="grid grid-cols-2 gap-2">
         <Button href={item.href} block>
           Open
+          <span className="sr-only">
+            {" "}
+            {item.name}
+            {item.spec ? ` ${item.spec}` : ""}
+          </span>
         </Button>
         <Button
           block

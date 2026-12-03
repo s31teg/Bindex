@@ -128,8 +128,8 @@ describe("safeNextPath", () => {
       "/inventory?q=m3&page=2",
     );
     expect(safeNextPath("/I/ABC123")).toBe("/I/ABC123");
-    expect(safeNextPath("/a/b?x=https://example.com")).toBe(
-      "/a/b?x=https://example.com",
+    expect(safeNextPath("/places/4BQRA3?x=https://example.com")).toBe(
+      "/places/4BQRA3?x=https://example.com",
     );
   });
 
@@ -170,9 +170,32 @@ describe("safeNextPath", () => {
   });
 
   it("normalises dot segments rather than trusting them", () => {
-    expect(safeNextPath("/a/../b")).toBe("/b");
-    expect(safeNextPath("/a/../../b")).toBe("/b");
+    expect(safeNextPath("/a/../inventory")).toBe("/inventory");
+    expect(safeNextPath("/a/../../inventory")).toBe("/inventory");
     expect(safeNextPath("/a/..//evil.example.org")).toBe("/");
+  });
+
+  it("follows only a page of the app: an API route, the MCP endpoint, a file or a guess signs in to the start page", () => {
+    for (const value of [
+      "/api/v1/items",
+      "/api/health",
+      "/mcp",
+      "/manifest.webmanifest",
+      "/media/abc/full.jpg",
+      "/a/b",
+      "/inventory/nothing",
+      "/dev/ui",
+    ]) {
+      expect(safeNextPath(value), value).toBe("/");
+    }
+    expect(safeNextPath("/inventory?q=m3")).toBe("/inventory?q=m3");
+    expect(safeNextPath("/I/ABC123")).toBe("/I/ABC123");
+    expect(safeNextPath("/i/ABC123/edit?from=%2Finventory")).toBe(
+      "/i/ABC123/edit?from=%2Finventory",
+    );
+    expect(safeNextPath("/labels/print?item=ABC123")).toBe(
+      "/labels/print?item=ABC123",
+    );
   });
 });
 
@@ -282,6 +305,7 @@ describe("/enter", () => {
     expect(safeNextPath("/enter/")).toBe("/");
     expect(safeNextPath("/enter?next=%2Finventory")).toBe("/");
     expect(safeNextPath("/enter/x")).toBe("/");
-    expect(safeNextPath("/entering")).toBe("/entering");
+    // Not a page of the app; that /enter's neighbours are not public is held above.
+    expect(safeNextPath("/entering")).toBe("/");
   });
 });

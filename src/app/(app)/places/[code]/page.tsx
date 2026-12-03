@@ -36,7 +36,7 @@ export default function Page({ params, searchParams }: Props) {
 function PlaceSkeleton() {
   return (
     <>
-      <PageHeader title="Places" back={{ href: "/places", label: "Places" }} />
+      <PageHeader title="Places" back={{ href: "/places", to: "Places" }} />
       <PageBody>
         <Skeleton className="h-72 w-full" />
         <Skeleton className="h-24 w-full" />

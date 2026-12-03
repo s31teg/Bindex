@@ -102,9 +102,9 @@ test("a cell opens the item page and Back returns to the category", async ({
   await expect(
     page.getByRole("heading", { name: "BHCS Machine Screw" }).first(),
   ).toBeVisible();
-  // The phone's Back link is not drawn from 1024 px, but it holds the address; the browser's Back returns there too.
+  // The desktop Back holds the address; the browser's Back returns there too.
   await expect(
-    page.getByRole("link", { name: "Back", includeHidden: true }),
+    page.getByRole("link", { name: "Back to Inventory" }),
   ).toHaveAttribute("href", address);
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`category=${keyOf(category)}$`));

@@ -13,11 +13,14 @@ import { Button } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
 
 /**
- * Lets the item page's action bar jump to the reorder card without an element
- * id (ids come from useId, never a fixed name, so the page and its desktop
- * panel can never carry two of one). The scope holds a ref to the card;
- * the Reorder button scrolls to it. A link ending in `#reorder` (the reorder
- * list uses them) still lands on the card: the scope looks for that hash.
+ * Lets the item page's action bar jump to the reorder card. The scope holds a
+ * ref to the card; the Reorder button scrolls to it. A link ending in
+ * `#reorder` (the reorder list uses them) lands on the card two ways: the
+ * scope looks for that hash once the script has run, and, inside a scope
+ * (the item page only; the desktop panel has none), the card carries
+ * `id="reorder"`, so the address lands on it with the script off too. A page
+ * the router keeps hidden may hold a second `#reorder`; then the script, not
+ * the id, does the work.
  */
 const TargetRef = createContext<RefObject<HTMLDivElement | null> | null>(null);
 
@@ -43,7 +46,11 @@ export function ReorderTarget({
 }) {
   const ref = useContext(TargetRef);
   return (
-    <div ref={ref} className={cx("scroll-mt-4", className)}>
+    <div
+      ref={ref}
+      id={ref ? REORDER_HASH.slice(1) : undefined}
+      className={cx("scroll-mt-4", className)}
+    >
       {children}
     </div>
   );

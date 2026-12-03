@@ -444,6 +444,28 @@ test("sign-in off: the switch, who gets in, what still asks, and on again", asyn
   expect(await checks()).toBe(2);
   await second.close();
 
+  // 8b. A place that is archived is refused with the words, never offered for confirmation, and starts nothing.
+  await withDatabase((client) =>
+    client.query("update locations set archived_at = now() where id = $1", [
+      room.id,
+    ]),
+  );
+  const archived = await (
+    await fresh.request.get(start, {
+      headers: { "sec-fetch-site": "cross-site" },
+    })
+  ).text();
+  expect(archived).toContain("Could not start the check");
+  expect(archived).toContain("is archived, so its stock cannot be checked");
+  expect(archived).not.toContain("Start a stock check?");
+  expect(archived).not.toContain("Start the check");
+  expect(await checks()).toBe(2);
+  await withDatabase((client) =>
+    client.query("update locations set archived_at = null where id = $1", [
+      room.id,
+    ]),
+  );
+
   // 9. A server action that arrives from another origin is refused by Next.
   await visitor.goto("/settings/account");
   // The browser will not send a forged Origin itself, so the request is sent on

@@ -18,6 +18,7 @@ import type {
 } from "@/components/scan/types";
 import { barcodeKey } from "@/lib/barcode";
 import { extractCode } from "@/lib/codes";
+import { withFrom } from "@/lib/navigation/from";
 import { flattenPlaces, type PlaceOption } from "@/lib/place-options";
 import { isDefaultMinimum } from "@/lib/stock-state";
 import type { ActionContext } from "@/server/actions";
@@ -81,9 +82,12 @@ const SEARCH_LIMIT = 20;
 /** A label link in the form a QR code carries, as opposed to a bare typed code. */
 const LABEL_LINK = /\/i\/[^/?#\s]+\/?(?:[?#].*)?$/i;
 
-/** The item page answers to a short code or an id; the place page to a short code. */
+/**
+ * The item page answers to a short code or an id; the place page to a short
+ * code. An item opened from the scanner says so: its Back comes back to /scan.
+ */
 export const itemHref = (item: { id: string; code: string | null }) =>
-  `/i/${item.code ?? item.id}`;
+  withFrom(`/i/${item.code ?? item.id}`, "/scan");
 export const placeHref = (place: { id: string; code: string | null }) =>
   `/places/${place.code ?? place.id}`;
 export const checkLineHref = (

@@ -422,14 +422,18 @@ export function StatusCell({
  */
 export function RowLink({
   href,
+  replace,
   children,
 }: {
   href: string;
+  /** The row replaces the current entry (the panel is already open) instead of adding one. */
+  replace?: boolean;
   children: ReactNode;
 }) {
   return (
     <Pressable
       href={href}
+      replace={replace}
       className="type-body-strong flex h-14 items-center truncate text-ink no-underline after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none"
     >
       <span className="truncate">{children}</span>

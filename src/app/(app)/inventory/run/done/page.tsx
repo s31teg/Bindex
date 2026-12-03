@@ -9,6 +9,7 @@ import {
 import { doneWords } from "@/components/run/run-model";
 import { Button, Skeleton } from "@/components/ui";
 import { parseDoneParams, runHref } from "@/lib/item-run";
+import { withFrom } from "@/lib/navigation/from";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
 import { runDone } from "@/server/services/item-runs";
@@ -40,21 +41,26 @@ function entriesOf(items: readonly ItemSummary[]): InventoryEntry[] {
 function ItemList({
   label,
   items,
+  from,
 }: {
   label: string;
   items: readonly ItemSummary[];
+  /** This page's own address: an item's Back comes back to it. */
+  from: string;
 }) {
   const entries = entriesOf(items);
   return (
     <>
       <div className="lg:hidden">
-        <InventoryPhoneList entries={entries} label={label} />
+        <InventoryPhoneList entries={entries} label={label} from={from} />
       </div>
       <div className="hidden lg:block">
         <InventoryTable
           entries={entries}
           caption={label}
-          hrefFor={(entry) => `/i/${entry.code ?? entry.id}`}
+          hrefFor={(entry) =>
+            withFrom(`/i/${entry.code ?? entry.id}`, from, "/inventory")
+          }
         />
       </div>
     </>
@@ -74,7 +80,14 @@ function Shell({ title, closeHref }: { title: string; closeHref: string }) {
 
 async function Done({ searchParams }: { searchParams: SearchParams }) {
   await requireUserOrRedirect();
-  const params = parseDoneParams(await searchParams);
+  const raw = await searchParams;
+  const params = parseDoneParams(raw);
+  // This page's own address (the allow-list keeps only what it needs of it).
+  const own = `/inventory/run/done?${new URLSearchParams(
+    Object.entries(raw).flatMap(([name, value]) =>
+      typeof value === "string" ? [[name, value]] : [],
+    ),
+  )}`;
   const done = await runDone(getDb(), params);
   const words = doneWords({
     added: done.added.length,
@@ -91,14 +104,20 @@ async function Done({ searchParams }: { searchParams: SearchParams }) {
     <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4 px-4 pb-8 md:px-6 lg:pt-4">
       <Shell title={words.title} closeHref={closeHref} />
       <p className="type-body m-0">{words.sentence}</p>
-      {first.length > 0 && <ItemList label={words.listLabel} items={first} />}
+      {first.length > 0 && (
+        <ItemList label={words.listLabel} items={first} from={own} />
+      )}
       {words.hadSection && (
         <>
           <h2 className="type-h3 m-0">{words.hadSection.heading}</h2>
           <p className="type-small m-0 text-muted">
             {words.hadSection.sentence}
           </p>
-          <ItemList label={words.hadSection.heading} items={done.had} />
+          <ItemList
+            label={words.hadSection.heading}
+            items={done.had}
+            from={own}
+          />
         </>
       )}
       <p className="type-small m-0 text-muted">

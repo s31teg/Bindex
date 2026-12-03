@@ -20,13 +20,17 @@ import { PageBody, PageHeader } from "@/components/page-header";
 import { ItemNotFoundScreen } from "@/components/status/not-found-screens";
 import { Button, Card, Skeleton } from "@/components/ui";
 import { shownCategory } from "@/lib/category";
+import { readFrom, withFrom } from "@/lib/navigation/from";
 import { isDefaultMinimum, isLowByDefault } from "@/lib/stock-state";
 import { requireUserOrRedirect } from "@/server/auth/guards";
 import { getDb } from "@/server/db/client";
+import { getCodeFor } from "@/server/services/codes";
 import { getItem } from "@/server/services/items";
+import { describeFrom } from "@/server/services/navigation";
 import {
-  backToList,
+  isPanelOf,
   loadItemPage,
+  ownPaths,
   packSizeOf,
   resolveTarget,
   summariseMovements,
@@ -55,7 +59,7 @@ export default function Page({ params, searchParams }: PageProps<"/i/[code]">) {
 function ItemSkeleton() {
   return (
     <>
-      <PageHeader title="Item" back={{ href: "/inventory" }} />
+      <PageHeader title="Item" back={{ href: "/inventory", to: "Inventory" }} />
       <PageBody className="lg:max-w-5xl">
         <div className="flex gap-4">
           <Skeleton className="size-24 flex-none" />
@@ -86,27 +90,52 @@ async function ItemView({
   await requireUserOrRedirect();
   const { code: param } = await params;
   const query = await searchParams;
-  const backHref = backToList(query.from);
-  const placeCode = /^\/places\/([A-Za-z0-9]+)$/.exec(backHref)?.[1];
   const db = getDb();
 
   const target = await resolveTarget(db, param);
   if (!target) return <ItemNotFoundScreen />;
   if (target.type === "place") redirect(`/places/${target.code}` as Route);
 
+  // Where the visitor came from, never this page itself; its words, else the list.
+  const code = await getCodeFor(db, { itemId: target.itemId });
+  const described = await describeFrom(
+    db,
+    readFrom(query.from, {
+      not: ownPaths(param, { code, id: target.itemId }),
+    }),
+  );
+  const back = described ?? { href: "/inventory", to: "Inventory" };
+  const from = described?.href ?? null;
+  const placeCode = /^\/places\/([A-Za-z0-9-]+)(?:\?|$)/.exec(back.href)?.[1];
+  const here = withFrom(`/i/${code ?? target.itemId}`, back.href, "/inventory");
   const { item, places, destinations, link, barcodes } = await loadItemPage(
     db,
     target.itemId,
+    here,
   );
   const address = item.code ?? item.id;
+  // The card's links to other items, and the edit and movements links, say where this page was reached from.
+  // Edit's own Back and Cancel go back to this page, which keeps its `from`: reached from the desktop panel
+  // of this very item, Edit is not told so (it would go to the panel, and leave this page behind).
+  const editHref = withFrom(
+    `/i/${address}/edit`,
+    isPanelOf(from, item) ? null : from,
+    "/inventory",
+  );
   const lowOrOut = item.state !== "ok";
   const menu = (
     <ItemMenu
       itemId={item.id}
       name={item.name}
-      editHref={`/i/${address}/edit`}
+      editHref={editHref}
       canDelete={item.recentMovements.length === 0}
       archived={item.archivedAt !== null}
+      afterDelete={{
+        href: back.href,
+        panel: isPanelOf(back.href, item)
+          ? { code: item.code, id: item.id }
+          : null,
+      }}
     />
   );
   const reorder = (
@@ -116,7 +145,7 @@ async function ItemView({
       minimum={item.minQtyInForce}
       minimumByDefault={isDefaultMinimum(item)}
       lowByDefault={isLowByDefault(item)}
-      editHref={`/i/${address}/edit`}
+      editHref={editHref}
     />
   );
   // The phone's action bar: Reorder (the store page itself when it is low and
@@ -151,7 +180,7 @@ async function ItemView({
     <>
       <PageHeader
         title={item.name}
-        back={{ href: backHref }}
+        back={back}
         actions={menu}
         desktopActions={menu}
       />
@@ -195,7 +224,7 @@ async function ItemView({
                 packQty={packSizeOf(link)}
                 places={places}
                 destinations={destinations}
-                editHref={`/i/${address}/edit`}
+                editHref={editHref}
               >
                 {lowOrOut && reorder}
               </ItemStock>
@@ -212,6 +241,7 @@ async function ItemView({
               <ItemBarcodes
                 itemId={item.id}
                 rows={barcodes}
+                here={here}
                 archived={item.archivedAt !== null}
               />
               {item.notes && (
@@ -223,7 +253,11 @@ async function ItemView({
               )}
               <ItemMovements
                 movements={movements}
-                showAllHref={`/i/${address}/movements`}
+                showAllHref={withFrom(
+                  `/i/${address}/movements`,
+                  from,
+                  "/inventory",
+                )}
                 now={now}
               />
             </div>

@@ -6,7 +6,7 @@ import type { RemovalState } from "@/server/services/locations";
 import { EditMap, gridCellLabel } from "./edit-map";
 import { clampSize, GridPreview } from "./grid-preview";
 import { KindIcon } from "./kind-icon";
-import type { BoxCompartment, PlaceTreeNode } from "./model";
+import { type BoxCompartment, type PlaceTreeNode, placeRowName } from "./model";
 import { PlaceEditPanel } from "./place-edit";
 import {
   matchPlaces,
@@ -150,6 +150,47 @@ describe("PlaceTree", () => {
         .replace(/\s+/g, " ")
         .replace(/ ,/g, ",");
       expect(heard).toContain("Organiser box Box 01, Screws & Nuts");
+    });
+  });
+
+  describe("a row's accessible name", () => {
+    // Engines put a space before the comma of a hidden span, so the name is one string on the link
+    // (measured: e2e/19-places holds it in Chrome). What is held here is the string.
+    const rows = [
+      node({ name: "Drawer 1", kind: "drawer", description: "Drivers" }),
+      node({ name: "Garage", kind: "room", itemCount: 7, outCount: 2 }),
+      node({
+        name: "Box 01",
+        kind: "box",
+        description: "Inserts & nuts",
+        itemCount: 3,
+        lowCount: 1,
+      }),
+      node({
+        name: "Shelf A",
+        kind: "shelf",
+        itemCount: 7,
+        lowCount: 1,
+        outCount: 1,
+      }),
+    ];
+
+    it("says the kind once and puts a comma between the name, the description and what it holds", () => {
+      expect(rows.map(placeRowName)).toEqual([
+        "Drawer 1, Drivers, Empty",
+        "Room Garage, 7 items · 2 out",
+        "Organiser box Box 01, Inserts & nuts, 3 items · 1 low",
+        "Shelf A, 7 items · 1 low · 1 out",
+      ]);
+    });
+
+    it("is the aria-label of each row's link", () => {
+      const html = render(<PlaceTree nodes={rows} />);
+      for (const row of rows) {
+        expect(html).toContain(
+          `aria-label="${placeRowName(row).replace(/&/g, "&amp;")}"`,
+        );
+      }
     });
   });
 

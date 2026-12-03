@@ -5,6 +5,7 @@ import {
   type Page,
   type Response,
 } from "@playwright/test";
+import { WEBKIT_CUT_OFF } from "../../test/helpers/webkit-noise";
 import { e2eEnv, OWNER_USERNAME } from "./env";
 
 /**
@@ -78,18 +79,42 @@ function isPrefetchSentToSignIn(text: string, address: string): boolean {
   }
 }
 
-function createApp(page: Page, baseURL: string): App {
+const WEBKIT_CUT_OFF_MS = 5_000;
+
+function createApp(
+  page: Page,
+  baseURL: string,
+  browserName: string,
+  forgiven: (text: string) => void,
+): App {
   const problems: string[] = [];
   const allowed: RegExp[] = [];
+  let lastNavigation = Number.NEGATIVE_INFINITY;
+  const cutOffByNavigation = (text: string) => {
+    const cut =
+      browserName === "webkit" &&
+      WEBKIT_CUT_OFF.test(text) &&
+      Date.now() - lastNavigation < WEBKIT_CUT_OFF_MS;
+    if (cut) forgiven(text);
+    return cut;
+  };
 
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) lastNavigation = Date.now();
+  });
+  page.on("request", (request) => {
+    if (request.isNavigationRequest()) lastNavigation = Date.now();
+  });
   page.on("console", (message) => {
     if (message.type() !== "error") return;
     const text = message.text();
     if (allowed.some((pattern) => pattern.test(text))) return;
     if (isPrefetchSentToSignIn(text, message.location().url)) return;
+    if (cutOffByNavigation(text)) return;
     problems.push(`console error on ${page.url()}: ${text}`);
   });
   page.on("pageerror", (error) => {
+    if (cutOffByNavigation(error.message)) return;
     problems.push(`uncaught page error on ${page.url()}: ${error.message}`);
   });
 
@@ -153,7 +178,11 @@ function createApp(page: Page, baseURL: string): App {
         await page.getByLabel("Password", { exact: true }).fill(password);
         await page.getByLabel("Confirm password").fill(password);
         await page.getByRole("button", { name: "Create account" }).click();
-        await page.waitForURL((url) => url.pathname !== "/setup");
+        // Setup always ends on the Inventory: it sends the visitor to "/", which sends on to "/inventory". Visiting
+        // before that has finished cut the visit off in WebKit ("Navigation to /inventory is interrupted by another
+        // navigation to /inventory"), when a spec ran alone on a fresh database.
+        await page.waitForURL((url) => url.pathname === "/inventory");
+        await app.hydrated();
         cachedSession = await page.context().cookies();
         await app.visit(next);
         return;
@@ -212,14 +241,17 @@ export const test = base.extend<{ app: App }>({
   baseURL: async ({ browser: _browser }, use) => {
     await use(e2eEnv("E2E_APP_URL"));
   },
-  app: async ({ page, baseURL }, use, testInfo) => {
+  app: async ({ page, baseURL, browserName }, use, testInfo) => {
     // E2E_CPU_THROTTLE=6 runs the page as on a slow runner (Chrome's CPU throttling, 6 times slower).
     const throttle = Number(process.env.E2E_CPU_THROTTLE ?? 0);
     if (throttle > 1) {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: throttle });
     }
-    const app = createApp(page, baseURL as string);
+    const app = createApp(page, baseURL as string, browserName, (text) =>
+      // Counted in the report: how often WebKit said it.
+      testInfo.annotations.push({ type: "webkit-cut-off", description: text }),
+    );
     await use(app);
     // A test that already failed reports its own reason.
     if (testInfo.status === "passed" || testInfo.status === undefined) {

@@ -1,6 +1,5 @@
 "use client";
 
-import { X } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,6 +10,7 @@ import {
   markMatchesAction,
 } from "@/app/(app)/check/actions";
 import { ActionBar } from "@/components/action-bar";
+import { BackLink } from "@/components/back/back-link";
 import { PartPicture } from "@/components/part-picture";
 import { PhotoFrame } from "@/components/photo-frame";
 import {
@@ -18,7 +18,6 @@ import {
   Card,
   Chip,
   EmptyState,
-  IconButton,
   InverseBar,
   Progress,
   QuantityStepper,
@@ -154,9 +153,10 @@ export function CheckSession({ view, initialKey }: CheckSessionProps) {
   return (
     <div className="bg-bg text-ink">
       <header className="flex min-h-14 items-center gap-1 px-1 pt-[env(safe-area-inset-top)] md:px-3 lg:px-6 lg:pt-6 min-[90rem]:px-8">
-        <IconButton
+        <BackLink
+          variant="close"
           href="/check"
-          icon={X}
+          to="Stock checks"
           label="Close stock check; counts are kept"
         />
         <div className="flex min-w-0 flex-1 flex-col">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { REORDER_MODES, SHOW_LINKS_ACTION } from "./modes";
+import { modeHref, REORDER_MODES, SHOW_LINKS_ACTION } from "./modes";
 
 describe("REORDER_MODES", () => {
   it("names the two lists in words short enough for one line at 320 px", () => {
@@ -17,5 +17,18 @@ describe("REORDER_MODES", () => {
     expect(SHOW_LINKS_ACTION).toBe("Show all with a link");
     expect(SHOW_LINKS_ACTION).not.toContain("everything");
     expect(REORDER_MODES.links.href).toBe("/reorder?show=links");
+  });
+});
+
+describe("modeHref", () => {
+  it("keeps where the page was reached from", () => {
+    expect(modeHref("links", "/scan")).toBe("/reorder?show=links&from=%2Fscan");
+    expect(modeHref("low", "/scan")).toBe("/reorder?from=%2Fscan");
+  });
+
+  it("is the plain address with no from, or one that is refused", () => {
+    expect(modeHref("low", null)).toBe("/reorder");
+    expect(modeHref("links", null)).toBe("/reorder?show=links");
+    expect(modeHref("links", "//evil.example.com")).toBe("/reorder?show=links");
   });
 });

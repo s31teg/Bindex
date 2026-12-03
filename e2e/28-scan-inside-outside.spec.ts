@@ -34,7 +34,7 @@ test("the label inside the square is taken, the one outside is not (c)", async (
   await expect(sheet).not.toContainText(outside.name);
   await expect(sheet.getByRole("link", { name: "Open item" })).toHaveAttribute(
     "href",
-    "/i/SCANC1",
+    "/i/SCANC1?from=%2Fscan",
   );
   await app.check();
   expect(violations, "Content-Security-Policy violations").toEqual([]);

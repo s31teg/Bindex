@@ -149,7 +149,7 @@ export function MovementList({
       </ul>
       {showAllHref && (
         <Button href={showAllHref} variant="ghost" block>
-          Show all
+          Show all<span className="sr-only"> movements</span>
         </Button>
       )}
     </Card>

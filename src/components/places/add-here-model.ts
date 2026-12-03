@@ -1,3 +1,4 @@
+import { archivedWords } from "@/lib/archived-words";
 import { runHref } from "@/lib/item-run";
 import type { PlaceActionKey } from "./place-actions";
 
@@ -240,12 +241,12 @@ export function openArchivedLabel(archivedName: string): string {
 
 /** The sheet's warning on an archived place. `archivedName` is not always the page's own place. */
 export function archivedAddWords(archivedName: string): string {
-  return `${archivedName} is archived, so nothing can be added here. Unarchive it first.`;
+  return archivedWords(archivedName, "add");
 }
 
 /** The small warning dialog the row's Check opens on an archived place. */
 export function archivedCheckWords(archivedName: string): string {
-  return `${archivedName} is archived, so its stock cannot be checked. Unarchive it first.`;
+  return archivedWords(archivedName, "count");
 }
 
 /**

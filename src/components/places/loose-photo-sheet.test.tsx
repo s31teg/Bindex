@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { NEW_TAB_WORDS } from "@/components/ui/pressable";
 import { LoosePhotoSheet } from "./loose-photo-sheet";
 
 const PHOTO = {
@@ -44,9 +45,15 @@ describe("M25, the photo sheet", () => {
   it("'Open full size' links to the photo in a new tab", () => {
     expect(html).toMatch(
       new RegExp(
-        `<a [^>]*href="${PHOTO.url}"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*>.*Open full size</a>`,
+        `<a [^>]*href="${PHOTO.url}"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*>.*Open full size<span class="sr-only"> \\(opens in a new tab\\)</span></a>`,
         "s",
       ),
+    );
+  });
+
+  it("'Open full size' says to a screen reader that it opens a new tab, in the words every such link uses", () => {
+    expect(html).toContain(
+      `Open full size<span class="sr-only">${NEW_TAB_WORDS}</span>`,
     );
   });
 

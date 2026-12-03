@@ -25,7 +25,10 @@ async function Loaded({ searchParams }: { searchParams: SearchParams }) {
 function LabelsSkeleton() {
   return (
     <>
-      <PageHeader title="Labels" back={{ href: "/more" }} />
+      <PageHeader
+        title="Labels"
+        back={{ href: "/more", to: "More", desktop: false }}
+      />
       <PageBody>
         <Skeleton className="h-14 w-full" />
         <Skeleton className="h-32 w-full" />

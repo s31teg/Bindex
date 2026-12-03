@@ -117,7 +117,7 @@ test("D8: the tree column shows the box current with its bags under it, and the 
   ).toBeVisible();
   for (const text of ["USB cables", "Chargers", "Audio leads"]) {
     await expect(
-      tree.getByRole("link", { name: new RegExp(`^Bag \\d .*${text} ${id}`) }),
+      tree.getByRole("link", { name: new RegExp(`^Bag \\d, .*${text} ${id}`) }),
     ).toBeVisible();
   }
 

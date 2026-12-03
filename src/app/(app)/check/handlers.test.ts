@@ -1,10 +1,16 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { archivedWords } from "@/lib/archived-words";
 import { runAction } from "@/server/actions";
 import { stock, stockChecks } from "@/server/db/schema";
-import { NotFoundError } from "@/server/errors";
+import { ConflictError, NotFoundError } from "@/server/errors";
 import { createItem } from "@/server/services/items";
-import { createBox, getTree } from "@/server/services/locations";
+import {
+  archiveLocation,
+  createBox,
+  createLocation,
+  getTree,
+} from "@/server/services/locations";
 import { adjustStock } from "@/server/services/stock";
 import {
   getCheck,
@@ -440,6 +446,56 @@ describe("confirmStartHandler", () => {
       signedIn,
     );
     expect(missing.ok).toBe(false);
+  });
+
+  it("refuses an archived place with the words and the reason, and starts nothing", async () => {
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Old shelf",
+    });
+    await archiveLocation(t.db, shelf.id);
+    const refusal = await confirmStartHandler({ place: shelf.id }, ctx()).catch(
+      (error) => error,
+    );
+    expect(refusal).toBeInstanceOf(ConflictError);
+    expect(refusal.message).toBe(archivedWords("Old shelf", "count"));
+    expect(await count()).toBe(0);
+    // As the confirm page's action returns it.
+    const result = await runAction(
+      confirmStartSchema,
+      { place: shelf.id },
+      confirmStartHandler,
+      signedIn,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "conflict",
+        message: archivedWords("Old shelf", "count"),
+        details: { reason: "archived", id: shelf.id },
+      },
+    });
+    expect(await count()).toBe(0);
+  });
+
+  it("refuses a place inside an archived place and names the archived one", async () => {
+    const shelf = await createLocation(t.db, {
+      kind: "shelf",
+      name: "Old shelf",
+    });
+    const inside = await createLocation(t.db, {
+      kind: "box",
+      name: "Inside box",
+      parentId: shelf.id,
+    });
+    await archiveLocation(t.db, inside.id);
+    await archiveLocation(t.db, shelf.id);
+    await expect(
+      confirmStartHandler({ place: inside.id }, ctx()),
+    ).rejects.toMatchObject({
+      message: archivedWords("Inside box", "count"),
+    });
+    expect(await count()).toBe(0);
   });
 
   it("refuses an empty or oversized place", () => {
