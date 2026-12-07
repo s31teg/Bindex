@@ -1,7 +1,7 @@
 "use client";
 
 import { Minus, Plus } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { cx } from "./cx";
 import { Icon } from "./icon";
 import {
@@ -31,27 +31,37 @@ export type QuantityStepperProps = {
    * buttons say which number they change ("Fewer copies", "More copies").
    */
   stepLabels?: { down: string; up: string };
+  /** Lower bound; 0 when omitted. */
+  min?: number;
   /** Upper bound; unbounded when omitted. */
   max?: number;
   /**
    * Given, a typed number above `max` is kept as typed instead of clamped:
    * the input is `aria-invalid`, `onChange` is not called with a clamped value,
    * and this is called with true (false once the number is back in range or
-   * the field is left). Without it the stepper clamps, as it always did.
+   * the field is left). Without it the stepper clamps, as it always did. A number
+   * below `min` (only a typed 0, where the least is 1) is kept the same way.
    */
   onOverMax?: (over: boolean) => void;
+  /**
+   * With `onOverMax`: a number kept as typed stays as typed when the field is left, instead of the last valid
+   * number coming back. Leaving the field happens between the press on a button elsewhere and its click, so
+   * without this a press made while the number is out of range would send the last valid number, one the screen
+   * did not show at the moment of the press. The number then changes only by typing, by the buttons and keys (which
+   * act from the last valid number) or by the screen mounting the stepper anew.
+   */
+  holdOver?: boolean;
   disabled?: boolean;
   className?: string;
 };
 
-const clean = clampQuantity;
-
 /**
  * A 52 px stepper: minus, a numeric input in the quantity role (a spinbutton:
  * Arrow Up and Down change it by one step, Page Up and Page Down by ten), plus.
- * The value never goes below 0. At 0 the minus button turns aria-disabled
- * rather than disabled, so a keyboard user who removes the last item keeps
- * focus on it; the same holds for plus at `max`. Works controlled
+ * The value never goes below its minimum (0 unless `min` is given). At the
+ * minimum the minus button turns aria-disabled rather than disabled, so a
+ * keyboard user who removes the last item keeps focus on it; the same holds
+ * for plus at `max`. Works controlled
  * (value + onChange) or uncontrolled (defaultValue, optional onChange).
  */
 export function QuantityStepper({
@@ -62,28 +72,35 @@ export function QuantityStepper({
   name,
   step = 1,
   stepLabels,
+  min = MIN_QUANTITY,
   max = Number.MAX_SAFE_INTEGER,
   onOverMax,
+  holdOver = false,
   disabled = false,
   className,
 }: QuantityStepperProps) {
   const id = useId();
-  const [inner, setInner] = useState(() => clean(defaultValue, max));
+  const [inner, setInner] = useState(() =>
+    clampQuantity(defaultValue, max, min),
+  );
   // While typing, the input shows what was typed (it may be empty).
   const [draft, setDraft] = useState<string | null>(null);
   // Only with `onOverMax`: the typed number is above `max` and is being kept as typed.
   const [over, setOver] = useState(false);
+  // A pointer went down on the field while it did not have focus: its release must not undo the selection that focus
+  // makes (WebKit's release puts the caret after the digit, so a typed 5 would make 15).
+  const focusedByPointer = useRef(false);
   const controlled = value !== undefined;
-  const current = clean(controlled ? value : inner, max);
+  const current = clampQuantity(controlled ? value : inner, max, min);
 
   function commit(next: number) {
-    const n = clean(next, max);
+    const n = clampQuantity(next, max, min);
     if (!controlled) setInner(n);
     onChange?.(n);
   }
 
-  const atMin = !canMove(current, -1, max);
-  const atMax = !canMove(current, 1, max);
+  const atMin = !canMove(current, -1, max, min);
+  const atMax = !canMove(current, 1, max, min);
 
   function clearOver() {
     if (!over) return;
@@ -92,7 +109,7 @@ export function QuantityStepper({
   }
 
   function press(delta: number) {
-    if (!canMove(current, delta, max)) return;
+    if (!canMove(current, delta, max, min)) return;
     setDraft(null);
     clearOver();
     commit(current + delta);
@@ -127,7 +144,7 @@ export function QuantityStepper({
         name={name}
         type="text"
         role="spinbutton"
-        aria-valuemin={MIN_QUANTITY}
+        aria-valuemin={min}
         aria-valuemax={max === Number.MAX_SAFE_INTEGER ? undefined : max}
         aria-valuenow={current}
         aria-invalid={over || undefined}
@@ -141,6 +158,7 @@ export function QuantityStepper({
             event.target.value,
             max,
             onOverMax !== undefined,
+            min,
           );
           setDraft(typed.draft);
           const nowOver = typed.over === true;
@@ -157,10 +175,20 @@ export function QuantityStepper({
           press(delta);
         }}
         onBlur={() => {
+          if (holdOver && over) return;
           setDraft(null);
           clearOver();
         }}
         onFocus={(event) => event.target.select()}
+        onPointerDown={(event) => {
+          focusedByPointer.current =
+            document.activeElement !== event.currentTarget;
+        }}
+        onMouseUp={(event) => {
+          if (!focusedByPointer.current) return;
+          focusedByPointer.current = false;
+          event.preventDefault();
+        }}
         className="type-qty h-[50px] min-w-0 flex-1 bg-transparent p-0 text-center text-ink outline-none disabled:text-muted"
       />
       <button

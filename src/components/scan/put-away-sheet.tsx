@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  ChevronRight,
-  MapPin,
-  Plus,
-  Printer,
-  ScanLine,
-  Undo2,
-} from "lucide-react";
+import { Plus, Printer, ScanLine, Undo2 } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
@@ -29,8 +22,6 @@ import {
   putPlaces,
   undoFromScan,
 } from "@/app/(app)/scan/actions";
-import { PartPicture } from "@/components/part-picture";
-import { PhotoFrame } from "@/components/photo-frame";
 import { PlacePicker } from "@/components/places/place-picker";
 import { showsShortSentence } from "@/components/printing/after-print";
 import { LabelBlockNotice } from "@/components/printing/label-block-notice";
@@ -42,18 +33,13 @@ import { useBusyNote } from "@/components/printing/use-busy-note";
 import {
   BottomSheet,
   Button,
-  Chip,
   ChoiceChips,
-  Icon,
-  Qty,
   QuantityStepper,
   Skeleton,
-  StockGlyph,
   useToast,
   VisuallyHidden,
 } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
-import { Pressable } from "@/components/ui/pressable";
 import type { LabelSize } from "@/lib/labels/sizes";
 import type { PlaceOption } from "@/lib/place-options";
 import { DONE_REGION, DoneNote } from "./done-note";
@@ -77,18 +63,15 @@ import {
   nameOf,
   OTHER_PLACE,
   placeChips,
-  placeLink,
-  placeSentence,
   putKeyOf,
-  quantityLine,
   queuedCopies,
   recordedCopies,
   rememberedStatus,
-  showsPath,
   stepperFor,
   tookBackToast,
   unpairedStatus,
 } from "./put-away-model";
+import { CAPS, ItemRow, PlaceBlock, QuantityLine } from "./sheet-parts";
 import {
   createTakeKeys,
   NoAnswerError,
@@ -171,47 +154,6 @@ export type PutAwayFrameProps = {
   statusRef?: RefObject<HTMLDivElement | null>;
 };
 
-const CAPS = "type-caps-label m-0 text-muted";
-
-/** The item as one 56 px row link: picture, name, spec, chevron. */
-function ItemRow({ item }: { item: PutAwayView["item"] }) {
-  const name = nameOf(item);
-  return (
-    <Pressable
-      href={item.href}
-      aria-label={`Open ${name}`}
-      className="box-border flex min-h-14 items-center gap-3 rounded-md text-ink no-underline active:bg-surface-2"
-    >
-      <PartPicture
-        name={item.name}
-        spec={item.spec}
-        material={item.material}
-        kind={item.kind}
-        pictureChoice={item.pictureChoice}
-        slot={{ width: 48, height: 48 }}
-        shownAs={{ width: 48, height: 48 }}
-        loading="eager"
-        fallback={
-          <PhotoFrame
-            src={item.photoSrc}
-            alt=""
-            size={48}
-            className="flex-none"
-          />
-        }
-      />
-      <span className="flex min-w-0 flex-1 flex-col">
-        {/* The name is shown whole: the owner is asked to check it is the right item. */}
-        <span className="type-body-strong break-words">{item.name}</span>
-        {item.spec && (
-          <span className="type-spec break-words text-muted">{item.spec}</span>
-        )}
-      </span>
-      <Icon icon={ChevronRight} size={20} className="flex-none text-muted" />
-    </Pressable>
-  );
-}
-
 function FoundBy({ foundBy }: { foundBy: PutAwayView["foundBy"] }) {
   const parts = foundByParts(foundBy);
   if (!parts) return null;
@@ -225,59 +167,6 @@ function FoundBy({ foundBy }: { foundBy: PutAwayView["foundBy"] }) {
         </>
       )}
     </p>
-  );
-}
-
-/** Where it goes, before anything else: the parent in h2, the place's own name in display, never Index Blue. */
-function PlaceBlock({ place }: { place: PutPlace }) {
-  const link = placeLink(place);
-  return (
-    <div className="flex flex-col gap-1">
-      <p className={CAPS}>Goes in</p>
-      <VisuallyHidden>{placeSentence(place)}</VisuallyHidden>
-      <div aria-hidden="true" className="flex flex-col">
-        {place.parent && (
-          <h3 className="type-h2 m-0 break-words text-ink">{place.parent}</h3>
-        )}
-        <p className="type-display m-0 break-words text-ink">{place.name}</p>
-        {showsPath(place) && (
-          <p className="type-small m-0 text-muted">{place.path}</p>
-        )}
-      </div>
-      <div>
-        <Button
-          href={place.href}
-          icon={place.link === "map" ? MapPin : undefined}
-          aria-label={link.name}
-          className="-ml-2"
-          variant="ghost"
-          wrap
-        >
-          {link.text}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function QuantityLine({ view, place }: { view: PutAwayView; place: PutPlace }) {
-  const state = view.item.state;
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <StockGlyph state={state} size={24} />
-      <Qty value={place.quantity} />
-      <span className="type-small text-muted">
-        {quantityLine(place).replace(/^\d+ /, "")}
-      </span>
-      {state === "low" && (
-        <Chip
-          kind="low"
-          min={view.item.min ?? undefined}
-          byDefault={view.item.minByDefault}
-        />
-      )}
-      {state === "out" && <Chip kind="out" />}
-    </div>
   );
 }
 
@@ -650,7 +539,7 @@ export function PutAwayFrame(props: PutAwayFrameProps) {
             </div>
           )}
 
-          {target && <QuantityLine view={view} place={target} />}
+          {target && <QuantityLine item={view.item} place={target} />}
           {closed && <p className="type-small m-0 text-muted">{closed}</p>}
 
           {/* After Add the chips and the stepper give way to the status line. */}
@@ -704,6 +593,10 @@ export function PutAwayFrame(props: PutAwayFrameProps) {
                   disabled={locked}
                   onChange={props.onAmount}
                   onOverMax={props.onOverMax}
+                  // A press on Add must never send a number the screen did not show: leaving the field with a
+                  // number out of range keeps it, the error line and the unavailable Add, instead of putting the
+                  // last valid number back before the press lands.
+                  holdOver
                 />
                 {words.help && (
                   <p className="type-small m-0 text-muted">{words.help}</p>
@@ -833,6 +726,11 @@ export type PutAwaySheetProps = {
   onClose: () => void;
   /** Whether the stock was added in this sheet and it stayed (a reader scan then closes it and is handled). */
   onAddedChange: (added: boolean) => void;
+  /**
+   * The pop-up's Undo (after the sheet closed with its Add) has been answered. The pop-up's button went with the
+   * pop-up, so focus is on the page body unless the scanner puts it somewhere a reader's next scan goes.
+   */
+  onUndone?: () => void;
 };
 
 const now = () => performance.now();
@@ -860,8 +758,12 @@ export function PutAwaySheet({
   onScanWhere,
   onClose,
   onAddedChange,
+  onUndone,
 }: PutAwaySheetProps) {
   const toast = useToast();
+  // The pop-up outlives the sheet: its Undo calls what the sheet last had.
+  const onUndoneRef = useRef(onUndone);
+  onUndoneRef.current = onUndone;
   const [view, setView] = useState<PutAwayView>(initial);
   const [targetId, setTargetId] = useState<string | null>(
     initial.target?.locationId ?? null,
@@ -1012,6 +914,7 @@ export function PutAwaySheet({
     if (done) {
       const item = viewRef.current.item;
       toast.show({
+        kind: "done",
         message: addedToast(item, done.amount, done.place, done.there),
         action: {
           label: "Undo",
@@ -1024,6 +927,7 @@ export function PutAwaySheet({
               toast.show(
                 undone.ok
                   ? {
+                      kind: "done",
                       message: tookBackToast(
                         undone.data.item,
                         done.amount,
@@ -1038,6 +942,7 @@ export function PutAwaySheet({
                 kind: "error",
               });
             }
+            onUndoneRef.current?.();
           },
         },
       });

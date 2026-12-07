@@ -2,8 +2,10 @@ import {
   arrangeScene,
   currentScene,
   markerOf,
+  quantityOf,
   shot,
 } from "./support/scan-scene";
+import { consumed } from "./support/take-out";
 import { expect, test } from "./support/test";
 
 /**
@@ -17,13 +19,16 @@ import { expect, test } from "./support/test";
  * 3.3 s). The old rule took
  * whatever the square passed over: two readings 125 ms apart were enough, and
  * a slow pan was taken in mid-slide. Now a label that is moving, fast or slow,
- * is not taken, and holding it takes it once. The page samples the
- * marker's place every 30 ms and the moment each "Removed 1" toast appears,
- * and the test holds each removal to a label that had stood still. Phone size,
- * Take out.
+ * is not read, and holding it reads it once: the Take out sheet opens. The page
+ * samples the marker's place every 30 ms and the moment each Take out sheet
+ * appears, and presses its "Take out 1" at once, as a person does who takes one
+ * each pass; the test holds each opening to a label that had stood still. At
+ * 45 s the sampler stops pressing, and the ledger then has exactly one
+ * movement of -1 per press: after a take the camera reads on, and the next pass
+ * opens its own sheet with nothing pressed in between. Phone size, Take out.
  */
 
-test("a sliding label is not taken, a held one is, once per loop (S4)", async ({
+test("a sliding label opens no sheet, a held one opens it once per loop and is taken by the press, one movement per take (S4)", async ({
   app,
   page,
 }) => {
@@ -33,9 +38,13 @@ test("a sliding label is not taken, a held one is, once per loop (S4)", async ({
     const w = window as unknown as {
       __samples: { at: number; x: number; width: number }[];
       __takes: number[];
+      __pressed: number;
+      __stopPressing: boolean;
     };
     w.__samples = [];
     w.__takes = [];
+    w.__pressed = 0;
+    w.__stopPressing = false;
     const seen = new WeakSet<Element>();
     setInterval(() => {
       const polygon = [
@@ -54,11 +63,22 @@ test("a sliding label is not taken, a held one is, once per loop (S4)", async ({
           width: Math.max(...xs) - Math.min(...xs),
         });
       }
-      for (const toast of document.querySelectorAll("output div.bg-inverse")) {
-        if (!seen.has(toast) && /Removed 1/.test(toast.textContent ?? "")) {
-          seen.add(toast);
-          w.__takes.push(performance.now());
+      for (const dialog of document.querySelectorAll("dialog[open]")) {
+        if (seen.has(dialog)) continue;
+        if (dialog.querySelector("h2")?.textContent?.trim() !== "Take out") {
+          continue;
         }
+        seen.add(dialog);
+        if (w.__stopPressing) {
+          // After the sampler stopped pressing a sheet is only closed, and not counted.
+          dialog
+            .querySelector<HTMLElement>('button[aria-label="Close"]')
+            ?.click();
+          continue;
+        }
+        w.__takes.push(performance.now());
+        w.__pressed += 1;
+        dialog.querySelector<HTMLElement>('[data-take="confirm"]')?.click();
       }
     }, 30);
   });
@@ -73,31 +93,34 @@ test("a sliding label is not taken, a held one is, once per loop (S4)", async ({
 
   // Three loops of the clip: the slow pan is crossed twice or more, and held twice.
   await page.waitForTimeout(45_000);
-  const { samples, takes } = await page.evaluate(() => {
+  const { samples, takes, pressed } = await page.evaluate(() => {
     const w = window as unknown as {
       __samples: { at: number; x: number; width: number }[];
       __takes: number[];
+      __pressed: number;
+      __stopPressing: boolean;
     };
-    return { samples: w.__samples, takes: w.__takes };
+    w.__stopPressing = true;
+    return { samples: w.__samples, takes: w.__takes, pressed: w.__pressed };
   });
   // The label really moved: the marker covered most of the square's width.
   const xs = samples.map((sample) => sample.x);
   expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(120);
-  // Held, it is taken: at least twice in the three loops.
+  // Held, it opens the sheet: at least twice in the three loops.
   expect(takes.length).toBeGreaterThanOrEqual(2);
-  // Once per loop at the most (the loop is 14.7 s).
+  // Once per loop at the most (the loop is 14.7 s), however quickly each sheet was pressed and closed.
   for (const [index, at] of takes.entries()) {
     if (index > 0) {
       expect(
         at - (takes[index - 1] ?? 0),
-        "ms between removals",
+        "ms between openings",
       ).toBeGreaterThan(5000);
     }
   }
-  // Every removal followed a label that had stayed where it was: over the 500 ms that ended 100 ms
-  // before the toast (the request takes about that long) its marker moved less than about a fifth of
+  // Every opening followed a label that had stayed where it was: over the 500 ms that ended 100 ms
+  // before the sheet (the request takes about that long) its marker moved less than about a fifth of
   // its own size (the rule's limit, with room for the sampling and the request), and it was where it stays: the
-  // pan was over, or all but, when it was taken, never in mid-pan.
+  // pan was over, or all but, when it was read, never in mid-pan.
   for (const at of takes) {
     const before = samples.filter(
       (sample) => sample.at >= at - 600 && sample.at <= at - 100,
@@ -109,20 +132,30 @@ test("a sliding label is not taken, a held one is, once per loop (S4)", async ({
       Math.min(...before.map((sample) => sample.x));
     expect(
       spread,
-      "px the marker moved in the half second before a removal",
+      "px the marker moved in the half second before an opening",
     ).toBeLessThan(0.25 * width + 4);
     const after = samples.filter(
       (sample) => sample.at > at && sample.at <= at + 800,
     );
-    expect(after.length, "samples after a removal").toBeGreaterThan(5);
+    expect(after.length, "samples after an opening").toBeGreaterThan(5);
     const staysAt =
       after.map((sample) => sample.x).sort((a, b) => a - b)[
         Math.floor(after.length / 2)
       ] ?? 0;
     expect(
       Math.abs(staysAt - (before.at(-1)?.x ?? 0)),
-      "px between where the marker was when taken and where it stays",
+      "px between where the marker was when read and where it stays",
     ).toBeLessThan(0.25 * width);
   }
+  // The sampler stopped pressing; once the last press has answered, the stock is 5 less one per press, and every
+  // movement is one piece: one sheet, one press, one movement.
+  expect(pressed).toBe(takes.length);
+  await expect
+    .poll(() => quantityOf(app, only.item), { timeout: 10_000 })
+    .toBe(5 - pressed);
+  expect(
+    (await consumed(app, only.item)).map((movement) => movement.delta),
+    "every consume is one piece",
+  ).toEqual(Array.from({ length: pressed }, () => -1));
   await app.check();
 });

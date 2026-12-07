@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -111,7 +111,8 @@ describe("the numbers of the scanner are the ones the documents state", () => {
       expect(page).toContain("3.75 s");
       expect(page).toContain("2 s");
       expect(page).toContain("two minutes");
-      expect(page).toContain("Already taking that one.");
+      expect(page).toContain("Already looking that one up.");
+      expect(page).not.toContain("Already taking that one.");
     }
     for (const page of [amendment, m4]) {
       expect(page).toContain(`${AWAY_SECONDS} seconds`);
@@ -408,7 +409,7 @@ describe("a label that stays in view is held through a pause, as the documents s
       expect(page).toContain("Find and the photo button are disabled");
       expect(page).toContain("backstop");
     }
-    expect(m4).not.toContain('is refused with "Already taking that one."');
+    expect(m4).not.toContain('is refused with "Already looking that one up."');
   });
 });
 
@@ -623,37 +624,32 @@ describe("the page comes back and the first pictures cannot be read, as the docu
 
 // --- The words of the captions -----------------------------------------------------------
 
-describe("the sentences that follow a take", () => {
-  const found = (after: "ok" | "refused" | "unknown") =>
+describe("the sentences that follow a lookup", () => {
+  const found = (
+    after: "ok" | "refused" | "unknown",
+    mode: "take" | "look" | "count" = "take",
+  ) =>
     captionFor([{ role: "found", label: "7K2Q9X", candidate: true, after }], {
-      mode: "take",
+      mode,
     });
 
   it("are the ones the design documents quote, with the time out of the picture the code asks for", () => {
     const again = `tap it after a moment, or take it out of the picture for ${AWAY_SECONDS} seconds and bring it back`;
-    expect(found("ok")).toBe(
-      `One taken from label 7K2Q9X. To take another, ${again}.`,
-    );
-    expect(found("refused")).toBe(
-      `Nothing was taken from label 7K2Q9X. To try again, ${again}.`,
-    );
-    expect(found("unknown")).toBe(
-      `Not sure that one was taken from label 7K2Q9X. To try again, ${again}; within two minutes it is not taken twice.`,
-    );
-    for (const page of [recipe, screens]) {
-      expect(page).toContain(found("ok"));
+    const looked = `Label 7K2Q9X was looked up. To look again, ${again}.`;
+    // In Take out a reading opens the sheet and takes nothing: the sentence is Look up's, however the lookup ended.
+    for (const after of ["ok", "refused", "unknown"] as const) {
+      expect(found(after)).toBe(looked);
+      expect(found(after, "look")).toBe(looked);
+      expect(found(after, "count")).toBe(looked);
     }
     for (const page of [recipe, screens]) {
-      expect(page).toContain(
-        "Nothing was taken from label 7K2Q9X. To try again, ",
-      );
-      expect(page).toContain(
-        "Not sure that one was taken from label 7K2Q9X. To try again, ",
-      );
+      expect(page).toContain(looked);
     }
-    // The screens document has them whole.
-    expect(screens).toContain(found("refused"));
-    expect(screens).toContain(found("unknown"));
+    for (const page of [recipe, screens, spec]) {
+      expect(page).not.toContain("One taken from label");
+      expect(page).not.toContain("Nothing was taken from label");
+      expect(page).not.toContain("Not sure that one was taken");
+    }
     expect(screens).not.toContain("move it away and back");
     expect(spec).not.toContain("move it away and back");
   });
@@ -661,15 +657,20 @@ describe("the sentences that follow a take", () => {
   it("are in markers.ts as the code, and the other captions quoted in the documents are too", () => {
     const markers = read("src/components/scan/markers.ts");
     for (const sentence of [
-      "To take another, ",
-      "Nothing was taken from ",
-      "Not sure that one was taken from ",
+      "was looked up. To look again, ",
       `tap it after a moment, or take it out of the picture for \${AWAY_SECONDS} seconds and bring it back`,
       "in the square. Move closer so that one is in the square, or tap the one you want.",
       "is outside the square. Move it into the square, or tap it.",
       "Point at a Bindex label",
     ]) {
       expect(markers, sentence).toContain(sentence);
+    }
+    for (const sentence of [
+      "To take another, ",
+      "Nothing was taken from ",
+      "Not sure that one was taken from ",
+    ]) {
+      expect(markers, sentence).not.toContain(sentence);
     }
     for (const page of [spec, screens]) {
       for (const sentence of [
@@ -684,9 +685,11 @@ describe("the sentences that follow a take", () => {
 
   it("the refusal of a second take of the same code is worded once, in the component and the documents", () => {
     const scanner = read("src/components/scan/scanner.tsx");
-    expect(scanner).toContain("Already taking that one.");
+    expect(scanner).toContain("Already looking that one up.");
+    expect(scanner).not.toContain("Already taking that one.");
     for (const page of [amendment, m4, scanning]) {
-      expect(page).toContain("Already taking that one.");
+      expect(page).toContain("Already looking that one up.");
+      expect(page).not.toContain("Already taking that one.");
     }
   });
 });
@@ -832,5 +835,145 @@ describe("the four modes and a remembered barcode are in the documents", () => {
     expect(scanning).toContain(
       "A scan there only looks up and never changes stock",
     );
+  });
+});
+
+// --- The green pop-up -------------------------------------------------------------------
+
+/** Every source file under `src` that is not a test and not part of the shared components (`src/components/ui`). */
+function appSources(): string[] {
+  return (readdirSync(join(root, "src"), { recursive: true }) as string[])
+    .map((path) => path.split("\\").join("/"))
+    .filter(
+      (path) =>
+        /\.tsx?$/.test(path) &&
+        !/\.test\.tsx?$/.test(path) &&
+        !path.startsWith("components/ui/"),
+    )
+    .map((path) => `src/${path}`)
+    .sort();
+}
+
+/**
+ * The argument of every `toast.show(` call in `source`: the text from the bracket that opens it to the one that
+ * closes it, skipping strings, template literals and comments.
+ */
+function toastArguments(source: string): string[] {
+  const found: string[] = [];
+  const opener = "toast.show(";
+  let from = source.indexOf(opener);
+  while (from !== -1) {
+    let depth = 1;
+    let at = from + opener.length;
+    const start = at;
+    while (at < source.length && depth > 0) {
+      const char = source[at];
+      if (char === '"' || char === "'") {
+        at += 1;
+        while (at < source.length && source[at] !== char) {
+          at += source[at] === "\\" ? 2 : 1;
+        }
+      } else if (char === "`") {
+        at += 1;
+        let braces = 0;
+        while (at < source.length && (source[at] !== "`" || braces > 0)) {
+          if (source[at] === "\\") at += 1;
+          else if (source[at] === "$" && source[at + 1] === "{") {
+            braces += 1;
+            at += 1;
+          } else if (source[at] === "}" && braces > 0) braces -= 1;
+          at += 1;
+        }
+      } else if (char === "/" && source[at + 1] === "/") {
+        while (at < source.length && source[at] !== "\n") at += 1;
+      } else if (char === "/" && source[at + 1] === "*") {
+        at = source.indexOf("*/", at + 2);
+        if (at === -1) break;
+        at += 1;
+      } else if (char === "(" || char === "{" || char === "[") depth += 1;
+      else if (char === ")" || char === "}" || char === "]") depth -= 1;
+      at += 1;
+    }
+    found.push(source.slice(start, at - 1));
+    // The next call may be inside this one (an Undo's answer is shown from the Undo's own handler).
+    from = source.indexOf(opener, from + opener.length);
+  }
+  return found;
+}
+
+describe("the green pop-up is used only for the scanner's stock changes and their Undo", () => {
+  const sources = appSources().map((path) => ({ path, text: read(path) }));
+  const calls = sources.flatMap(({ path, text }) =>
+    toastArguments(text).map((argument) => ({ path, argument })),
+  );
+  const green = calls.filter(({ argument }) => argument.includes('"done"'));
+
+  it("reads the calls it is meant to read", () => {
+    expect(calls.length).toBeGreaterThan(20);
+    const sample = [
+      "toast.show({ message: `a $",
+      '{b("x)")} c`, kind: "done", action: () => toast.show(out) }); toast.show(out);',
+    ].join("");
+    expect(toastArguments(sample)).toEqual([
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a sample of source text
+      '{ message: `a ${b("x)")} c`, kind: "done", action: () => toast.show(out) }',
+      "out",
+      "out",
+    ]);
+  });
+
+  it("is asked for by exactly the Take out sheet (one call) and Put away's closing pop-up and its 'Took back' (two)", () => {
+    const perFile = new Map<string, number>();
+    for (const { path } of green)
+      perFile.set(path, (perFile.get(path) ?? 0) + 1);
+    expect([...perFile.entries()].sort()).toEqual([
+      ["src/components/scan/put-away-sheet.tsx", 2],
+      ["src/components/scan/take-out-sheet.tsx", 1],
+    ]);
+  });
+
+  it("carries only Undo as its action", () => {
+    for (const { path, argument } of green) {
+      if (argument.includes("action")) {
+        expect(argument, path).toContain('label: "Undo"');
+      }
+    }
+  });
+
+  it("is, in the Undo module, only what the model's undoToast returned", () => {
+    const text = read("src/components/scan/take-out-undo.ts");
+    expect(text).toContain("undoToast(");
+    expect(text).not.toContain('"done"');
+    const shown = toastArguments(text);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const argument of shown) expect(argument.trim()).toBe("out");
+    expect(text).toMatch(/const out = undoToast\(/);
+  });
+
+  it("is written in the model only inside undoToast", () => {
+    const text = read("src/components/scan/take-out-model.ts");
+    const start = text.indexOf("export function undoToast");
+    expect(start).toBeGreaterThan(0);
+    const end = text.indexOf("\n}\n", start);
+    expect(end).toBeGreaterThan(start);
+    let at = text.indexOf('kind: "done"');
+    expect(at).toBeGreaterThan(-1);
+    while (at !== -1) {
+      expect(at).toBeGreaterThan(start);
+      expect(at).toBeLessThan(end);
+      at = text.indexOf('kind: "done"', at + 1);
+    }
+  });
+
+  it("is written as a kind nowhere else outside the shared components and the tests", () => {
+    const allowed = new Set([
+      "src/components/scan/put-away-sheet.tsx",
+      "src/components/scan/take-out-sheet.tsx",
+      "src/components/scan/take-out-model.ts",
+    ]);
+    const files = sources
+      .filter(({ text }) => text.includes('kind: "done"'))
+      .map(({ path }) => path);
+    for (const path of files) expect(allowed.has(path), path).toBe(true);
   });
 });

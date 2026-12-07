@@ -9,6 +9,7 @@ import {
   shot,
   trackCspViolations,
 } from "./support/scan-scene";
+import { expectGreenToast, takeConfirm, takeSheet } from "./support/take-out";
 import { expect, test } from "./support/test";
 
 /**
@@ -52,7 +53,7 @@ test("a label outside the square is not taken by itself, and a tap on its marker
   expect(violations, "Content-Security-Policy violations").toEqual([]);
 });
 
-test("in Take out a label outside the square removes nothing until it is tapped (d, g)", async ({
+test("in Take out a label outside the square removes nothing until it is tapped and the sheet's button is pressed (d, g)", async ({
   app,
   page,
 }) => {
@@ -65,9 +66,18 @@ test("in Take out a label outside the square removes nothing until it is tapped 
   await app.hydrated();
   await expect(markerOf(page, "SCAND1")).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(3000);
+  await expect(takeSheet(page)).toHaveCount(0);
   expect(await quantityOf(app, only.item)).toBe(5);
+  // A tap opens its sheet and takes nothing; the sheet's button removes one.
   await markerOf(page, "SCAND1").click();
-  await expect(page.getByText(`Removed 1 ${only.name}`)).toBeVisible();
+  const sheet = takeSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText(only.name);
+  expect(await quantityOf(app, only.item)).toBe(5);
+  await takeConfirm(sheet).click();
+  await expectGreenToast(page, `Removed 1 ${only.name} M3×5. 4 left.`, {
+    undo: 44,
+  });
   expect(await quantityOf(app, only.item)).toBe(4);
   await app.check();
 });

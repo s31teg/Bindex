@@ -600,10 +600,10 @@ describe("captionFor: what the camera sees, in words", () => {
     expect(held("7K2Q9X", "look")).toBe(
       "Label 7K2Q9X counts as already seen, so it is not looked up by itself. To look it up, tap it, or take it out of the picture for 4 seconds and bring it back.",
     );
-    // What happened to a taken label is said instead; a label that is not held is only found.
+    // What happened to a label that was looked up is said instead; a label that is not held is only found.
     expect(
       captionFor([{ ...m("found", "7K2Q9X"), held: true, after: "ok" }]),
-    ).toContain("One taken from label 7K2Q9X.");
+    ).toContain("Label 7K2Q9X was looked up.");
     expect(captionFor([{ ...m("found", "7K2Q9X"), held: false }])).toBe(
       "Found label 7K2Q9X.",
     );
@@ -652,44 +652,40 @@ describe("captionFor: what the camera sees, in words", () => {
     );
   });
 
-  describe("after a take, a label that stays in view is not 'Found' again (T8)", () => {
+  describe("after a reading, a label that stays in view is not 'Found' again (T8)", () => {
     const done = (
       after: "ok" | "refused" | "unknown",
       label: string | null = "7K2Q9X",
     ) => ({ ...m("found", label), after });
 
-    it("says that one was taken and how to take another", () => {
-      expect(captionFor([done("ok")], { mode: "take" })).toBe(
-        "One taken from label 7K2Q9X. To take another, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
-      );
-      expect(captionFor([done("ok", null)], { mode: "take" })).toBe(
-        "One taken from that barcode. To take another, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
-      );
-    });
-
-    it("says nothing was taken when the server said no, and that it is not sure when no answer came", () => {
-      expect(captionFor([done("refused")], { mode: "take" })).toBe(
-        "Nothing was taken from label 7K2Q9X. To try again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
-      );
-      expect(captionFor([done("unknown")], { mode: "take" })).toBe(
-        "Not sure that one was taken from label 7K2Q9X. To try again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back; within two minutes it is not taken twice.",
-      );
-    });
-
-    it("does not say 'taken' in Look up or Count", () => {
-      for (const mode of ["look", "count"] as const) {
-        expect(captionFor([done("ok")], { mode })).toBe(
-          "Label 7K2Q9X was looked up. To look again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
-        );
+    it("says it was looked up and how to look again, in every mode and however the lookup ended (in Take out a reading opens the sheet and takes nothing)", () => {
+      for (const mode of ["take", "look", "count", "put"] as const) {
+        for (const after of ["ok", "refused", "unknown"] as const) {
+          expect(captionFor([done(after)], { mode })).toBe(
+            "Label 7K2Q9X was looked up. To look again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
+          );
+          expect(captionFor([done(after, null)], { mode })).toBe(
+            "That barcode was looked up. To look again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.",
+          );
+        }
       }
     });
 
-    it("says it for a label tapped outside the square too, and still says 'Found' for one that was not taken", () => {
+    it("never says that something was taken", () => {
+      for (const after of ["ok", "refused", "unknown"] as const) {
+        const text = captionFor([done(after)], { mode: "take" });
+        expect(text).not.toContain("One taken");
+        expect(text).not.toContain("Nothing was taken");
+        expect(text).not.toContain("Not sure that one was taken");
+      }
+    });
+
+    it("says it for a label tapped outside the square too, and still says 'Found' for one that was not looked up", () => {
       expect(
         captionFor([{ ...m("outside", "7K2Q9X"), after: "ok" }], {
           mode: "take",
         }),
-      ).toContain("One taken from label 7K2Q9X.");
+      ).toContain("Label 7K2Q9X was looked up.");
       expect(captionFor([m("found", "7K2Q9X")], { mode: "take" })).toBe(
         "Found label 7K2Q9X.",
       );

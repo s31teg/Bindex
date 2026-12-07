@@ -9,6 +9,7 @@ import {
   shot,
   trackCspViolations,
 } from "./support/scan-scene";
+import { expectGreenToast, takeConfirm, takeSheet } from "./support/take-out";
 import { expect, test } from "./support/test";
 
 /**
@@ -20,7 +21,7 @@ import { expect, test } from "./support/test";
  * Nothing is taken by itself: the caption says why and what to do, and the
  * person taps the marker of the label they want (b). The markers sit on the
  * codes (e), every target is at least 44 x 44 px and a tap on a code reaches
- * that code (f), and Take out removes nothing until a marker is tapped (g).
+ * that code (f), and Take out removes nothing until a marker is tapped and the sheet's button is pressed (g).
  */
 
 test("two labels in the square: nothing is taken by itself, a tap on one marker opens that item (b)", async ({
@@ -110,17 +111,28 @@ test("Take out with two labels in the square removes nothing until one is tapped
     timeout: 30_000,
   });
   await page.waitForTimeout(3000);
+  await expect(takeSheet(page)).toHaveCount(0);
   expect(await quantityOf(app, first.item)).toBe(5);
   expect(await quantityOf(app, second.item)).toBe(5);
 
-  // One tap removes one of that label's part, and nothing of the other.
+  // One tap on a marker opens that label's sheet and takes nothing; its button removes one, and nothing of the other.
   await markerOf(page, "SCANB1").click();
-  await expect(page.getByText(`Removed 1 ${first.name}`)).toBeVisible();
+  const sheet = takeSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText(first.name);
+  expect(await quantityOf(app, first.item)).toBe(5);
+  expect(await quantityOf(app, second.item)).toBe(5);
+  await takeConfirm(sheet).click();
+  await expect(takeSheet(page)).toHaveCount(0);
+  await expectGreenToast(page, `Removed 1 ${first.name} M3×5. 4 left.`, {
+    undo: 44,
+  });
   expect(await quantityOf(app, first.item)).toBe(4);
   expect(await quantityOf(app, second.item)).toBe(5);
 
   // The two labels are still in the square: still nothing by itself.
   await page.waitForTimeout(2500);
+  await expect(takeSheet(page)).toHaveCount(0);
   expect(await quantityOf(app, first.item)).toBe(4);
   expect(await quantityOf(app, second.item)).toBe(5);
   await app.check();

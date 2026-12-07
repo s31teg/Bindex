@@ -1236,12 +1236,12 @@ describe("what the caption says about a label that is held (V1)", () => {
     expect(captionNow(back)).toBe("Found label BBBBBB.");
   });
 
-  it("a taken label that is held says what happened to it, not that it counts as already seen", () => {
+  it("a label that was looked up and is held says what happened to it, not that it counts as already seen", () => {
     const decider = createScanDecider();
     readings(decider, 0, 1000, () => [at(B)]);
     decider.finish("BBBBBB", 700, "ok");
     decider.reading(1125, [at(B)], square);
-    expect(captionNow(decider)).toContain("One taken from label BBBBBB.");
+    expect(captionNow(decider)).toContain("Label BBBBBB was looked up.");
   });
 });
 

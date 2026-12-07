@@ -38,10 +38,12 @@
 }
 
 /*
- * On a phone the toast ("Removed 1 ...", with Undo) rises above the caption at
- * the bottom of the camera view instead of covering it: the caption holds up to
- * three lines, so the toast stands 5 rem higher (the shell adds its 8 px gap).
- * From 1024 px the toast is not above the view, so nothing moves.
+ * On a phone a pop-up (Take out's green "Removed 3 ... 129 left." with Undo, an
+ * error such as "Could not reach Bindex. ...", or Put away's closing message)
+ * rises above the caption at the bottom of the camera view instead of covering
+ * it: the caption holds up to three lines, so the pop-up stands 5 rem higher
+ * (the shell adds its 8 px gap). From 1024 px the pop-up is not above the view,
+ * so nothing moves.
  */
 @media (max-width: 1023.98px) {
   :root:has([data-scan-screen]) {

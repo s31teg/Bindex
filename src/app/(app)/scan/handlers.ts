@@ -14,7 +14,8 @@ import type {
   ScanLookup,
   ScanPlace,
   StartPlace,
-  TakenOut,
+  TakeOutDone,
+  TakeOutView,
 } from "@/components/scan/types";
 import { barcodeKey } from "@/lib/barcode";
 import { extractCode } from "@/lib/codes";
@@ -39,6 +40,7 @@ import {
   searchItems,
 } from "@/server/services/items";
 import {
+  findPlaceForNewItem,
   getContents,
   getLocation,
   getPaths,
@@ -48,6 +50,7 @@ import {
 import {
   adjustStock,
   findMovementByKey,
+  movementWasUndone,
   undoMovement,
 } from "@/server/services/stock";
 import { getCheck, listChecks } from "@/server/services/stock-checks";
@@ -63,9 +66,11 @@ import type {
   putPlacesSchema,
   putStockSchema,
   putViewSchema,
-  takeOutSchema,
+  takeStockSchema,
+  takeViewSchema,
   undoSchema,
 } from "./schemas";
+import { PLACE_GONE, takeOutView } from "./take-out-view";
 
 /**
  * What the scan screen asks of the server. Each handler takes validated input
@@ -378,6 +383,18 @@ export async function lookupHandler(
 ): Promise<ScanLookup> {
   const found = await resolveText(db, text);
   if (mode === "put") return putLookup(db, text, found);
+  if (mode === "take" && found.kind === "item") {
+    // An identity opens the Take out sheet and takes nothing; a text that only resembles an item is listed.
+    if (found.exact) {
+      return { kind: "take-item", view: await takeOutView(db, found.itemId) };
+    }
+    return {
+      kind: "matches",
+      query: text,
+      items: found.summary ? [summaryToScanItem(found.summary)] : [],
+      total: found.summary ? 1 : 0,
+    };
+  }
   switch (found.kind) {
     case "item": {
       const detail = await getItem(db, found.itemId);
@@ -551,69 +568,109 @@ export async function namesHandler(
   return { names };
 }
 
-export type TakeOutResult =
-  | ({ kind: "taken" } & TakenOut)
-  | { kind: "other"; lookup: ScanLookup };
+// --- Take out: the sheet and its press ------------------------------------------------------
+
+/** The Take out sheet for an item, at a place when one is asked for. Reads only. */
+export async function takeViewHandler(
+  { itemId, locationId }: z.output<typeof takeViewSchema>,
+  { db }: Context,
+): Promise<{ view: TakeOutView }> {
+  return { view: await takeOutView(db, itemId, { locationId }) };
+}
 
 /**
- * Take out mode: a label removes one from the place holding the most, and so
- * does a product code that exactly one item carries. Nothing else is ever
- * taken by itself: a text that only resembles an item (its name, its size, a
- * shop address) answers with the matches to choose from, and anything that is
- * not an item is looked up as usual.
- *
- * The take is one transaction: the look-up of an earlier take by its key, the
- * removal and what the answer shows. An error answer therefore means nothing
- * was removed, so a retry with a new key cannot remove a second part, and a
- * repeated key is answered like the first (see `adjustStock`).
+ * One press of Take out: one `consume` of `amount` at the chosen place with the
+ * key `scan-take.<key>`, in one transaction. An error answer means nothing was
+ * removed, and a repeated key is answered like the first press (a key reused
+ * for another place or number is refused by `adjustStock`). Four refusals come
+ * first, in this order, unless the key already made its movement: the part is
+ * archived, the place is gone, the place is archived (or inside an archived
+ * place), the place does not hold the part. Then `adjustStock` refuses more
+ * than the place holds, under the row's lock. A key whose movement was put
+ * back since (by any undo) is refused as a conflict, in words, and writes
+ * nothing: nothing was taken, so it is not answered as taken.
  */
-export async function takeOutHandler(
-  { text, key }: z.output<typeof takeOutSchema>,
+export async function takeStockHandler(
+  { itemId, locationId, amount, key }: z.output<typeof takeStockSchema>,
   { db, actor }: Context,
-): Promise<TakeOutResult> {
-  const found = await resolveText(db, text);
-  if (found.kind !== "item") {
-    return {
-      kind: "other",
-      lookup: await lookupHandler({ text, mode: "look" }, { db, actor }),
-    };
-  }
-  if (!found.exact) {
-    return {
-      kind: "other",
-      lookup: {
-        kind: "matches",
-        query: text,
-        items: found.summary ? [summaryToScanItem(found.summary)] : [],
-        total: found.summary ? 1 : 0,
-      },
-    };
-  }
-  const itemId = found.itemId;
+): Promise<TakeOutDone> {
   const idempotencyKey = `scan-take.${key}`;
   return transaction(async (tx) => {
     const before = await getItem(tx, itemId);
-    // A repeated key is a replay of a take that may already have been done: it names the place of the
-    // first one, even when the place holding the most is a different one by now.
+    const name = before.spec ? `${before.name} ${before.spec}` : before.name;
+    // A key that already made its movement is answered as the first press was, whatever the part or the
+    // place has become since (a place that holds a movement cannot be deleted).
     const replayed = await findMovementByKey(tx, idempotencyKey);
-    const result = await adjustStock(
-      tx,
-      {
-        itemId: before.id,
-        locationId: replayed?.locationId ?? before.stock[0]?.locationId,
-        delta: -1,
-        reason: "consume",
-        idempotencyKey,
-      },
-      actor,
-    );
-    return {
-      kind: "taken",
-      item: await loadItem(tx, before.id),
-      movementId: result.movement.id,
-      removed: 1,
-      left: result.quantity,
-    } satisfies TakeOutResult;
+    // ...unless that movement was put back since (by the pop-up's Undo, the part's page or the API): nothing was
+    // taken then, so the press is refused, and the next press is a new take with a new key.
+    if (
+      replayed &&
+      replayed.itemId === itemId &&
+      replayed.locationId === locationId &&
+      replayed.delta === -amount &&
+      (await movementWasUndone(tx, replayed))
+    ) {
+      throw new ConflictError(
+        "Those were put back since. Press Take out again to take them.",
+        { details: { locationId } },
+      );
+    }
+    if (!replayed) {
+      if (before.archivedAt) {
+        throw new ConflictError(
+          `${name} is archived. Restore it from its page to take stock out.`,
+          { details: { item: itemId } },
+        );
+      }
+      const steps = (await getPaths(tx, [locationId])).get(locationId);
+      if (!steps) {
+        throw new NotFoundError(PLACE_GONE, { details: { locationId } });
+      }
+      const short = shortPlace(steps.map((step) => step.name).join(" / "));
+      if (!(await findPlaceForNewItem(tx, locationId))) {
+        throw new ConflictError(
+          `${short} is archived or inside an archived place, so nothing can be taken out of it.`,
+          { details: { locationId } },
+        );
+      }
+      if (!before.stock.some((row) => row.locationId === locationId)) {
+        throw new ConflictError(
+          `${name} is not kept in ${short}. Close this and scan the label again.`,
+          { details: { locationId } },
+        );
+      }
+    }
+    try {
+      const result = await adjustStock(
+        tx,
+        {
+          itemId,
+          locationId,
+          delta: -amount,
+          reason: "consume",
+          idempotencyKey,
+        },
+        actor,
+      );
+      return {
+        item: await loadItem(tx, itemId),
+        movementId: result.movement.id,
+        removed: amount,
+        left: result.quantity,
+      } satisfies TakeOutDone;
+    } catch (error) {
+      // Deleted by another request after the check above: the same sentence.
+      if (
+        error instanceof NotFoundError &&
+        error.details?.locationId === locationId
+      ) {
+        throw new NotFoundError(PLACE_GONE, {
+          details: { locationId },
+          cause: error,
+        });
+      }
+      throw error;
+    }
   }, db);
 }
 
@@ -664,8 +721,9 @@ export async function putViewHandler(
  * One press of Add: one `receive` at the chosen place with the key
  * `scan-put.<key>`. One transaction, as Take out's: an error answer means
  * nothing was added, and a repeated key is answered like the first press (a
- * key reused for another amount or place is refused by `adjustStock`). A scan
- * never reaches this: only the sheet's Add button does.
+ * key reused for another amount or place is refused by `adjustStock`), unless
+ * that movement was taken back since: then it is refused in words and writes
+ * nothing. A scan never reaches this: only the sheet's Add button does.
  */
 export async function putAwayHandler(
   { itemId, locationId, amount, key }: z.output<typeof putStockSchema>,
@@ -677,6 +735,20 @@ export async function putAwayHandler(
     // A key that already made its movement is answered as the first press was, whatever the item has become
     // since (an item archived after a press whose answer was lost is not refused for the press that did add).
     const replayed = await findMovementByKey(tx, idempotencyKey);
+    // ...unless that movement was taken back since (by the pop-up's Undo, the item's page or the API): nothing was
+    // added then, so the press is refused, and the next press is a new add with a new key.
+    if (
+      replayed &&
+      replayed.itemId === itemId &&
+      replayed.locationId === locationId &&
+      replayed.delta === amount &&
+      (await movementWasUndone(tx, replayed))
+    ) {
+      throw new ConflictError(
+        "Those were taken back since. Press Add again to add them.",
+        { details: { locationId } },
+      );
+    }
     if (before.archivedAt && !replayed) {
       throw new ConflictError(
         `${before.spec ? `${before.name} ${before.spec}` : before.name} is archived. Restore it from its page to put stock away.`,

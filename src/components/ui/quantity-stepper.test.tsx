@@ -137,3 +137,58 @@ describe("QuantityStepper onOverMax", () => {
     expect(html).not.toContain("aria-invalid");
   });
 });
+
+describe("QuantityStepper min", () => {
+  it("states its minimum, and never shows a number below it", () => {
+    const html = renderToStaticMarkup(
+      <QuantityStepper
+        label="How many to take out"
+        value={0}
+        min={1}
+        max={40}
+        onOverMax={() => {}}
+      />,
+    );
+    expect(html).toContain('aria-valuemin="1"');
+    expect(html).toContain('aria-valuenow="1"');
+    expect(html).toContain('value="1"');
+  });
+
+  it("marks minus aria-disabled at the minimum, not disabled, and plus live", () => {
+    const html = renderToStaticMarkup(
+      <QuantityStepper value={1} min={1} max={40} />,
+    );
+    expect(isAriaDisabled(minusTag(html))).toBe(true);
+    expect(isDisabled(minusTag(html))).toBe(false);
+    expect(isAriaDisabled(plusTag(html))).toBe(false);
+  });
+
+  it("leaves minus live above the minimum", () => {
+    const html = renderToStaticMarkup(
+      <QuantityStepper value={2} min={1} max={40} />,
+    );
+    expect(isAriaDisabled(minusTag(html))).toBe(false);
+  });
+
+  it("is 0 as before when no minimum is given", () => {
+    const html = renderToStaticMarkup(<QuantityStepper value={0} max={40} />);
+    expect(html).toContain('aria-valuemin="0"');
+    expect(html).toContain('value="0"');
+  });
+
+  it("draws holdOver like any stepper until a number is kept as typed (the hold itself is proved in the browser)", () => {
+    const plain = renderToStaticMarkup(
+      <QuantityStepper value={3} min={1} max={40} onOverMax={() => {}} />,
+    );
+    const held = renderToStaticMarkup(
+      <QuantityStepper
+        value={3}
+        min={1}
+        max={40}
+        onOverMax={() => {}}
+        holdOver
+      />,
+    );
+    expect(held).toBe(plain);
+  });
+});

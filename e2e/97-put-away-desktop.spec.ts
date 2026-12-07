@@ -18,6 +18,7 @@ import {
   withoutCamera,
 } from "./support/put-away";
 import { setAfterPrint } from "./support/settings";
+import { expectGreenToast } from "./support/take-out";
 import { expect, test } from "./support/test";
 import { toast } from "./support/ui";
 
@@ -127,6 +128,11 @@ test("a reader on a desktop: keys with nothing focused and an Enter open the she
       `Added 20 ${world.insertName} to Box ${world.id} / B2. 152 there now.`,
     ),
   ).toBeVisible();
+  await expectGreenToast(
+    page,
+    `Added 20 ${world.insertName} to Box ${world.id} / B2. 152 there now.`,
+    { undo: 44 },
+  );
   await expect(
     next.getByRole("link", { name: `Open Bolt ${world.id} M6` }),
   ).toBeVisible();

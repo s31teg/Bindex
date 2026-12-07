@@ -83,3 +83,40 @@ describe("canMove", () => {
     expect(canMove(8, 1, 9)).toBe(true);
   });
 });
+
+describe("a minimum above 0 (a screen where the least is 1)", () => {
+  it("clamps to it, and gives it for NaN", () => {
+    expect(clampQuantity(0, 10, 1)).toBe(1);
+    expect(clampQuantity(-3, 10, 1)).toBe(1);
+    expect(clampQuantity(5, 10, 1)).toBe(5);
+    expect(clampQuantity(99, 10, 1)).toBe(10);
+    expect(clampQuantity(Number.NaN, 10, 1)).toBe(1);
+  });
+
+  it("stops the minus button at the minimum", () => {
+    expect(canMove(1, -1, 10, 1)).toBe(false);
+    expect(canMove(2, -1, 10, 1)).toBe(true);
+    expect(canMove(10, 1, 10, 1)).toBe(false);
+    // Without a minimum it is as it was.
+    expect(canMove(1, -1, 10)).toBe(true);
+  });
+
+  it("keeps a typed number below it as typed when asked to keep a number out of range", () => {
+    expect(readDraft("0", 10, true, 1)).toEqual({
+      draft: "0",
+      value: null,
+      over: true,
+    });
+    expect(readDraft("00", 10, true, 1).over).toBe(true);
+    expect(readDraft("1", 10, true, 1)).toEqual({ draft: "1", value: 1 });
+    expect(readDraft("11", 10, true, 1).over).toBe(true);
+  });
+
+  it("clamps a typed 0 to the minimum when it is not kept as typed", () => {
+    expect(readDraft("0", 10, false, 1)).toEqual({ draft: "0", value: 1 });
+  });
+
+  it("keeps a typed 0 as a valid number where the minimum is 0", () => {
+    expect(readDraft("0", 10, true)).toEqual({ draft: "0", value: 0 });
+  });
+});

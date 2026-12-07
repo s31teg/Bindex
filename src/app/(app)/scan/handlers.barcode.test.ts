@@ -4,8 +4,8 @@ import { stockMovements } from "@/server/db/schema";
 import { archiveItem } from "@/server/services/items";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
 import { putAwayWorld } from "../../../../test/helpers/put-away-world";
-import { lookupHandler, takeOutHandler } from "./handlers";
-import { lookupSchema, takeOutSchema } from "./schemas";
+import { lookupHandler, takeStockHandler } from "./handlers";
+import { lookupSchema, takeStockSchema } from "./schemas";
 
 /**
  * The played-through table of the Put away contract (section 6.3), in the four
@@ -24,14 +24,22 @@ beforeEach(async () => {
   w = await putAwayWorld(t.db, actor);
 });
 
-type Mode = "look" | "count" | "put";
+type Mode = "look" | "take" | "count" | "put";
 const look = (text: string, mode: Mode) =>
   lookupHandler(lookupSchema.parse({ text, mode }), ctx());
+/** A reading in Take out: it opens the sheet for an identity and removes nothing. */
+const take = (text: string) => look(text, "take");
 let keyCounter = 0;
-const take = (text: string) => {
+/** A press of Take out's button: `amount` pieces from `locationId`. */
+const press = (itemId: string, locationId: string, amount = 1) => {
   keyCounter += 1;
-  return takeOutHandler(
-    takeOutSchema.parse({ text, key: `barcode-test-${keyCounter}-key` }),
+  return takeStockHandler(
+    takeStockSchema.parse({
+      itemId,
+      locationId,
+      amount,
+      key: `barcode-test-${keyCounter}-key`,
+    }),
     ctx(),
   );
 };
@@ -51,15 +59,27 @@ describe("a barcode one item remembers is that item's identity in every mode", (
     });
   });
 
-  it("Take out: removes one and names the item, with the movement to undo", async () => {
+  it("Take out: opens the sheet for the item and removes nothing; a press then removes one, with the movement to undo", async () => {
     const before = await movementCount();
     const result = await take("5012345678900");
     expect(result).toMatchObject({
-      kind: "taken",
+      kind: "take-item",
+      view: {
+        item: { id: w.insert.id, name: "Heat-set insert", spec: "M3×5×4" },
+        from: { quantity: 132 },
+      },
+    });
+    expect(await movementCount()).toBe(before);
+    if (result.kind !== "take-item" || !result.view.from) {
+      throw new Error("expected the sheet for the item");
+    }
+    const done = await press(w.insert.id, result.view.from.locationId);
+    expect(done).toMatchObject({
       removed: 1,
       left: 131,
       item: { id: w.insert.id, name: "Heat-set insert", spec: "M3×5×4" },
     });
+    expect(done.movementId).toBeGreaterThan(0);
     expect(await movementCount()).toBe(before + 1);
   });
 
@@ -92,13 +112,21 @@ describe.each([
       item: { id: w.socket.id },
     });
   });
-  it("Take out removes one", async () => {
-    expect(await take(text)).toMatchObject({
-      kind: "taken",
-      removed: 1,
-      item: { id: w.socket.id },
-      left: 11,
+  it("Take out opens the sheet, and a press removes one", async () => {
+    const before = await movementCount();
+    const result = await take(text);
+    expect(result).toMatchObject({
+      kind: "take-item",
+      view: { item: { id: w.socket.id }, from: { quantity: 12 } },
     });
+    expect(await movementCount()).toBe(before);
+    if (result.kind !== "take-item" || !result.view.from) {
+      throw new Error("expected the sheet for the item");
+    }
+    expect(await press(w.socket.id, result.view.from.locationId)).toMatchObject(
+      { removed: 1, item: { id: w.socket.id }, left: 11 },
+    );
+    expect(await movementCount()).toBe(before + 1);
   });
   it("Count: no stock check open", async () => {
     expect(await look(text, "count")).toMatchObject({
@@ -126,8 +154,8 @@ describe("a GS1 code gives its retail number, whatever the batch", () => {
       view: { item: { id: w.insert.id } },
     });
     expect(await take(gs1)).toMatchObject({
-      kind: "taken",
-      item: { id: w.insert.id },
+      kind: "take-item",
+      view: { item: { id: w.insert.id } },
     });
   });
 });
@@ -147,10 +175,7 @@ describe("a barcode two items carry names none of them", () => {
   it("Take out: the same list, nothing removed", async () => {
     const before = await movementCount();
     const result = await take(text);
-    expect(result).toMatchObject({
-      kind: "other",
-      lookup: { kind: "matches", total: 2 },
-    });
+    expect(result).toMatchObject({ kind: "matches", total: 2 });
     expect(await movementCount()).toBe(before);
   });
 
@@ -197,10 +222,7 @@ describe("a barcode nothing carries", () => {
       items: [],
       total: 0,
     });
-    expect(await take(text)).toMatchObject({
-      kind: "other",
-      lookup: { kind: "matches", total: 0 },
-    });
+    expect(await take(text)).toMatchObject({ kind: "matches", total: 0 });
     expect(await look(text, "count")).toMatchObject({
       kind: "matches",
       total: 0,
@@ -226,8 +248,8 @@ describe("a store code that exactly one item carries", () => {
       item: { id: w.insertSmall.id },
     });
     expect(await take("AB009")).toMatchObject({
-      kind: "taken",
-      item: { id: w.insertSmall.id },
+      kind: "take-item",
+      view: { item: { id: w.insertSmall.id } },
     });
     expect(await look("AB009", "count")).toMatchObject({ kind: "no-check" });
     expect(await look("AB009", "put")).toMatchObject({
@@ -259,8 +281,8 @@ describe("a Bindex label", () => {
       });
     }
     expect(await take(link(code()))).toMatchObject({
-      kind: "taken",
-      item: { id: w.insert.id },
+      kind: "take-item",
+      view: { item: { id: w.insert.id } },
     });
   });
 
@@ -272,8 +294,8 @@ describe("a Bindex label", () => {
       code: "123456",
     });
     expect(await take(text)).toEqual({
-      kind: "other",
-      lookup: { kind: "unknown-label", code: "123456" },
+      kind: "unknown-label",
+      code: "123456",
     });
     expect(await look(text, "count")).toEqual({
       kind: "unknown-label",
@@ -294,7 +316,7 @@ describe("a Bindex label", () => {
     const before = await movementCount();
     const unknown = { kind: "unknown-label", code: "ZZZZ22" };
     expect(await look(text, "look")).toEqual(unknown);
-    expect(await take(text)).toEqual({ kind: "other", lookup: unknown });
+    expect(await take(text)).toEqual(unknown);
     expect(await look(text, "count")).toEqual(unknown);
     expect(await look(text, "put")).toEqual(unknown);
     expect(await movementCount()).toBe(before);
@@ -308,10 +330,7 @@ describe("words", () => {
       kind: "matches",
       total: 2,
     });
-    expect(await take("insert")).toMatchObject({
-      kind: "other",
-      lookup: { kind: "matches", total: 2 },
-    });
+    expect(await take("insert")).toMatchObject({ kind: "matches", total: 2 });
     expect(await look("insert", "count")).toMatchObject({ kind: "matches" });
     expect(await look("insert", "put")).toMatchObject({
       kind: "put-choose",
@@ -339,8 +358,8 @@ describe("an archived carrier carries nothing", () => {
       item: { id: w.nutM3.id },
     });
     expect(await take("5012345678917")).toMatchObject({
-      kind: "taken",
-      item: { id: w.nutM3.id },
+      kind: "take-item",
+      view: { item: { id: w.nutM3.id } },
     });
   });
 });
@@ -349,10 +368,7 @@ describe("Take out never takes by resemblance", () => {
   it("one loose hit is listed, nothing is taken", async () => {
     const before = await movementCount();
     const result = await take("Socket cap");
-    expect(result).toMatchObject({
-      kind: "other",
-      lookup: { kind: "matches", total: 1 },
-    });
+    expect(result).toMatchObject({ kind: "matches", total: 1 });
     expect(await movementCount()).toBe(before);
   });
 });

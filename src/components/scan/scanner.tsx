@@ -11,7 +11,6 @@ import {
   pairBarcode,
   pairBarcodeByLabel,
   putAwayViewAction,
-  takeOneOut,
   undoFromScan,
 } from "@/app/(app)/scan/actions";
 import {
@@ -31,7 +30,6 @@ import {
 import { createScanDecider, type Take } from "./decide";
 import { decodePhoto, grabFrame, loadDetector, readCodes } from "./decode";
 import { frameToView, liveCrop, type Size, scanSquare } from "./geometry";
-import { leftText } from "./left-text";
 import { ManualEntry } from "./manual-entry";
 import { PUT_AWAY_ENTRY_HELP } from "./manual-entry-logic";
 import {
@@ -62,9 +60,10 @@ import {
   createTakeKeys,
   NoAnswerError,
   newKey,
-  outcomeOfAnswerError,
   withDeadline,
 } from "./take-keys";
+import { scanWhileTakeOpen } from "./take-out-model";
+import { TakeOutSheet } from "./take-out-sheet";
 import {
   focusHolder,
   openedByTypedForm,
@@ -76,6 +75,7 @@ import type {
   ScanItem,
   ScanLookup,
   ScanMode,
+  TakeOutView,
 } from "./types";
 import { useTypedScan } from "./use-typed-scan";
 import { WhichItemSheet, type WhichItemState } from "./which-item-sheet";
@@ -103,6 +103,8 @@ type PutOpen =
       view: PutAwayView;
       paired: JustPaired | null;
       amount: number | undefined;
+      /** The typed form began the sheet (or the chain it belongs to), for where focus goes after the pop-up's Undo. */
+      fromForm?: boolean;
     }
   | { kind: "which-item"; id: number; state: WhichItemState }
   | { kind: "which-one"; id: number; state: WhichOneState };
@@ -111,9 +113,6 @@ type PutOpen =
 type WaitState =
   | { kind: "place"; view: PutAwayView; amount: number }
   | { kind: "label"; text: string };
-
-const nameOf = (item: ScanItem) =>
-  item.spec ? `${item.name} ${item.spec}` : item.name;
 
 /** How many readings in a row may fail to load the decoder before the screen says so. */
 const DECODER_FAILURES = 3;
@@ -158,6 +157,17 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
     null,
   );
   const [closeRequest, setCloseRequest] = useState(0);
+  // Take out: the sheet that asks how many, and a reader scan refused while it is open.
+  const [takeSheet, setTakeSheet] = useState<{
+    id: number;
+    view: TakeOutView;
+    /** The typed form began the sheet (or the chain it belongs to). */
+    fromForm: boolean;
+  } | null>(null);
+  const [takeNotice, setTakeNotice] = useState<{
+    text: string;
+    n: number;
+  } | null>(null);
   // How many times the page was shown (the first time, and each return from another screen).
   const [shown, setShown] = useState(0);
 
@@ -179,13 +189,23 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
   const choosingRef = useRef(false);
   const putIdRef = useRef(0);
   const noticeRef = useRef(0);
+  const takeRef = useRef<{
+    id: number;
+    view: TakeOutView;
+    fromForm: boolean;
+  } | null>(null);
+  const takeIdRef = useRef(0);
+  const takeNoticeRef = useRef(0);
   // D3: whether a typed Find is being answered, and whether the open sheet (or the chain of sheets) began there.
   const typedFormRef = useRef<HTMLDivElement>(null);
   const fromFormRef = useRef(false);
   const putFromFormRef = useRef(false);
+  const takeFromFormRef = useRef(false);
+  const requestsRef = useRef(0);
   putRef.current = put;
   waitRef.current = wait;
   modeRef.current = mode;
+  requestsRef.current = requests;
   const busy = requests > 0;
 
   // A visit opens in the mode its address names (?mode=take-out, from a
@@ -219,40 +239,6 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
     decider.resume("sheet", performance.now());
   }, [decider]);
 
-  const showTaken = useCallback(
-    (taken: { item: ScanItem; movementId: number }) => {
-      const { item, movementId } = taken;
-      toast.show({
-        message: `Removed 1 ${nameOf(item)}. ${leftText(item)}`,
-        kind: item.state === "ok" ? "success" : "info",
-        action: {
-          label: "Undo",
-          onAction: async () => {
-            try {
-              const undone = await undoFromScan({
-                movementId,
-                itemId: item.id,
-              });
-              toast.show(
-                undone.ok
-                  ? {
-                      message: `Put back 1 ${nameOf(undone.data.item)}. ${undone.data.item.quantity} left.`,
-                    }
-                  : { message: undone.error.message, kind: "error" },
-              );
-            } catch {
-              toast.show({
-                message: "Could not undo. Check the connection.",
-                kind: "error",
-              });
-            }
-          },
-        },
-      });
-    },
-    [toast],
-  );
-
   // --- Put away ---------------------------------------------------------------------------------
 
   /** Closes M31, M32 or M33. Given an `id`, only that sheet: a late close never closes the next one. */
@@ -283,8 +269,12 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
         sheetWasOpen: putRef.current !== null,
         chainOrigin: putFromFormRef.current,
       });
-      putRef.current = open;
-      setPut(open);
+      const opened =
+        open.kind === "item"
+          ? { ...open, fromForm: putFromFormRef.current }
+          : open;
+      putRef.current = opened;
+      setPut(opened);
     },
     [decider],
   );
@@ -339,20 +329,48 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
     };
   }, [closePut]);
 
-  // D3: a sheet that the typed form opened has closed (after Add, Done, Close or Escape). The Find button that
-  // opened it is unavailable now (the field is cleared), so the browser has nowhere to put focus but the page
+  // --- Take out ---------------------------------------------------------------------------------
+
+  /** Closes the Take out sheet. Given an `id`, only that sheet: a late close never closes the next one. */
+  const closeTake = useCallback(
+    (id?: number) => {
+      if (id !== undefined && takeRef.current?.id !== id) return;
+      takeRef.current = null;
+      setTakeSheet(null);
+      setTakeNotice(null);
+      decider.resume("sheet", performance.now());
+    },
+    [decider],
+  );
+
+  /** A reading in Take out opens the sheet that asks how many. Nothing is taken until its button is pressed. */
+  const openTake = useCallback(
+    (view: TakeOutView) => {
+      // Reading stays paused until the sheet closes.
+      decider.pause("sheet", performance.now());
+      setStatus(null);
+      setResult(null);
+      setTakeNotice(null);
+      takeFromFormRef.current = openedByTypedForm({
+        fromForm: fromFormRef.current,
+        sheetWasOpen: takeRef.current !== null,
+        chainOrigin: takeFromFormRef.current,
+      });
+      const open = {
+        id: ++takeIdRef.current,
+        view,
+        fromForm: takeFromFormRef.current,
+      };
+      takeRef.current = open;
+      setTakeSheet(open);
+    },
+    [decider],
+  );
+
+  // D3: a sheet that the typed form opened has closed (after Add, Take out, Done, Close or Escape). The Find button
+  // that opened it is unavailable now (the field is cleared), so the browser has nowhere to put focus but the page
   // body: it goes to the form's code field, where the next code is typed. A sheet the camera opened is left alone.
-  const putIsOpen = put !== null;
-  const putWasOpenRef = useRef(false);
-  useEffect(() => {
-    if (putIsOpen) {
-      putWasOpenRef.current = true;
-      return;
-    }
-    if (!putWasOpenRef.current) return;
-    putWasOpenRef.current = false;
-    const fromForm = putFromFormRef.current;
-    putFromFormRef.current = false;
+  const focusCodeFieldIfOpenedHere = useCallback((fromForm: boolean) => {
     const active = document.activeElement;
     const field =
       typedFormRef.current?.querySelector<HTMLInputElement>(
@@ -375,7 +393,35 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
     ) {
       field.focus();
     }
-  }, [putIsOpen]);
+  }, []);
+
+  const putIsOpen = put !== null;
+  const putWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (putIsOpen) {
+      putWasOpenRef.current = true;
+      return;
+    }
+    if (!putWasOpenRef.current) return;
+    putWasOpenRef.current = false;
+    const fromForm = putFromFormRef.current;
+    putFromFormRef.current = false;
+    focusCodeFieldIfOpenedHere(fromForm);
+  }, [putIsOpen, focusCodeFieldIfOpenedHere]);
+
+  const takeIsOpen = takeSheet !== null;
+  const takeWasOpenRef = useRef(false);
+  useEffect(() => {
+    if (takeIsOpen) {
+      takeWasOpenRef.current = true;
+      return;
+    }
+    if (!takeWasOpenRef.current) return;
+    takeWasOpenRef.current = false;
+    const fromForm = takeFromFormRef.current;
+    takeFromFormRef.current = false;
+    focusCodeFieldIfOpenedHere(fromForm);
+  }, [takeIsOpen, focusCodeFieldIfOpenedHere]);
 
   /**
    * Cancel of a wait on the screen with no camera: the typed form is where the next code is typed, and the button
@@ -526,6 +572,11 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
 
   const handleLookup = useCallback(
     (lookup: ScanLookup) => {
+      // Take out asks how many, whatever the mode is by the time the answer comes (as Put away's sheet does).
+      if (lookup.kind === "take-item") {
+        openTake(lookup.view);
+        return;
+      }
       if (lookup.kind === "put-item") {
         openItem(lookup.view);
         return;
@@ -565,7 +616,7 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
         setResult(lookup);
       }
     },
-    [router, decider, openItem, openPut, openWhichItem],
+    [router, decider, openItem, openPut, openTake, openWhichItem],
   );
 
   /**
@@ -605,44 +656,34 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
           closePut();
         }
       }
+      // A Take out sheet is open (whatever the switch shows by now): a scan changes nothing, the sheet says so.
+      if (takeRef.current) {
+        // Escape closes the dialog at once and the app hears of it a task later: a scan that ends in that
+        // moment is a new scan, not a notice on a sheet that is gone.
+        const dialog =
+          document.querySelector('[data-take="status"]')?.closest("dialog") ??
+          null;
+        if (
+          scanWhileTakeOpen({
+            closedUnderneath: sheetClosedUnderneath(dialog),
+          }) === "notice"
+        ) {
+          takeNoticeRef.current += 1;
+          setTakeNotice({ text, n: takeNoticeRef.current });
+          return;
+        }
+        closeTake();
+      }
       if (!decided && !decider.begin(key, performance.now())) {
-        toast.show({
-          message:
-            modeRef.current === "take"
-              ? "Already taking that one."
-              : "Already looking that one up.",
-        });
+        toast.show({ message: "Already looking that one up." });
         return;
       }
       setRequests((count) => count + 1);
-      const taking = modeRef.current === "take";
       const waiting = modeRef.current === "put" ? waitRef.current : null;
       // Not known until the server answers: a call that throws or never answers leaves it unknown.
       let outcome: TakeOutcome = "unknown";
       try {
-        if (taking) {
-          // The same key as the last try of this code whose outcome is unknown, so a take that was done is not done twice.
-          const taken = await withDeadline(
-            takeOneOut({ text, key: takeKeys.keyFor(key, performance.now()) }),
-          );
-          if (!taken.ok) {
-            // A refusal is an answer. An answer that says the server failed is not: it may or may not have taken it.
-            outcome = outcomeOfAnswerError(taken.error.code);
-            toast.show({
-              message:
-                outcome === "unknown"
-                  ? `${taken.error.message} It may or may not have been taken. Tap the label to try again; within two minutes it is not taken twice.`
-                  : taken.error.message,
-              kind: "error",
-            });
-          } else if (taken.data.kind === "taken") {
-            outcome = "ok";
-            showTaken(taken.data);
-          } else {
-            outcome = "ok";
-            handleLookup(taken.data.lookup);
-          }
-        } else if (waiting) {
+        if (waiting) {
           outcome = await answerWait(text, waiting);
         } else {
           const found = await withDeadline(
@@ -656,30 +697,30 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
             handleLookup(found.data);
           }
         }
-      } catch (error) {
-        const silent = error instanceof NoAnswerError;
+      } catch {
         toast.show({
-          message: taking
-            ? `${silent ? "No answer from Bindex" : "Could not reach Bindex"}. It may or may not have been taken. Tap the label to try again; within two minutes it is not taken twice.`
-            : "Could not reach Bindex. Check the connection and try again.",
+          message:
+            "Could not reach Bindex. Check the connection and try again.",
           kind: "error",
         });
       } finally {
         setRequests((count) => Math.max(0, count - 1));
-        const now = performance.now();
-        if (taking) takeKeys.settle(key, outcome, now);
         // However it ended, whatever is in view now is held: nothing is retried by itself.
-        decider.finish(key, now, outcome);
+        decider.finish(key, performance.now(), outcome);
       }
     },
-    [decider, takeKeys, handleLookup, showTaken, toast, closePut, answerWait],
+    [decider, handleLookup, toast, closePut, closeTake, answerWait],
   );
 
   const handleTextRef = useRef(handleText);
   handleTextRef.current = handleText;
 
-  // A hand-held reader on a desktop: keys typed with no field focused and ended by Enter, in Put away only.
-  useTypedScan(mode === "put", (text) => void handleTextRef.current(text));
+  // A hand-held reader on a desktop: keys typed with no field focused and ended by Enter, in Put away, and in Take
+  // out while its sheet is open (a focused button there would take a scan's Enter for a press).
+  useTypedScan(
+    mode === "put" || takeSheet !== null,
+    (text) => void handleTextRef.current(text),
+  );
 
   /** Runs what the decision asked for. */
   const runTakes = useCallback((takes: Take[]) => {
@@ -1118,10 +1159,30 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
             message={manualMessage}
             {...(mode === "put"
               ? { clearAfterSubmit: true, help: PUT_AWAY_ENTRY_HELP }
-              : {})}
+              : mode === "take"
+                ? { clearAfterSubmit: true }
+                : {})}
           />
         )}
       </BottomSheet>
+      {takeSheet && (
+        <TakeOutSheet
+          key={takeSheet.id}
+          view={takeSheet.view}
+          keys={takeKeys}
+          notice={takeNotice}
+          onClose={() => closeTake(takeSheet.id)}
+          // Undo on the pop-up took its button away: focus goes back to the typed field if the sheet began there.
+          onUndone={() => focusCodeFieldIfOpenedHere(takeSheet.fromForm)}
+          // A take answered after its sheet was gone is reported by a pop-up that a sheet open now would cover, and so
+          // would the sheet of a lookup that is waiting behind the take (requests go one at a time): it opens a moment
+          // after the answer.
+          anotherSheetOpen={() =>
+            document.querySelector("dialog[open]") !== null ||
+            requestsRef.current > 0
+          }
+        />
+      )}
       {put?.kind === "item" && (
         <PutAwaySheet
           key={put.id}
@@ -1138,6 +1199,8 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
           onAddedChange={(added) => {
             putAddedRef.current = added;
           }}
+          // Undo on the pop-up took its button away: focus goes back to the typed field if the sheet began there.
+          onUndone={() => focusCodeFieldIfOpenedHere(put.fromForm ?? false)}
         />
       )}
       {put?.kind === "which-item" && (
@@ -1204,7 +1267,9 @@ export function Scanner({ mode: modeParam }: { mode?: string } = {}) {
               lead={camera.problem === "decoder" ? "code" : "photo"}
               {...(mode === "put"
                 ? { clearAfterSubmit: true, help: PUT_AWAY_ENTRY_HELP }
-                : {})}
+                : mode === "take"
+                  ? { clearAfterSubmit: true }
+                  : {})}
             />
           </div>
         </div>

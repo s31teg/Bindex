@@ -1,7 +1,7 @@
 "use client";
 
 import type { LucideIcon } from "lucide-react";
-import { Check, Info, TriangleAlert, X } from "lucide-react";
+import { Check, Info, TriangleAlert, Undo2, X } from "lucide-react";
 import {
   type CSSProperties,
   createContext,
@@ -27,17 +27,35 @@ export {
   type ToastKind,
 } from "./toast-controller";
 
+/**
+ * The green bar: okFill with onOkFill text and icon, radius 4, at least 52 px. The sent label notice, the scanner's
+ * green note and the scanner's green pop-up (the `done` kind below) are all drawn from it. They live here, in a file
+ * the shared interface already has, so that a part library that copies the interface does not gain a file.
+ */
+export const OK_BAR =
+  "flex min-h-13 flex-row items-center gap-3 rounded-md bg-ok-fill py-2 pr-2 pl-3.5 text-on-ok-fill";
+
+/**
+ * A button on the green bar, without its height (each place gives its own): transparent, a 1 px onOkFill border,
+ * onOkFill text and the one focus ring that is not Index Blue.
+ */
+export const ON_OK_BUTTON =
+  "type-button box-border inline-flex flex-none items-center rounded-md border border-on-ok-fill bg-transparent px-3 text-on-ok-fill focus-visible:outline-on-ok-fill";
+
 export type ToastApi = {
   /** Shows a toast, replacing any current one. Returns its id. */
   show: (input: ToastInput) => number;
   /** Removes the current toast. */
   dismiss: () => void;
+  /** The id of the toast showing now, or null. */
+  currentId: () => number | null;
 };
 
 const ICONS: Record<ToastKind, LucideIcon> = {
   success: Check,
   info: Info,
   error: TriangleAlert,
+  done: Check,
 };
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -61,7 +79,9 @@ export type ToastViewProps = {
 /**
  * The toast itself: an inverse ink strip (never tinted red; the icon and the
  * words carry an error), 52 px, a 20 px icon, one sentence and an optional
- * action in accent-on-inverse. Exported so it can also be shown in place.
+ * action in accent-on-inverse. Exported so it can also be shown in place. The
+ * "done" kind is the one exception: the green bar of a sent label notice, for a
+ * stock change the scanner has just made and its Undo.
  */
 export function ToastView({
   message,
@@ -70,6 +90,27 @@ export function ToastView({
   onDismiss,
   className,
 }: ToastViewProps) {
+  if (kind === "done") {
+    // The scanner's green pop-up: the green note's bar, Check and Undo, drawn from the same two classes.
+    return (
+      <div className={cx(OK_BAR, "box-border w-full", className)}>
+        <Icon icon={Check} size={20} className="flex-none" />
+        <span className="type-body-strong min-w-0 flex-1 break-words">
+          {message}
+        </span>
+        {action && (
+          <button
+            type="button"
+            onClick={action.onAction}
+            className={cx(ON_OK_BUTTON, "h-11 gap-2")}
+          >
+            <Icon icon={Undo2} size={20} />
+            {action.label}
+          </button>
+        )}
+      </div>
+    );
+  }
   return (
     <div
       className={cx(
@@ -135,9 +176,17 @@ export function ToastProvider({
     () => null,
   );
   const { show, dismiss } = controller;
-  const api = useMemo(() => ({ show, dismiss }), [show, dismiss]);
+  const api = useMemo(
+    () => ({
+      show,
+      dismiss,
+      currentId: () => controller.getSnapshot()?.id ?? null,
+    }),
+    [show, dismiss, controller],
+  );
   const kind = current?.kind ?? "success";
   const action = current?.action;
+  const toastId = current?.id ?? 0;
   const region = current ? toastRegion(current) : null;
 
   return (
@@ -166,11 +215,7 @@ export function ToastProvider({
                 action={
                   action && {
                     label: action.label,
-                    // Dismiss first: the action may show a toast of its own ("Restored").
-                    onAction: () => {
-                      dismiss();
-                      action.onAction();
-                    },
+                    onAction: () => controller.act(toastId),
                   }
                 }
                 className="animate-toast-in"
@@ -186,11 +231,7 @@ export function ToastProvider({
                 action={
                   action && {
                     label: action.label,
-                    // Dismiss first: the action may show a toast of its own ("Restored").
-                    onAction: () => {
-                      dismiss();
-                      action.onAction();
-                    },
+                    onAction: () => controller.act(toastId),
                   }
                 }
                 onDismiss={dismiss}
@@ -207,10 +248,7 @@ export function ToastProvider({
               action={
                 action && {
                   label: action.label,
-                  onAction: () => {
-                    dismiss();
-                    action.onAction();
-                  },
+                  onAction: () => controller.act(toastId),
                 }
               }
               onDismiss={kind === "error" ? dismiss : undefined}

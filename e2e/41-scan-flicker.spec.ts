@@ -6,6 +6,7 @@ import {
   quantityOf,
   shot,
 } from "./support/scan-scene";
+import { takeSheet } from "./support/take-out";
 import { expect, test } from "./support/test";
 
 /**
@@ -15,7 +16,7 @@ import { expect, test } from "./support/test";
  * reading alone, and then from the last half second, so the first label was
  * taken by itself while the second was only unreadable (glare). A code that
  * vanishes in the square now still counts there for 1.5 s and three readings,
- * so nothing is taken, and what is drawn agrees with what is decided: never a
+ * so no sheet opens and nothing is taken, and what is drawn agrees with what is decided: never a
  * found marker beside another marker in the square. Phone size, Take out.
  */
 
@@ -58,7 +59,7 @@ test("a label that is missed for 1.2 s keeps its neighbour from being taken, and
 
   // Four loops of the clip go by, dozens of readings: nothing is taken.
   await page.waitForTimeout(9000);
-  await expect(page.getByText(/Removed 1/)).toHaveCount(0);
+  await expect(takeSheet(page)).toHaveCount(0);
   expect(await quantityOf(app, first.item)).toBe(5);
   expect(await quantityOf(app, second.item)).toBe(5);
   const disagree = await page.evaluate(

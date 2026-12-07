@@ -413,12 +413,15 @@ export function closedLine(closed: readonly string[]): string | null {
     : `Also in ${closed.map((place) => `${place} (archived)`).join(", ")}.`;
 }
 
-/** The place block read as one sentence: the visual lines are aria-hidden beside it. */
-export function placeSentence(place: PutPlace): string {
+/**
+ * The place block read as one sentence: the visual lines are aria-hidden beside it. `lead` is the words before the
+ * place: "Goes in" for Put away, "Comes from" for Take out.
+ */
+export function placeSentence(place: PutPlace, lead = "Goes in"): string {
   const parts = place.path.split(" / ").filter(Boolean);
   const goes = place.parent
-    ? `Goes in ${place.parent}, ${place.name}.`
-    : `Goes in ${place.name}.`;
+    ? `${lead} ${place.parent}, ${place.name}.`
+    : `${lead} ${place.name}.`;
   return parts.length >= 3 ? `${goes} ${place.path}.` : goes;
 }
 

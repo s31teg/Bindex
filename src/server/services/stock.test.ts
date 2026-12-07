@@ -32,6 +32,7 @@ import {
   listMovements,
   locationInfo,
   lowStock,
+  movementWasUndone,
   moveStock,
   packsToBuy,
   reorderList,
@@ -1754,6 +1755,84 @@ describe("listMovements undone flag", () => {
     await expect(undoMovement(t.db, two.movement.id, actor)).rejects.toThrow(
       /already undone/,
     );
+  });
+});
+
+describe("movementWasUndone", () => {
+  it("is false for a movement nothing undid, and true once an undo of it is in the ledger", async () => {
+    const { item, cell } = await setup(10);
+    const used = await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: cell.id, delta: -4, reason: "consume" },
+      actor,
+    );
+    const other = await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: cell.id, delta: -1, reason: "consume" },
+      actor,
+    );
+    expect(await movementWasUndone(t.db, used.movement)).toBe(false);
+    await undoMovement(t.db, used.movement.id, actor);
+    expect(await movementWasUndone(t.db, used.movement)).toBe(true);
+    // Only the movement that was undone: its neighbour was not.
+    expect(await movementWasUndone(t.db, other.movement)).toBe(false);
+  });
+
+  it("is true for an undo written under a caller's key, and false for the undo itself", async () => {
+    const { item, cell } = await setup(10);
+    const used = await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: cell.id, delta: -2, reason: "consume" },
+      actor,
+    );
+    const undo = await undoMovement(t.db, used.movement.id, actor, {
+      idempotencyKey: "u-keyed",
+    });
+    expect(await movementWasUndone(t.db, used.movement)).toBe(true);
+    const [written] = undo.movements;
+    if (!written) throw new Error("no undo movement");
+    expect(await movementWasUndone(t.db, written)).toBe(false);
+  });
+
+  // Needs two connections, so a real server: PGlite has one, where a second request cannot start inside the first's
+  // transaction at all.
+  it.skipIf(!process.env.TEST_DATABASE_URL?.trim())(
+    "holds the movement until its caller has answered: an undo started meanwhile waits for the caller's transaction",
+    async () => {
+      const { item, cell } = await setup(10);
+      const used = await adjustStock(
+        t.db,
+        { itemId: item.id, locationId: cell.id, delta: -4, reason: "consume" },
+        actor,
+      );
+      let undone = false;
+      let undo: Promise<void> | undefined;
+      await t.db.transaction(async (tx) => {
+        expect(await movementWasUndone(tx, used.movement)).toBe(false);
+        undo = undoMovement(t.db, used.movement.id, actor).then(() => {
+          undone = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        // The caller still says "taken", truthfully: the undo has not happened yet.
+        expect(undone).toBe(false);
+      });
+      await undo;
+      expect(undone).toBe(true);
+      expect(await movementWasUndone(t.db, used.movement)).toBe(true);
+      expect(await qtyAt(item.id, cell.id)).toBe(10);
+    },
+  );
+
+  it("reads and writes nothing", async () => {
+    const { item, cell } = await setup(10);
+    const used = await adjustStock(
+      t.db,
+      { itemId: item.id, locationId: cell.id, delta: -4, reason: "consume" },
+      actor,
+    );
+    const before = (await t.db.select().from(stockMovements)).length;
+    await movementWasUndone(t.db, used.movement);
+    expect((await t.db.select().from(stockMovements)).length).toBe(before);
   });
 });
 

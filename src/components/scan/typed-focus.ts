@@ -1,11 +1,11 @@
 /**
- * Where focus goes when a Put away sheet that the typed-code form opened
- * closes (the lead's decision D3 of the Put away work).
+ * Where focus goes when a Put away or Take out sheet that the typed-code form
+ * opened closes (the lead's decision D3 of the Put away work).
  *
- * In Put away the typed field is cleared after every Find, so its Find button
- * is unavailable (natively disabled) by the time the sheet closes, and the
- * browser cannot give the button its focus back: it would fall to the page
- * body, which a keyboard or a screen reader user cannot use. The form is where
+ * In Put away and Take out the typed field is cleared after every Find, so
+ * its Find button is unavailable (natively disabled) by the time the sheet
+ * closes, and the browser cannot give the button its focus back: it would fall
+ * to the page body, which a keyboard or a screen reader user cannot use. The form is where
  * the next code is typed, so focus goes to its code field. A sheet that the
  * camera (or a reader, or a tap) opened leaves focus where the browser put it,
  * as every scan sheet does.

@@ -27,7 +27,11 @@ import {
   createLocation,
 } from "@/server/services/locations";
 import { setSetting } from "@/server/services/settings";
-import { adjustStock, listMovements } from "@/server/services/stock";
+import {
+  adjustStock,
+  listMovements,
+  undoMovement,
+} from "@/server/services/stock";
 import { addSupplierLink } from "@/server/services/suppliers";
 import { resetData, setupTestDb, warmPool } from "../../../../test/helpers/db";
 import { makePrinter } from "../../../../test/helpers/factories";
@@ -563,6 +567,54 @@ describe("putAwayHandler", () => {
     expect(second.added).toBe(20);
     expect(second.there).toBe(152);
     expect((await getItem(t.db, w.insert.id)).quantity).toBe(152);
+  });
+
+  it("refuses a repeated key whose add was taken back since, with the sentence, and writes nothing", async () => {
+    const input = {
+      itemId: w.insert.id,
+      locationId: w.b2.id,
+      amount: 20,
+      key: "put-key-0007",
+    };
+    const first = await add(input);
+    await undoMovement(t.db, first.movementId, actor);
+    const count = (await t.db.select().from(stockMovements)).length;
+    const error = await rejection(add(input));
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as Error).message).toBe(
+      "Those were taken back since. Press Add again to add them.",
+    );
+    expect((await t.db.select().from(stockMovements)).length).toBe(count);
+    expect((await getItem(t.db, w.insert.id)).quantity).toBe(132);
+    // The press after it is a new add.
+    const next = await add({ ...input, key: "put-key-0008" });
+    expect(next.there).toBe(152);
+    expect(next.movementId).not.toBe(first.movementId);
+  });
+
+  it("answers a repeated key as the first press when its add was not undone, even when another movement was", async () => {
+    const input = {
+      itemId: w.insert.id,
+      locationId: w.b2.id,
+      amount: 20,
+      key: "put-key-0009",
+    };
+    const first = await add(input);
+    const other = await adjustStock(
+      t.db,
+      {
+        itemId: w.insert.id,
+        locationId: w.b2.id,
+        delta: 1,
+        reason: "receive",
+      },
+      actor,
+    );
+    await undoMovement(t.db, other.movement.id, actor);
+    const count = (await t.db.select().from(stockMovements)).length;
+    const again = await add(input);
+    expect(again.movementId).toBe(first.movementId);
+    expect((await t.db.select().from(stockMovements)).length).toBe(count);
   });
 
   it("one press writes one movement however many times its answer is asked for at once, at a place with stock and at a new place", async () => {

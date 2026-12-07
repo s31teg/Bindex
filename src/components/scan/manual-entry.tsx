@@ -23,7 +23,7 @@ export type ManualEntryProps = {
    * is only a try.
    */
   lead?: "photo" | "code";
-  /** Put away only: the typed field is empty after every Find. */
+  /** Put away and Take out: the typed field is empty after every Find. */
   clearAfterSubmit?: boolean;
   /** The help under the typed field; "Six characters, printed on the label." when not given. */
   help?: string;

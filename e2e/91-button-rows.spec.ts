@@ -31,6 +31,7 @@ import {
   scanTyped,
   severalPrinters,
   storageBox,
+  takeOut,
   wayForwardScreens,
   whichSheets,
 } from "./support/button-rows-states";
@@ -105,6 +106,10 @@ const groups = [
   [
     "Put away: the sheet before Add, Another place, no place, archived and after Add",
     putAway,
+  ],
+  [
+    "Take out: the sheet before Take out, with places, none there and archived",
+    takeOut,
   ],
   ["Put away: Which item is this? and Which one came in?", whichSheets],
   ["the Barcodes card: at rest, the field open and a refusal", itemBarcodes],

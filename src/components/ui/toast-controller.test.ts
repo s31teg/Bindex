@@ -22,6 +22,17 @@ describe("toastDuration", () => {
     ).toBeUndefined();
   });
 
+  it("gives the green done kind a success's life: 5 s, 10 s with an action", () => {
+    expect(toastDuration({ message: "x", kind: "done" })).toBe(5_000);
+    expect(
+      toastDuration({
+        message: "x",
+        kind: "done",
+        action: { label: "Undo", onAction() {} },
+      }),
+    ).toBe(10_000);
+  });
+
   it("lets durationMs override every default", () => {
     expect(toastDuration({ message: "x", durationMs: 1_000 })).toBe(1_000);
     expect(
@@ -38,6 +49,11 @@ describe("toastRegion", () => {
     expect(toastRegion({ kind: "success", announce: false })).toBe("none");
     expect(toastRegion({ kind: "error", announce: false })).toBe("none");
     expect(toastRegion({ announce: true })).toBe("status");
+  });
+
+  it("the green done kind is a polite status, like a success", () => {
+    expect(toastRegion({ kind: "done" })).toBe("status");
+    expect(toastRegion({ kind: "done", announce: false })).toBe("none");
   });
 
   it("an unannounced toast still shows for 5 s", () => {
@@ -79,6 +95,22 @@ describe("toast controller timing", () => {
     });
     vi.advanceTimersByTime(9_999);
     expect(toasts.getSnapshot()).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(toasts.getSnapshot()).toBeNull();
+  });
+
+  it("a done toast replaces the current one and restarts the clock, and ends after 10 s with Undo", () => {
+    const toasts = createToastController();
+    toasts.show({ message: "First" });
+    vi.advanceTimersByTime(4_000);
+    toasts.show({
+      message: "Removed 3. 129 left.",
+      kind: "done",
+      action: { label: "Undo", onAction() {} },
+    });
+    expect(toasts.getSnapshot()?.kind).toBe("done");
+    vi.advanceTimersByTime(9_999);
+    expect(toasts.getSnapshot()?.kind).toBe("done");
     vi.advanceTimersByTime(1);
     expect(toasts.getSnapshot()).toBeNull();
   });
@@ -126,18 +158,48 @@ describe("toast controller timing", () => {
 
   it("an action that shows its own toast keeps it (dismiss, then act)", () => {
     const toasts = createToastController();
-    toasts.show({
+    const id = toasts.show({
       message: "Removed 1.",
       action: {
         label: "Undo",
         onAction: () => toasts.show({ message: "Restored." }),
       },
     });
-    const action = toasts.getSnapshot()?.action;
-    // What ToastProvider does when the action button is pressed.
-    toasts.dismiss();
-    action?.onAction();
+    toasts.act(id);
     expect(toasts.getSnapshot()?.message).toBe("Restored.");
+  });
+
+  it("the pop-up is gone before its action runs, and a second press runs nothing: the green pop-up's Undo cannot be pressed twice", () => {
+    const toasts = createToastController();
+    const seen: Array<string | null> = [];
+    const onAction = vi.fn(() => {
+      seen.push(toasts.getSnapshot()?.message ?? null);
+    });
+    const id = toasts.show({
+      message: "Removed 3. 129 left.",
+      kind: "done",
+      action: { label: "Undo", onAction },
+    });
+    toasts.act(id);
+    toasts.act(id);
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([null]);
+    expect(toasts.getSnapshot()).toBeNull();
+  });
+
+  it("a press on a pop-up that a newer one replaced runs nothing, and a toast with no action does nothing", () => {
+    const toasts = createToastController();
+    const onAction = vi.fn();
+    const old = toasts.show({
+      message: "Removed 3.",
+      kind: "done",
+      action: { label: "Undo", onAction },
+    });
+    const next = toasts.show({ message: "Removed 1.", kind: "done" });
+    toasts.act(old);
+    toasts.act(next);
+    expect(onAction).not.toHaveBeenCalled();
+    expect(toasts.getSnapshot()?.message).toBe("Removed 1.");
   });
 
   it("stops notifying an unsubscribed listener", () => {

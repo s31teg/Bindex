@@ -436,29 +436,17 @@ const plural = (count: number, noun: string) =>
   count === 1 ? `1 ${noun}` : `${count} ${noun}s`;
 
 /**
- * What the caption says about a code that was taken (or looked up) and is
- * still in view: it will not be taken again by itself, so it says what
- * happened and what to do to take another.
+ * What the caption says about a code that was looked up and is still in view:
+ * it will not be looked up again by itself, so it says so and what to do to
+ * look again. It is the same in every mode: in Take out a reading opens the
+ * Take out sheet and takes nothing, so there is no take for the caption to
+ * report.
  */
-function afterSentence(
-  marker: Pick<Marker, "label" | "after">,
-  mode: ScanMode,
-): string | null {
+function afterSentence(marker: Pick<Marker, "label" | "after">): string | null {
   if (!marker.after) return null;
-  const what = marker.label ? `label ${marker.label}` : "that barcode";
   // Out of the picture, not out of the square: a label that stays on the screen is still the same sighting.
   const again = `tap it after a moment, or take it out of the picture for ${AWAY_SECONDS} seconds and bring it back`;
-  if (mode !== "take") {
-    return `${marker.label ? `Label ${marker.label}` : "That barcode"} was looked up. To look again, ${again}.`;
-  }
-  switch (marker.after) {
-    case "ok":
-      return `One taken from ${what}. To take another, ${again}.`;
-    case "refused":
-      return `Nothing was taken from ${what}. To try again, ${again}.`;
-    default:
-      return `Not sure that one was taken from ${what}. To try again, ${again}; within two minutes it is not taken twice.`;
-  }
+  return `${marker.label ? `Label ${marker.label}` : "That barcode"} was looked up. To look again, ${again}.`;
 }
 
 /** What the caption says about a code that is held in view without having been taken in this screen: it counts as already seen. */
@@ -514,7 +502,7 @@ export function captionFor(
     list.every((marker) => marker.label !== null) ? "label" : "code";
 
   if (found) {
-    const done = afterSentence(found, mode) ?? heldSentence(found, mode);
+    const done = afterSentence(found) ?? heldSentence(found, mode);
     if (done) return done;
     const what = found.label ? `label ${found.label}` : "a barcode";
     const others = markers.filter((marker) => marker !== found);
@@ -531,7 +519,7 @@ export function captionFor(
   }
   if (outside.length === 1) {
     const only = outside[0] as (typeof outside)[number];
-    const done = afterSentence(only, mode);
+    const done = afterSentence(only);
     if (done) return done;
     const what = only.label ? `Label ${only.label}` : "A barcode";
     return `${what} is outside the square. Move it into the square, or tap it.`;

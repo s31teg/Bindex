@@ -45,7 +45,7 @@ export type ScanPlace = {
 export type StartPlace = { code: string; name: string };
 
 /** What a scan or typed code turned out to be. */
-export type ScanLookup = ExistingScanLookup | PutScanLookup;
+export type ScanLookup = ExistingScanLookup | PutScanLookup | TakeScanLookup;
 
 /** The answers every mode gives. */
 export type ExistingScanLookup =
@@ -155,14 +155,38 @@ export type PutAwayView = {
   label: PutLabel;
 };
 
-export type TakenOut = {
+/** A place Take out can take from: a place that holds some of the part, with whether it can still be used. */
+export type TakeFrom = PutPlace & {
+  /** The place is archived or inside an archived place: nothing can be taken out of it. */
+  archived: boolean;
+};
+
+/** What the Take out sheet shows for one item. */
+export type TakeOutView = {
+  item: ScanItem & { archived: boolean };
+  /**
+   * Where the pieces come from: the place asked for, else the place holding the most (ties: the lowest
+   * location id), as a take always chose; null when the item has no place yet. Its quantity is 0 for a
+   * place that holds none.
+   */
+  from: TakeFrom | null;
+  /** Every place that holds some (quantity above 0), most first, ties to the lowest location id: the choice of place. */
+  places: TakeFrom[];
+};
+
+/** The answer to one press of Take out. */
+export type TakeOutDone = {
+  /** The part after the take: the pop-up's "<n> left." and its low sentence. */
   item: ScanItem;
-  /** The movement to undo. */
+  /** The movement the pop-up's Undo undoes. */
   movementId: number;
   removed: number;
   /** What is left at the place it came from. */
   left: number;
 };
+
+/** The answer only Take out gives. */
+export type TakeScanLookup = { kind: "take-item"; view: TakeOutView };
 
 export type AdjustedItem = {
   item: ScanItem;

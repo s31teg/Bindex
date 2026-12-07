@@ -39,6 +39,7 @@ import {
   withoutCamera,
 } from "./support/put-away";
 import { setAfterPrint, setLargeLabels } from "./support/settings";
+import { expectGreenToast, takeConfirm, takeSheet } from "./support/take-out";
 import { expect, test } from "./support/test";
 import { choosePlace, toast } from "./support/ui";
 
@@ -161,10 +162,19 @@ test("a known barcode typed: where it goes, Print sends one label, Add writes on
   expect(await copiesSent()).toBe(1);
 
   // Undo takes it back.
+  // The closing pop-up is the green kind (amendment 54), with its Undo.
+  await expectGreenToast(
+    page,
+    `Added 20 ${world.insertName} to Box ${world.id} / B2. 152 there now.`,
+    { undo: 44 },
+  );
   await added.getByRole("button", { name: "Undo" }).click();
   await expect(
     toast(page, `Took back 20 ${world.insertName}. 132 left.`),
   ).toBeVisible();
+  await expectGreenToast(page, `Took back 20 ${world.insertName}. 132 left.`, {
+    undo: false,
+  });
   const after = await app.api.get<{ stock: { quantity: number }[] }>(
     `/api/v1/items/${world.insert.id}`,
   );
@@ -1341,6 +1351,100 @@ test("D2: an emptied amount field keeps the last amount, and Add's words always 
   await expect(amount).not.toHaveAttribute("aria-invalid", "true");
 });
 
+test("a tap in the amount field selects the number, in WebKit too: the first digit typed replaces it", async ({
+  app,
+  page,
+}) => {
+  await app.signIn("/inventory");
+  await printerOnline(app);
+  const world = await makeWorld(app);
+  const code = ean13();
+  await rememberBarcode(app.api, world.insert, code);
+  await openPutAway(app);
+  await typeCode(page, code);
+  const sheet = putSheet(page);
+  await settled(sheet);
+  const amount = sheet.getByRole("spinbutton", { name: "How many came in" });
+  const add = sheet.locator('[data-put="add"]');
+  await expect(add).toHaveText(`Add 20 to Box ${world.id} / B2`);
+  await amount.tap();
+  await expect
+    .poll(() =>
+      amount.evaluate((el: HTMLInputElement) => [
+        el.selectionStart,
+        el.selectionEnd,
+      ]),
+    )
+    .toEqual([0, 2]);
+  await page.keyboard.type("5");
+  await expect(amount).toHaveValue("5");
+  await expect(add).toHaveText(`Add 5 to Box ${world.id} / B2`);
+});
+
+test("a real press on Add while the amount is out of range sends nothing: the number stays as typed, the line and the unavailable Add stay, and nothing is added", async ({
+  app,
+  page,
+}) => {
+  await app.signIn("/inventory");
+  await printerOnline(app);
+  const world = await makeWorld(app);
+  const code = ean13();
+  await rememberBarcode(app.api, world.insert, code);
+  await openPutAway(app);
+  await typeCode(page, code);
+  const sheet = putSheet(page);
+  await settled(sheet);
+  const amount = sheet.getByRole("spinbutton", { name: "How many came in" });
+  const add = sheet.locator('[data-put="add"]');
+  // Every request that carries a key is an Add (or a print): counted, so "sends nothing" is read from the wire.
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    const body = request.postData() ?? "";
+    if (request.method() === "POST" && body.includes('"key"')) sent.push(body);
+  });
+
+  // A reader's 13 digits typed into the focused amount field: kept as typed, refused in words, Add unavailable.
+  await amount.fill("5012345678917");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await expect(
+    alertIn(sheet, "Enter an amount from 1 to 100,000."),
+  ).toBeVisible();
+  await expect(add).toHaveText("Add");
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  // A person's press: the pointer goes down on Add and the field loses focus before the click lands. (Playwright's
+  // click waits for an enabled button, so the actionability check is skipped; the press itself is a real pointer press.)
+  await add.click({ force: true });
+  await page.waitForTimeout(1500);
+  expect(sent, "no request was sent").toEqual([]);
+  await expect(amount).toHaveValue("5012345678917");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  await expect(
+    alertIn(sheet, "Enter an amount from 1 to 100,000."),
+  ).toBeVisible();
+  await expect(add).toHaveText("Add");
+  await expect(add).toHaveAttribute("aria-disabled", "true");
+  expect((await ledgerOf(app, world.insert)).map((m) => m.reason)).toEqual([
+    "initial",
+  ]);
+  // Leaving the field by Tab holds the number the same way.
+  await amount.focus();
+  await page.keyboard.press("Tab");
+  await expect(amount).toHaveValue("5012345678917");
+  await expect(amount).toHaveAttribute("aria-invalid", "true");
+  // Back in range, Add works and adds exactly the number shown.
+  await amount.fill("25");
+  await expect(add).toHaveText(`Add 25 to Box ${world.id} / B2`);
+  await add.click();
+  await expect(putStatus(sheet)).toContainText(
+    `Added 25 to Box ${world.id} / B2. 157 there now.`,
+  );
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toContain('"amount":25');
+  expect(
+    (await ledgerOf(app, world.insert)).filter((m) => m.reason === "receive"),
+  ).toEqual([expect.objectContaining({ delta: 25 })]);
+});
+
 test("Escape after Add closes the sheet with the toast and its Undo; Undo takes it back", async ({
   app,
   page,
@@ -1376,10 +1480,20 @@ test("Escape after Add closes the sheet with the toast and its Undo; Undo takes 
   );
   await expect(added).toBeVisible();
   await expect(codeField(page)).toBeFocused();
+  await expectGreenToast(
+    page,
+    `Added 20 ${world.insertName} to Box ${world.id} / B2. 152 there now.`,
+    { undo: 44 },
+  );
   await added.getByRole("button", { name: "Undo" }).click();
   await expect(
     toast(page, `Took back 20 ${world.insertName}. 132 left.`),
   ).toBeVisible();
+  await expectGreenToast(page, `Took back 20 ${world.insertName}. 132 left.`, {
+    undo: false,
+  });
+  // The pop-up's button went with the pop-up: focus is back in the typed field, where a reader's next code goes.
+  await expect(codeField(page)).toBeFocused();
   const item = await app.api.get<{ stock: { quantity: number }[] }>(
     `/api/v1/items/${world.insert.id}`,
   );
@@ -1581,23 +1695,33 @@ test("Look up, Take out and Count find the item by a remembered barcode: a UPC-A
   await escapeSheet(page);
   await expect(found).toBeHidden();
 
-  // Take out: one is removed, and the toast's Undo puts it back.
+  // Take out: the code opens the sheet and removes nothing; its button removes one, and the pop-up's Undo puts it back.
   await page.getByRole("button", { name: "Take out", exact: true }).click();
   await typeCodeEnter(page, `0${upc}`);
-  const removed = toast(
+  const takeOut = takeSheet(page);
+  await expect(
+    takeOut.getByRole("link", { name: `Open ${world.insertName}` }),
+  ).toBeVisible();
+  expect(
+    (await ledgerOf(app, world.insert)).filter((m) => m.reason === "consume"),
+  ).toEqual([]);
+  await takeConfirm(takeOut).click();
+  await expectGreenToast(
     page,
     new RegExp(`^Removed 1 ${world.insertName}\\. 131 left`),
+    { undo: 44 },
   );
-  await expect(removed).toBeVisible();
   expect(
     (await ledgerOf(app, world.insert))
       .filter((m) => m.reason === "consume")
       .map((m) => m.delta),
   ).toEqual([-1]);
-  await removed.getByRole("button", { name: "Undo" }).click();
-  await expect(
-    toast(page, new RegExp(`^Put back 1 ${world.insertName}\\. 132 left`)),
-  ).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expectGreenToast(
+    page,
+    new RegExp(`^Put back 1 ${world.insertName}\\. 132 left`),
+    { undo: false },
+  );
 
   // Count: the open check's line for the item.
   await page.getByRole("button", { name: "Count", exact: true }).click();

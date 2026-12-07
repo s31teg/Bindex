@@ -5,6 +5,7 @@ import { ManualEntry } from "./manual-entry";
 import { type Marker, placeMarkers } from "./markers";
 import { FocusRing, ScanOverlay } from "./scan-overlay";
 import { isSheetResult } from "./scan-sheet";
+import { oneView } from "./take-out-fixtures";
 
 describe("ManualEntry", () => {
   it("offers a photo of the label and a field for the code", () => {
@@ -83,6 +84,10 @@ describe("isSheetResult", () => {
     expect(
       isSheetResult({ kind: "count-line", href: "/check/1", label: "x" }),
     ).toBe(false);
+  });
+
+  it("does not open Look up's sheet for Take out's answer: it has a sheet of its own", () => {
+    expect(isSheetResult({ kind: "take-item", view: oneView })).toBe(false);
   });
 });
 

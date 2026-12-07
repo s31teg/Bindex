@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { Client } from "pg";
 import { cell, createBox, createItem, tag } from "./support/data";
 import { giveCode, quantityOf, shotBothSizes } from "./support/scan-scene";
+import { expectGreenToast, takeConfirm, takeSheet } from "./support/take-out";
 import { type App, expect, test } from "./support/test";
 
 /**
@@ -101,10 +102,53 @@ test("a photo with two labels lists them by name and takes the one chosen", asyn
 
   const box = await second.boundingBox();
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+  // The chosen label opens the Take out sheet; nothing is removed until its button is pressed.
   await second.click();
-  await expect(page.getByText(`Removed 1 ${two.name}`)).toBeVisible();
+  const take = takeSheet(page);
+  await expect(take).toBeVisible();
+  await expect(take).toContainText(two.name);
+  await page.waitForTimeout(1000);
+  expect(await quantityOf(app, one)).toBe(5);
+  expect(await quantityOf(app, two)).toBe(5);
+  await takeConfirm(take).click();
+  await expectGreenToast(page, `Removed 1 ${two.name}`, { undo: 44 });
   expect(await quantityOf(app, one)).toBe(5);
   expect(await quantityOf(app, two)).toBe(4);
+  await app.check();
+});
+
+test("in Take out a photo with one label opens the Take out sheet for it and removes nothing until its button is pressed", async ({
+  app,
+  page,
+}) => {
+  await noCamera(page);
+  await app.signIn("/inventory");
+  const id = tag();
+  const box = await createBox(app.api, {
+    name: `Photo box ${id}`,
+    rows: 2,
+    cols: 2,
+  });
+  const item = await createItem(app.api, {
+    name: `Photo take ${id}`,
+    spec: "M3 x 5",
+    placement: { locationId: cell(box, "A1").id, quantity: 5 },
+  });
+  await giveCode(item.id, "SCANP3");
+
+  await app.visit("/scan?mode=take-out");
+  await app.hydrated();
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles(fixture("scan-photo-one.jpg"));
+  const take = takeSheet(page);
+  await expect(take).toBeVisible({ timeout: 30_000 });
+  await expect(take).toContainText(item.name);
+  await page.waitForTimeout(1000);
+  expect(await quantityOf(app, item)).toBe(5);
+  await takeConfirm(take).click();
+  await expectGreenToast(page, `Removed 1 ${item.name}`, { undo: 44 });
+  expect(await quantityOf(app, item)).toBe(4);
   await app.check();
 });
 

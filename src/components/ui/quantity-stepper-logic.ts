@@ -3,16 +3,20 @@
  * can be tested without a DOM.
  */
 
-/** A quantity never goes below zero. */
+/** A quantity never goes below zero, unless a screen sets a higher minimum. */
 export const MIN_QUANTITY = 0;
 
 /** What Page Up and Page Down move by, in steps. */
 export const PAGE_STEPS = 10;
 
-/** Clamps to a whole number between 0 and `max`; NaN and infinities become 0. */
-export function clampQuantity(n: number, max: number): number {
-  if (!Number.isFinite(n)) return MIN_QUANTITY;
-  return Math.min(max, Math.max(MIN_QUANTITY, Math.floor(n)));
+/** Clamps to a whole number between `min` (0 unless given) and `max`; NaN and infinities become `min`. */
+export function clampQuantity(
+  n: number,
+  max: number,
+  min = MIN_QUANTITY,
+): number {
+  if (!Number.isFinite(n)) return Math.min(max, min);
+  return Math.min(max, Math.max(min, Math.floor(n)));
 }
 
 /**
@@ -42,27 +46,36 @@ export function keyDelta(key: string, step: number): number | null {
  * digits stay as typed, `value` is null (nothing is reported) and `over` is
  * true, so a screen can say the number is too big instead of acting on a
  * clamped one (a hand-held reader's 13 digits typed into a focused amount
- * field must never become the largest amount).
+ * field must never become the largest amount). The same holds for a number
+ * below `min`, which only a screen with a minimum above 0 can see (a typed 0
+ * where the least is 1).
  */
 export function readDraft(
   typed: string,
   max: number,
   keepOver = false,
+  min = MIN_QUANTITY,
 ): { draft: string; value: number | null; over?: true } {
   const digits = typed.replace(/\D/g, "");
   if (digits === "") return { draft: "", value: null };
   const number = Number(digits);
-  if (keepOver && number > max) {
+  if (keepOver && (number > max || number < min)) {
     return { draft: digits, value: null, over: true };
   }
-  return { draft: digits, value: clampQuantity(number, max) };
+  return { draft: digits, value: clampQuantity(number, max, min) };
 }
 
 /**
  * Whether a press of a button that changes the value by `delta` does
- * anything. The minus button at 0 and the plus button at the maximum are
- * aria-disabled, not disabled, so keyboard focus is never dropped on them.
+ * anything. The minus button at the minimum (0 unless given) and the plus
+ * button at the maximum are aria-disabled, not disabled, so keyboard focus is
+ * never dropped on them.
  */
-export function canMove(current: number, delta: number, max: number): boolean {
-  return delta < 0 ? current > MIN_QUANTITY : current < max;
+export function canMove(
+  current: number,
+  delta: number,
+  max: number,
+  min = MIN_QUANTITY,
+): boolean {
+  return delta < 0 ? current > min : current < max;
 }

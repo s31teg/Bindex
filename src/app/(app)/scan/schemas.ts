@@ -7,8 +7,21 @@ export const lookupSchema = z.object({
   mode: z.enum(["look", "take", "count", "put"]).default("look"),
 });
 
-export const takeOutSchema = z.object({
-  text: scanText,
+/** The Take out sheet for an item at a place. */
+export const takeViewSchema = z.object({
+  itemId: z.uuid(),
+  locationId: z.uuid(),
+});
+
+/** One press of Take out: one `consume` of `amount` at one place. The real limit is what the place holds. */
+export const takeStockSchema = z.object({
+  itemId: z.uuid(),
+  locationId: z.uuid(),
+  amount: z
+    .number({ error: "Enter an amount of 1 or more." })
+    .int("Enter a whole number.")
+    .min(1, "Enter an amount of 1 or more.")
+    .max(1_000_000_000, "Enter an amount of 1 or more."),
   /** Makes a retried request count once. */
   key: z.string().regex(/^[A-Za-z0-9._~-]{8,100}$/),
 });

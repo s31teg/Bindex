@@ -1,8 +1,18 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { DoneNote } from "@/components/scan/done-note";
 import { BottomSheet } from "./bottom-sheet";
+import { cx } from "./cx";
 import { Dialog } from "./dialog";
-import { ACTION_BAR_HEIGHT, ToastProvider, ToastView, useToast } from "./toast";
+import {
+  ACTION_BAR_HEIGHT,
+  OK_BAR,
+  ON_OK_BUTTON,
+  type ToastApi,
+  ToastProvider,
+  ToastView,
+  useToast,
+} from "./toast";
 
 const render = (node: React.ReactElement) => renderToStaticMarkup(node);
 
@@ -270,5 +280,73 @@ describe("Toast", () => {
       return null;
     }
     expect(() => render(<Bad />)).toThrow(/ToastProvider/);
+  });
+});
+
+describe("the green pop-up (the toast's done kind)", () => {
+  const html = render(
+    <ToastView
+      kind="done"
+      message="Removed 3 Heat-set insert M3×5×4. 129 left."
+      action={{ label: "Undo", onAction: () => {} }}
+    />,
+  );
+
+  it("is the green bar of a sent notice with a Check and the sentence in bodyStrong, never ink", () => {
+    expect(html).toContain(`class="${cx(OK_BAR, "box-border w-full")}"`);
+    expect(html).toContain("bg-ok-fill");
+    expect(html).toContain("text-on-ok-fill");
+    expect(html).not.toContain("bg-inverse");
+    expect(html.match(/lucide-check/g)).toHaveLength(1);
+    expect(html).toMatch(
+      /<span class="type-body-strong[^"]*">Removed 3 Heat-set insert M3×5×4\. 129 left\.<\/span>/,
+    );
+    expect(html).not.toContain('aria-label="Dismiss"');
+  });
+
+  it("has an Undo that is 44 px, with the Undo icon, in the classes of the green note's line Undo", () => {
+    const button = html.match(/<button[^>]*>/)?.[0] ?? "";
+    expect(button).toContain(`class="${cx(ON_OK_BUTTON, "h-11 gap-2")}"`);
+    expect(html).toContain("lucide-undo-2");
+    expect(html).toMatch(/<\/svg>Undo<\/button>/);
+    // The same classes as DoneNote's Undo on a line, so nothing is drawn twice.
+    const note = render(
+      <DoneNote text="Added 1." undo={() => {}} place="line" />,
+    );
+    expect(note.match(/<button[^>]*>/)?.[0]).toBe(button);
+  });
+
+  it("draws no button when there is no action, and a toast of another kind is as before", () => {
+    const plain = render(
+      <ToastView kind="done" message="Put back 3. 132 left." />,
+    );
+    expect(plain).not.toContain("<button");
+    expect(plain).toContain("bg-ok-fill");
+    const ink = render(<ToastView kind="success" message="Saved." />);
+    expect(ink).toContain("bg-inverse");
+    expect(ink).not.toContain("bg-ok-fill");
+  });
+
+  it("the provider reads the id of the toast showing, and null when none shows", () => {
+    let api: ToastApi | null = null;
+    function Grab() {
+      api = useToast();
+      return null;
+    }
+    render(
+      <ToastProvider>
+        <Grab />
+      </ToastProvider>,
+    );
+    const toast = api as ToastApi | null;
+    if (!toast) throw new Error("no toast api");
+    expect(toast.currentId()).toBeNull();
+    const id = toast.show({ message: "Removed 3. 129 left.", kind: "done" });
+    expect(toast.currentId()).toBe(id);
+    const next = toast.show({ message: "Another." });
+    expect(next).toBeGreaterThan(id);
+    expect(toast.currentId()).toBe(next);
+    toast.dismiss();
+    expect(toast.currentId()).toBeNull();
   });
 });

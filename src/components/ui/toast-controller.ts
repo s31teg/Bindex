@@ -4,12 +4,15 @@
  * to it; keeping it apart lets the timing be tested with fake timers.
  */
 
-export type ToastKind = "success" | "error" | "info";
+export type ToastKind = "success" | "error" | "info" | "done";
 
 export type ToastInput = {
   /** One short sentence, for example "Removed 5. 41 left." */
   message: string;
-  /** "success" (default), "info" or "error". Errors stay until dismissed or acted on. */
+  /**
+   * "success" (default), "info" or "error". Errors stay until dismissed or acted on. "done" is the green pop-up of
+   * the scanner, for a stock change it has just made and its Undo; it lives and is announced like a success.
+   */
   kind?: ToastKind;
   /** One recovery action, for example Undo or Retry. */
   action?: { label: string; onAction: () => void };
@@ -58,6 +61,12 @@ export type ToastController = {
   show: (input: ToastInput) => number;
   /** Removes the current toast and stops its clock. */
   dismiss: () => void;
+  /**
+   * The action button of toast `id` was pressed: the toast is dismissed first (the action may show a toast of its own,
+   * and a second press then finds nothing), and then the action runs. Does nothing when that toast is no longer the
+   * one showing.
+   */
+  act: (id: number) => void;
   /** The current toast, or null. Stable between changes (for useSyncExternalStore). */
   getSnapshot: () => CurrentToast | null;
   /** Calls `listener` after every change; returns the unsubscribe function. */
@@ -108,9 +117,17 @@ export function createToastController(
     return id;
   }
 
+  function act(id: number) {
+    const action = current?.id === id ? current.action : undefined;
+    if (!action) return;
+    dismiss();
+    action.onAction();
+  }
+
   return {
     show,
     dismiss,
+    act,
     getSnapshot: () => current,
     subscribe(listener) {
       listeners.add(listener);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { leftText } from "@/components/scan/left-text";
 import { runAction } from "@/server/actions";
+import { ConflictError } from "@/server/errors";
 import { addGrid, arrangeBins } from "@/server/services/bins";
 import { getCodeFor } from "@/server/services/codes";
 import { createItem, getItem, searchItems } from "@/server/services/items";
@@ -11,7 +11,11 @@ import {
 } from "@/server/services/locations";
 import { setDefaultMinQty } from "@/server/services/minimum";
 import { clearSetting } from "@/server/services/settings";
-import { adjustStock, listMovements } from "@/server/services/stock";
+import {
+  adjustStock,
+  listMovements,
+  undoMovement,
+} from "@/server/services/stock";
 import { startCheck } from "@/server/services/stock-checks";
 import { addSupplierLink } from "@/server/services/suppliers";
 import { resetData, setupTestDb } from "../../../../test/helpers/db";
@@ -20,7 +24,7 @@ import {
   lookupHandler,
   namesHandler,
   summaryToScanItem,
-  takeOutHandler,
+  takeStockHandler,
   toScanItem,
   undoHandler,
 } from "./handlers";
@@ -28,7 +32,7 @@ import {
   adjustSchema,
   lookupSchema,
   namesSchema,
-  takeOutSchema,
+  takeStockSchema,
   undoSchema,
 } from "./schemas";
 
@@ -384,33 +388,32 @@ describe("lookupHandler", () => {
   });
 });
 
-describe("takeOutHandler", () => {
+describe("takeStockHandler", () => {
   it("removes one, and replaying the same key removes it once", async () => {
-    const { insert } = await world();
-    const input = takeOutSchema.parse({
-      text: `https://bindex.example.com/I/${insert.code}`,
+    const { insert, b1 } = await world();
+    const input = takeStockSchema.parse({
+      itemId: insert.id,
+      locationId: b1.id,
+      amount: 1,
       key: "take-key-0001",
     });
-    const first = await takeOutHandler(input, ctx());
-    expect(first.kind).toBe("taken");
-    if (first.kind !== "taken") return;
+    const first = await takeStockHandler(input, ctx());
     expect(first.item.quantity).toBe(131);
     expect(first.removed).toBe(1);
-    const again = await takeOutHandler(input, ctx());
-    expect(again.kind === "taken" && again.item.quantity).toBe(131);
+    const again = await takeStockHandler(input, ctx());
+    expect(again.item.quantity).toBe(131);
   });
 
   it("two calls with one key remove one part, in the ledger too, and the second is answered like the first (a lost response, then a retry)", async () => {
-    const { insert } = await world();
-    const input = takeOutSchema.parse({
-      text: `https://bindex.example.com/I/${insert.code}`,
+    const { insert, b1 } = await world();
+    const input = takeStockSchema.parse({
+      itemId: insert.id,
+      locationId: b1.id,
+      amount: 1,
       key: "lost-answer-01",
     });
-    const first = await takeOutHandler(input, ctx());
-    const second = await takeOutHandler(input, ctx());
-    if (first.kind !== "taken" || second.kind !== "taken") {
-      throw new Error("both calls should answer with a take");
-    }
+    const first = await takeStockHandler(input, ctx());
+    const second = await takeStockHandler(input, ctx());
     expect(first.item.quantity).toBe(131);
     expect(second.item.quantity).toBe(131);
     // The same movement: nothing was done the second time.
@@ -418,6 +421,87 @@ describe("takeOutHandler", () => {
     expect(second.left).toBe(first.left);
     const { movements } = await listMovements(t.db, { itemId: insert.id });
     expect(movements.filter((m) => m.delta === -1)).toHaveLength(1);
+  });
+
+  it("refuses a repeated key whose take was put back since, with the sentence, and writes nothing", async () => {
+    const { insert, b1 } = await world();
+    const input = takeStockSchema.parse({
+      itemId: insert.id,
+      locationId: b1.id,
+      amount: 2,
+      key: "put-back-0001",
+    });
+    const first = await takeStockHandler(input, ctx());
+    await undoHandler(
+      undoSchema.parse({ movementId: first.movementId, itemId: insert.id }),
+      ctx(),
+    );
+    const before = (await listMovements(t.db, { itemId: insert.id })).movements
+      .length;
+    const error = await takeStockHandler(input, ctx()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as Error).message).toBe(
+      "Those were put back since. Press Take out again to take them.",
+    );
+    expect(
+      (await listMovements(t.db, { itemId: insert.id })).movements,
+    ).toHaveLength(before);
+    expect((await getItem(t.db, insert.id)).quantity).toBe(132);
+    // The press after it is a new take with a new key.
+    const next = await takeStockHandler(
+      takeStockSchema.parse({ ...input, key: "put-back-0002" }),
+      ctx(),
+    );
+    expect(next.item.quantity).toBe(130);
+    expect(next.movementId).not.toBe(first.movementId);
+  });
+
+  it("refuses a repeated key whose take was put back by the service's undo with a caller's key too", async () => {
+    const { insert, b1 } = await world();
+    const input = takeStockSchema.parse({
+      itemId: insert.id,
+      locationId: b1.id,
+      amount: 3,
+      key: "put-back-0003",
+    });
+    const first = await takeStockHandler(input, ctx());
+    await undoMovement(t.db, first.movementId, actor, {
+      idempotencyKey: "api-undo-1",
+    });
+    await expect(takeStockHandler(input, ctx())).rejects.toThrow(
+      "Those were put back since. Press Take out again to take them.",
+    );
+  });
+
+  it("answers a repeated key as the first press when its take was not undone, and writes nothing", async () => {
+    const { insert, b1 } = await world();
+    const input = takeStockSchema.parse({
+      itemId: insert.id,
+      locationId: b1.id,
+      amount: 2,
+      key: "put-back-0004",
+    });
+    const first = await takeStockHandler(input, ctx());
+    // Another movement, undone: it is not this press's.
+    const other = await adjustStock(
+      t.db,
+      {
+        itemId: insert.id,
+        locationId: b1.id,
+        delta: -1,
+        reason: "consume",
+      },
+      actor,
+    );
+    await undoMovement(t.db, other.movement.id, actor);
+    const before = (await listMovements(t.db, { itemId: insert.id })).movements
+      .length;
+    const again = await takeStockHandler(input, ctx());
+    expect(again.movementId).toBe(first.movementId);
+    expect(again.removed).toBe(2);
+    expect(
+      (await listMovements(t.db, { itemId: insert.id })).movements,
+    ).toHaveLength(before);
   });
 
   it("answers a repeated key with the take, not 'none left', when the one part was already taken", async () => {
@@ -431,27 +515,34 @@ describe("takeOutHandler", () => {
       },
       actor,
     );
-    const input = takeOutSchema.parse({
-      text: String(last.code),
+    const input = takeStockSchema.parse({
+      itemId: last.id,
+      locationId: b1.id,
+      amount: 1,
       key: "last-one-0001",
     });
-    const first = await takeOutHandler(input, ctx());
-    const again = await takeOutHandler(input, ctx());
-    expect(first.kind === "taken" && first.left).toBe(0);
-    expect(again.kind === "taken" && again.left).toBe(0);
+    const first = await takeStockHandler(input, ctx());
+    const again = await takeStockHandler(input, ctx());
+    expect(first.left).toBe(0);
+    expect(again.left).toBe(0);
     // A new key is a new take, and there is none left: refused.
     const refused = await runAction(
-      takeOutSchema,
-      { text: String(last.code), key: "last-one-0002" },
-      takeOutHandler,
+      takeStockSchema,
+      {
+        itemId: last.id,
+        locationId: b1.id,
+        amount: 1,
+        key: "last-one-0002",
+      },
+      takeStockHandler,
       signedIn,
     );
     expect(refused.ok).toBe(false);
   });
 
-  it("a repeated key still names the place of the first take when another place holds the most by then", async () => {
-    const { insert, a1 } = await world();
-    // 132 in B1 and 132 in A1: the take comes out of one of them, and then the other holds the most.
+  it("a take is from the place the press names, also on a repeated key when another place holds more by then", async () => {
+    const { insert, a1, b1 } = await world();
+    // 132 in B1 and 132 in A1: the press names B1, and then A1 holds the most.
     await adjustStock(
       t.db,
       {
@@ -462,21 +553,22 @@ describe("takeOutHandler", () => {
       },
       actor,
     );
-    const input = takeOutSchema.parse({
-      text: String(insert.code),
+    const input = takeStockSchema.parse({
+      itemId: insert.id,
+      locationId: b1.id,
+      amount: 1,
       key: "two-place-0001",
     });
-    const first = await takeOutHandler(input, ctx());
-    const again = await takeOutHandler(input, ctx());
-    expect(first.kind).toBe("taken");
-    expect(again.kind === "taken" && again.movementId).toBe(
-      first.kind === "taken" ? first.movementId : -1,
-    );
+    const first = await takeStockHandler(input, ctx());
+    const again = await takeStockHandler(input, ctx());
+    expect(again.movementId).toBe(first.movementId);
     const { movements } = await listMovements(t.db, { itemId: insert.id });
-    expect(movements.filter((m) => m.delta === -1)).toHaveLength(1);
+    const taken = movements.filter((m) => m.delta === -1);
+    expect(taken).toHaveLength(1);
+    expect(taken[0]?.locationId).toBe(b1.id);
   });
 
-  it("a code that several items carry removes nothing: the scan answers with the matches to choose from", async () => {
+  it("a code that several items carry removes nothing: a reading in Take out answers with the matches to choose from", async () => {
     const { insert, b1 } = await world();
     const twin = await createItem(
       t.db,
@@ -494,16 +586,12 @@ describe("takeOutHandler", () => {
       url: "https://store.example.com/products/insert-m4",
       packQty: 20,
     } as never);
-    const result = await takeOutHandler(
-      takeOutSchema.parse({ text: "AB012", key: "shared-code-01" }),
-      ctx(),
-    );
-    expect(result.kind).toBe("other");
-    if (result.kind !== "other" || result.lookup.kind !== "matches") {
+    const result = await look("AB012", "take");
+    if (result.kind !== "matches") {
       throw new Error("expected the matches to choose from");
     }
-    expect(result.lookup.total).toBe(2);
-    expect(result.lookup.items.map((item) => item.spec).sort()).toEqual([
+    expect(result.total).toBe(2);
+    expect(result.items.map((item) => item.spec).sort()).toEqual([
       "M3×5×4",
       "M4×6",
     ]);
@@ -514,34 +602,30 @@ describe("takeOutHandler", () => {
     expect(second.kind === "item" && second.item.quantity).toBe(40);
   });
 
-  it("looks up a place label instead of taking anything out", async () => {
+  it("looks up a place label in Take out instead of taking anything out", async () => {
     const { box } = await world();
     const code = (await getCodeFor(t.db, { locationId: box.id })) as string;
-    const result = await takeOutHandler(
-      takeOutSchema.parse({ text: code, key: "take-key-0002" }),
-      ctx(),
-    );
-    expect(result).toMatchObject({ kind: "other", lookup: { kind: "place" } });
+    const result = await look(code, "take");
+    expect(result.kind).toBe("place");
   });
 
   it("refuses to go below zero", async () => {
-    const { b1 } = await world();
-    const empty = await createItem(
-      t.db,
-      {
-        kind: "part",
-        name: "Empty",
-        placement: { locationId: b1.id, quantity: 0 },
-      },
-      actor,
-    );
+    const { insert, b1 } = await world();
     const result = await runAction(
-      takeOutSchema,
-      { text: String(empty.code), key: "take-key-0003" },
-      takeOutHandler,
+      takeStockSchema,
+      {
+        itemId: insert.id,
+        locationId: b1.id,
+        amount: 133,
+        key: "take-key-0003",
+      },
+      takeStockHandler,
       signedIn,
     );
     expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("insufficient_stock");
+    const after = await look(String(insert.code));
+    expect(after.kind === "item" && after.item.quantity).toBe(132);
   });
 });
 
@@ -674,39 +758,12 @@ describe("the minimum in force reaches the scanner (default minimum)", () => {
     });
   });
 
-  it("the Look up and Take out answers carry it, and the toast says the default minimum", async () => {
+  it("the Look up answer carries it", async () => {
     await setDefaultMinQty(t.db, 10);
     const { follows } = await parts();
     const found = await look(String(follows.code));
     if (found.kind !== "item") throw new Error("not an item");
     expect(found.item).toMatchObject({ min: 10, minByDefault: true });
-
-    const taken = await takeOutHandler(
-      takeOutSchema.parse({
-        text: String(follows.code),
-        key: "take-default-01",
-      }),
-      ctx(),
-    );
-    if (taken.kind !== "taken") throw new Error("not taken");
-    expect(taken.item).toMatchObject({
-      quantity: 5,
-      min: 10,
-      minByDefault: true,
-      state: "low",
-    });
-    expect(leftText(taken.item)).toBe("5 left. Low, default minimum 10.");
-  });
-
-  it("the Take out toast of an own minimum still says minimum 20", async () => {
-    await setDefaultMinQty(t.db, 10);
-    const { own } = await parts();
-    const taken = await takeOutHandler(
-      takeOutSchema.parse({ text: String(own.code), key: "take-own-0001" }),
-      ctx(),
-    );
-    if (taken.kind !== "taken") throw new Error("not taken");
-    expect(leftText(taken.item)).toBe("5 left. Low, minimum 20.");
   });
 });
 

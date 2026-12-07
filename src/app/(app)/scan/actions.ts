@@ -12,7 +12,8 @@ import {
   putAwayHandler,
   putPlacesHandler,
   putViewHandler,
-  takeOutHandler,
+  takeStockHandler,
+  takeViewHandler,
   undoHandler,
 } from "./handlers";
 import {
@@ -26,7 +27,8 @@ import {
   putPlacesSchema,
   putStockSchema,
   putViewSchema,
-  takeOutSchema,
+  takeStockSchema,
+  takeViewSchema,
   undoSchema,
 } from "./schemas";
 
@@ -40,9 +42,14 @@ export async function nameCodes(input: unknown) {
   return runAction(namesSchema, input, namesHandler);
 }
 
-/** Take out mode: removes one of what the label names. */
-export async function takeOneOut(input: unknown) {
-  return runAction(takeOutSchema, input, takeOutHandler);
+/** The Take out sheet for an item at a place, to draw it again. Reads only. */
+export async function takeOutViewAction(input: unknown) {
+  return runAction(takeViewSchema, input, takeViewHandler);
+}
+
+/** One press of Take out: removes the number the sheet shows from the place it shows. */
+export async function takeOutStock(input: unknown) {
+  return runAction(takeStockSchema, input, takeStockHandler);
 }
 
 /** A quick amount from the result sheet. */

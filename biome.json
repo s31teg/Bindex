@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "maxSize": 5242880,
+    "maxSize": 6291456,
     "includes": ["**", "!node_modules", "!.next", "!dist", "!build"]
   },
   "formatter": {

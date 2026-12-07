@@ -2,8 +2,8 @@ import type { Locator, Page } from "@playwright/test";
 import { cell, createBox, createItem, tag } from "./support/data";
 import { escapeSheet, withoutCamera } from "./support/put-away";
 import { setDefaultMinimum } from "./support/settings";
+import { expectGreenToast, takeConfirm, takeSheet } from "./support/take-out";
 import { expect, test } from "./support/test";
-import { toast } from "./support/ui";
 
 /**
  * Flow 84: the default minimum (design-spec amendment 47, recipe 7.39, screens
@@ -409,16 +409,20 @@ test("a default minimum: set in Settings, said in words on every screen, and put
     await app.visit("/scan?mode=take-out");
     await page.getByLabel(/^(Or t|T)ype the code$/).fill(spacer.code);
     await page.getByRole("button", { name: "Find", exact: true }).click();
-    await expect(
-      toast(
-        page,
-        `Removed 1 ${names.spacer}. 3 left. Low, default minimum 10.`,
-      ),
-    ).toBeVisible();
+    // A typed code opens the sheet; the green pop-up that says what was removed comes with its button.
+    const take = takeSheet(page);
+    await expect(take).toContainText(names.spacer);
+    await expect(take.getByText("Low · default 10")).toBeVisible();
+    await takeConfirm(take).click();
+    await expectGreenToast(
+      page,
+      `Removed 1 ${names.spacer}. 3 left. Low, default minimum 10.`,
+      { undo: 44 },
+    );
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(
-      toast(page, `Put back 1 ${names.spacer}. 4 left.`),
-    ).toBeVisible();
+    await expectGreenToast(page, `Put back 1 ${names.spacer}. 4 left.`, {
+      undo: false,
+    });
 
     await app.visit("/scan?mode=put-away");
     await page.getByLabel(/^(Or t|T)ype the code$/).fill(spacer.code);

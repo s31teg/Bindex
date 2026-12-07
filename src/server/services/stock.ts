@@ -1021,6 +1021,25 @@ async function existingUndos(
 }
 
 /**
+ * Whether an undo of this movement is in the ledger, whoever wrote it (the scan screen's pop-up, the item's page, the
+ * API). Writes nothing. A caller that answers a repeated idempotency key as its first press asks this before it says
+ * the stock was taken: a movement that was put back is not one. The movement's row is locked FOR SHARE first, and an
+ * undo locks it FOR UPDATE, so inside the caller's transaction the two take turns: an undo already under way is
+ * waited for and then seen, and one that starts later waits until the caller has answered.
+ */
+export async function movementWasUndone(
+  db: Database,
+  movement: MovementRecord,
+): Promise<boolean> {
+  await db
+    .select({ id: stockMovements.id })
+    .from(stockMovements)
+    .where(eq(stockMovements.id, movement.id))
+    .for("share");
+  return (await existingUndos(db, movement.itemId, [movement.id])).length > 0;
+}
+
+/**
  * Reverses a movement with new movements (the ledger is never edited). A
  * transfer is reversed as a whole. Refused when it would take a place below 0,
  * when the movement was already undone, and for a movement that is itself an

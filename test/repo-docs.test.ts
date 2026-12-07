@@ -15,6 +15,15 @@ import {
   rememberedStatus,
   unpairedStatus,
 } from "../src/components/scan/put-away-model";
+import {
+  ALREADY_BACK,
+  doneText,
+  LOCKED_TAKE_LINE,
+  takeFailureText,
+  takeNotice,
+  undoFailureText,
+  undoneText,
+} from "../src/components/scan/take-out-model";
 import { archivedWords } from "../src/lib/archived-words";
 import { LOCATION_KINDS } from "../src/lib/domain";
 import { NO_NAVIGATION_WORDS } from "../src/lib/navigation/back";
@@ -1530,8 +1539,9 @@ describe("the scanner: what the documents say is what the code does", () => {
       "tap it after a moment, or take it out of the picture for 4 seconds and bring it back",
     );
     expect(readme).toContain(
-      "only a Bindex label, or a product code or remembered barcode that exactly one part carries, is taken without a press",
+      "In Take out, a Bindex label, or a product code or remembered barcode that exactly one part carries, opens a sheet that asks how many (it starts at 1); nothing is taken until you press Take out.",
     );
+    expect(readme).not.toContain("is taken without a press");
     expect(readme).not.toContain("a second and a half");
     expect(readme).not.toContain("a shop's address");
     // Live scanning, coming back to the tab, and the photo of several labels.
@@ -3070,7 +3080,7 @@ describe("Back goes back, and a scanner success is a green note (design-spec ame
     expect(screens).toContain("- Back: every pushed screen has one Back");
   });
 
-  it("says every success line of the scanner's sheets as the code says it, and keeps the toasts out", () => {
+  it("says every success line of the scanner's sheets as the code says it, keeps the toasts out, and says which of the scanner's pop-ups are green", () => {
     const text = amendment(52);
     expect(text).toContain(rememberedStatus("5012345678900", true));
     expect(text).toContain(unpairedStatus("5012345678900"));
@@ -3106,6 +3116,9 @@ describe("Back goes back, and a scanner success is a green note (design-spec ame
     );
     expect(text).toContain("The scanner's pop-up messages are unchanged");
     expect(text).toContain("which amendment 35 keeps in ink");
+    expect(text).toContain(
+      "(Changed by amendment 54: the scanner's pop-ups for a stock change it has just made, and their Undo, are green.)",
+    );
     expect(screens).toContain(
       'the green note "Added 20 to Box 01 / B2. 152 there now." with [Undo] inside it',
     );
@@ -3135,6 +3148,396 @@ describe("Back goes back, and a scanner success is a green note (design-spec ame
     for (const [name, text] of [
       ["design-spec", amendment(51) + amendment(52)],
       ["CONTRIBUTING", contributing],
+      ["architecture", architecture],
+      ["README", readme],
+    ] as const) {
+      expect(text, name).not.toMatch(/\/Users\/|\/private\/tmp|\/home\/[a-z]/);
+    }
+  });
+});
+
+describe("Take out asks how many (design-spec amendment 54)", () => {
+  const spec = read("design/design-spec.md");
+  const screens = read("design/screens.md");
+  const readme = read("README.md");
+  const architecture = read("docs/architecture.md");
+  const model = read("src/components/scan/take-out-model.ts");
+  /** Source text that holds a template placeholder, written with `@{` so that the test file has none. */
+  const code = (text: string) => text.replaceAll("@{", "${");
+
+  const amendment = (n: number) => {
+    const start = spec.indexOf(`\n${n}. **`);
+    expect(start, `amendment ${n}`).toBeGreaterThan(-1);
+    const next = spec.indexOf("\n\n", start + 1);
+    return spec.slice(start, next === -1 ? undefined : next);
+  };
+  /** A recipe of section 7, from its heading to the next one. */
+  const recipe = (heading: string) => {
+    const start = spec.indexOf(`### ${heading}`);
+    expect(start, heading).toBeGreaterThan(-1);
+    const next = spec.indexOf("\n### ", start + 1);
+    return spec.slice(start, next === -1 ? undefined : next);
+  };
+  /** A screen of screens.md, from its heading to the next one. */
+  const screen = (heading: string) => {
+    const start = screens.indexOf(`### ${heading}`);
+    expect(start, heading).toBeGreaterThan(-1);
+    const next = screens.indexOf("\n### ", start + 1);
+    return screens.slice(start, next === -1 ? undefined : next);
+  };
+  const insert = (
+    quantity: number,
+    state: "ok" | "low" | "out" = "ok",
+    min: number | null = null,
+    minByDefault = false,
+  ) => ({
+    name: "Heat-set insert",
+    spec: "M3×5×4",
+    quantity,
+    state,
+    min,
+    minByDefault,
+  });
+
+  it("has amendment 54 after amendment 52, and recipe 7.46 after 7.43 and before section 8", () => {
+    expect(spec).toMatch(/^54\. \*\*Take out asks how many\./m);
+    expect(spec.indexOf("\n54. **")).toBeGreaterThan(spec.indexOf("\n52. **"));
+    expect(spec.split("### 7.46 ").length, "recipe 7.46 once").toBe(2);
+    expect(spec.indexOf("### 7.46 Take out sheet")).toBeGreaterThan(
+      spec.indexOf("### 7.43 Back"),
+    );
+    expect(spec.indexOf("### 7.46 Take out sheet")).toBeLessThan(
+      spec.indexOf("## 8. Screen recipes"),
+    );
+    expect(screens).toContain("### M40 Take out");
+    expect(screens).toContain("### D15 Take out on a desktop");
+  });
+
+  it("says the pop-up's words as the Take out model makes them, with the part's name", () => {
+    const text = amendment(54);
+    for (const words of [
+      doneText(3, insert(129)),
+      undoneText(3, insert(0), 132),
+      doneText(1, insert(3, "low", 10, true)),
+      doneText(3, insert(0, "out")),
+    ]) {
+      expect(text, words).toContain(words);
+    }
+    expect(doneText(3, insert(129))).toBe(
+      "Removed 3 Heat-set insert M3×5×4. 129 left.",
+    );
+    expect(undoneText(3, insert(0), 132)).toBe(
+      "Put back 3 Heat-set insert M3×5×4. 132 left.",
+    );
+    expect(recipe("7.21 Toast")).toContain(doneText(3, insert(129)));
+    expect(recipe("7.21 Toast")).toContain(undoneText(3, insert(0), 132));
+    // The words on the data of M40 and D15 (172 in all, 3 taken).
+    for (const page of [screen("M40 Take out"), screen("D15 Take out")]) {
+      expect(page).toContain(doneText(3, insert(169)));
+      expect(page).toContain(undoneText(3, insert(0), 172));
+    }
+    expect(model).toContain(
+      code("`Removed @{removed} @{nameOf(item)}. @{leftText(item)}`"),
+    );
+    expect(model).toContain(
+      code("`Put back @{removed} @{nameOf(item)}. @{left} left.`"),
+    );
+  });
+
+  it("says the sheet's sentences as the sheet and the server say them", () => {
+    const text = amendment(54) + recipe("7.46 Take out sheet");
+    for (const words of [
+      "Take out 3",
+      "How many to take out",
+      "Comes from",
+      "Where it comes from",
+      "Taking out…",
+      takeNotice("5012345678900"),
+      LOCKED_TAKE_LINE,
+      ALREADY_BACK,
+      undoFailureText("silent"),
+      takeFailureText("thrown"),
+      "Enter an amount from 1 to 132.",
+      "Only 1 is in B2: enter 1.",
+      "Heat-set insert M3×5×4 is archived. Restore it from its page to take stock out.",
+      "That place is gone. Close this and scan the label again.",
+      "Box 03 / A1 is archived or inside an archived place, so nothing can be taken out of it.",
+      "Heat-set insert M3×5×4 is not kept in Box 03 / A1. Close this and scan the label again.",
+      "Only 2 in Office / Shelf A / Box 01 / B2",
+    ]) {
+      expect(text, words).toContain(words);
+    }
+    expect(model).toContain(code("`Enter an amount from 1 to @{n}.`"));
+    expect(model).toContain(
+      code("`Only 1 is in @{state.view.from?.name}: enter 1.`"),
+    );
+    expect(model).toContain(
+      code(
+        "`@{nameOf(view.item)} is archived. Restore it from its page to take stock out.`",
+      ),
+    );
+    const handlers = read("src/app/(app)/scan/handlers.ts");
+    expect(handlers).toContain(
+      code(
+        "`@{name} is archived. Restore it from its page to take stock out.`",
+      ),
+    );
+    expect(handlers).toContain(
+      code(
+        "`@{short} is archived or inside an archived place, so nothing can be taken out of it.`",
+      ),
+    );
+    expect(handlers).toContain(
+      code(
+        "`@{name} is not kept in @{short}. Close this and scan the label again.`",
+      ),
+    );
+    expect(read("src/app/(app)/scan/take-out-view.ts")).toContain(
+      "That place is gone. Close this and scan the label again.",
+    );
+    expect(read("src/components/scan/take-out-sheet.tsx")).toContain(
+      "How many to take out",
+    );
+    expect(read("src/components/scan/take-out-sheet.tsx")).toContain(
+      "Where it comes from",
+    );
+  });
+
+  it("says what a take whose sheet was closed does, the reader's exception and the limits", () => {
+    const text = amendment(54);
+    expect(text).toContain(
+      "a label slid into the square just as a sheet closes can be held and then needs a tap",
+    );
+    expect(text).toContain(
+      "A take still on its way when the sheet is closed goes on: when its answer is a success within the 20 seconds an answer may take, the same green pop-up with Undo says it",
+    );
+    expect(text).toContain(
+      "when a sheet is open then, or a lookup is waiting whose sheet opens a moment later (the label scanned again while the take was on its way), the pop-up is drawn beneath it and the person may not have seen it, so the key is kept for two minutes as after an unknown answer",
+    );
+    expect(text).toContain(
+      "when nothing is open and no lookup is waiting the pop-up is seen, the key is spent as after any known answer",
+    );
+    expect(text).toContain(
+      "Undo on that pop-up ends the two minutes at the press, whatever Undo's own answer turns out to be: a person who pressed it has seen the take",
+    );
+    expect(text).toContain(
+      "a take that was put back is never answered as taken",
+    );
+    expect(text).toContain(
+      "Put away's pop-up Undo does the same: focus goes back to the typed field when its sheet began there",
+    );
+    expect(text).toContain(
+      "Those were put back since. Press Take out again to take them.",
+    );
+    expect(text).toContain(
+      "Those were taken back since. Press Add again to add them.",
+    );
+    expect(text).toContain(
+      "A tap or a click in the number field selects the number, in WebKit as in Chrome, so the first digit typed replaces it",
+    );
+    expect(text).toContain(
+      'A label whose lookup is still running is refused again, as in every mode, with "Already looking that one up."',
+    );
+    expect(text).toContain(
+      "A refusal or an unknown answer that comes after the sheet is gone shows nothing",
+    );
+    expect(text).toContain(
+      "while a take or an Undo has not been answered the next label's lookup waits for it",
+    );
+    expect(text).toContain(
+      "the waiting lookup gives up after its own 20 seconds",
+    );
+    expect(text).toContain(
+      "Undo's answer that comes after a newer pop-up is shown only if it is an error",
+    );
+    expect(text).toContain("Put away's number is held the same way");
+    expect(text).toContain(
+      "so a press can never send a number the screen does not show",
+    );
+    expect(recipe("7.46 Take out sheet")).toContain(
+      "a label slid into the square just as a sheet closes can be held and then needs a tap",
+    );
+    expect(recipe("7.46 Take out sheet")).toContain("A scan never takes.");
+    expect(screen("M40 Take out")).toContain(
+      "A label slid into the square just as the sheet closes counts as already seen and needs a tap",
+    );
+  });
+
+  it("has the pointers in what it changes, and the words of the amendments it changes", () => {
+    expect(amendment(35)).toContain(
+      "Toasts stay ink (but the scanner's pop-ups for a stock change it has just made, and their Undo, are green: amendment 54)",
+    );
+    expect(amendment(45)).toContain(
+      "(Take out clears it too since amendment 54.)",
+    );
+    expect(amendment(45)).toContain(
+      "so Take out takes one (Take out: amendment 54)",
+    );
+    expect(amendment(47)).toContain(
+      "(now the Take out sheet's green pop-up, amendment 54)",
+    );
+    expect(amendment(24)).toContain(
+      "(Take out: changed by amendment 54; a tap opens the Take out sheet and nothing is removed until its primary is pressed.)",
+    );
+    expect(recipe("7.9 Quantity stepper")).toContain("`holdOver`");
+    expect(recipe("7.9 Quantity stepper")).toContain(
+      "the Take out sheet sets 1, amendment 54",
+    );
+    expect(recipe("7.14 Label card")).toContain(
+      "`OK_BAR` and `ON_OK_BUTTON` of `src/components/ui/toast.tsx`",
+    );
+    expect(recipe("7.21 Toast")).toContain("- done:");
+    expect(recipe("7.21 Toast")).toContain(
+      "A toast is green only in the scanner, for a stock change it has just made and its Undo (`done`, amendment 54); every other toast is ink.",
+    );
+    expect(recipe("7.24 Bottom sheet")).toContain(
+      "**Take out.** In Take out the item's sheet is M40 (recipe 7.46, amendment 54)",
+    );
+    expect(recipe("7.32 Scanner overlay")).toContain(
+      "in Take out the Take out sheet, 7.46",
+    );
+    expect(spec).toContain(
+      "on a hit, the dark scan-result bottom sheet (7.24; in Take out the sheet of 7.46)",
+    );
+    // The constants live where the code has them.
+    const toast = read("src/components/ui/toast.tsx");
+    expect(toast).toContain("export const OK_BAR");
+    expect(toast).toContain("export const ON_OK_BUTTON");
+    expect(read("src/components/printing/sent-note.tsx")).toContain("SENT_BAR");
+  });
+
+  it("measures M40 and D15, and draws them on the board", () => {
+    const m40 = screen("M40 Take out");
+    for (const measured of [
+      "630 tall (214 to 844)",
+      "the footer is 763 to 844 (81 tall)",
+      "776 to 828 (52 tall)",
+      "552 tall from 16",
+      "358 × 60",
+      "How it was measured",
+    ]) {
+      expect(m40, measured).toContain(measured);
+    }
+    const d15 = screen("D15 Take out");
+    for (const measured of [
+      "440 wide (500 to 940)",
+      "635 tall",
+      "89 tall",
+      "448 × 60",
+      "Measured in the production build at 1440 × 900",
+    ]) {
+      expect(d15, measured).toContain(measured);
+    }
+    expect(screens).toContain(
+      "M40 and D15 (Take out, design-spec amendment 54) are drawn on the same data, with 40 of the insert in Box 07 / Bag 2.",
+    );
+    expect(screen("M4 Scan")).toContain(
+      "or in Take out the Take out sheet (M40) asks how many.",
+    );
+    expect(screen("M4 Scan")).toContain(
+      "to take several of one part, choose the number in the Take out sheet",
+    );
+    expect(screen("M31 Put away")).toContain(
+      "with Undo over the camera, green (design-spec amendment 54",
+    );
+    const board = read("design/boards/components.html");
+    expect(board).toContain("Take out asks how many · amendment 54");
+    expect(board).toContain("Take out · the sheet before the take, two places");
+    expect(board).toContain("Take out · the green pop-up above the caption");
+    expect(board).toContain(
+      "K.7 d · Closed after Add: the green pop-up with Undo over the camera",
+    );
+    expect(board).not.toContain(
+      "K.7 d · Closed after Add: the toast with Undo over the camera",
+    );
+    expect(spec).toContain("| `boards/components.html` | Board, 1440 × 61402:");
+  });
+
+  it("tells the README, the architecture and the API what Take out does now", () => {
+    expect(readme).toContain(
+      "opens a sheet that asks how many (it starts at 1); nothing is taken until you press Take out.",
+    );
+    expect(architecture).toContain("so one lookup opens one sheet");
+    expect(architecture).toContain(
+      "After a lookup the caption says the label was looked up, in every mode",
+    );
+    expect(architecture).toContain("`takeStockHandler`");
+    expect(architecture).not.toContain("`takeOutHandler`");
+    expect(architecture).toContain(
+      "Put away and Take out clear their typed field after a Find (Take out since amendment 54",
+    );
+    expect(architecture).toContain(
+      "**Take out** (design-spec amendment 54) asks how many.",
+    );
+    expect(architecture).toContain(
+      "a take that answers after its sheet was closed is reported too (within the 20 seconds an answer may take; a later one is not), and keeps its key for two minutes only when a sheet is open at the moment the answer comes",
+    );
+    expect(architecture).toContain(
+      "The pop-up's Undo spends the key at the press",
+    );
+    expect(architecture).toContain(
+      "Those were put back since. Press Take out again to take them.",
+    );
+    expect(architecture).toContain(
+      "Those were taken back since. Press Add again to add them.",
+    );
+    expect(architecture).toContain("`movementWasUndone`");
+    expect(architecture).toContain("The app's server actions go one at a time");
+    expect(read("docs/api.md")).toContain(
+      "and the scanner's Take out opens its sheet for it.",
+    );
+    // What the architecture names is in the code.
+    for (const [file, name] of [
+      ["src/app/(app)/scan/take-out-view.ts", "takeOutView"],
+      ["src/app/(app)/scan/handlers.ts", "takeStockHandler"],
+      ["src/app/(app)/scan/actions.ts", "takeOutStock"],
+      ["src/app/(app)/scan/actions.ts", "takeOutViewAction"],
+      ["src/components/scan/take-out-undo.ts", "undoAnswerShown"],
+      ["src/components/scan/take-out-model.ts", "undoAnswerShown"],
+      ["src/components/ui/quantity-stepper.tsx", "holdOver"],
+    ] as const) {
+      expect(read(file), `${name} in ${file}`).toContain(name);
+    }
+  });
+
+  it("names the flow's files and the rules' tests, and they exist", () => {
+    const text = amendment(54);
+    for (const file of [
+      "e2e/63-take-out-sheet.spec.ts",
+      "e2e/63-take-out-sheet-desktop.spec.ts",
+      "e2e/support/take-out.ts",
+      "src/components/scan/take-out-model.test.ts",
+      "src/components/scan/take-out-undo.test.ts",
+      "src/components/scan/take-out-sheet.test.tsx",
+      "src/app/(app)/scan/handlers.take-sheet.test.ts",
+    ]) {
+      expect(text, file).toContain(
+        file.replace(/^.*\/(?=[^/]+\.(test|spec)\.tsx?$)/, ""),
+      );
+      expect(existsSync(join(root, file)), file).toBe(true);
+    }
+  });
+
+  it("runs flow 63's phone file in WebKit too, and says so to a contributor and the README reader", () => {
+    const config = read("playwright.webkit.config.ts");
+    expect(config).toContain("**/63-take-out-sheet.spec.ts");
+    expect(config).not.toContain("**/63-take-out-sheet-desktop.spec.ts");
+    expect(read("CONTRIBUTING.md")).toContain(
+      "`e2e/63-take-out-sheet.spec.ts`",
+    );
+    expect(amendment(54)).toContain(
+      "flow 63's phone file also runs in Playwright's WebKit build (`playwright.webkit.config.ts`)",
+    );
+    expect(readme).toContain(
+      "the Take out sheet that asks how many (its phone flow), were also checked in Playwright's WebKit build on macOS",
+    );
+    expect(readme).toContain("nothing was checked on an iPhone");
+  });
+
+  it("holds no machine path in what it adds", () => {
+    for (const [name, text] of [
+      ["design-spec", amendment(54) + recipe("7.46 Take out sheet")],
+      ["screens", screen("M40 Take out") + screen("D15 Take out")],
       ["architecture", architecture],
       ["README", readme],
     ] as const) {

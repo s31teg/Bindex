@@ -609,6 +609,15 @@ describe("the place block", () => {
     expect(placeSentence(top)).toBe("Goes in Workbench.");
   });
 
+  it("says the words before the place that the sheet gives it: Take out says where it comes from", () => {
+    expect(placeSentence(b2, "Comes from")).toBe(
+      "Comes from Box 01, B2. Office / Shelf A / Box 01 / B2.",
+    );
+    const top = { ...b2, parent: null, name: "Workbench", path: "Workbench" };
+    expect(placeSentence(top, "Comes from")).toBe("Comes from Workbench.");
+    expect(placeSentence(top, "Goes in")).toBe(placeSentence(top));
+  });
+
   it("links to the map for a compartment and to the page for any other place", () => {
     expect(placeLink(b2)).toEqual({
       text: "Show on the map",

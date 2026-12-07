@@ -92,9 +92,9 @@ E2E_DATABASE_URL=postgres://bindex@127.0.0.1:5432/bindex_e2e npm run e2e
 
 **The database is wiped on every run, so its name must end in `_e2e`.** The suite refuses any other name. Specs are in `e2e/`, the phone project runs at an iPhone-sized 390 x 844 screen and the desktop project at 1440 x 900. A failure keeps a trace and a screenshot in `test-results/` and an HTML report in `playwright-report/`.
 
-### The WebKit run of the Back specs
+### The WebKit run of the Back and Take out specs
 
-Back is meant to agree with the browser's back, and an iPhone's browser is WebKit, so the Back specs (flow 62) can also be run in Playwright's WebKit build. `playwright.webkit.config.ts` runs `e2e/01-first-run.spec.ts` (it makes the account, as it does in the whole suite) and every `e2e/62-back*.spec.ts`. Neither `npm run e2e` nor CI uses it: the suite GitHub runs is Chrome's, unchanged. It needs a WebKit build that Playwright has installed (`npx playwright install webkit`). This project's Playwright may expect a newer build than the one you have, so the configuration starts the build you name:
+Back is meant to agree with the browser's back, and an iPhone's browser is WebKit, so the Back specs (flow 62) can also be run in Playwright's WebKit build. `playwright.webkit.config.ts` runs `e2e/01-first-run.spec.ts` (it makes the account, as it does in the whole suite), every `e2e/62-back*.spec.ts` and the phone file of the Take out flow, `e2e/63-take-out-sheet.spec.ts` (the sheet that asks how many, the number held when a press lands on a button that says it cannot act, the green pop-up and its Undo: the sheet is used on an iPhone, so its flow is run in the engine of one; the flow's desktop twin is not part of this run). Neither `npm run e2e` nor CI uses it: the suite GitHub runs is Chrome's, unchanged. It needs a WebKit build that Playwright has installed (`npx playwright install webkit`). This project's Playwright may expect a newer build than the one you have, so the configuration starts the build you name:
 
 ```sh
 npm run build

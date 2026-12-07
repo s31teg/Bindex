@@ -17,6 +17,13 @@ import { e2eEnv } from "./env";
 import { fakePrinter } from "./printer-control";
 import { codeField, escapeSheet, withoutCamera } from "./put-away";
 import { setLargeLabels } from "./settings";
+import {
+  escapeTake,
+  takeChips,
+  takeConfirm,
+  takeSheet,
+  takeStatus,
+} from "./take-out";
 import { type App, expect } from "./test";
 import { addHere } from "./ui";
 
@@ -1533,6 +1540,105 @@ export async function putAway(run: Run): Promise<void> {
   await rows.look(page, "Put away, after Add with a label still wanted");
   await sheet.getByRole("button", { name: "Done" }).click();
   await expect(page.locator("dialog[open]")).toHaveCount(0);
+}
+
+/**
+ * 20b. The Take out sheet (design-spec amendment 54): before the take (its one 52 px "Take out 1" in the footer), with
+ * two places (the chips above it), at the limit, with none there, for an archived part, and with the alert of a
+ * refusal above the button. No take is pressed except the one the refusal comes from, which the server refuses.
+ */
+export async function takeOut(run: Run): Promise<void> {
+  const { app, rows } = run;
+  const { page } = app;
+  const id = tag();
+  const box = await createBox(app.api, {
+    name: `Take box ${id}`,
+    rows: 2,
+    cols: 2,
+  });
+  const second = await createBox(app.api, {
+    name: `Take box two ${id}`,
+    rows: 1,
+    cols: 2,
+  });
+  const make = (name: string, where: string, quantity: number) =>
+    createItem(app.api, {
+      name: `${name} ${id}`,
+      spec: "M3 x 5",
+      tags: [id],
+      placement: { locationId: cell(box, where).id, quantity },
+    });
+  const single = await make("Washer", "A1", 20);
+  const insert = await make("Heat-set insert", "A2", 132);
+  await app.api.post("/api/v1/stock/adjust", {
+    itemId: insert.id,
+    locationId: cell(second, "A1").id,
+    delta: 40,
+    reason: "receive",
+  });
+  const pair = await make("Spacer", "B1", 2);
+  const empty = await make("Empty", "B2", 0);
+  const old = await make("Old washer", "A1", 3);
+  await app.api.post(`/api/v1/items/${old.id}/archive`);
+  const stale = await createItem(app.api, {
+    name: `Stale ${id}`,
+    spec: "M3 x 5",
+    tags: [id],
+    placement: { locationId: cell(second, "B1").id, quantity: 5 },
+  });
+
+  await withoutCamera(page);
+  await app.visit("/scan?mode=take-out");
+  await expect(codeField(page)).toBeVisible();
+  const sheet = takeSheet(page);
+  const closeTakeSheet = async () => {
+    await escapeTake(page);
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(codeField(page)).toBeFocused();
+  };
+
+  await typeInScanner(page, single.code);
+  await expect(takeConfirm(sheet)).toHaveText("Take out 1");
+  await rows.look(page, "Take out, before the take");
+  await closeTakeSheet();
+
+  await typeInScanner(page, insert.code);
+  await expect(takeChips(sheet)).toBeVisible();
+  await rows.look(page, "Take out, with two places");
+  await closeTakeSheet();
+
+  await typeInScanner(page, pair.code);
+  await sheet.getByRole("button", { name: "One more" }).click();
+  await expect(takeConfirm(sheet)).toHaveText("Take out 2");
+  await rows.look(page, "Take out, at the limit");
+  await closeTakeSheet();
+
+  await typeInScanner(page, empty.code);
+  await expect(takeStatus(sheet)).toContainText("There are none in");
+  await rows.look(page, "Take out, none there");
+  await closeTakeSheet();
+
+  await typeInScanner(page, old.code);
+  await expect(takeStatus(sheet)).toContainText("is archived");
+  await rows.look(page, "Take out, an archived part");
+  await closeTakeSheet();
+
+  await typeInScanner(page, stale.code);
+  await sheet
+    .getByRole("spinbutton", { name: "How many to take out" })
+    .fill("3");
+  await app.api.post("/api/v1/stock/adjust", {
+    itemId: stale.id,
+    locationId: cell(second, "B1").id,
+    delta: -4,
+    reason: "consume",
+  });
+  await takeConfirm(sheet).click();
+  await expect(
+    sheet.getByRole("alert").filter({ hasText: "Only 1 in" }),
+  ).toBeVisible();
+  await rows.look(page, "Take out, the alert of a refusal");
+  await closeTakeSheet();
 }
 
 /**

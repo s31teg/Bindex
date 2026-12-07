@@ -15,7 +15,11 @@ import { previewFor } from "@/server/printing/jobs";
 import { getDefaultPrinter } from "@/server/printing/printers";
 import { loadRollState, rollOf } from "@/server/printing/roll-state";
 import { getItem } from "@/server/services/items";
-import { findPlaceForNewItem, getPaths } from "@/server/services/locations";
+import {
+  findPlaceForNewItem,
+  getPaths,
+  type PathNode,
+} from "@/server/services/locations";
 import { getSetting } from "@/server/services/settings";
 import { labelBaseUrl } from "../labels/base-url";
 import { toScanItem } from "./handlers";
@@ -94,6 +98,33 @@ async function labelOf(
   };
 }
 
+/**
+ * A place as the Put away and Take out sheets draw it, from its path (root first). `first` is true when the
+ * item has no stock row there yet; Take out always passes false.
+ */
+export function placeFromPath(
+  locationId: string,
+  steps: readonly PathNode[],
+  quantity: number,
+  first: boolean,
+): PutPlace {
+  const last = steps[steps.length - 1];
+  const path = steps.map((step) => step.name).join(" / ");
+  return {
+    locationId,
+    code: last?.code ?? null,
+    name: last?.name ?? "?",
+    parent: steps.length > 1 ? (steps[steps.length - 2]?.name ?? null) : null,
+    path,
+    short: shortPlace(path),
+    quantity,
+    href: `/places/${last?.code ?? locationId}`,
+    link: last?.kind === "compartment" ? "map" : "page",
+    first,
+    kind: last?.kind ?? "box",
+  };
+}
+
 export async function putAwayView(
   db: Database,
   itemId: string,
@@ -130,24 +161,13 @@ export async function putAwayView(
   const paths = await getPaths(db, ids);
   const quantities = new Map(stockRows.map((r) => [r.locationId, r.quantity]));
 
-  const placeOf = (locationId: string): PutPlace => {
-    const steps = paths.get(locationId) ?? [];
-    const last = steps[steps.length - 1];
-    const path = steps.map((step) => step.name).join(" / ");
-    return {
+  const placeOf = (locationId: string): PutPlace =>
+    placeFromPath(
       locationId,
-      code: last?.code ?? null,
-      name: last?.name ?? "?",
-      parent: steps.length > 1 ? (steps[steps.length - 2]?.name ?? null) : null,
-      path,
-      short: shortPlace(path),
-      quantity: quantities.get(locationId) ?? 0,
-      href: `/places/${last?.code ?? locationId}`,
-      link: last?.kind === "compartment" ? "map" : "page",
-      first: !quantities.has(locationId),
-      kind: last?.kind ?? "box",
-    };
-  };
+      paths.get(locationId) ?? [],
+      quantities.get(locationId) ?? 0,
+      !quantities.has(locationId),
+    );
 
   const places = stockRows
     .filter((row) => usable.has(row.locationId))

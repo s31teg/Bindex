@@ -5,6 +5,15 @@ import {
   markerOf,
   quantityOf,
 } from "./support/scan-scene";
+import {
+  countActions,
+  escapeTake,
+  expectGreenToast,
+  pressAt,
+  takeConfirm,
+  takeSheet,
+  takeStatus,
+} from "./support/take-out";
 import { type App, expect, test } from "./support/test";
 
 /**
@@ -163,55 +172,50 @@ async function takeOutWith(app: App, quantity: number) {
     placement: { locationId: cell(box, "A1").id, quantity },
   });
   await giveCodeFreeingIt(item.id, SCAN_CODE);
-  return { item, name: `Take insert ${id}` };
+  // The name as the sheet and the pop-up say it: the size is drawn with the multiplication sign.
+  return { item, name: `Take insert ${id}`, shown: `Take insert ${id} M3×5` };
 }
 
-/** The server actions the page posts (each take is one), counted as they go out. */
-function countActions(page: App["page"]) {
-  const posts: { at: number; body: string }[] = [];
-  page.on("request", (request) => {
-    if (request.method() === "POST" && request.headers()["next-action"]) {
-      posts.push({ at: Date.now(), body: request.postData() ?? "" });
-    }
-  });
-  return posts;
-}
+const LOOKED_UP = `Label ${SCAN_CODE} was looked up. To look again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.`;
 
-test("after a take by itself the caption says so, a tap in the moment after it takes nothing, and a tap after the moment takes another (T2, T8a)", async ({
+test("the label in view opens the Take out sheet by itself once, and nothing is removed until Take out; the camera reads on after it, the caption says it was looked up, and a tap opens the sheet again (T2, T8a)", async ({
   app,
   page,
 }) => {
   await app.signIn("/inventory");
-  const { item, name } = await takeOutWith(app, 5);
+  const { item, name, shown } = await takeOutWith(app, 5);
+  const posts = countActions(page);
   await app.visit("/scan?mode=take-out");
   await app.hydrated();
 
-  // The label is in view all the time: it is taken once, by itself.
-  await expect(page.getByText(`Removed 1 ${name}`)).toBeVisible({
-    timeout: 30_000,
-  });
-  expect(await quantityOf(app, item)).toBe(4);
-  await expect(page.locator("[data-scan-caption]")).toContainText(
-    `One taken from label ${SCAN_CODE}. To take another, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.`,
-  );
-
-  // The person reached for the marker while the scan took it: the tap lands in the moment after, and takes nothing.
-  await markerOf(page, SCAN_CODE).click();
-  await page.waitForTimeout(1200);
-  expect(await quantityOf(app, item)).toBe(4);
-  await expect(page.getByText(/Removed 1/)).toHaveCount(1);
-
-  // After the moment (2 s after the request finished) a tap takes another.
+  // The label is in view all the time: it opens the sheet once, by itself, and takes nothing.
+  const sheet = takeSheet(page);
+  await expect(sheet).toBeVisible({ timeout: 30_000 });
+  await expect(sheet).toContainText(name);
+  expect(await quantityOf(app, item)).toBe(5);
   await page.waitForTimeout(1500);
-  await markerOf(page, SCAN_CODE).click();
-  await expect.poll(() => quantityOf(app, item), { timeout: 10_000 }).toBe(3);
-  // And the label that stays in view is not taken again by itself.
+  expect(await quantityOf(app, item), "a reading takes nothing").toBe(5);
+  expect(posts, "one lookup, no retry while the sheet is open").toHaveLength(1);
+
+  await takeConfirm(sheet).click();
+  await expect(takeSheet(page)).toHaveCount(0);
+  await expectGreenToast(page, `Removed 1 ${shown}. 4 left.`, { undo: 44 });
+  expect(await quantityOf(app, item)).toBe(4);
+  await expect(page.locator("[data-scan-caption]")).toContainText(LOOKED_UP);
+
+  // The label stays in view and is not opened again by itself.
   await page.waitForTimeout(2500);
-  expect(await quantityOf(app, item)).toBe(3);
+  await expect(takeSheet(page)).toHaveCount(0);
+  expect(await quantityOf(app, item)).toBe(4);
+
+  // A tap on the marker (after the moment) is the way to open it again; it still takes nothing.
+  await markerOf(page, SCAN_CODE).click();
+  await expect(takeSheet(page)).toBeVisible({ timeout: 10_000 });
+  expect(await quantityOf(app, item)).toBe(4);
   await app.check();
 });
 
-test("a take the server refused is not retried by itself while the label stays in view, and the caption says nothing was taken (T1)", async ({
+test("a part with none there opens the sheet, which says so; nothing is retried while it is open (T1)", async ({
   app,
   page,
 }) => {
@@ -221,37 +225,39 @@ test("a take the server refused is not retried by itself while the label stays i
   await app.visit("/scan?mode=take-out");
   await app.hydrated();
 
-  await expect(page.locator("[data-scan-caption]")).toContainText(
-    `Nothing was taken from label ${SCAN_CODE}. To try again, tap it after a moment, or take it out of the picture for 4 seconds and bring it back.`,
-    { timeout: 30_000 },
-  );
-  expect(posts, "the one take that was refused").toHaveLength(1);
-  // The label stays in view for as long as it takes to retry a few times if it were retried.
-  await page.waitForTimeout(7000);
-  expect(posts, "no retry by itself").toHaveLength(1);
+  const sheet = takeSheet(page);
+  await expect(sheet).toBeVisible({ timeout: 30_000 });
+  await expect(takeStatus(sheet)).toContainText("There are none in");
+  await expect(takeStatus(sheet)).toContainText("to take out.");
+  await expect(takeConfirm(sheet)).toHaveText("Take out");
+  expect(posts, "the one lookup").toHaveLength(1);
+  // A press of the button that says why it cannot act adds no request.
+  await pressAt(takeConfirm(sheet));
+  await page.waitForTimeout(1000);
+  expect(posts).toHaveLength(1);
   expect(await quantityOf(app, item)).toBe(0);
 
-  // A tap is the way to try again.
-  await markerOf(page, SCAN_CODE).click();
-  await expect.poll(() => posts.length, { timeout: 10_000 }).toBe(2);
+  // The label stays in view for as long as it takes to retry a few times if it were retried.
+  await escapeTake(page);
+  await page.waitForTimeout(7000);
+  expect(posts, "no retry by itself").toHaveLength(1);
+  await expect(takeSheet(page)).toHaveCount(0);
   await app.check();
 });
 
-test("when the answer is lost after the server did the work, nothing is retried by itself and a tap reuses the same key, so the part is removed once (T1)", async ({
+test("when the lookup's answer is lost, nothing is retried by itself and nothing is taken; a tap tries again and opens the sheet (T1, T8a)", async ({
   app,
   page,
 }) => {
   // The first answer is thrown away on purpose, and the browser logs that.
   app.allowConsoleError(/Failed to load resource|net::ERR/);
   await app.signIn("/inventory");
-  const { item, name } = await takeOutWith(app, 5);
+  const { item } = await takeOutWith(app, 5);
   const posts = countActions(page);
   let lost = false;
   await page.route("**/scan**", async (route) => {
     if (route.request().method() === "POST" && !lost) {
       lost = true;
-      // The server does it, and the phone never hears.
-      await route.fetch();
       await route.abort();
       return;
     }
@@ -260,26 +266,27 @@ test("when the answer is lost after the server did the work, nothing is retried 
   await app.visit("/scan?mode=take-out");
   await app.hydrated();
 
-  await expect(page.locator("[data-scan-caption]")).toContainText(
-    `Not sure that one was taken from label ${SCAN_CODE}.`,
-    { timeout: 30_000 },
-  );
-  expect(await quantityOf(app, item)).toBe(4);
-  expect(posts, "the one take whose answer was lost").toHaveLength(1);
+  await expect(
+    page.getByRole("alert").filter({
+      hasText: "Could not reach Bindex. Check the connection and try again.",
+    }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(await quantityOf(app, item)).toBe(5);
+  expect(posts, "the one lookup whose answer was lost").toHaveLength(1);
+
+  // The person reached for the marker as the lookup ended: a tap in the moment after it sends nothing.
+  await markerOf(page, SCAN_CODE).click();
+  await page.waitForTimeout(1200);
+  expect(posts).toHaveLength(1);
   // It stays in view for several seconds: no second try by itself.
   await page.waitForTimeout(6000);
   expect(posts, "no retry by itself").toHaveLength(1);
-  expect(await quantityOf(app, item)).toBe(4);
+  expect(await quantityOf(app, item)).toBe(5);
 
-  // The tap tries again with the same key: the server answers the take it already did.
+  // A tap is the way to try again: it looks the label up and the sheet opens.
   await markerOf(page, SCAN_CODE).click();
-  await expect(page.getByText(`Removed 1 ${name}`)).toBeVisible({
-    timeout: 10_000,
-  });
+  await expect(takeSheet(page)).toBeVisible({ timeout: 10_000 });
   expect(posts).toHaveLength(2);
-  const keyOf = (body: string) => /"key":"([^"]+)"/.exec(body)?.[1];
-  expect(keyOf(posts[0]?.body ?? "")).toBeTruthy();
-  expect(keyOf(posts[1]?.body ?? "")).toBe(keyOf(posts[0]?.body ?? ""));
-  expect(await quantityOf(app, item), "removed once, not twice").toBe(4);
+  expect(await quantityOf(app, item)).toBe(5);
   await app.check();
 });

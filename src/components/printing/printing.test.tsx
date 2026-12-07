@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { OK_BAR, ON_OK_BUTTON } from "@/components/ui/toast";
 import { layoutFor, PART_TEMPLATE } from "@/lib/labels";
 import { checkBaseUrl } from "./base-url";
 import { FormatList, formatDescription } from "./format-list";
@@ -16,7 +17,11 @@ import {
 import { PrinterStateChip } from "./printer-state-chip";
 import { PrinterStateStrip } from "./printer-state-strip";
 import { visibleReply } from "./raw-reply";
-import { PrintResult } from "./sent-note";
+import {
+  PrintResult,
+  SENT_BAR,
+  ON_OK_BUTTON as SENT_ON_OK_BUTTON,
+} from "./sent-note";
 
 const render = (node: React.ReactElement) => renderToStaticMarkup(node);
 const NOW = new Date("2026-11-27T14:00:00Z");
@@ -894,6 +899,15 @@ describe("PrintResult", () => {
     }
     expect(result({ note: { tone: "fail", text: "x" } })).toContain(
       'role="alert"',
+    );
+  });
+
+  it("draws its bar and its button from the classes of the shared green bar (the green pop-up uses the same two)", () => {
+    expect(SENT_BAR).toBe(OK_BAR);
+    expect(SENT_ON_OK_BUTTON).toBe(ON_OK_BUTTON);
+    expect(result()).toContain(`class="${OK_BAR}"`);
+    expect(result({ short: true, closing: true })).toContain(
+      `class="${ON_OK_BUTTON} h-11"`,
     );
   });
 

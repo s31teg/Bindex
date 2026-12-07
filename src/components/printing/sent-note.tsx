@@ -4,6 +4,7 @@ import { Check, TriangleAlert } from "lucide-react";
 import type { Ref } from "react";
 import { Button, Icon } from "@/components/ui";
 import { cx } from "@/components/ui/cx";
+import { OK_BAR, ON_OK_BUTTON } from "@/components/ui/toast";
 import { type LabelSize, sizeWords } from "@/lib/labels/sizes";
 import { isSentNote } from "./after-print";
 import { type ActionOutcome, type Note, NoteLines } from "./note";
@@ -11,16 +12,9 @@ import { useBusyNote } from "./use-busy-note";
 
 type NoteAction = (input: unknown) => Promise<ActionOutcome<Note>>;
 
-/** The green bar: okFill with onOkFill text and icon, radius 4, at least 52 px. */
-export const SENT_BAR =
-  "flex min-h-13 flex-row items-center gap-3 rounded-md bg-ok-fill py-2 pr-2 pl-3.5 text-on-ok-fill";
-
-/**
- * A button on the green bar, without its height (each place gives its own): transparent, a 1 px onOkFill border,
- * onOkFill text and the one focus ring that is not Index Blue.
- */
-export const ON_OK_BUTTON =
-  "type-button box-border inline-flex flex-none items-center rounded-md border border-on-ok-fill bg-transparent px-3 text-on-ok-fill focus-visible:outline-on-ok-fill";
+// The two classes of the green bar live in `ui/toast.tsx`, because the toast (a `ui` component) draws its green kind
+// from them too; they keep their names here for the notice and the scanner's green note.
+export { OK_BAR as SENT_BAR, ON_OK_BUTTON };
 
 /** What a roll refusal can do: calibrate, and say the roll is in. */
 export type RollActions = {
@@ -74,7 +68,7 @@ export function PrintResult({
       role={failed ? "alert" : "status"}
       // A refusal is long and has a result of its own (Calibrate): only what is added is read.
       aria-atomic={refusal ? "false" : "true"}
-      className={sent ? SENT_BAR : "flex flex-col gap-1"}
+      className={sent ? OK_BAR : "flex flex-col gap-1"}
     >
       {sent ? (
         <>

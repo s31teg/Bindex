@@ -8,6 +8,7 @@ import {
   quantityOf,
   shot,
 } from "./support/scan-scene";
+import { expectGreenToast, takeConfirm, takeSheet } from "./support/take-out";
 import { expect, test } from "./support/test";
 
 /**
@@ -20,7 +21,7 @@ import { expect, test } from "./support/test";
  * of the screen showed labels that never got a marker. Phone size, Take out.
  */
 
-test("a label near the top and one near the bottom of the screen get markers, and a tap takes the one at the top (S6)", async ({
+test("a label near the top and one near the bottom of the screen get markers, and a tap opens the one at the top, and its button takes it (S6)", async ({
   app,
   page,
 }) => {
@@ -58,9 +59,17 @@ test("a label near the top and one near the bottom of the screen get markers, an
   expect(await quantityOf(app, top.item)).toBe(5);
   expect(await quantityOf(app, bottom.item)).toBe(5);
 
-  // A tap on the one at the top takes it, and not the other.
+  // A tap on the one at the top opens its sheet and not the other's; the sheet's button takes it.
   await markerOf(page, "SCANT1").click();
-  await expect(page.getByText(`Removed 1 ${top.name}`)).toBeVisible();
+  const sheet = takeSheet(page);
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText(top.name);
+  expect(await quantityOf(app, top.item)).toBe(5);
+  expect(await quantityOf(app, bottom.item)).toBe(5);
+  await takeConfirm(sheet).click();
+  await expectGreenToast(page, `Removed 1 ${top.name} M3×5. 4 left.`, {
+    undo: 44,
+  });
   expect(await quantityOf(app, top.item)).toBe(4);
   expect(await quantityOf(app, bottom.item)).toBe(5);
   await app.check();
