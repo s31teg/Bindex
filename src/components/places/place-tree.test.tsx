@@ -97,3 +97,90 @@ describe("PlaceTree with loose contents", () => {
     expect(html).not.toContain("2 items · loose");
   });
 });
+
+describe("PlaceTree as columns (D16)", () => {
+  const tree = [
+    node("Box 05", "box"),
+    node("Office", "room", {
+      children: [
+        node("Shelf A", "shelf", { children: [node("Box 01", "box")] }),
+      ],
+    }),
+    node("Bag 9", "bag"),
+    node("Garage", "room", {
+      children: [
+        node("Tool cabinet", "cabinet", {
+          children: [node("Drawer 1", "drawer")],
+        }),
+      ],
+    }),
+  ];
+  const html = renderToStaticMarkup(<PlaceTree nodes={tree} columns />);
+  const at = html.indexOf("data-place-columns");
+  const list = html.slice(0, html.lastIndexOf("<nav", at));
+  const columns = html.slice(html.lastIndexOf("<nav", at));
+
+  it("draws one column per top-level place, rooms first", () => {
+    expect(html.match(/data-place-columns/g)).toHaveLength(1);
+    expect(html.match(/data-place-column=/g)).toHaveLength(4);
+    const order = ["OFFICE", "GARAGE", "BOX05X", "BAG9XX"].map((code) =>
+      columns.indexOf(`href="/places/${code}"`),
+    );
+    expect(order.every((n) => n > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+  });
+
+  it("makes each column's top row an h2 and no other row", () => {
+    expect(columns).toMatch(/<h2[^>]*><a[^>]*aria-label="Room Office, /);
+    expect(html.match(/<h2/g)).toHaveLength(4);
+    expect(list).not.toContain("<h2");
+  });
+
+  it("hides the list from 1024 px and shows the columns from it", () => {
+    expect(list).toContain("lg:hidden");
+    expect(list).toContain("Shelf A");
+    expect(columns).toContain("hidden lg:block");
+  });
+
+  it("uses auto-fill with items at the start, never auto-fit", () => {
+    expect(columns).toContain(
+      "grid-cols-[repeat(auto-fill,minmax(18rem,1fr))]",
+    );
+    expect(columns).toContain("items-start");
+    expect(columns).not.toContain("auto-fit");
+  });
+
+  it("gives 1, 2, 5 and 12 rooms 1, 2, 5 and 12 columns", () => {
+    for (const n of [1, 2, 5, 12]) {
+      const rooms = Array.from({ length: n }, (_, i) =>
+        node(`Room ${i}`, "room"),
+      );
+      const out = renderToStaticMarkup(<PlaceTree nodes={rooms} columns />);
+      expect(out.match(/data-place-column=/g)).toHaveLength(n);
+      expect(out.match(/<h2/g)).toHaveLength(n);
+    }
+  });
+
+  it("draws every row open, in both renderings", () => {
+    expect(html.split("Hide places inside Office")).toHaveLength(3);
+    expect(html.split("Hide places inside Shelf A")).toHaveLength(3);
+    expect(html).not.toContain("Show places inside");
+  });
+
+  it("marks no row", () => {
+    expect(html).not.toContain("aria-current");
+  });
+
+  it("draws the empty state once and no columns without places", () => {
+    const empty = renderToStaticMarkup(<PlaceTree nodes={[]} columns />);
+    expect(empty.match(/No places yet/g)).toHaveLength(1);
+    expect(empty).not.toContain("data-place-columns");
+  });
+
+  it("changes nothing without columns", () => {
+    const plain = renderToStaticMarkup(<PlaceTree nodes={tree} />);
+    expect(plain).not.toContain("data-place-columns");
+    expect(plain).not.toContain("<h2");
+    expect(plain).not.toContain("lg:hidden");
+  });
+});

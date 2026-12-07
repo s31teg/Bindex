@@ -1,30 +1,25 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PageBody, PageHeader } from "@/components/page-header";
-import { EmptyState } from "@/components/ui";
 import { TreeSkeleton, TreeWithActions } from "./_tree";
 
 export const metadata: Metadata = { title: "Places" };
 
 /**
- * /places. On a phone: the tree with its two add actions. From 1024 px the
- * tree is already in the layout's column, so this side says what to do next.
+ * /places. On a phone the tree with its two add actions; from 1024 px the same
+ * actions and one column per top-level place (design/screens.md D16). The mark
+ * `data-places-overview` tells the layout to leave out its tree column
+ * (amendment 55).
  */
 export default function Page() {
   return (
     <>
       <PageHeader title="Places" />
       <PageBody>
-        <div className="lg:hidden">
-          <Suspense fallback={<TreeSkeleton />}>
-            <TreeWithActions />
+        <div data-places-overview="">
+          <Suspense fallback={<TreeSkeleton columns />}>
+            <TreeWithActions columns />
           </Suspense>
-        </div>
-        <div className="hidden lg:block">
-          <EmptyState title="Choose a place">
-            Pick a room, cabinet or organiser box from the list to see what is
-            in it, or add a new one.
-          </EmptyState>
         </div>
       </PageBody>
     </>

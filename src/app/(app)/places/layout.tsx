@@ -9,13 +9,17 @@ import { TreeColumn, TreeSkeleton } from "./_tree";
  * from the request: the tree streams in under its own Suspense. The tree
  * column is the window minus the top bar and the 24 px the page keeps at its
  * bottom, so a short page does not scroll the window as well as the tree.
+ * On /places itself the page carries `data-places-overview` and the column is
+ * not drawn from 1024 px (CSS `:has`, as the tab bar's `data-no-tab-bar`): the
+ * page's columns use the width (D16). Next keeps the page it left, hidden with
+ * an inline `display: none`, so a mark inside such a wrapper does not count.
  */
 export default function PlacesLayout({ children }: { children: ReactNode }) {
   return (
-    <div className="lg:flex">
+    <div className="group/places lg:flex">
       <aside
         aria-label="Place tree"
-        className="hidden w-80 flex-none border-wall border-r lg:sticky lg:top-16 lg:block lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto"
+        className="hidden w-80 flex-none lg:group-[:has([data-places-overview]):not(:has([style*='display:_none']_[data-places-overview]))]/places:hidden border-wall border-r lg:sticky lg:top-16 lg:block lg:max-h-[calc(100dvh-5.5rem)] lg:self-start lg:overflow-y-auto"
       >
         <Suspense fallback={<TreeSkeleton className="p-4" />}>
           <TreeColumn />
