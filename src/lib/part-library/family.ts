@@ -132,12 +132,17 @@ function numberFirst(a: number | undefined, b: number | undefined): number {
   return a - b;
 }
 
+/** Text in English order with its numbers read as numbers: "2 mm" before "10 mm". */
+function compareText(a: string, b: string): number {
+  return a.localeCompare(b, "en", { numeric: true });
+}
+
 function compareDrawn(a: DrawnSize, b: DrawnSize): number {
   const rankA = a.thread === undefined ? undefined : THREAD_RANK.get(a.thread);
   const rankB = b.thread === undefined ? undefined : THREAD_RANK.get(b.thread);
   return (
     numberFirst(rankA, rankB) ||
-    (a.thread ?? "").localeCompare(b.thread ?? "", "en") ||
+    compareText(a.thread ?? "", b.thread ?? "") ||
     numberFirst(a.outerDiameter, b.outerDiameter) ||
     numberFirst(a.length, b.length)
   );
@@ -154,7 +159,7 @@ function normaliseSizes(
   if (list.length > 0 && list.every(isPlainSize)) {
     return (list as PlainSize[])
       .map((size) => ({ label: normaliseLine(size.label) }))
-      .sort((a, b) => a.label.localeCompare(b.label, "en"));
+      .sort((a, b) => compareText(a.label, b.label));
   }
   return (list as DrawnSize[])
     .map((size) => {
@@ -174,7 +179,7 @@ function normaliseSizes(
  * their new lines), trimmed; `title` and `names` in sentence case; `names[0]`
  * set to `title`; `category` set from the picture's kind for a drawn part
  * (it cannot be chosen); sizes sorted (thread in `THREAD_SIZES` order, then
- * outside diameter, then length; plain labels by `localeCompare(..., "en")`);
+ * outside diameter, then length; plain labels in English order, their numbers read as numbers);
  * materials in the list's order and each once; packs ascending and each once.
  * A new object: the argument is not changed. Running it twice changes nothing.
  */

@@ -391,6 +391,24 @@ describe("normaliseDescription", () => {
     );
   });
 
+  it("sorts plain labels by their numbers, not as text", () => {
+    const saved = normaliseDescription({
+      ...EXAMPLE,
+      picture: null,
+      sizes: [
+        { label: "10 mm" },
+        { label: "2 mm" },
+        { label: "6205" },
+        { label: "608" },
+        { label: "1.5 mm" },
+      ],
+    });
+    expect(saved.sizes).toEqual(
+      ["1.5 mm", "2 mm", "10 mm", "608", "6205"].map((label) => ({ label })),
+    );
+    expect(normaliseDescription(saved).sizes).toEqual(saved.sizes);
+  });
+
   it("puts materials in the list's order, each once, and packs ascending, each once", () => {
     const saved = normaliseDescription({
       ...EXAMPLE,
