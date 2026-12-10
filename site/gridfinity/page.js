@@ -8,7 +8,7 @@
 import { writeStl } from "../insert/stl.js";
 import { writeThreeMf } from "../insert/threemf.js";
 import { createViewer } from "../insert/viewer.js";
-import { buildMesh } from "./geometry.js";
+import { buildAssembled, buildPlate } from "./geometry.js";
 import {
   checkValues,
   DERIVED,
@@ -31,8 +31,15 @@ const GROUPS = [
   },
   {
     title: "The label",
-    note: "The edge the label goes on and the label's size.",
-    names: ["label_edge", "label_w", "label_d", "label_margin"],
+    note: "The edge the label goes on, where it is along that edge, how wide its shelf is, and the label's size.",
+    names: [
+      "label_edge",
+      "label_align",
+      "shelf_width",
+      "label_w",
+      "label_d",
+      "label_margin",
+    ],
   },
   {
     title: "Under the label",
@@ -43,6 +50,11 @@ const GROUPS = [
     title: "The pocket",
     note: "A shallow pocket in the shelf for the label to sit in, or a flat shelf.",
     names: ["label_pocket", "pocket_clear", "pocket_depth", "pocket_r"],
+  },
+  {
+    title: "Dividers",
+    note: "Grooves on the inside walls at the grid lines, and dividers that slide into them and slot through each other where they cross. A line that would meet the label's shelf gets none.",
+    names: ["grooves", "divider_thick", "groove_fit"],
   },
 ];
 
@@ -224,8 +236,8 @@ if (viewer) {
 }
 
 /**
- * The last valid state: its values, the mesh made from them and the typed
- * text it came from.
+ * The last valid state: its values, the mesh for the files (the bin, and its
+ * dividers lying beside it) and the typed text it came from.
  * @type {{ values: import("./params.js").BinValues; mesh: import("./geometry.js").Mesh; key: string } | null}
  */
 let current = null;
@@ -260,9 +272,26 @@ function shelfWords(v) {
     scoop:
       "a solid block that drops straight from the shelf's edge and curves forward into the floor",
   }[v.label_style];
-  return `a flat shelf for the label along the ${v.label_edge} edge${
+  const where =
+    v.label_align === "middle" ? "in the middle" : `at the ${v.label_align}`;
+  const shelf =
+    v.shelf_width === "full"
+      ? `a flat shelf along the whole ${v.label_edge} edge, with the label ${where}`
+      : `a flat shelf only as wide as the label, ${where} of the ${v.label_edge} edge, with the bin open beside it`;
+  return `${shelf}${
     v.label_pocket === "yes" ? ", with a shallow pocket for the label" : ""
   }, and under it ${under}`;
+}
+
+/** The words for the grooves and the dividers. @param {import("./params.js").BinValues} v */
+function dividerWords(v) {
+  if (v.grooves !== "yes") return "";
+  const d = deriveValues(v);
+  const n = d.grooves_along.length + d.grooves_away.length;
+  if (n === 0)
+    return "No grid line is clear of the label, so there are no grooves.";
+  const cells = (d.grooves_along.length + 1) * (d.grooves_away.length + 1);
+  return `${n === 1 ? "1 divider stands" : `${n} dividers stand`} in grooves on the grid lines, making ${cells} compartments.`;
 }
 
 /**
@@ -303,16 +332,16 @@ function update() {
     clearProblems();
     const key = JSON.stringify(result.values);
     if (!current || current.key !== key) {
-      const mesh = buildMesh(result.values);
-      current = { values: result.values, mesh, key };
-      viewer?.setMesh(mesh);
+      current = { values: result.values, mesh: buildPlate(result.values), key };
+      // The preview shows the dividers standing in their grooves.
+      viewer?.setMesh(buildAssembled(result.values));
     }
     showDerived(result.values);
     const size = `${dimensionsText(result.values)}, ${millimetresText(result.values)}`;
     caption.textContent = `Bin ${size} (width x depth x height)`;
     canvas.setAttribute(
       "aria-label",
-      `3D preview of the bin, ${size}, width by depth by height. An open box on Gridfinity feet${result.values.lip === "yes" ? " with a stacking lip" : ""}, and ${shelfWords(result.values)}.`,
+      `3D preview of the bin, ${size}, width by depth by height. An open box on Gridfinity feet${result.values.lip === "yes" ? " with a stacking lip" : ""}, and ${shelfWords(result.values)}.${dividerWords(result.values) ? ` ${dividerWords(result.values)}` : ""}`,
     );
     stage.classList.remove("is-stale", "is-empty");
     staleNote.hidden = true;
@@ -321,8 +350,14 @@ function update() {
     statusBox.textContent = "The values fit together.";
     stlButton.disabled = false;
     threeMfButton.disabled = false;
+    const grooves = deriveValues(result.values);
+    const dividers = grooves.grooves_along.length + grooves.grooves_away.length;
     downloadNote.textContent =
-      "The files are made in this browser, from the values above.";
+      result.values.grooves !== "yes"
+        ? "The files are made in this browser, from the values above."
+        : dividers === 0
+          ? "No grid line is clear of the label, so this bin has no grooves and the files hold the bin alone. A larger bin or a shelf only as wide as the label frees a line."
+          : `The files hold the bin and ${dividers === 1 ? "its divider" : `its ${dividers} dividers`}, lying flat beside it ready to print. The preview shows them in place.`;
   } else {
     valid = false;
     showProblems(result.problems);
@@ -401,6 +436,13 @@ function save(bytes, type, name) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+/** @param {import("./params.js").BinValues} values */
+function dividerCount(values) {
+  const d = deriveValues(values);
+  const n = d.grooves_along.length + d.grooves_away.length;
+  return n === 0 ? "" : n === 1 ? " with 1 divider" : ` with ${n} dividers`;
+}
+
 /** @param {"stl" | "3mf"} kind */
 function download(kind) {
   window.clearTimeout(timer);
@@ -412,7 +454,7 @@ function download(kind) {
   const bytes =
     kind === "stl" ? writeStl(mesh, label) : writeThreeMf(mesh, label);
   save(bytes, kind === "stl" ? "model/stl" : "model/3mf", name);
-  downloadDone.textContent = `Made ${name} (${(bytes.length / 1024).toFixed(0)} KB), a bin of ${dimensionsText(values)}. Look in your downloads.`;
+  downloadDone.textContent = `Made ${name} (${(bytes.length / 1024).toFixed(0)} KB), a bin of ${dimensionsText(values)}${dividerCount(values)}. Look in your downloads.`;
 }
 
 stlButton.addEventListener("click", () => download("stl"));

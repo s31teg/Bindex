@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildMesh } from "../site/gridfinity/geometry.js";
+import {
+  buildAssembled,
+  buildDivider,
+  buildMesh,
+  buildPlate,
+} from "../site/gridfinity/geometry.js";
 import {
   type BinValues,
   checkValues,
@@ -43,6 +48,8 @@ describe("the Gridfinity bin's values", () => {
       lip: "yes",
       wall: 0.95,
       label_edge: "front",
+      shelf_width: "full",
+      label_align: "middle",
       label_style: "slope",
       scoop_r: 8,
       label_w: 35,
@@ -53,6 +60,9 @@ describe("the Gridfinity bin's values", () => {
       pocket_clear: 0.3,
       pocket_depth: 0.4,
       pocket_r: 1,
+      grooves: "no",
+      divider_thick: 1.2,
+      groove_fit: 0.2,
     });
     expect(dimensionsText(v)).toBe("2 x 1 x 6 units");
     expect(millimetresText(v)).toBe("83.5 x 41.5 x 46.4 mm");
@@ -283,9 +293,47 @@ describe("the Gridfinity bin's mesh", () => {
         for (const label_style of STYLES) {
           for (const lip of ["yes", "no"]) {
             for (const extra of [
+              { grooves: "yes" },
+              {
+                grooves: "yes",
+                shelf_width: "label",
+                label_w: 12,
+                label_pocket: "no",
+              },
+              {
+                grooves: "yes",
+                shelf_width: "label",
+                label_align: "left",
+                label_w: 20,
+                divider_thick: 3,
+                groove_fit: 1,
+              },
+              {
+                grooves: "yes",
+                shelf_width: "label",
+                label_align: "right",
+                label_w: 20,
+                wall: 2,
+                label_d: 8,
+                scoop_r: 3,
+                groove_fit: 0,
+              },
               {},
-              { label_pocket: "no" },
-              { pocket_r: 0, scoop_r: 0 },
+              { label_pocket: "no", shelf_width: "label" },
+              {
+                pocket_r: 0,
+                scoop_r: 0,
+                shelf_width: "label",
+                label_align: "left",
+                label_w: 20,
+              },
+              {
+                shelf_width: "label",
+                label_align: "right",
+                label_w: 12,
+                label_pocket: "no",
+              },
+              { label_align: "left", label_w: 20, label_margin: 2 },
               {
                 wall: 0.8,
                 shelf_thick: 0.6,
@@ -297,9 +345,12 @@ describe("the Gridfinity bin's mesh", () => {
                 shelf_thick: 3,
                 label_d: 8,
                 label_w: 20,
+                label_margin: 2,
                 scoop_r: 3,
                 pocket_r: 3,
                 pocket_depth: 1.5,
+                shelf_width: "label",
+                label_align: "right",
               },
             ]) {
               const values = {
@@ -350,8 +401,8 @@ describe("the Gridfinity bin's mesh", () => {
       }
     }
     expect(failures).toEqual([]);
-    expect(made).toBeGreaterThanOrEqual(1000);
-    expect(searched).toBeGreaterThanOrEqual(600);
+    expect(made).toBeGreaterThanOrEqual(2100);
+    expect(searched).toBeGreaterThanOrEqual(1200);
   }, 120_000);
 
   it("has feet of the Gridfinity section under every unit: 35.6 mm at the bottom, 37.2 mm above the first chamfer", () => {
@@ -517,5 +568,335 @@ describe("the label's pocket", () => {
     // The default label in a one-unit bin keeps its pocket.
     expect(problems({ grid_x: 1 })).toEqual([]);
     expect(problems({ grid_x: 1, lip: "no" })).toEqual([]);
+  });
+});
+
+describe("a shelf only as wide as the label", () => {
+  const bin = { grid_x: 3, grid_y: 2, label_pocket: "no" };
+
+  it("is the label and its margins wide, in the middle, or run up to the left or right wall", () => {
+    // Three units: 125.5 outside, 123.6 inside; the label 35 and a margin of 1 each side.
+    const middle = deriveValues(mustCheck({ ...bin, shelf_width: "label" }));
+    expect(middle.tab_from).toBeCloseTo(61.8 - 18.5, 9);
+    expect(middle.tab_to).toBeCloseTo(61.8 + 18.5, 9);
+    expect([middle.flush_l, middle.flush_r]).toEqual([false, false]);
+    const left = deriveValues(
+      mustCheck({ ...bin, shelf_width: "label", label_align: "left" }),
+    );
+    expect([left.tab_from, left.tab_to]).toEqual([0, 37]);
+    expect([left.flush_l, left.flush_r]).toEqual([true, false]);
+    expect(left.label_c).toBeCloseTo(18.5, 9);
+    const right = deriveValues(
+      mustCheck({ ...bin, shelf_width: "label", label_align: "right" }),
+    );
+    expect(right.tab_from).toBeCloseTo(123.6 - 37, 9);
+    expect(right.tab_to).toBeCloseTo(123.6, 9);
+    expect([right.flush_l, right.flush_r]).toEqual([false, true]);
+    // The whole edge is from wall to wall wherever the label is.
+    const full = deriveValues(mustCheck({ ...bin, label_align: "left" }));
+    expect(full.tab_from).toBe(0);
+    expect(full.tab_to).toBeCloseTo(123.6, 9);
+    expect([full.flush_l, full.flush_r]).toEqual([true, true]);
+    // In a one-unit bin the label's shelf nearly fills the edge: it runs to both walls.
+    const one = deriveValues(mustCheck({ grid_x: 1, shelf_width: "label" }));
+    expect([one.flush_l, one.flush_r]).toEqual([true, true]);
+  });
+
+  it("holds less plastic than the whole edge, the same at the left as at the right, and leans to its side", () => {
+    for (const label_style of STYLES) {
+      const measure = (values: Record<string, unknown>) =>
+        measureMesh(buildMesh(mustCheck({ ...bin, label_style, ...values })));
+      const full = measure({});
+      const middle = measure({ shelf_width: "label" });
+      const left = measure({ shelf_width: "label", label_align: "left" });
+      const right = measure({ shelf_width: "label", label_align: "right" });
+      expect(middle.volume, label_style).toBeLessThan(full.volume - 500);
+      expect(left.volume).toBeCloseTo(right.volume, 6);
+      expect(Math.abs(middle.centreOfMass[0])).toBeLessThan(1e-6);
+      expect(left.centreOfMass[0]).toBeLessThan(-0.2);
+      expect(right.centreOfMass[0]).toBeCloseTo(-left.centreOfMass[0], 6);
+    }
+  });
+
+  it("as an overhang is a plate of the tab's size", () => {
+    const volume = (values: Record<string, unknown>) =>
+      measureMesh(
+        buildMesh(
+          mustCheck({ ...bin, label_style: "overhang", lip: "no", ...values }),
+        ),
+      ).volume;
+    const small = volume({ shelf_width: "label", label_w: 5, label_margin: 0 });
+    const tab = volume({ shelf_width: "label", label_w: 45, label_margin: 0 });
+    // 40 mm more shelf, 15 mm deep, 1.2 mm thick.
+    expect(tab - small).toBeCloseTo(40 * 15 * 1.2, 6);
+  });
+
+  it("left and right are as the label's edge is faced from outside the bin", () => {
+    const lean = (label_edge: string, label_align: string) =>
+      measureMesh(
+        buildMesh(
+          mustCheck({
+            grid_x: 3,
+            grid_y: 3,
+            label_pocket: "no",
+            shelf_width: "label",
+            label_edge,
+            label_align,
+          }),
+        ),
+      ).centreOfMass;
+    // Front, seen from the front: left is the smaller X.
+    expect(lean("front", "left")[0]).toBeLessThan(-0.2);
+    // Back, seen from behind: left is the larger X.
+    expect(lean("back", "left")[0]).toBeGreaterThan(0.2);
+    // The right-hand edge, seen from the right: left is the front (smaller Y).
+    expect(lean("right", "left")[1]).toBeLessThan(-0.2);
+    // The left-hand edge, seen from the left: left is the back.
+    expect(lean("left", "left")[1]).toBeGreaterThan(0.2);
+  });
+
+  it("carries the pocket with it, and names the file for it", () => {
+    const v = mustCheck({
+      grid_x: 3,
+      shelf_width: "label",
+      label_align: "right",
+    });
+    const d = deriveValues(v);
+    const mesh = buildMesh(v);
+    expect(isClean(checkMesh(mesh))).toBe(true);
+    const bedZ = d.shelf_z - 0.4;
+    const xs: number[] = [];
+    for (let i = 0; i < mesh.vertexCount; i++) {
+      if (Math.abs(mesh.positions[3 * i + 2] - bedZ) < 1e-9) {
+        xs.push(mesh.positions[3 * i]);
+      }
+    }
+    const wall = d.out_w / 2 - v.wall;
+    // The label is a margin from the right wall; the pocket a gap wider.
+    expect(Math.max(...xs)).toBeCloseTo(wall - 1 + 0.3, 9);
+    expect(Math.min(...xs)).toBeCloseTo(wall - 1 - 35 - 0.3, 9);
+    expect(fileStem(v)).toBe(
+      "bindex-gridfinity-bin-3x1x6-label-front-slope-tab-right-pocket",
+    );
+  });
+});
+
+describe("grooves for dividers on the grid lines", () => {
+  it("are off by default, and with them every grid line clear of the label gets one", () => {
+    expect(deriveValues(mustCheck({ grid_x: 3, grid_y: 3 }))).toMatchObject({
+      grooves_along: [],
+      grooves_away: [],
+    });
+    // Three units: lines 42 and 84 mm from the outside less the 0.25 mm of
+    // clearance, so 40.8 and 82.8 mm from the inside of a 0.95 mm wall.
+    const full = deriveValues(
+      mustCheck({ grid_x: 3, grid_y: 3, grooves: "yes" }),
+    );
+    expect(full.grooves_along.map((n) => Math.round(n * 100) / 100)).toEqual([
+      40.8, 82.8,
+    ]);
+    // A shelf along the whole edge leaves no wall for a line that ends at it.
+    expect(full.grooves_away).toEqual([]);
+    // A shelf only as wide as the label leaves the lines beside it free.
+    const tab = deriveValues(
+      mustCheck({ grid_x: 3, grid_y: 3, grooves: "yes", shelf_width: "label" }),
+    );
+    expect(tab.grooves_away).toHaveLength(2);
+    expect(tab.grooves_along).toHaveLength(2);
+    // At the left, the label covers the first line.
+    const left = deriveValues(
+      mustCheck({
+        grid_x: 3,
+        grid_y: 3,
+        grooves: "yes",
+        shelf_width: "label",
+        label_align: "left",
+        label_w: 45,
+      }),
+    );
+    expect(left.grooves_away).toHaveLength(1);
+    // A deep label with a scoop reaches past the first line along the edge.
+    const deep = deriveValues(
+      mustCheck({
+        grid_x: 1,
+        grid_y: 3,
+        grooves: "yes",
+        label_d: 28,
+        label_style: "scoop",
+      }),
+    );
+    expect(deep.grooves_along).toHaveLength(1);
+    // One unit has no line.
+    expect(
+      deriveValues(mustCheck({ grid_x: 1, grid_y: 1, grooves: "yes" })),
+    ).toMatchObject({ grooves_along: [], grooves_away: [] });
+  });
+
+  it("adds two ribs at each end of a line, from the floor to the top of the wall", () => {
+    for (const lip of ["yes", "no"]) {
+      const base = {
+        grid_x: 1,
+        grid_y: 3,
+        lip,
+        label_pocket: "no",
+      };
+      const plain = measureMesh(buildMesh(mustCheck(base)));
+      const v = mustCheck({ ...base, grooves: "yes" });
+      const d = deriveValues(v);
+      const mesh = buildMesh(v);
+      expect(isClean(checkMesh(mesh))).toBe(true);
+      expect(findCrossings(mesh).count).toBe(0);
+      // Past the lip by 1.5 mm, so that a divider goes in from above.
+      expect(d.rib_out).toBeCloseTo(lip === "yes" ? 2.6 - 0.95 + 1.5 : 1.5, 9);
+      // Two lines, two ends each, two ribs at each end.
+      const ribs = 8 * 1.2 * d.rib_out * (d.shelf_z - 7);
+      expect(measureMesh(mesh).volume - plain.volume).toBeCloseTo(ribs, 6);
+    }
+  });
+
+  it("stand on both walls a line ends at, also beside a shelf only as wide as the label", () => {
+    const v = mustCheck({
+      grid_x: 3,
+      grid_y: 3,
+      grooves: "yes",
+      shelf_width: "label",
+      label_pocket: "no",
+    });
+    const d = deriveValues(v);
+    const plain = measureMesh(buildMesh({ ...v, grooves: "no" }));
+    const mesh = buildMesh(v);
+    expect(isClean(checkMesh(mesh))).toBe(true);
+    expect(findCrossings(mesh).count).toBe(0);
+    // Four lines, two ends each, two ribs at each end.
+    const ribs = 16 * 1.2 * d.rib_out * (d.shelf_z - 7);
+    expect(measureMesh(mesh).volume - plain.volume).toBeCloseTo(ribs, 6);
+    // The ribs are the same on both sides: the bin stays balanced side to side.
+    expect(Math.abs(measureMesh(mesh).centreOfMass[0])).toBeLessThan(1e-6);
+  });
+
+  it("leaves a slot the divider's thickness and its play wide", () => {
+    const v = mustCheck({
+      grid_x: 1,
+      grid_y: 2,
+      grooves: "yes",
+      divider_thick: 2,
+      groove_fit: 0.3,
+    });
+    const d = deriveValues(v);
+    const mesh = buildMesh(v);
+    // The ribs' inner faces are the only vertices that far from the wall.
+    const x = d.out_w / 2 - v.wall - d.rib_out;
+    const ys = new Set<number>();
+    for (let i = 0; i < mesh.vertexCount; i++) {
+      if (Math.abs(mesh.positions[3 * i] - x) < 1e-9) {
+        ys.add(Math.round(mesh.positions[3 * i + 1] * 1000) / 1000);
+      }
+    }
+    // The line is at the middle of a two-unit bin; ribs 1.2 wide round a 2.6 slot.
+    expect([...ys].sort((a, b) => a - b)).toEqual([-2.5, -1.3, 1.3, 2.5]);
+  });
+
+  it("makes a divider that goes in past the lip", () => {
+    const v = mustCheck({ grid_x: 1, grid_y: 3, grooves: "yes" });
+    const d = deriveValues(v);
+    // Inside 39.6 wide; the lip reaches 1.65 over each wall, and 0.25 of play.
+    expect(d.divider_along).toBeCloseTo(39.6 - 2 * 1.65 - 0.5, 9);
+    expect(d.divider_h).toBeCloseTo(42 - 1.65 - 7 - 0.25, 9);
+    const mesh = buildDivider(v, "along");
+    expect(isClean(checkMesh(mesh))).toBe(true);
+    const { bbox, volume } = measureMesh(mesh);
+    expect(bbox.max[0] - bbox.min[0]).toBeCloseTo(d.divider_along, 9);
+    expect(bbox.max[1] - bbox.min[1]).toBeCloseTo(d.divider_h, 9);
+    expect(bbox.max[2] - bbox.min[2]).toBeCloseTo(1.2, 9);
+    expect(volume).toBeCloseTo(d.divider_along * d.divider_h * 1.2, 6);
+    const away = buildDivider(v, "away");
+    const size = measureMesh(away).bbox;
+    expect(size.max[0] - size.min[0]).toBeCloseTo(d.divider_away, 9);
+    expect(fileStem(v)).toBe(
+      "bindex-gridfinity-bin-1x3x6-label-front-slope-pocket-grooves",
+    );
+  });
+
+  it("slots the dividers half way where they cross: four of them make nine compartments in a 3 x 3 bin", () => {
+    const v = mustCheck({
+      grid_x: 3,
+      grid_y: 3,
+      grooves: "yes",
+      shelf_width: "label",
+    });
+    const d = deriveValues(v);
+    expect(d.slot_w).toBeCloseTo(1.6, 9);
+    expect(d.slot_d).toBeCloseTo(d.divider_h / 2 + 0.25, 9);
+    for (const which of ["along", "away"] as const) {
+      const mesh = buildDivider(v, which);
+      expect(isClean(checkMesh(mesh))).toBe(true);
+      const length = which === "along" ? d.divider_along : d.divider_away;
+      // Two slots out of the plate.
+      expect(measureMesh(mesh).volume).toBeCloseTo(
+        (length * d.divider_h - 2 * d.slot_w * d.slot_d) * 1.2,
+        6,
+      );
+      // One kind is slotted from the top, the other from the bottom.
+      const { centreOfMass } = measureMesh(mesh);
+      if (which === "along") expect(centreOfMass[1]).toBeLessThan(-0.01);
+      else expect(centreOfMass[1]).toBeGreaterThan(0.01);
+    }
+    // A divider with nothing to cross is a plain plate.
+    const lone = mustCheck({ grid_x: 3, grid_y: 3, grooves: "yes" });
+    const plain = deriveValues(lone);
+    expect(measureMesh(buildDivider(lone, "along")).volume).toBeCloseTo(
+      plain.divider_along * plain.divider_h * 1.2,
+      6,
+    );
+  });
+
+  it("puts a divider for every groove in the file, flat beside the bin, and in the preview, standing in the bin", () => {
+    for (const label_edge of EDGES) {
+      const v = mustCheck({
+        grid_x: 3,
+        grid_y: 2,
+        grooves: "yes",
+        shelf_width: "label",
+        label_align: "left",
+        label_w: 20,
+        label_edge,
+      });
+      const d = deriveValues(v);
+      const count = d.grooves_along.length + d.grooves_away.length;
+      expect(count).toBe(3);
+      const bin = measureMesh(buildMesh(v));
+      const dividers =
+        d.grooves_along.length * measureMesh(buildDivider(v, "along")).volume +
+        d.grooves_away.length * measureMesh(buildDivider(v, "away")).volume;
+      const plate = buildPlate(v);
+      expect(isClean(checkMesh(plate))).toBe(true);
+      expect(findCrossings(plate).count).toBe(0);
+      const flat = measureMesh(plate);
+      expect(flat.volume).toBeCloseTo(bin.volume + dividers, 6);
+      // Everything stands on the plate, and nothing is higher than the bin.
+      expect(flat.bbox.min[2]).toBe(0);
+      expect(flat.bbox.max[2]).toBeCloseTo(d.out_h, 9);
+      // The dividers lie outside the bin's footprint.
+      expect(flat.bbox.max[0]).toBeGreaterThan(d.out_w / 2 + 5);
+      expect(flat.bbox.max[1]).toBeGreaterThan(d.out_d / 2 + 5);
+
+      const shown = buildAssembled(v);
+      expect(isClean(checkMesh(shown))).toBe(true);
+      const standing = measureMesh(shown);
+      expect(standing.volume).toBeCloseTo(bin.volume + dividers, 6);
+      // The dividers are inside the bin: it is no larger than the bin alone.
+      for (let axis = 0; axis < 3; axis++) {
+        expect(standing.bbox.min[axis]).toBeCloseTo(bin.bbox.min[axis], 9);
+        expect(standing.bbox.max[axis]).toBeCloseTo(bin.bbox.max[axis], 9);
+      }
+      // No divider goes through the bin or through another divider.
+      expect(findCrossings(shown).count).toBe(0);
+    }
+    // Without grooves, both are the bin alone.
+    const none = mustCheck({});
+    expect(buildPlate(none).triangleCount).toBe(buildMesh(none).triangleCount);
+    expect(buildAssembled(none).triangleCount).toBe(
+      buildMesh(none).triangleCount,
+    );
   });
 });

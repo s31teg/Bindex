@@ -929,6 +929,47 @@ for (const profile of PROFILES) {
       await page.locator("#f-label_pocket").selectOption("yes");
       await page.locator("#f-label_style").selectOption("overhang");
 
+      // A shelf only as wide as the label, at the left: another shape, another name.
+      await page.locator("#f-shelf_width").selectOption("label");
+      await page.locator("#f-label_align").selectOption("left");
+      const tab = await download(page, "#download-stl");
+      expect(tab.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-back-overhang-tab-left-pocket.stl",
+      );
+      expect(tab.bytes.length).toBe(84 + 50 * tab.bytes.readUInt32LE(80));
+      await expect(page.locator("#preview")).toHaveAttribute(
+        "aria-label",
+        /a flat shelf only as wide as the label, at the left of the back edge, with the bin open beside it/,
+      );
+
+      // Grooves: the file grows by the divider, and the page says so.
+      await page.locator("#f-grooves").selectOption("yes");
+      const grooved = await download(page, "#download-stl");
+      expect(grooved.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-back-overhang-tab-left-pocket-grooves.stl",
+      );
+      expect(grooved.bytes.readUInt32LE(80)).toBeGreaterThan(
+        tab.bytes.readUInt32LE(80),
+      );
+      await expect(page.locator("#download-done")).toContainText(
+        "with 1 divider",
+      );
+      await expect(page.locator("#download-note")).toContainText(
+        "The files hold the bin and its divider",
+      );
+      await expect(page.locator("#preview")).toHaveAttribute(
+        "aria-label",
+        /1 divider stands in grooves on the grid lines, making 2 compartments\./,
+      );
+      // A shelf along the whole edge covers the only line.
+      await page.locator("#f-shelf_width").selectOption("full");
+      await expect(page.locator("#download-note")).toContainText(
+        "No grid line is clear of the label",
+      );
+      await expect(page.locator("#download-stl")).toBeEnabled();
+      await page.locator("#f-grooves").selectOption("no");
+      await page.locator("#f-label_align").selectOption("middle");
+
       // The link reproduces the choices.
       const reopened = await context.newPage();
       await reopened.goto(page.url());
@@ -1005,7 +1046,7 @@ for (const profile of PROFILES) {
           (input) => getComputedStyle(input).fontSize,
         ),
       );
-      expect(sizes).toHaveLength(16);
+      expect(sizes).toHaveLength(21);
       expect(new Set(sizes)).toEqual(new Set(["16px"]));
       await context.close();
     });

@@ -130,6 +130,31 @@ export const PARAMETERS = [
   },
   {
     kind: "choice",
+    name: "shelf_width",
+    label: "Shelf width",
+    default: "full",
+    meaning:
+      "The shelf runs the whole edge, or is only as wide as the label and its margin, with the bin open beside it",
+    options: [
+      { value: "full", label: "Full edge" },
+      { value: "label", label: "Label only" },
+    ],
+  },
+  {
+    kind: "choice",
+    name: "label_align",
+    label: "Label position",
+    default: "middle",
+    meaning:
+      "Where the label is along its edge; left and right are as you face that edge from outside the bin",
+    options: [
+      { value: "middle", label: "Middle" },
+      { value: "left", label: "Left" },
+      { value: "right", label: "Right" },
+    ],
+  },
+  {
+    kind: "choice",
     name: "label_style",
     label: "Under the label",
     default: "slope",
@@ -242,8 +267,53 @@ export const PARAMETERS = [
     max: 10,
     step: 0.5,
   },
+  {
+    kind: "choice",
+    name: "grooves",
+    label: "Divider grooves",
+    default: "no",
+    meaning:
+      "Grooves on the inside walls at each grid line that is clear of the label, and a divider for each, slotted where two cross",
+    options: [
+      { value: "no", label: "No grooves" },
+      { value: "yes", label: "Grooves and dividers" },
+    ],
+  },
+  {
+    kind: "number",
+    name: "divider_thick",
+    label: "Divider thickness",
+    default: 1.2,
+    unit: "mm",
+    meaning: "Thickness of the divider plate that goes in a groove",
+    min: 0.8,
+    max: 3,
+    step: 0.1,
+  },
+  {
+    kind: "number",
+    name: "groove_fit",
+    label: "Groove play",
+    default: 0.2,
+    unit: "mm",
+    meaning: "How much wider than the divider a groove is, on each side",
+    min: 0,
+    max: 1,
+    step: 0.05,
+  },
 ];
 
+/** How far a groove's ribs hold a divider's end, past the stacking lip. */
+export const GROOVE_HOLD = 1.5;
+/** The width of each of a groove's two ribs. */
+export const RIB_WIDTH = 1.2;
+/** The least room between a groove and the label's shelf. */
+export const GROOVE_GAP = 0.4;
+/** How much shorter and lower than its place a divider is, at each end. */
+export const DIVIDER_PLAY = 0.25;
+
+/** A shelf that ends this close to a side wall's rounded corner runs up to the wall. */
+export const FLUSH_WITHIN = 1;
 /** The least shelf left round a pocket, and under it. */
 export const MIN_LAND = 0.4;
 
@@ -266,6 +336,8 @@ export const DERIVED = [
  * @property {"yes" | "no"} lip
  * @property {number} wall
  * @property {"front" | "back" | "left" | "right"} label_edge
+ * @property {"full" | "label"} shelf_width
+ * @property {"middle" | "left" | "right"} label_align
  * @property {"slope" | "overhang" | "scoop"} label_style
  * @property {number} scoop_r
  * @property {number} label_w
@@ -276,6 +348,9 @@ export const DERIVED = [
  * @property {number} pocket_clear
  * @property {number} pocket_depth
  * @property {number} pocket_r
+ * @property {"yes" | "no"} grooves
+ * @property {number} divider_thick
+ * @property {number} groove_fit
  *
  * @typedef {{ field: string; rule: string; message: string }} Problem
  * @typedef {{ ok: true; values: BinValues } | { ok: false; problems: Problem[] }} CheckResult
@@ -315,26 +390,92 @@ export function deriveValues(v) {
   const across = v.label_edge === "front" || v.label_edge === "back";
   // The lip reaches in over the wall, and a label cannot go under it.
   const under_lip = lip ? Math.max(0, LIP_REACH - v.wall) : 0;
+  const edge_in = (across ? out_w : out_d) - 2 * v.wall;
+  const r_in = Math.max(OUTER_RADIUS - v.wall, 0.5);
+  const pocket_w = v.label_w + 2 * v.pocket_clear;
+  // Along the edge, measured from the inside of the wall on the left.
+  const reach = v.label_w / 2 + v.label_margin;
+  const label_c =
+    v.label_align === "left"
+      ? reach
+      : v.label_align === "right"
+        ? edge_in - reach
+        : edge_in / 2;
+  let tab_from = v.shelf_width === "full" ? 0 : Math.max(0, label_c - reach);
+  let tab_to =
+    v.shelf_width === "full" ? edge_in : Math.min(edge_in, label_c + reach);
+  // A shelf that ends within a whisker of a side wall runs up to it.
+  const flush_l = tab_from <= r_in + FLUSH_WITHIN;
+  const flush_r = edge_in - tab_to <= r_in + FLUSH_WITHIN;
+  if (flush_l) tab_from = 0;
+  if (flush_r) tab_to = edge_in;
+  const reach_in = (across ? out_d : out_w) - 2 * v.wall;
+  const shelf_d = under_lip + v.label_d + 2 * v.label_margin;
+  // The grooves: on each grid line, where the line is clear of the shelf and
+  // of what is under it. A line along the label's edge crosses the bin from
+  // side wall to side wall; a line away from it runs from the label's wall
+  // to the far wall.
+  const groove_half = v.divider_thick / 2 + v.groove_fit + RIB_WIDTH;
+  const shelf_reach = shelf_d + (v.label_style === "scoop" ? v.scoop_r : 0);
+  const lines = (/** @type {number} */ n) =>
+    Array.from(
+      { length: n - 1 },
+      (_, i) => (i + 1) * PITCH - CLEARANCE / 2 - v.wall,
+    );
+  const on = v.grooves === "yes";
+  const grooves_along = on
+    ? lines(across ? v.grid_y : v.grid_x).filter(
+        (a) => a - groove_half >= shelf_reach + GROOVE_GAP - 1e-9,
+      )
+    : [];
+  const grooves_away = on
+    ? lines(across ? v.grid_x : v.grid_y).filter(
+        (e) =>
+          e + groove_half <= tab_from - GROOVE_GAP + 1e-9 ||
+          e - groove_half >= tab_to + GROOVE_GAP - 1e-9,
+      )
+    : [];
+  const rib_out = under_lip + GROOVE_HOLD;
   return {
+    /** Each groove's place: for a line along the label's edge, its distance from the label's wall (inside face); for a line away from it, its distance from the left wall. */
+    grooves_along,
+    grooves_away,
+    /** How far a groove's ribs stand out from the wall, and half a groove's whole width. */
+    rib_out,
+    groove_half,
+    /** The dividers: the length of one along the label's edge and of one away from it, and their height. */
+    divider_along: edge_in - 2 * under_lip - 2 * DIVIDER_PLAY,
+    divider_away: reach_in - 2 * under_lip - 2 * DIVIDER_PLAY,
+    divider_h: body_h - under_lip - FLOOR_Z - DIVIDER_PLAY,
+    /** The slot where two dividers cross: its width, and its depth from a divider's top or bottom. */
+    slot_w: v.divider_thick + 2 * v.groove_fit,
+    slot_d: (body_h - under_lip - FLOOR_Z - DIVIDER_PLAY) / 2 + DIVIDER_PLAY,
     out_w,
     out_d,
     out_h: body_h + (lip ? LIP_HEIGHT : 0),
     body_h,
     /** The inside length of the label's edge. */
-    edge_in: (across ? out_w : out_d) - 2 * v.wall,
+    edge_in,
     /** The inside size of the bin away from the label's edge. */
-    reach_in: (across ? out_d : out_w) - 2 * v.wall,
+    reach_in,
     under_lip,
     /** The shelf, from the wall's inside face to the shelf's free edge. */
-    shelf_d: under_lip + v.label_d + 2 * v.label_margin,
+    shelf_d,
     /** The top of the shelf: under the lip when there is one, else the rim. */
     shelf_z: body_h - under_lip,
     /** The inside corners' radius. */
-    r_in: Math.max(OUTER_RADIUS - v.wall, 0.5),
+    r_in,
+    /** The middle of the label along its edge, from the left wall's inside. */
+    label_c,
+    /** The shelf along its edge, from the left wall's inside, and whether it runs up to each side wall. */
+    tab_from,
+    tab_to,
+    flush_l,
+    flush_r,
     /** The pocket: from the wall's inside face to its near and far sides, and its length along the edge. */
     pocket_near: under_lip + v.label_margin - v.pocket_clear,
     pocket_far: under_lip + v.label_margin + v.label_d + v.pocket_clear,
-    pocket_w: v.label_w + 2 * v.pocket_clear,
+    pocket_w,
   };
 }
 
@@ -351,7 +492,11 @@ export function millimetresText(v) {
 
 /** The name of a file, without its extension. @param {BinValues} v */
 export function fileStem(v) {
-  return `bindex-gridfinity-bin-${v.grid_x}x${v.grid_y}x${v.height_u}-label-${v.label_edge}-${v.label_style}${v.label_pocket === "yes" ? "-pocket" : ""}`;
+  const where = v.label_align === "middle" ? "" : `-${v.label_align}`;
+  const tab = v.shelf_width === "label" ? "-tab" : "";
+  const pocket = v.label_pocket === "yes" ? "-pocket" : "";
+  const grooves = v.grooves === "yes" ? "-grooves" : "";
+  return `bindex-gridfinity-bin-${v.grid_x}x${v.grid_y}x${v.height_u}-label-${v.label_edge}-${v.label_style}${tab}${where}${pocket}${grooves}`;
 }
 
 /** @param {unknown} raw */
@@ -504,13 +649,19 @@ export function checkValues(input = {}) {
       });
     }
     // The pocket's corners by the wall must clear the bin's rounded corners.
-    const side = (d.edge_in - d.pocket_w) / 2;
+    const ends = [
+      d.label_c - d.pocket_w / 2,
+      d.edge_in - d.label_c - d.pocket_w / 2,
+    ];
     if (
       problems.length === 0 &&
-      side < d.r_in &&
       d.pocket_near < d.r_in &&
-      Math.hypot(d.r_in - side, d.r_in - d.pocket_near) >
-        d.r_in - MIN_LAND + 1e-9
+      ends.some(
+        (side) =>
+          side < d.r_in &&
+          Math.hypot(d.r_in - side, d.r_in - d.pocket_near) >
+            d.r_in - MIN_LAND + 1e-9,
+      )
     ) {
       problems.push({
         field: "label_w",
