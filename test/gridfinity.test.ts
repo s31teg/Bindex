@@ -31,10 +31,10 @@ function problems(values: Record<string, unknown>) {
 }
 
 const EDGES = ["front", "back", "left", "right"] as const;
-const STYLES = ["slope", "overhang"] as const;
+const STYLES = ["slope", "overhang", "scoop"] as const;
 
 describe("the Gridfinity bin's values", () => {
-  it("accepts the defaults: 2 x 1 x 6 units, a lip, the label on the front over a slope", () => {
+  it("accepts the defaults: 2 x 1 x 6 units, a lip, the label on the front over a slope, in a pocket", () => {
     const v = mustCheck({});
     expect(v).toEqual({
       grid_x: 2,
@@ -44,14 +44,24 @@ describe("the Gridfinity bin's values", () => {
       wall: 0.95,
       label_edge: "front",
       label_style: "slope",
+      scoop_r: 8,
       label_w: 35,
       label_d: 15,
       label_margin: 1,
       shelf_thick: 1.2,
+      label_pocket: "yes",
+      pocket_clear: 0.3,
+      pocket_depth: 0.4,
+      pocket_r: 1,
     });
     expect(dimensionsText(v)).toBe("2 x 1 x 6 units");
     expect(millimetresText(v)).toBe("83.5 x 41.5 x 46.4 mm");
-    expect(fileStem(v)).toBe("bindex-gridfinity-bin-2x1x6-label-front-slope");
+    expect(fileStem(v)).toBe(
+      "bindex-gridfinity-bin-2x1x6-label-front-slope-pocket",
+    );
+    expect(
+      fileStem(mustCheck({ label_pocket: "no", label_style: "scoop" })),
+    ).toBe("bindex-gridfinity-bin-2x1x6-label-front-scoop");
   });
 
   it("works out the outside from the grid: 42 mm units less 0.5 mm, 7 mm height units, 4.4 mm of lip", () => {
@@ -233,10 +243,14 @@ describe("the Gridfinity bin's mesh", () => {
     const d = deriveValues(mustCheck({}));
     const plate = d.edge_in * d.shelf_d * 1.2;
     const bare = measureMesh(
-      buildMesh(mustCheck({ label_style: "overhang", label_d: 5 })),
+      buildMesh(
+        mustCheck({ label_style: "overhang", label_d: 5, label_pocket: "no" }),
+      ),
     ).volume;
     const deeper = measureMesh(
-      buildMesh(mustCheck({ label_style: "overhang", label_d: 15 })),
+      buildMesh(
+        mustCheck({ label_style: "overhang", label_d: 15, label_pocket: "no" }),
+      ),
     ).volume;
     expect(deeper - bare).toBeGreaterThan(0.9 * (plate * (10 / d.shelf_d)));
     expect(deeper - bare).toBeLessThan(1.1 * (plate * (10 / d.shelf_d)));
@@ -270,8 +284,23 @@ describe("the Gridfinity bin's mesh", () => {
           for (const lip of ["yes", "no"]) {
             for (const extra of [
               {},
-              { wall: 0.8, shelf_thick: 0.6, label_margin: 0 },
-              { wall: 2, shelf_thick: 3, label_d: 8, label_w: 20 },
+              { label_pocket: "no" },
+              { pocket_r: 0, scoop_r: 0 },
+              {
+                wall: 0.8,
+                shelf_thick: 0.6,
+                label_margin: 0,
+                label_pocket: "no",
+              },
+              {
+                wall: 2,
+                shelf_thick: 3,
+                label_d: 8,
+                label_w: 20,
+                scoop_r: 3,
+                pocket_r: 3,
+                pocket_depth: 1.5,
+              },
             ]) {
               const values = {
                 grid_x,
@@ -321,8 +350,8 @@ describe("the Gridfinity bin's mesh", () => {
       }
     }
     expect(failures).toEqual([]);
-    expect(made).toBeGreaterThanOrEqual(250);
-    expect(searched).toBeGreaterThanOrEqual(150);
+    expect(made).toBeGreaterThanOrEqual(1000);
+    expect(searched).toBeGreaterThanOrEqual(600);
   }, 120_000);
 
   it("has feet of the Gridfinity section under every unit: 35.6 mm at the bottom, 37.2 mm above the first chamfer", () => {
@@ -353,5 +382,140 @@ describe("the Gridfinity bin's mesh", () => {
     expect(stl.length).toBe(84 + STL_TRIANGLE_BYTES * mesh.triangleCount);
     const threeMf = writeThreeMf(mesh, dimensionsText(v));
     expect(new TextDecoder().decode(threeMf.slice(0, 2))).toBe("PK");
+  });
+});
+
+describe("the scoop under the label", () => {
+  it("is refused when its curve is taller than the block, or leaves less than 10 mm of floor", () => {
+    // Defaults: the shelf at 40.35, the floor at 7, 39.6 inside, an 18.65 shelf.
+    expect(problems({ label_style: "scoop" })).toEqual([]);
+    expect(problems({ label_style: "scoop", scoop_r: 10.95 })).toEqual([]);
+    expect(problems({ label_style: "scoop", scoop_r: 11 })[0]).toMatchObject({
+      field: "scoop_r",
+      message:
+        'The scoop would leave less than 10 mm of the floor open. Its radius can be 10.95 mm here. Make "Units deep" larger, or the radius or the label smaller.',
+    });
+    expect(
+      problems({ label_style: "scoop", grid_y: 3, height_u: 2, scoop_r: 5 })[0],
+    ).toMatchObject({
+      field: "scoop_r",
+      message:
+        'The scoop\'s curve is taller than the block under the shelf. It can be 4.35 mm here. Make "Units high" larger or the radius smaller.',
+    });
+    // The radius is not looked at for the other two.
+    expect(problems({ label_style: "slope", scoop_r: 90 })).toEqual([]);
+  });
+
+  it("drops straight from the shelf's edge and meets the floor one radius further in", () => {
+    const v = mustCheck({ label_style: "scoop", grid_y: 2, scoop_r: 12 });
+    const d = deriveValues(v);
+    const mesh = buildMesh(v);
+    expect(isClean(checkMesh(mesh))).toBe(true);
+    expect(findCrossings(mesh).count).toBe(0);
+    const edgeY = -d.out_d / 2 + v.wall + d.shelf_d;
+    const onMiddle: [number, number][] = [];
+    for (let i = 0; i < mesh.vertexCount; i++) {
+      onMiddle.push([mesh.positions[3 * i + 1], mesh.positions[3 * i + 2]]);
+    }
+    const has = (y: number, z: number) =>
+      onMiddle.some(
+        ([py, pz]) => Math.abs(py - y) < 1e-6 && Math.abs(pz - z) < 1e-6,
+      );
+    // The top of the curve is straight under the shelf's edge; its foot is on the floor.
+    expect(has(edgeY, d.shelf_z)).toBe(true);
+    expect(has(edgeY, 7 + 12)).toBe(true);
+    expect(has(edgeY + 12, 7)).toBe(true);
+    // Half way round the quarter circle.
+    const k = 12 * (1 - Math.SQRT1_2);
+    expect(has(edgeY + k, 7 + k)).toBe(true);
+    // A solid block: more plastic than the slope, which is more than the overhang.
+    const volume = (label_style: string) =>
+      measureMesh(buildMesh(mustCheck({ label_style, grid_y: 2, scoop_r: 12 })))
+        .volume;
+    expect(volume("scoop")).toBeGreaterThan(volume("slope"));
+    expect(volume("slope")).toBeGreaterThan(volume("overhang"));
+  });
+
+  it("with no radius is a plain block down to the floor", () => {
+    const mesh = buildMesh(mustCheck({ label_style: "scoop", scoop_r: 0 }));
+    expect(isClean(checkMesh(mesh))).toBe(true);
+  });
+});
+
+describe("the label's pocket", () => {
+  it("takes out the label's size plus the gap, to the pocket's depth, whatever is under the shelf", () => {
+    for (const label_style of STYLES) {
+      for (const lip of ["yes", "no"]) {
+        const flat = measureMesh(
+          buildMesh(mustCheck({ label_style, lip, label_pocket: "no" })),
+        ).volume;
+        const square = measureMesh(
+          buildMesh(mustCheck({ label_style, lip, pocket_r: 0 })),
+        ).volume;
+        expect(flat - square, `${label_style} ${lip}`).toBeCloseTo(
+          35.6 * 15.6 * 0.4,
+          6,
+        );
+        // Rounded corners leave a little more plastic.
+        const round = measureMesh(
+          buildMesh(mustCheck({ label_style, lip, pocket_r: 3 })),
+        ).volume;
+        expect(round).toBeGreaterThan(square);
+        expect(round - square).toBeLessThan((4 - Math.PI) * 9 * 0.4 + 0.2);
+      }
+    }
+  });
+
+  it("sits where the label does: clear of the lip, centred along the edge, on the chosen edge", () => {
+    const v = mustCheck({ grid_x: 3, grid_y: 2, label_edge: "right" });
+    const d = deriveValues(v);
+    expect(d.pocket_near).toBeCloseTo(1.65 + 1 - 0.3, 9);
+    expect(d.pocket_far).toBeCloseTo(1.65 + 1 + 15 + 0.3, 9);
+    const mesh = buildMesh(v);
+    const bedZ = d.shelf_z - 0.4;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = 0; i < mesh.vertexCount; i++) {
+      if (Math.abs(mesh.positions[3 * i + 2] - bedZ) < 1e-9) {
+        xs.push(mesh.positions[3 * i]);
+        ys.push(mesh.positions[3 * i + 1]);
+      }
+    }
+    const wall = d.out_w / 2 - v.wall;
+    expect(Math.max(...xs)).toBeCloseTo(wall - d.pocket_near, 9);
+    expect(Math.min(...xs)).toBeCloseTo(wall - d.pocket_far, 9);
+    expect(Math.min(...ys)).toBeCloseTo(-17.8, 9);
+    expect(Math.max(...ys)).toBeCloseTo(17.8, 9);
+  });
+
+  it("is refused with too little margin, too deep for the shelf, corners too round, or cutting the bin's corners", () => {
+    expect(problems({ label_margin: 0.6 })[0]).toMatchObject({
+      field: "label_margin",
+      message:
+        "With a pocket, the margin must be at least 0.7 mm: the gap round the label and 0.4 mm of shelf round the pocket.",
+    });
+    expect(problems({ label_margin: 0.6, label_pocket: "no" })).toEqual([]);
+    expect(problems({ pocket_depth: 0.9 })[0]).toMatchObject({
+      field: "pocket_depth",
+      message:
+        "The pocket would leave less than 0.4 mm of shelf under the label. Make the shelf thicker or the pocket shallower.",
+    });
+    // The scoop's block is solid, so the same pocket is fine there.
+    expect(problems({ pocket_depth: 0.9, label_style: "scoop" })).toEqual([]);
+    expect(problems({ pocket_r: 8 })[0]).toMatchObject({
+      field: "pocket_r",
+      message:
+        "The pocket's corners can be rounded by 7.8 mm at most, half its shorter side.",
+    });
+    // One unit, no lip, a thin wall: the pocket's corner reaches the bin's rounded corner.
+    const corner = { grid_x: 1, lip: "no", wall: 0.8, label_margin: 0.7 };
+    expect(problems(corner)[0]).toMatchObject({
+      field: "label_w",
+      rule: "pocket-corner",
+    });
+    expect(problems({ ...corner, label_pocket: "no" })).toEqual([]);
+    // The default label in a one-unit bin keeps its pocket.
+    expect(problems({ grid_x: 1 })).toEqual([]);
+    expect(problems({ grid_x: 1, lip: "no" })).toEqual([]);
   });
 });

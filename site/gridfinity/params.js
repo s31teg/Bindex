@@ -134,11 +134,24 @@ export const PARAMETERS = [
     label: "Under the label",
     default: "slope",
     meaning:
-      "A slope runs from the shelf's edge down to the wall and prints with no supports; an overhang is a thin shelf with the bin open under it, which needs supports or a bridge",
+      "A slope runs from the shelf's edge down to the wall and prints with no supports; an overhang is a thin shelf with the bin open under it, which needs supports or a bridge; a scoop is a solid block that drops straight from the shelf's edge and curves forward into the floor, so parts slide up it",
     options: [
       { value: "slope", label: "Slope down to the wall" },
       { value: "overhang", label: "Overhang" },
+      { value: "scoop", label: "Scoop" },
     ],
+  },
+  {
+    kind: "number",
+    name: "scoop_r",
+    label: "Scoop radius",
+    default: 8,
+    unit: "mm",
+    meaning:
+      "Radius of the scoop's curve into the floor; used by the scoop only",
+    min: 0,
+    max: 100,
+    step: 0.5,
   },
   {
     kind: "number",
@@ -179,12 +192,60 @@ export const PARAMETERS = [
     label: "Shelf thickness",
     default: 1.2,
     unit: "mm",
-    meaning: "Thickness of the shelf at its free edge",
+    meaning:
+      "Thickness of the shelf at its free edge; the scoop is solid and does not use it",
     min: 0.6,
     max: 5,
     step: 0.1,
   },
+  {
+    kind: "choice",
+    name: "label_pocket",
+    label: "Label pocket",
+    default: "yes",
+    meaning: "A shallow pocket in the shelf that the label sits in",
+    options: [
+      { value: "yes", label: "With a pocket" },
+      { value: "no", label: "Flat shelf" },
+    ],
+  },
+  {
+    kind: "number",
+    name: "pocket_clear",
+    label: "Gap round the label",
+    default: 0.3,
+    unit: "mm",
+    meaning: "How much larger than the label the pocket is, on each side",
+    min: 0,
+    max: 2,
+    step: 0.05,
+  },
+  {
+    kind: "number",
+    name: "pocket_depth",
+    label: "Pocket depth",
+    default: 0.4,
+    unit: "mm",
+    meaning: "How far the pocket is sunk into the shelf",
+    min: 0.2,
+    max: 2,
+    step: 0.1,
+  },
+  {
+    kind: "number",
+    name: "pocket_r",
+    label: "Pocket corner radius",
+    default: 1,
+    unit: "mm",
+    meaning: "Rounding of the pocket's corners; zero means square",
+    min: 0,
+    max: 10,
+    step: 0.5,
+  },
 ];
+
+/** The least shelf left round a pocket, and under it. */
+export const MIN_LAND = 0.4;
 
 /** @type {Record<string, ParameterDef>} */
 const BY_NAME = Object.fromEntries(PARAMETERS.map((p) => [p.name, p]));
@@ -205,11 +266,16 @@ export const DERIVED = [
  * @property {"yes" | "no"} lip
  * @property {number} wall
  * @property {"front" | "back" | "left" | "right"} label_edge
- * @property {"slope" | "overhang"} label_style
+ * @property {"slope" | "overhang" | "scoop"} label_style
+ * @property {number} scoop_r
  * @property {number} label_w
  * @property {number} label_d
  * @property {number} label_margin
  * @property {number} shelf_thick
+ * @property {"yes" | "no"} label_pocket
+ * @property {number} pocket_clear
+ * @property {number} pocket_depth
+ * @property {number} pocket_r
  *
  * @typedef {{ field: string; rule: string; message: string }} Problem
  * @typedef {{ ok: true; values: BinValues } | { ok: false; problems: Problem[] }} CheckResult
@@ -226,6 +292,15 @@ export function defaultValues() {
  */
 export function fmt(n) {
   return String(Math.round(n * 100) / 100);
+}
+
+/**
+ * The largest two-decimal number not above n, for a stated limit (never
+ * below zero).
+ * @param {number} n
+ */
+function down(n) {
+  return fmt(Math.max(0, Math.floor(n * 100 + 1e-6) / 100));
 }
 
 /**
@@ -254,6 +329,12 @@ export function deriveValues(v) {
     shelf_d: under_lip + v.label_d + 2 * v.label_margin,
     /** The top of the shelf: under the lip when there is one, else the rim. */
     shelf_z: body_h - under_lip,
+    /** The inside corners' radius. */
+    r_in: Math.max(OUTER_RADIUS - v.wall, 0.5),
+    /** The pocket: from the wall's inside face to its near and far sides, and its length along the edge. */
+    pocket_near: under_lip + v.label_margin - v.pocket_clear,
+    pocket_far: under_lip + v.label_margin + v.label_d + v.pocket_clear,
+    pocket_w: v.label_w + 2 * v.pocket_clear,
   };
 }
 
@@ -270,7 +351,7 @@ export function millimetresText(v) {
 
 /** The name of a file, without its extension. @param {BinValues} v */
 export function fileStem(v) {
-  return `bindex-gridfinity-bin-${v.grid_x}x${v.grid_y}x${v.height_u}-label-${v.label_edge}-${v.label_style}`;
+  return `bindex-gridfinity-bin-${v.grid_x}x${v.grid_y}x${v.height_u}-label-${v.label_edge}-${v.label_style}${v.label_pocket === "yes" ? "-pocket" : ""}`;
 }
 
 /** @param {unknown} raw */
@@ -354,7 +435,7 @@ export function checkValues(input = {}) {
     problems.push({
       field: "label_w",
       rule: "label-fits-edge",
-      message: `The label is ${fmt(v.label_w)} mm wide, but the ${edgeName} edge has room for ${fmt(Math.max(0, Math.floor(widest * 100) / 100))} mm. Make "${edgeUnits}" larger, or the label or its margin smaller.`,
+      message: `The label is ${fmt(v.label_w)} mm wide, but the ${edgeName} edge has room for ${down(widest)} mm. Make "${edgeUnits}" larger, or the label or its margin smaller.`,
     });
   }
   const deepest = d.reach_in - MIN_OPENING - d.under_lip - 2 * v.label_margin;
@@ -362,11 +443,27 @@ export function checkValues(input = {}) {
     problems.push({
       field: "label_d",
       rule: "opening",
-      message: `The shelf would leave less than ${MIN_OPENING} mm of the bin open. The label can be ${fmt(Math.max(0, Math.floor(deepest * 100) / 100))} mm deep here. Make "${reachUnits}" larger, or the label or its margin smaller.`,
+      message: `The shelf would leave less than ${MIN_OPENING} mm of the bin open. The label can be ${down(deepest)} mm deep here. Make "${reachUnits}" larger, or the label or its margin smaller.`,
     });
   }
   const under = d.shelf_z - v.shelf_thick - FLOOR_Z;
-  if (v.label_style === "overhang" && under < MIN_UNDER_SHELF - 1e-9) {
+  if (v.label_style === "scoop") {
+    const drop = d.shelf_z - FLOOR_Z;
+    const room = d.reach_in - d.shelf_d - MIN_OPENING;
+    if (v.scoop_r > drop - 1 + 1e-9) {
+      problems.push({
+        field: "scoop_r",
+        rule: "scoop-height",
+        message: `The scoop's curve is taller than the block under the shelf. It can be ${down(drop - 1)} mm here. Make "Units high" larger or the radius smaller.`,
+      });
+    } else if (problems.length === 0 && v.scoop_r > room + 1e-9) {
+      problems.push({
+        field: "scoop_r",
+        rule: "scoop-opening",
+        message: `The scoop would leave less than ${MIN_OPENING} mm of the floor open. Its radius can be ${down(room)} mm here. Make "${reachUnits}" larger, or the radius or the label smaller.`,
+      });
+    }
+  } else if (v.label_style === "overhang" && under < MIN_UNDER_SHELF - 1e-9) {
     problems.push({
       field: "height_u",
       rule: "room-under-shelf",
@@ -378,6 +475,49 @@ export function checkValues(input = {}) {
       rule: "shelf-above-floor",
       message: `The shelf would reach the bin's floor. Make "Units high" larger or the shelf thinner.`,
     });
+  }
+
+  if (v.label_pocket === "yes") {
+    if (v.label_margin < v.pocket_clear + MIN_LAND - 1e-9) {
+      problems.push({
+        field: "label_margin",
+        rule: "pocket-land",
+        message: `With a pocket, the margin must be at least ${fmt(v.pocket_clear + MIN_LAND)} mm: the gap round the label and ${MIN_LAND} mm of shelf round the pocket.`,
+      });
+    }
+    const most = Math.min(d.pocket_w, d.pocket_far - d.pocket_near) / 2;
+    if (v.pocket_r > most + 1e-9) {
+      problems.push({
+        field: "pocket_r",
+        rule: "pocket-radius",
+        message: `The pocket's corners can be rounded by ${down(most)} mm at most, half its shorter side.`,
+      });
+    }
+    if (
+      v.label_style !== "scoop" &&
+      v.pocket_depth > v.shelf_thick - MIN_LAND + 1e-9
+    ) {
+      problems.push({
+        field: "pocket_depth",
+        rule: "pocket-floor",
+        message: `The pocket would leave less than ${MIN_LAND} mm of shelf under the label. Make the shelf thicker or the pocket shallower.`,
+      });
+    }
+    // The pocket's corners by the wall must clear the bin's rounded corners.
+    const side = (d.edge_in - d.pocket_w) / 2;
+    if (
+      problems.length === 0 &&
+      side < d.r_in &&
+      d.pocket_near < d.r_in &&
+      Math.hypot(d.r_in - side, d.r_in - d.pocket_near) >
+        d.r_in - MIN_LAND + 1e-9
+    ) {
+      problems.push({
+        field: "label_w",
+        rule: "pocket-corner",
+        message: `The pocket's corners would cut into the bin's rounded corners. Make "${edgeUnits}" or the margin larger, the label narrower, or choose the flat shelf.`,
+      });
+    }
   }
 
   if (problems.length > 0) return { ok: false, problems };

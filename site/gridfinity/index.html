@@ -6,7 +6,7 @@
     <title>Gridfinity bin with a shelf for a label</title>
     <meta
       name="description"
-      content="Choose the grid size of a Gridfinity bin and the edge its label goes on, see it in 3D, and download it as STL or 3MF. It runs in your browser."
+      content="Choose the grid size of a Gridfinity bin, the edge its label goes on, a slope, overhang or scoop under it and a pocket for the label, see it in 3D, and download it as STL or 3MF. It runs in your browser."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
@@ -37,11 +37,12 @@
         <h1>Gridfinity bin with a shelf for a label</h1>
         <p>
           A Gridfinity bin of the grid size you choose, with a flat shelf along
-          one edge for a stuck-on label. Under the shelf there is either a
-          slope down to the wall, which prints with no supports, or nothing:
-          an overhang that leaves the bin open under the label. Choose the
-          size, the edge and your label, check the preview, and download a file
-          for your slicer.
+          one edge for a stuck-on label, which can sit in a shallow pocket.
+          Under the shelf there is a slope down to the wall, an overhang that
+          leaves the bin open under the label, or a scoop: a block that drops
+          straight down and curves forward into the floor, so small parts can
+          be slid up the curve with a finger. Choose the size, the edge and
+          your label, check the preview, and download a file for your slicer.
         </p>
         <p class="quiet">
           Everything happens in your browser. Nothing is uploaded, nothing is
@@ -148,6 +149,10 @@
             the overhang; your slicer's infill decides how much.
           </li>
           <li>
+            The scoop needs no supports either. Its block is solid and takes
+            floor from the bin: the shelf's depth and the curve's radius.
+          </li>
+          <li>
             With the overhang, the shelf is a flat plate with the bin open under
             it. Turn on supports under it, or let your printer bridge it when
             the label's edge is a short one.
@@ -169,15 +174,17 @@
         <p><strong>Checked.</strong></p>
         <ul>
           <li>
-            Hundreds of combinations of grid size, height, edge, shelf and lip
-            were each made into one closed solid with every face pointing
+            More than a thousand combinations of grid size, height, edge, what
+            is under the label, pocket and lip were each made into one closed
+            solid with every face pointing
             outward, the right outside size, and no face passing through
             another.
           </li>
           <li>
-            A label too wide for its edge, a shelf that would close the bin, and
-            an overhang with no room under it are refused, with a sentence that
-            says which value to change.
+            A label too wide for its edge, a shelf or a scoop that would close
+            the bin, an overhang with no room under it, and a pocket that would
+            cut through the shelf or into the bin's corners are refused, with a
+            sentence that says which value to change.
           </li>
         </ul>
         <p><strong>Not checked.</strong></p>
@@ -190,7 +197,7 @@
             baseplate and under another bin.
           </li>
           <li>
-            The bin has no magnet or screw holes, no dividers and no scoop.
+            The bin has no magnet or screw holes and no dividers.
           </li>
         </ul>
         <p class="small quiet">

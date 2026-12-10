@@ -869,7 +869,7 @@ for (const profile of PROFILES) {
 
       const slope = await download(page, "#download-stl");
       expect(slope.name).toBe(
-        "bindex-gridfinity-bin-2x1x6-label-front-slope.stl",
+        "bindex-gridfinity-bin-2x1x6-label-front-slope-pocket.stl",
       );
       const slopeTriangles = slope.bytes.readUInt32LE(80);
       expect(slope.bytes.length).toBe(84 + 50 * slopeTriangles);
@@ -879,7 +879,7 @@ for (const profile of PROFILES) {
       await expect(page).toHaveURL(/\?label_edge=back&label_style=overhang$/);
       const overhang = await download(page, "#download-stl");
       expect(overhang.name).toBe(
-        "bindex-gridfinity-bin-2x1x6-label-back-overhang.stl",
+        "bindex-gridfinity-bin-2x1x6-label-back-overhang-pocket.stl",
       );
       expect(overhang.bytes.length).toBe(
         84 + 50 * overhang.bytes.readUInt32LE(80),
@@ -889,7 +889,7 @@ for (const profile of PROFILES) {
 
       const threeMf = await download(page, "#download-3mf");
       expect(threeMf.name).toBe(
-        "bindex-gridfinity-bin-2x1x6-label-back-overhang.3mf",
+        "bindex-gridfinity-bin-2x1x6-label-back-overhang-pocket.3mf",
       );
       const entries = readZip(threeMf.bytes);
       for (const entry of entries) {
@@ -900,6 +900,34 @@ for (const profile of PROFILES) {
           .find((entry) => entry.name === "3D/3dmodel.model")
           ?.data.toString("utf8"),
       ).toContain("Gridfinity bin 2 x 1 x 6 units");
+
+      // The scoop and the flat shelf are choices too, each a different shape.
+      await page.locator("#f-label_style").selectOption("scoop");
+      const scoop = await download(page, "#download-stl");
+      expect(scoop.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-back-scoop-pocket.stl",
+      );
+      await page.locator("#f-label_pocket").selectOption("no");
+      await expect(page).toHaveURL(
+        /\?label_edge=back&label_style=scoop&label_pocket=no$/,
+      );
+      const flat = await download(page, "#download-stl");
+      expect(flat.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-back-scoop.stl",
+      );
+      expect(flat.bytes.readUInt32LE(80)).toBeLessThan(
+        scoop.bytes.readUInt32LE(80),
+      );
+      // A scoop too large for the bin says how large it can be.
+      await setValue(page, "scoop_r", "30");
+      await expect(page.locator("#error-scoop_r")).toContainText(
+        "Its radius can be 10.95 mm here.",
+      );
+      await expect(page.locator("#download-stl")).toBeDisabled();
+      await setValue(page, "scoop_r", "8");
+      await expect(page.locator("#download-stl")).toBeEnabled();
+      await page.locator("#f-label_pocket").selectOption("yes");
+      await page.locator("#f-label_style").selectOption("overhang");
 
       // The link reproduces the choices.
       const reopened = await context.newPage();
@@ -977,7 +1005,7 @@ for (const profile of PROFILES) {
           (input) => getComputedStyle(input).fontSize,
         ),
       );
-      expect(sizes).toHaveLength(11);
+      expect(sizes).toHaveLength(16);
       expect(new Set(sizes)).toEqual(new Set(["16px"]));
       await context.close();
     });
@@ -988,6 +1016,7 @@ for (const path of [
   "",
   "?grid_x=8&grid_y=8&height_u=20&label_w=300&label_edge=left",
   "?grid_x=1&label_w=60&label_style=overhang&height_u=2",
+  "?label_style=scoop&scoop_r=90&pocket_r=9&pocket_depth=2&label_margin=0",
 ]) {
   test(`the Gridfinity page does not overflow sideways at 320 px: ${path || "the defaults"}`, async ({
     browser,

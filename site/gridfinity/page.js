@@ -31,15 +31,18 @@ const GROUPS = [
   },
   {
     title: "The label",
-    note: "The edge the label goes on, what is under it, and the label's size.",
-    names: [
-      "label_edge",
-      "label_style",
-      "label_w",
-      "label_d",
-      "label_margin",
-      "shelf_thick",
-    ],
+    note: "The edge the label goes on and the label's size.",
+    names: ["label_edge", "label_w", "label_d", "label_margin"],
+  },
+  {
+    title: "Under the label",
+    note: "A slope, an overhang or a scoop. The radius is the scoop's; the thickness is the slope's and the overhang's.",
+    names: ["label_style", "scoop_r", "shelf_thick"],
+  },
+  {
+    title: "The pocket",
+    note: "A shallow pocket in the shelf for the label to sit in, or a flat shelf.",
+    names: ["label_pocket", "pocket_clear", "pocket_depth", "pocket_r"],
   },
 ];
 
@@ -251,11 +254,15 @@ function clearDerived() {
 
 /** The words for where the label is and what is under it. @param {import("./params.js").BinValues} v */
 function shelfWords(v) {
-  return `a flat shelf for the label along the ${v.label_edge} edge, with ${
-    v.label_style === "slope"
-      ? "a slope from the shelf's edge down to the wall"
-      : "the bin open under it"
-  }`;
+  const under = {
+    slope: "a slope from the shelf's edge down to the wall",
+    overhang: "the bin open under it",
+    scoop:
+      "a solid block that drops straight from the shelf's edge and curves forward into the floor",
+  }[v.label_style];
+  return `a flat shelf for the label along the ${v.label_edge} edge${
+    v.label_pocket === "yes" ? ", with a shallow pocket for the label" : ""
+  }, and under it ${under}`;
 }
 
 /**

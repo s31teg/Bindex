@@ -8,7 +8,8 @@
  * Going round the bin's section: up the outside wall, over the stacking lip,
  * down the inside past the label shelf to the floor. Under the body, each
  * grid unit has a foot, and the flat underside between the feet is filled
- * unit by unit.
+ * unit by unit. The shelf's top is the one face that is not a band when it
+ * has a pocket: it is a flat outline with a hole, cut into triangles.
  */
 import {
   BASE_HEIGHT,
@@ -23,6 +24,8 @@ import {
 
 /** Straight pieces in a quarter-circle corner. */
 const ARC_STEPS = 8;
+/** Straight pieces in the scoop's curve. */
+const SCOOP_STEPS = 16;
 /** Points closer than this are one vertex. */
 const WELD = 1e-6;
 /** A triangle with less area than this (mm², doubled) is left out. */
@@ -199,6 +202,122 @@ function band(m, a, b) {
   }
 }
 
+/** @param {P3} a @param {P3} b @param {P3} c */
+function turn(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+/** Whether two points are one vertex. @param {P3} a @param {P3} b */
+function same(a, b) {
+  return Math.abs(a[0] - b[0]) < WELD && Math.abs(a[1] - b[1]) < WELD;
+}
+
+/** Whether the segments a-b and c-d touch or cross (seen from above). @param {P3} a @param {P3} b @param {P3} c @param {P3} d */
+function touches(a, b, c, d) {
+  const d1 = turn(a, b, c);
+  const d2 = turn(a, b, d);
+  const d3 = turn(c, d, a);
+  const d4 = turn(c, d, b);
+  const e = 1e-9;
+  if (
+    ((d1 > e && d2 < -e) || (d1 < -e && d2 > e)) &&
+    ((d3 > e && d4 < -e) || (d3 < -e && d4 > e))
+  )
+    return true;
+  const on = (
+    /** @type {P3} */ p,
+    /** @type {P3} */ q,
+    /** @type {P3} */ r,
+    /** @type {number} */ t,
+  ) =>
+    Math.abs(t) <= e &&
+    Math.min(p[0], q[0]) - e <= r[0] &&
+    r[0] <= Math.max(p[0], q[0]) + e &&
+    Math.min(p[1], q[1]) - e <= r[1] &&
+    r[1] <= Math.max(p[1], q[1]) + e;
+  return (
+    on(a, b, c, d1) || on(a, b, d, d2) || on(c, d, a, d3) || on(c, d, b, d4)
+  );
+}
+
+/**
+ * A level face, facing up, as triangles: an outline that runs anticlockwise
+ * seen from above, with one hole in it (also given anticlockwise). Every
+ * point of both becomes a corner of a triangle, so the faces next to this one
+ * meet it vertex for vertex.
+ * @param {ReturnType<typeof makeBuilder>} m @param {P3[]} outline @param {P3[]} hole
+ */
+function faceWithHole(m, outline, hole) {
+  const clean = (/** @type {P3[]} */ ring) =>
+    ring.filter((p, i) => !same(p, ring[(i + ring.length - 1) % ring.length]));
+  const outer = clean(outline);
+  const inner = clean(hole).reverse();
+  // Join the hole to the outline by the shortest cut that touches nothing.
+  /** @type {{ o: number; h: number; d: number }[]} */
+  const cuts = [];
+  for (let o = 0; o < outer.length; o++) {
+    for (let h = 0; h < inner.length; h++) {
+      cuts.push({
+        o,
+        h,
+        d: Math.hypot(outer[o][0] - inner[h][0], outer[o][1] - inner[h][1]),
+      });
+    }
+  }
+  cuts.sort((p, q) => p.d - q.d);
+  const clear = (/** @type {P3} */ a, /** @type {P3} */ b) => {
+    for (const ring of [outer, inner]) {
+      for (let i = 0; i < ring.length; i++) {
+        const c = ring[i];
+        const d = ring[(i + 1) % ring.length];
+        if (same(c, a) || same(d, a) || same(c, b) || same(d, b)) continue;
+        if (touches(a, b, c, d)) return false;
+      }
+    }
+    return true;
+  };
+  const cut = cuts.find(({ o, h }) => clear(outer[o], inner[h]));
+  if (!cut)
+    throw new Error("The pocket cannot be joined to the shelf's outline.");
+  /** @type {P3[]} */
+  const ring = [
+    ...outer.slice(0, cut.o + 1),
+    ...inner.slice(cut.h),
+    ...inner.slice(0, cut.h + 1),
+    ...outer.slice(cut.o),
+  ];
+  // Cut ears off until a triangle is left.
+  while (ring.length > 3) {
+    let found = false;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[(i + ring.length - 1) % ring.length];
+      const b = ring[i];
+      const c = ring[(i + 1) % ring.length];
+      if (turn(a, b, c) <= FLAT) continue;
+      let blocked = false;
+      for (const p of ring) {
+        if (same(p, a) || same(p, b) || same(p, c)) continue;
+        if (
+          turn(a, b, p) >= -1e-9 &&
+          turn(b, c, p) >= -1e-9 &&
+          turn(c, a, p) >= -1e-9
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      m.tri(a, b, c);
+      ring.splice(i, 1);
+      found = true;
+      break;
+    }
+    if (!found)
+      throw new Error("The shelf's top cannot be cut into triangles.");
+  }
+  m.tri(ring[0], ring[1], ring[2]);
+}
+
 /**
  * The bin for a set of checked values.
  * @param {BinValues} values
@@ -354,13 +473,106 @@ export function buildMesh(values) {
   const shelf = d.shelf_d;
   const shelfZ = d.shelf_z;
   const underZ = shelfZ - v.shelf_thick;
-  // With a lip, the inside wall starts where the lip's underside ends, which
-  // is the shelf's height; without one the shelf is level with the rim.
-  if (lip) section.push(inside(shelfZ, 0, shelf));
-  section.push(inside(shelfZ, shelf), inside(underZ, shelf));
-  if (v.label_style === "overhang") {
-    section.push(inside(underZ, 0, shelf), inside(FLOOR_Z, 0));
+  // The inside wall's top is at the shelf's height: where the lip's
+  // underside ends, or the rim when there is no lip.
+  const wallTop = inside(shelfZ, 0, shelf);
+  const shelfEdge = inside(shelfZ, shelf);
+  section.push(wallTop);
+  for (let i = 0; i + 1 < section.length; i++)
+    band(m, section[i], section[i + 1]);
+
+  // --- The shelf's top, flat or with the label's pocket.
+  if (v.label_pocket === "yes") {
+    // The label's side of the two loops, as one outline: along the wall, and
+    // back along the shelf's free edge.
+    const side = ["front", "right", "back", "left"].indexOf(v.label_edge);
+    const before = (side + 3) % 4;
+    const after = (side + 1) % 4;
+    const outlineOf = [
+      ...wallTop.sides[before],
+      ...wallTop.arcs[side],
+      ...wallTop.sides[side],
+      ...wallTop.arcs[after],
+      ...wallTop.sides[after],
+      ...[
+        ...shelfEdge.arcs[side],
+        ...shelfEdge.sides[side],
+        ...shelfEdge.arcs[after],
+      ]
+        .reverse()
+        .slice(1, -1),
+    ];
+    // The pocket, in the bin's own axes.
+    const reach = d.pocket_w / 2;
+    const across = v.label_edge === "front" || v.label_edge === "back";
+    const sign = v.label_edge === "front" || v.label_edge === "left" ? 1 : -1;
+    const wallAt = across ? sign * -(hd - t) : sign * -(hw - t);
+    const near = wallAt + sign * d.pocket_near;
+    const far = wallAt + sign * d.pocket_far;
+    const lo = Math.min(near, far);
+    const hi = Math.max(near, far);
+    const rect = across
+      ? { x0: -reach, x1: reach, y0: lo, y1: hi }
+      : { x0: lo, x1: hi, y0: -reach, y1: reach };
+    const rim = makeLoop(
+      shelfZ,
+      rect.x0,
+      rect.x1,
+      rect.y0,
+      rect.y1,
+      v.pocket_r,
+    );
+    const bed = makeLoop(
+      shelfZ - v.pocket_depth,
+      rect.x0,
+      rect.x1,
+      rect.y0,
+      rect.y1,
+      v.pocket_r,
+    );
+    faceWithHole(m, outlineOf, flatten(rim));
+    band(m, rim, bed);
+    const points = flatten(bed);
+    /** @type {P3} */
+    const centre = [
+      (rect.x0 + rect.x1) / 2,
+      (rect.y0 + rect.y1) / 2,
+      shelfZ - v.pocket_depth,
+    ];
+    for (let i = 0; i < points.length; i++) {
+      m.tri(points[i], points[(i + 1) % points.length], centre);
+    }
   } else {
+    band(m, wallTop, shelfEdge);
+  }
+
+  // --- Under the shelf, down to the floor.
+  section.length = 0;
+  section.push(shelfEdge);
+  if (v.label_style === "scoop") {
+    // Straight down from the shelf's edge, then a quarter circle into the floor.
+    const r = v.scoop_r;
+    if (r > WELD) {
+      section.push(inside(FLOOR_Z + r, shelf));
+      for (let i = 1; i < SCOOP_STEPS; i++) {
+        const a = (i / SCOOP_STEPS) * (Math.PI / 2);
+        section.push(
+          inside(
+            FLOOR_Z + r * (1 - Math.sin(a)),
+            shelf + r * (1 - Math.cos(a)),
+          ),
+        );
+      }
+    }
+    section.push(inside(FLOOR_Z, shelf + r));
+  } else if (v.label_style === "overhang") {
+    section.push(
+      inside(underZ, shelf),
+      inside(underZ, 0, shelf),
+      inside(FLOOR_Z, 0),
+    );
+  } else {
+    section.push(inside(underZ, shelf));
     // A 45 degree slope from the shelf's edge to the wall. In a low bin it
     // meets the floor first, and the floor is then that much shorter.
     const wallZ = underZ - shelf;
