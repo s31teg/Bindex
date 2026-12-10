@@ -1,0 +1,23 @@
+/* What the Gridfinity page adds to insert.css: a field that is a choice. */
+.control select {
+  width: 100%;
+  height: 48px;
+  padding: 0 12px;
+  border: 1px solid var(--wall);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.control select[aria-invalid="true"] {
+  padding: 0 11px;
+  border: 2px solid var(--danger);
+}
+
+.control select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

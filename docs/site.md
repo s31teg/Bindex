@@ -1,6 +1,6 @@
 # The insert generator site
 
-`site/` is a small static site, published with GitHub Pages. It is separate from the Bindex app: nothing under `src/` imports it, the Docker image does not carry it (the image's build reads the folder, because the build type-checks the tests of its modules, but the runtime stage copies nothing from it), and the app never serves it. Its one job is the **scoop insert generator**: a page where anyone types the inside size of an organiser-box bin and of a label, sees the insert in 3D, and downloads it as STL or 3MF.
+`site/` is a small static site, published with GitHub Pages. It is separate from the Bindex app: nothing under `src/` imports it, the Docker image does not carry it (the image's build reads the folder, because the build type-checks the tests of its modules, but the runtime stage copies nothing from it), and the app never serves it. It holds two generators. The first is the **scoop insert generator**: a page where anyone types the inside size of an organiser-box bin and of a label, sees the insert in 3D, and downloads it as STL or 3MF.
 
 Everything happens in the visitor's browser. There is no server, no account, no tracking and no request to any other site: no CDN, no font, no analytics. A test searches the site's files for addresses to prove it (see below).
 
@@ -27,6 +27,26 @@ site/
 ```
 
 Plain JavaScript modules with JSDoc types and `// @ts-check`. No build step, no package, no dependency. Every address is relative, because a project site is served under `/<repository>/`: nothing starts with `/`.
+
+## The Gridfinity bin generator
+
+`site/gridfinity/` is a second page: a Gridfinity bin of a chosen grid size with a flat shelf for a stuck-on label along one edge. It shares the insert page's stylesheet, viewer and file writers (`../insert/insert.css`, `viewer.js`, `stl.js`, `threemf.js`) and has its own:
+
+```
+site/gridfinity/
+  index.html        the page
+  gridfinity.css    the one thing insert.css lacks: a field that is a choice
+  page.js           the form (numbers and choices), the checks, the preview, the downloads
+  params.js         the eleven values, checkValues(), the address and the file names
+  geometry.js       the mesh: bands between rounded-rectangle loops, plus the feet
+```
+
+- **The values.** Units wide, deep and high (42 mm units, 7 mm height units), stacking lip or none, wall thickness, the label's edge (front, back, left, right), what is under the label (a 45 degree slope from the shelf's edge down to the wall, or an overhang with the bin open under it), the label's width and depth, its margin and the shelf's thickness. The defaults are a 2 x 1 x 6 bin for a 35 x 15 mm label.
+- **The shelf.** It runs the whole inside length of its edge. Under a stacking lip it sits where the lip's underside ends (1.65 mm below the rim with the default wall) and is deeper by the part the lip covers, so the label is clear of the lip and of the feet of a bin stacked on top. In a low bin the slope meets the floor before it meets the wall; the floor is then shorter.
+- **What is refused.** A label wider than its edge, a shelf that would leave less than 10 mm of the bin open, an overhang with less than 5 mm under it, and a shelf that would reach the floor, each with a sentence that names the value to change.
+- **The mesh.** Axes: X side to side and Y front to back, both centred; Z up from the surface the bin stands on. The bin's section is a list of loops (rounded rectangles at a height), and each surface is the band between two neighbours, so surfaces share vertices. A straight side may carry extra points in one loop and not the next; the band stitches the two rows in step. The lowest outside loop carries the points where the feet meet the bin's outline, and the underside between the feet is filled unit by unit. `test/gridfinity.test.ts` makes more than 250 bins and checks each is one closed solid with no repeated point, no flat triangle and the stated size, and searches the smaller ones for faces that cross.
+- **Not there.** Magnet or screw holes, dividers, a scoop. Nobody has printed one yet; the page says so.
+- Files are named from the bin: `bindex-gridfinity-bin-2x1x6-label-front-slope.stl`.
 
 ## How the page behaves
 

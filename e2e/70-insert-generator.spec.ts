@@ -806,3 +806,235 @@ test("the site asks for nothing outside its own folder", async ({
   }
   await context.close();
 });
+
+/**
+ * The second page of the site: the Gridfinity bin with a label shelf. It
+ * shares the insert page's stylesheet, viewer and file writers, so these
+ * tests cover what is its own: the choices, its checks, its files.
+ */
+const GRIDFINITY = "../gridfinity/";
+
+for (const profile of PROFILES) {
+  test.describe(`Gridfinity bin generator at a ${profile.name} size`, () => {
+    test("loads with no error, asks nothing of another origin, and draws the bin", async ({
+      browser,
+    }) => {
+      const { page, context, watched } = await open(
+        browser,
+        profile.options,
+        GRIDFINITY,
+      );
+      await expect(page.locator("h1")).toHaveText(
+        "Gridfinity bin with a shelf for a label",
+      );
+      const first = await settled(page);
+      expect(first.drawn).toBeGreaterThan(2000);
+      expect(first.colours).toBeGreaterThan(8);
+      await expect(page.locator("#status")).toHaveText(
+        "The values fit together.",
+      );
+      await expect(page.locator("#caption")).toHaveText(
+        "Bin 2 x 1 x 6 units, 83.5 x 41.5 x 46.4 mm (width x depth x height)",
+      );
+      await expect(page.locator('[data-derived="shelf_d"]')).toHaveText(
+        "18.65",
+      );
+
+      // The grid size changes the picture and the sizes.
+      await setValue(page, "grid_y", "2");
+      await expect(page.locator('[data-derived="out_d"]')).toHaveText("83.5");
+      const second = await settled(page);
+      expect(second.hash).not.toBe(first.hash);
+
+      expect(watched.problems).toEqual([]);
+      for (const url of watched.requests) {
+        const parsed = new URL(url);
+        expect(parsed.origin).toBe(origin);
+        expect(parsed.pathname.startsWith(BASE_PATH), url).toBe(true);
+      }
+      await context.close();
+    });
+
+    test("the label's edge and what is under it are choices, kept in the address and in the file's name", async ({
+      browser,
+    }) => {
+      const { page, context } = await open(
+        browser,
+        profile.options,
+        GRIDFINITY,
+      );
+      await settled(page);
+      await expect(page.locator("#f-label_edge")).toHaveValue("front");
+      await expect(page.locator("#f-label_style")).toHaveValue("slope");
+
+      const slope = await download(page, "#download-stl");
+      expect(slope.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-front-slope.stl",
+      );
+      const slopeTriangles = slope.bytes.readUInt32LE(80);
+      expect(slope.bytes.length).toBe(84 + 50 * slopeTriangles);
+
+      await page.locator("#f-label_edge").selectOption("back");
+      await page.locator("#f-label_style").selectOption("overhang");
+      await expect(page).toHaveURL(/\?label_edge=back&label_style=overhang$/);
+      const overhang = await download(page, "#download-stl");
+      expect(overhang.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-back-overhang.stl",
+      );
+      expect(overhang.bytes.length).toBe(
+        84 + 50 * overhang.bytes.readUInt32LE(80),
+      );
+      expect(overhang.bytes.readUInt32LE(80)).not.toBe(slopeTriangles);
+      await expect(page.locator("#download-done")).toContainText(overhang.name);
+
+      const threeMf = await download(page, "#download-3mf");
+      expect(threeMf.name).toBe(
+        "bindex-gridfinity-bin-2x1x6-label-back-overhang.3mf",
+      );
+      const entries = readZip(threeMf.bytes);
+      for (const entry of entries) {
+        expect(entry.crc, entry.name).toBe(crc32(entry.data));
+      }
+      expect(
+        entries
+          .find((entry) => entry.name === "3D/3dmodel.model")
+          ?.data.toString("utf8"),
+      ).toContain("Gridfinity bin 2 x 1 x 6 units");
+
+      // The link reproduces the choices.
+      const reopened = await context.newPage();
+      await reopened.goto(page.url());
+      await expect(reopened.locator("#f-label_edge")).toHaveValue("back");
+      await expect(reopened.locator("#f-label_style")).toHaveValue("overhang");
+      await context.close();
+    });
+
+    test("a label too wide for its edge is refused with its sentence, and a wider bin clears it", async ({
+      browser,
+    }) => {
+      const { page, context } = await open(
+        browser,
+        profile.options,
+        `${GRIDFINITY}?grid_x=1&label_w=60`,
+      );
+      const sentence =
+        'The label is 60 mm wide, but the front edge has room for 35.6 mm. Make "Units wide" larger, or the label or its margin smaller.';
+      await expect(page.locator("#error-label_w")).toHaveText(sentence);
+      await expect(page.locator("#status")).toContainText(sentence);
+      await expect(page.locator("#f-label_w")).toHaveAttribute(
+        "aria-invalid",
+        "true",
+      );
+      await expect(page.locator("#download-stl")).toBeDisabled();
+      await expect(page.locator("#download-3mf")).toBeDisabled();
+
+      await setValue(page, "grid_x", "2");
+      await expect(page.locator("#status")).toHaveText(
+        "The values fit together.",
+      );
+      await expect(page.locator("#download-stl")).toBeEnabled();
+
+      // An overhang in a bin too low for it names the way out.
+      await setValue(page, "height_u", "2");
+      await page.locator("#f-label_style").selectOption("overhang");
+      await expect(page.locator("#error-height_u")).toContainText(
+        "or choose the slope",
+      );
+      await page.locator("#f-label_style").selectOption("slope");
+      await expect(page.locator("#status")).toHaveText(
+        "The values fit together.",
+      );
+      await context.close();
+    });
+
+    test("every control is at least 44 px and typed text is 16 px", async ({
+      browser,
+    }) => {
+      const { page, context } = await open(
+        browser,
+        profile.options,
+        GRIDFINITY,
+      );
+      await settled(page);
+      const small = await page.evaluate(() => {
+        const found: string[] = [];
+        for (const element of document.querySelectorAll(
+          "button, input, select, header a",
+        )) {
+          const box = element.getBoundingClientRect();
+          if (box.width === 0 || box.height === 0) continue;
+          if (box.width < 43.5 || box.height < 43.5) {
+            found.push(
+              `${element.tagName.toLowerCase()}#${element.id} ${Math.round(box.width)}x${Math.round(box.height)}`,
+            );
+          }
+        }
+        return found;
+      });
+      expect(small).toEqual([]);
+      const sizes = await page.evaluate(() =>
+        [...document.querySelectorAll("#groups input, #groups select")].map(
+          (input) => getComputedStyle(input).fontSize,
+        ),
+      );
+      expect(sizes).toHaveLength(11);
+      expect(new Set(sizes)).toEqual(new Set(["16px"]));
+      await context.close();
+    });
+  });
+}
+
+for (const path of [
+  "",
+  "?grid_x=8&grid_y=8&height_u=20&label_w=300&label_edge=left",
+  "?grid_x=1&label_w=60&label_style=overhang&height_u=2",
+]) {
+  test(`the Gridfinity page does not overflow sideways at 320 px: ${path || "the defaults"}`, async ({
+    browser,
+  }) => {
+    const { page, context, watched } = await open(
+      browser,
+      {
+        viewport: { width: 320, height: 700 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+      },
+      `${GRIDFINITY}${path}`,
+    );
+    await settled(page);
+    const overflow = await page.evaluate(() => {
+      const wide: string[] = [];
+      const limit = document.documentElement.clientWidth;
+      for (const element of document.querySelectorAll("body *")) {
+        const box = element.getBoundingClientRect();
+        if (box.width > 0 && (box.right > limit + 0.5 || box.left < -0.5)) {
+          wide.push(
+            `${element.tagName.toLowerCase()}.${element.className} ${Math.round(box.left)}..${Math.round(box.right)}`,
+          );
+        }
+      }
+      return { scroll: document.documentElement.scrollWidth, limit, wide };
+    });
+    expect(overflow.scroll).toBeLessThanOrEqual(overflow.limit);
+    expect(overflow.wide).toEqual([]);
+    expect(watched.problems).toEqual([]);
+    await context.close();
+  });
+}
+
+test("the landing page links to the Gridfinity bin generator", async ({
+  browser,
+}) => {
+  const context = await browser.newContext(PROFILES[1].options);
+  const page = await context.newPage();
+  await page.goto(`${origin}${BASE_PATH}`);
+  await page
+    .getByRole("link", { name: "Open the Gridfinity bin generator" })
+    .click();
+  await expect(page).toHaveURL(`${origin}${BASE_PATH}gridfinity/`);
+  await expect(page.locator("h1")).toHaveText(
+    "Gridfinity bin with a shelf for a label",
+  );
+  await context.close();
+});

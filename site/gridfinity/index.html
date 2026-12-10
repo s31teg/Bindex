@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gridfinity bin with a shelf for a label</title>
+    <meta
+      name="description"
+      content="Choose the grid size of a Gridfinity bin and the edge its label goes on, see it in 3D, and download it as STL or 3MF. It runs in your browser."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../insert/insert.css" />
+    <link rel="stylesheet" href="gridfinity.css" />
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="../">
+        <picture>
+          <source
+            srcset="../assets/mark-dark.svg"
+            media="(prefers-color-scheme: dark)"
+          />
+          <img src="../assets/mark.svg" alt="" width="28" height="28" />
+        </picture>
+        <span>Bindex</span>
+      </a>
+      <nav aria-label="Site">
+        <a href="../">About</a>
+        <a href="https://github.com/s31teg/Bindex">Repository</a>
+      </nav>
+    </header>
+
+    <main class="page">
+      <section class="intro">
+        <h1>Gridfinity bin with a shelf for a label</h1>
+        <p>
+          A Gridfinity bin of the grid size you choose, with a flat shelf along
+          one edge for a stuck-on label. Under the shelf there is either a
+          slope down to the wall, which prints with no supports, or nothing:
+          an overhang that leaves the bin open under the label. Choose the
+          size, the edge and your label, check the preview, and download a file
+          for your slicer.
+        </p>
+        <p class="quiet">
+          Everything happens in your browser. Nothing is uploaded, nothing is
+          stored, and the page asks no other site for anything.
+        </p>
+        <noscript>
+          <p class="notice">
+            This page needs JavaScript to draw the bin and make the file.
+          </p>
+        </noscript>
+      </section>
+
+      <aside class="result" aria-label="Preview and downloads">
+        <div class="stage" id="stage">
+          <canvas
+            id="preview"
+            tabindex="0"
+            role="img"
+            aria-label="3D preview of the bin"
+            aria-describedby="preview-help"
+          ></canvas>
+          <p class="stage-note" id="stage-stale" hidden>
+            Greyed: this is the last bin that was valid. Fix the values below
+            to update it.
+          </p>
+          <p class="stage-empty" id="stage-empty" hidden>
+            There is no valid bin to show yet. Fix the values marked below.
+          </p>
+          <p class="stage-empty" id="stage-nogl" hidden>
+            This browser cannot draw the 3D preview (WebGL is off or missing).
+            Everything else works: type your values and download the file.
+          </p>
+          <div class="zoom" id="zoom">
+            <button type="button" class="icon-button" id="zoom-out" aria-label="Zoom out">
+              <span aria-hidden="true">&minus;</span>
+            </button>
+            <button type="button" class="icon-button" id="zoom-in" aria-label="Zoom in">
+              <span aria-hidden="true">+</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="views" id="views" role="group" aria-label="View of the bin">
+          <button type="button" data-view="front" aria-pressed="false">Front three-quarter</button>
+          <button type="button" data-view="back" aria-pressed="true">Back three-quarter</button>
+          <button type="button" data-view="top" aria-pressed="false">Top</button>
+          <button type="button" data-view="side" aria-pressed="false">Side</button>
+        </div>
+
+        <p class="small quiet" id="preview-help">
+          Drag to turn it, pinch or scroll to zoom. With the keyboard, the
+          arrow keys turn it and plus and minus zoom.
+        </p>
+        <p class="caption" id="caption"></p>
+
+        <dl class="sizes" aria-label="Sizes worked out from the values">
+          <div>
+            <dt>Outside width</dt>
+            <dd><span data-derived="out_w">-</span> mm</dd>
+          </div>
+          <div>
+            <dt>Outside depth</dt>
+            <dd><span data-derived="out_d">-</span> mm</dd>
+          </div>
+          <div>
+            <dt>Height</dt>
+            <dd><span data-derived="out_h">-</span> mm</dd>
+          </div>
+          <div>
+            <dt>Label shelf depth</dt>
+            <dd><span data-derived="shelf_d">-</span> mm</dd>
+          </div>
+        </dl>
+
+        <div class="status" id="status" role="status" aria-live="polite"></div>
+
+        <div class="downloads">
+          <button type="button" class="primary" id="download-stl">Download STL</button>
+          <button type="button" class="secondary" id="download-3mf">Download 3MF</button>
+        </div>
+        <p class="small quiet" id="download-note"></p>
+        <p class="small" id="download-done" role="status" aria-live="polite"></p>
+      </aside>
+
+      <form class="values" id="values" novalidate>
+        <div class="values-head">
+          <h2>Your bin</h2>
+          <button type="button" class="secondary" id="reset">Reset to the defaults</button>
+        </div>
+        <p class="small quiet">
+          The address of this page holds your values, so you can copy it to
+          share or keep this bin.
+        </p>
+        <div id="groups"></div>
+      </form>
+
+      <section class="notes print" aria-labelledby="print-title">
+        <h2 id="print-title">Printing it</h2>
+        <ul>
+          <li>Print it standing on its feet, open side up.</li>
+          <li>
+            With the slope, nothing overhangs by more than 45 degrees, so it
+            needs no supports. The slope is solid, so it uses more plastic than
+            the overhang; your slicer's infill decides how much.
+          </li>
+          <li>
+            With the overhang, the shelf is a flat plate with the bin open under
+            it. Turn on supports under it, or let your printer bridge it when
+            the label's edge is a short one.
+          </li>
+          <li>
+            Under a stacking lip the shelf sits a little below the rim, and it
+            starts where the lip ends, so the label is clear of the lip and of
+            a bin stacked on top.
+          </li>
+          <li>
+            STL carries only the shape, in millimetres by convention. 3MF states
+            its unit and names the object. Use whichever your slicer opens.
+          </li>
+        </ul>
+      </section>
+
+      <section class="notes checked" aria-labelledby="checked-title">
+        <h2 id="checked-title">What has and has not been checked</h2>
+        <p><strong>Checked.</strong></p>
+        <ul>
+          <li>
+            Hundreds of combinations of grid size, height, edge, shelf and lip
+            were each made into one closed solid with every face pointing
+            outward, the right outside size, and no face passing through
+            another.
+          </li>
+          <li>
+            A label too wide for its edge, a shelf that would close the bin, and
+            an overhang with no room under it are refused, with a sentence that
+            says which value to change.
+          </li>
+        </ul>
+        <p><strong>Not checked.</strong></p>
+        <ul>
+          <li>
+            Nobody on the project has printed a generated bin yet. The grid
+            (42 mm units, 7 mm height units), the feet and the stacking lip
+            follow the published Gridfinity dimensions as this project
+            understands them. Print a small bin first and try it on your
+            baseplate and under another bin.
+          </li>
+          <li>
+            The bin has no magnet or screw holes, no dividers and no scoop.
+          </li>
+        </ul>
+        <p class="small quiet">
+          Part of <a href="../">Bindex</a>, an open-source workshop inventory.
+          The source of this page is in the
+          <a href="https://github.com/s31teg/Bindex">repository</a>, under the
+          <code>site</code> folder, with the same licence. Gridfinity is Zack
+          Freedman's open system of grid bins.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

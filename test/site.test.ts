@@ -158,6 +158,11 @@ describe("the site asks nothing of any other origin", () => {
       "site/insert/geometry.js",
       "site/insert/stl.js",
       "site/insert/threemf.js",
+      "site/gridfinity/index.html",
+      "site/gridfinity/gridfinity.css",
+      "site/gridfinity/page.js",
+      "site/gridfinity/params.js",
+      "site/gridfinity/geometry.js",
     ]) {
       expect(existsSync(join(root, f)), f).toBe(true);
     }
