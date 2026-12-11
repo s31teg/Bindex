@@ -23,8 +23,8 @@ import { writeThreeMf } from "../site/insert/threemf.js";
 import { checkMesh, findCrossings, isClean } from "./helpers/mesh-check";
 
 /**
- * The margin these tests' numbers are written for. The default (1.8 mm, the
- * same border round the pocket as the scoop insert has) is tested by name,
+ * The margin these tests' numbers are written for. The default (1.2 mm, so
+ * that a 35 mm label fits the edge of a bin one unit wide) is tested by name,
  * and the sweep over many sizes uses it.
  */
 const MARGIN = { label_margin: 1 };
@@ -63,7 +63,7 @@ describe("the Gridfinity bin's values", () => {
       scoop_r: 8,
       label_w: 35,
       label_d: 15,
-      label_margin: 1.8,
+      label_margin: 1.2,
       shelf_thick: 1.2,
       label_pocket: "yes",
       pocket_clear: 0.3,
@@ -718,26 +718,32 @@ function roundedRib(out: number) {
   return 0.8 * out + out * out - 6 * ((out * out) / 2) * Math.sin(Math.PI / 12);
 }
 
-describe("the default margin round the label", () => {
-  it("leaves the border round the pocket that the scoop insert has: 1.5 mm", () => {
+describe("the margin round the label", () => {
+  it("is 1.2 mm, which leaves 0.9 mm of shelf round the pocket", () => {
     const result = checkValues({});
     if (!result.ok) throw new Error("the defaults are refused");
     const v = result.values;
     const d = deriveValues(v);
-    expect(v.label_margin - v.pocket_clear).toBeCloseTo(1.5, 9);
-    // The shelf: 1.65 under the lip, the 15 mm label and 1.8 on each side.
-    expect(d.shelf_d).toBeCloseTo(1.65 + 15 + 3.6, 9);
-    expect(d.pocket_near - d.under_lip).toBeCloseTo(1.5, 9);
-    expect(d.shelf_d - d.pocket_far).toBeCloseTo(1.5, 9);
+    expect(v.label_margin).toBe(1.2);
+    // The shelf: 1.65 under the lip, the 15 mm label and 1.2 on each side.
+    expect(d.shelf_d).toBeCloseTo(1.65 + 15 + 2.4, 9);
+    expect(d.pocket_near - d.under_lip).toBeCloseTo(0.9, 9);
+    expect(d.shelf_d - d.pocket_far).toBeCloseTo(0.9, 9);
   });
 
-  it("still frees both lines beside a 35 mm label in the middle of a 3 x 3 bin, with a narrower rib next to the shelf", () => {
+  it("lets a 35 mm label sit on the edge of a bin one unit wide", () => {
+    expect(checkValues({ grid_x: 1 }).ok).toBe(true);
+    expect(checkValues({ grid_x: 3, label_edge: "left" }).ok).toBe(true);
+  });
+
+  it("a 1.8 mm margin still frees both lines beside a 35 mm label in the middle of a 3 x 3 bin, with a narrower rib next to the shelf", () => {
     const result = checkValues({
       grid_x: 3,
       grid_y: 3,
       grooves: "yes",
       shelf_width: "label",
       label_pocket: "no",
+      label_margin: 1.8,
     });
     if (!result.ok) throw new Error("refused");
     const v = result.values;

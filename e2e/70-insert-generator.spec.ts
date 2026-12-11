@@ -837,7 +837,7 @@ for (const profile of PROFILES) {
         "Bin 2 x 1 x 6 units, 83.5 x 41.5 x 46.4 mm (width x depth x height)",
       );
       await expect(page.locator('[data-derived="shelf_d"]')).toHaveText(
-        "20.25",
+        "19.05",
       );
 
       // The grid size changes the picture and the sizes.
@@ -921,7 +921,7 @@ for (const profile of PROFILES) {
       // A scoop too large for the bin says how large it can be.
       await setValue(page, "scoop_r", "30");
       await expect(page.locator("#error-scoop_r")).toContainText(
-        "Its radius can be 9.35 mm here.",
+        "Its radius can be 10.55 mm here.",
       );
       await expect(page.locator("#download-stl")).toBeDisabled();
       await setValue(page, "scoop_r", "8");
@@ -987,7 +987,7 @@ for (const profile of PROFILES) {
         `${GRIDFINITY}?grid_x=1&label_w=60`,
       );
       const sentence =
-        'The label is 60 mm wide, but the front edge has room for 34 mm. Make "Units wide" larger, or the label or its margin smaller.';
+        'The label is 60 mm wide, but the front edge has room for 35.2 mm. Make "Units wide" larger, or the label or its margin smaller.';
       await expect(page.locator("#error-label_w")).toHaveText(sentence);
       await expect(page.locator("#status")).toContainText(sentence);
       await expect(page.locator("#f-label_w")).toHaveAttribute(

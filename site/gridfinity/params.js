@@ -204,7 +204,7 @@ export const PARAMETERS = [
     kind: "number",
     name: "label_margin",
     label: "Margin round the label",
-    default: 1.8,
+    default: 1.2,
     unit: "mm",
     meaning: "Free shelf on each side of the label",
     min: 0,
