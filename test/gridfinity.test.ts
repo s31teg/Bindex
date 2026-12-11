@@ -22,8 +22,15 @@ import { STL_TRIANGLE_BYTES, writeStl } from "../site/insert/stl.js";
 import { writeThreeMf } from "../site/insert/threemf.js";
 import { checkMesh, findCrossings, isClean } from "./helpers/mesh-check";
 
+/**
+ * The margin these tests' numbers are written for. The default (1.8 mm, the
+ * same border round the pocket as the scoop insert has) is tested by name,
+ * and the sweep over many sizes uses it.
+ */
+const MARGIN = { label_margin: 1 };
+
 function mustCheck(values: Record<string, unknown>): BinValues {
-  const result = checkValues({ ...defaultValues(), ...values });
+  const result = checkValues({ ...defaultValues(), ...MARGIN, ...values });
   if (!result.ok) {
     throw new Error(result.problems.map((p) => p.message).join(" "));
   }
@@ -31,7 +38,7 @@ function mustCheck(values: Record<string, unknown>): BinValues {
 }
 
 function problems(values: Record<string, unknown>) {
-  const result = checkValues({ ...defaultValues(), ...values });
+  const result = checkValues({ ...defaultValues(), ...MARGIN, ...values });
   return result.ok ? [] : result.problems;
 }
 
@@ -40,7 +47,9 @@ const STYLES = ["slope", "overhang", "scoop"] as const;
 
 describe("the Gridfinity bin's values", () => {
   it("accepts the defaults: 2 x 1 x 6 units, a lip, the label on the front over a slope, in a pocket", () => {
-    const v = mustCheck({});
+    const checked = checkValues({});
+    if (!checked.ok) throw new Error("the defaults are refused");
+    const v = checked.values;
     expect(v).toEqual({
       grid_x: 2,
       grid_y: 1,
@@ -54,7 +63,7 @@ describe("the Gridfinity bin's values", () => {
       scoop_r: 8,
       label_w: 35,
       label_d: 15,
-      label_margin: 1,
+      label_margin: 1.8,
       shelf_thick: 1.2,
       label_pocket: "yes",
       pocket_clear: 0.3,
@@ -272,7 +281,12 @@ describe("the Gridfinity bin's mesh", () => {
     expect(findCrossings(mesh).count).toBe(0);
   });
 
-  it("is a clean solid of the right size for every edge, style and lip over many sizes, with no face through another", () => {
+  /**
+   * Every edge, style and lip over many sizes, each with every one of
+   * `extras`: what is not a clean solid of the right size, or has a face
+   * through another, is a failure.
+   */
+  function sweep(extras: Record<string, unknown>[]) {
     const failures: string[] = [];
     let made = 0;
     let searched = 0;
@@ -292,67 +306,7 @@ describe("the Gridfinity bin's mesh", () => {
       for (const label_edge of EDGES) {
         for (const label_style of STYLES) {
           for (const lip of ["yes", "no"]) {
-            for (const extra of [
-              { grooves: "yes" },
-              {
-                grooves: "yes",
-                shelf_width: "label",
-                label_w: 12,
-                label_pocket: "no",
-              },
-              {
-                grooves: "yes",
-                shelf_width: "label",
-                label_align: "left",
-                label_w: 20,
-                divider_thick: 3,
-                groove_fit: 1,
-              },
-              {
-                grooves: "yes",
-                shelf_width: "label",
-                label_align: "right",
-                label_w: 20,
-                wall: 2,
-                label_d: 8,
-                scoop_r: 3,
-                groove_fit: 0,
-              },
-              {},
-              { label_pocket: "no", shelf_width: "label" },
-              {
-                pocket_r: 0,
-                scoop_r: 0,
-                shelf_width: "label",
-                label_align: "left",
-                label_w: 20,
-              },
-              {
-                shelf_width: "label",
-                label_align: "right",
-                label_w: 12,
-                label_pocket: "no",
-              },
-              { label_align: "left", label_w: 20, label_margin: 2 },
-              {
-                wall: 0.8,
-                shelf_thick: 0.6,
-                label_margin: 0,
-                label_pocket: "no",
-              },
-              {
-                wall: 2,
-                shelf_thick: 3,
-                label_d: 8,
-                label_w: 20,
-                label_margin: 2,
-                scoop_r: 3,
-                pocket_r: 3,
-                pocket_depth: 1.5,
-                shelf_width: "label",
-                label_align: "right",
-              },
-            ]) {
+            for (const extra of extras) {
               const values = {
                 grid_x,
                 grid_y,
@@ -400,10 +354,84 @@ describe("the Gridfinity bin's mesh", () => {
         }
       }
     }
+    return { failures, made, searched };
+  }
+
+  // Two tests, so that neither runs for minutes on a slow machine.
+  it("is a clean solid of the right size for every edge, style and lip over many sizes, with no face through another", () => {
+    const { failures, made, searched } = sweep([
+      {},
+      { label_pocket: "no", shelf_width: "label" },
+      {
+        pocket_r: 0,
+        scoop_r: 0,
+        shelf_width: "label",
+        label_align: "left",
+        label_w: 20,
+      },
+      {
+        shelf_width: "label",
+        label_align: "right",
+        label_w: 12,
+        label_pocket: "no",
+      },
+      { label_align: "left", label_w: 20, label_margin: 2 },
+      {
+        wall: 0.8,
+        shelf_thick: 0.6,
+        label_margin: 0,
+        label_pocket: "no",
+      },
+      {
+        wall: 2,
+        shelf_thick: 3,
+        label_d: 8,
+        label_w: 20,
+        label_margin: 2,
+        scoop_r: 3,
+        pocket_r: 3,
+        pocket_depth: 1.5,
+        shelf_width: "label",
+        label_align: "right",
+      },
+    ]);
     expect(failures).toEqual([]);
-    expect(made).toBeGreaterThanOrEqual(2100);
-    expect(searched).toBeGreaterThanOrEqual(1200);
-  }, 120_000);
+    expect(made).toBeGreaterThanOrEqual(1400);
+    expect(searched).toBeGreaterThanOrEqual(1000);
+  }, 240_000);
+
+  it("is as clean with grooves on its grid lines, over the same sizes", () => {
+    const { failures, made, searched } = sweep([
+      { grooves: "yes" },
+      {
+        grooves: "yes",
+        shelf_width: "label",
+        label_w: 12,
+        label_pocket: "no",
+      },
+      {
+        grooves: "yes",
+        shelf_width: "label",
+        label_align: "left",
+        label_w: 20,
+        divider_thick: 3,
+        groove_fit: 1,
+      },
+      {
+        grooves: "yes",
+        shelf_width: "label",
+        label_align: "right",
+        label_w: 20,
+        wall: 2,
+        label_d: 8,
+        scoop_r: 3,
+        groove_fit: 0,
+      },
+    ]);
+    expect(failures).toEqual([]);
+    expect(made).toBeGreaterThanOrEqual(800);
+    expect(searched).toBeGreaterThanOrEqual(600);
+  }, 240_000);
 
   it("has feet of the Gridfinity section under every unit: 35.6 mm at the bottom, 37.2 mm above the first chamfer", () => {
     const mesh = buildMesh(mustCheck({ grid_x: 2, grid_y: 1 }));
@@ -689,6 +717,44 @@ describe("a shelf only as wide as the label", () => {
 function roundedRib(out: number) {
   return 0.8 * out + out * out - 6 * ((out * out) / 2) * Math.sin(Math.PI / 12);
 }
+
+describe("the default margin round the label", () => {
+  it("leaves the border round the pocket that the scoop insert has: 1.5 mm", () => {
+    const result = checkValues({});
+    if (!result.ok) throw new Error("the defaults are refused");
+    const v = result.values;
+    const d = deriveValues(v);
+    expect(v.label_margin - v.pocket_clear).toBeCloseTo(1.5, 9);
+    // The shelf: 1.65 under the lip, the 15 mm label and 1.8 on each side.
+    expect(d.shelf_d).toBeCloseTo(1.65 + 15 + 3.6, 9);
+    expect(d.pocket_near - d.under_lip).toBeCloseTo(1.5, 9);
+    expect(d.shelf_d - d.pocket_far).toBeCloseTo(1.5, 9);
+  });
+
+  it("still frees both lines beside a 35 mm label in the middle of a 3 x 3 bin, with a narrower rib next to the shelf", () => {
+    const result = checkValues({
+      grid_x: 3,
+      grid_y: 3,
+      grooves: "yes",
+      shelf_width: "label",
+      label_pocket: "no",
+    });
+    if (!result.ok) throw new Error("refused");
+    const v = result.values;
+    const d = deriveValues(v);
+    expect(d.grooves_away).toHaveLength(2);
+    expect(d.grooves_along).toHaveLength(2);
+    const mesh = buildMesh(v);
+    expect(isClean(checkMesh(mesh))).toBe(true);
+    expect(findCrossings(mesh).count).toBe(0);
+    // The shelf starts 42.5 mm from the wall and the slot ends at 41.6: less
+    // the 0.4 mm gap, the rib between them is 0.5 mm wide.
+    const plain = measureMesh(buildMesh({ ...v, grooves: "no" }));
+    const ribs =
+      (14 * roundedRib(d.rib_out) + 2 * 0.5 * d.rib_out) * (d.shelf_z - 7);
+    expect(measureMesh(mesh).volume - plain.volume).toBeCloseTo(ribs, 6);
+  });
+});
 
 describe("grooves for dividers on the grid lines", () => {
   it("are off by default, and with them every grid line clear of the label gets one", () => {

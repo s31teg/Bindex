@@ -28,6 +28,8 @@ export const README_PICTURES = [
   "labels.png",
   "insert-preview.png",
   "insert-preview-dark.png",
+  "gridfinity-preview.png",
+  "gridfinity-preview-dark.png",
 ] as const;
 
 export type ReadmePicture = (typeof README_PICTURES)[number];
@@ -36,4 +38,10 @@ export type ReadmePicture = (typeof README_PICTURES)[number];
 export const INSERT_PICTURES = [
   "insert-preview.png",
   "insert-preview-dark.png",
+] as const satisfies readonly ReadmePicture[];
+
+/** The pictures of the Gridfinity bin generator's preview: light, and dark for a reader in the dark scheme. */
+export const GRIDFINITY_PICTURES = [
+  "gridfinity-preview.png",
+  "gridfinity-preview-dark.png",
 ] as const satisfies readonly ReadmePicture[];

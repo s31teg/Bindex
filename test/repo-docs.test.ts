@@ -27,7 +27,11 @@ import {
 import { archivedWords } from "../src/lib/archived-words";
 import { LOCATION_KINDS } from "../src/lib/domain";
 import { NO_NAVIGATION_WORDS } from "../src/lib/navigation/back";
-import { INSERT_PICTURES, README_PICTURES } from "./helpers/readme-pictures";
+import {
+  GRIDFINITY_PICTURES,
+  INSERT_PICTURES,
+  README_PICTURES,
+} from "./helpers/readme-pictures";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path: string) => readFileSync(join(root, path), "utf8");
@@ -176,6 +180,22 @@ describe("public repository files", () => {
         readme,
       )?.[1] as string;
     expect(section.indexOf("<picture>")).toBeGreaterThan(0);
+    expect(section.indexOf("<picture>")).toBeLessThan(section.indexOf("\n- "));
+  });
+
+  it("shows the Gridfinity bin's preview the same way, in its own section", () => {
+    const [light, dark] = GRIDFINITY_PICTURES;
+    const readme = read("README.md");
+    const section =
+      /## A Gridfinity bin with a label shelf\n([\s\S]*?)\n## /.exec(
+        readme,
+      )?.[1] as string;
+    expect(section).toMatch(
+      new RegExp(
+        `<picture>\\s*<source media="\\(prefers-color-scheme: dark\\)" srcset="docs/screenshots/${dark}">\\s*<img src="docs/screenshots/${light}" alt="[^"]+"[^>]*>\\s*</picture>`,
+      ),
+    );
+    expect(section).toContain("https://s31teg.github.io/Bindex/gridfinity/");
     expect(section.indexOf("<picture>")).toBeLessThan(section.indexOf("\n- "));
   });
 

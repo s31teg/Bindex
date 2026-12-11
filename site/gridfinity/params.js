@@ -204,7 +204,7 @@ export const PARAMETERS = [
     kind: "number",
     name: "label_margin",
     label: "Margin round the label",
-    default: 1,
+    default: 1.8,
     unit: "mm",
     meaning: "Free shelf on each side of the label",
     min: 0,
@@ -307,6 +307,8 @@ export const PARAMETERS = [
 export const GROOVE_HOLD = 1.5;
 /** The width of each of a groove's two ribs, where there is no room to round it into the wall. */
 export const RIB_WIDTH = 1.2;
+/** The narrowest a square rib is made, where the label's shelf is close. */
+export const RIB_MIN = 0.5;
 /** The flat tip of a rib that is rounded into the wall. */
 export const RIB_TIP = 0.8;
 /** Straight pieces in a rib's rounding. */
@@ -420,6 +422,8 @@ export function deriveValues(v) {
   // side wall to side wall; a line away from it runs from the label's wall
   // to the far wall.
   const groove_half = v.divider_thick / 2 + v.groove_fit + RIB_WIDTH;
+  // Next to the shelf a rib may be narrower, down to RIB_MIN.
+  const groove_least = groove_half - RIB_WIDTH + RIB_MIN;
   const shelf_reach = shelf_d + (v.label_style === "scoop" ? v.scoop_r : 0);
   const lines = (/** @type {number} */ n) =>
     Array.from(
@@ -429,14 +433,14 @@ export function deriveValues(v) {
   const on = v.grooves === "yes";
   const grooves_along = on
     ? lines(across ? v.grid_y : v.grid_x).filter(
-        (a) => a - groove_half >= shelf_reach + GROOVE_GAP - 1e-9,
+        (a) => a - groove_least >= shelf_reach + GROOVE_GAP - 1e-9,
       )
     : [];
   const grooves_away = on
     ? lines(across ? v.grid_x : v.grid_y).filter(
         (e) =>
-          e + groove_half <= tab_from - GROOVE_GAP + 1e-9 ||
-          e - groove_half >= tab_to + GROOVE_GAP - 1e-9,
+          e + groove_least <= tab_from - GROOVE_GAP + 1e-9 ||
+          e - groove_least >= tab_to + GROOVE_GAP - 1e-9,
       )
     : [];
   // The ribs stand out past the lip, and at least by the radius of the

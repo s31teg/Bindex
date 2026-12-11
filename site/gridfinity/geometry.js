@@ -592,15 +592,14 @@ export function buildMesh(values) {
       const slot = c + dir * slotHalf;
       const end = slot + dir * (RIB_TIP + ribOut);
       const round = end >= min - WELD && end <= max + WELD;
+      // A square rib is narrower where the label's shelf is close.
+      const square =
+        slot + dir * Math.min(RIB_WIDTH, dir > 0 ? max - slot : slot - min);
       // The loop the ribs end at has only their two ends, on the wall.
       if (flat) {
-        return [
-          onWall(k, round ? end : slot + dir * RIB_WIDTH, 0, z),
-          onWall(k, slot, 0, z),
-        ];
+        return [onWall(k, round ? end : square, 0, z), onWall(k, slot, 0, z)];
       }
       if (!round) {
-        const square = slot + dir * RIB_WIDTH;
         return [
           onWall(k, square, 0, z),
           onWall(k, square, off, z),

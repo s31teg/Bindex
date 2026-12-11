@@ -679,6 +679,7 @@ async function insertPicture(
   browser: Browser,
   scheme: "light" | "dark",
   name: ReadmePicture,
+  path = "/insert/",
 ): Promise<void> {
   const server = createServer(serveSite);
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -695,7 +696,7 @@ async function insertPicture(
     const problems: string[] = [];
     page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
     page.on("pageerror", (e) => problems.push(String(e)));
-    await page.goto(`${origin}/insert/`);
+    await page.goto(`${origin}${path}`);
     await expect(page.locator("#status")).toContainText(/\S/);
     await expect(page.locator("#views button[aria-pressed=true]")).toHaveText(
       "Back three-quarter",
@@ -1446,6 +1447,16 @@ body{width:1600px;height:800px;display:flex;align-items:center;justify-content:c
     }
     if (wanted("insert-preview-dark.png")) {
       await insertPicture(browser, "dark", "insert-preview-dark.png");
+    }
+
+    // --- the Gridfinity bin generator's preview: a 3 x 3 bin with a shelf only as wide as the
+    // label, grooves on the grid lines and its four dividers in place ---------------------------
+    const bin = "/gridfinity/?grid_x=3&grid_y=3&shelf_width=label&grooves=yes";
+    if (wanted("gridfinity-preview.png")) {
+      await insertPicture(browser, "light", "gridfinity-preview.png", bin);
+    }
+    if (wanted("gridfinity-preview-dark.png")) {
+      await insertPicture(browser, "dark", "gridfinity-preview-dark.png", bin);
     }
 
     // --- the storage box picture: Box 07 on the Wall rack, with its four bags (design/screens.md,

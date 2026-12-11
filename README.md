@@ -52,6 +52,22 @@ Bindex's owner keeps parts in organiser boxes. The repository also holds a small
 - **What was checked.** At the default dimensions the generated shape matches the original design's volume, surface area, centre of mass and bounding box, and the surface lies within a few hundredths of a millimetre of a reference mesh of it. Hundreds of combinations of values, from each field's lowest to its highest, each gave a closed solid with every face pointing outward and a volume that agrees with a second calculation written from the description of the shape; more than a hundred of them were also searched for faces that pass through each other, and none had any; both file writers are read back by the tests. A combination that would fold the shape over itself, leave no flat base, leave the label pocket without a wall or make the insert deeper than the bin is refused with a sentence that says which value to change. Testing cannot try every combination, so an odd accepted one could still make a poor shape.
 - **What was not.** Nobody on the project has printed a generated file or sliced one, and the 3MF has not been tried against a 3MF validator. The STL and the 3MF of two sizes were loaded once with the command line of Bambu Studio 02.09.02.62, which read each as one sound part of the right size. Treat the first print as a test.
 
+## A Gridfinity bin with a label shelf
+
+A second page makes a **Gridfinity bin** of the grid size you choose, with a flat shelf on one edge for the same 35 x 15 mm label. The shelf runs the whole edge or is only as wide as the label (in the middle, or at the left or right), and under it there is a slope, an overhang or a scoop. The label can sit in a shallow pocket. If you want to split the bin up, it can have **grooves on the grid lines** with **dividers** that slide in and slot through each other: four of them make nine compartments in a 3 x 3 bin, and the grooves round each compartment's corners at the walls like the bin's own.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/gridfinity-preview-dark.png">
+    <img src="docs/screenshots/gridfinity-preview.png" alt="The generator's 3D preview of a 3 x 3 Gridfinity bin: an open box on Gridfinity feet with a stacking lip, a small shelf with a label pocket in the middle of one edge, and four dividers standing in grooves on the grid lines, crossing to make nine compartments, with zoom buttons and four view buttons (front three-quarter, back three-quarter, top and side)" width="560">
+  </picture>
+</p>
+
+- **Where.** <https://s31teg.github.io/Bindex/gridfinity/>, from the same [`site/`](site/) folder; [docs/site.md](docs/site.md) describes it. Like the insert page it runs in your browser and asks nothing of any other site.
+- **The files.** STL or 3MF. With grooves, the file holds the bin and a divider for every groove, lying flat beside it; your slicer can split them into separate objects.
+- **What was checked.** Thousands of combinations of size, edge, shelf, pocket, lip and grooves were each made into a closed solid of the right outside size with no face passing through another, and a combination that cannot work is refused with a sentence that says which value to change.
+- **What was not.** Nobody on the project has printed one. The Gridfinity dimensions (42 mm units, 7 mm height units, the feet and the stacking lip) follow the published dimensions as this project understands them and were not tried on a baseplate, and the play of a divider in its groove is a first guess. Treat the first print as a test.
+
 ## Screenshots
 
 <table>
