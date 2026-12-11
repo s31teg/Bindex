@@ -178,11 +178,6 @@ code {
   text-underline-offset: 3px;
 }
 
-.brand span {
-  font-size: 20px;
-  letter-spacing: -0.01em;
-}
-
 /* Page grid: one column on a phone, the form beside the preview on a desktop. */
 .page {
   display: grid;

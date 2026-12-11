@@ -13,7 +13,7 @@ A block that sits at the front of one bin. Its top is a flat shelf with a shallo
 ```
 site/
   index.html          the landing page: what Bindex is, a link to the generator, a link to the repository
-  assets/             the Bindex mark and the tab icon (copies of design/brand files)
+  assets/             the Bindex lockup and the tab icon (copies of design/brand files)
   insert/
     index.html        the generator page
     insert.css        the stylesheet (the colours of design/tokens.json, light and dark)

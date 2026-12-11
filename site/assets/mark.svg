@@ -1,6 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">
-  <!-- Bindex mark, light surfaces. Grid: 8 x 8 units, 1 unit = 30 (= 2 px at 16 px, 3 dots at 24 printer dots, 4 dots at 32). Bin = back wall, floor and front wall, each 2 units thick; one 2 x 2 module sits in the bin with 1-unit gaps; front wall and module top at 3 units. -->
-  <!-- Usage: the bowl stays open and the gaps stay 1 unit; never close it into a square-in-square. -->
-  <path fill="#0E0F12" d="M0 0H60V180H180V90H240V240H0Z"/>
-  <rect fill="#2F3CFF" x="90" y="90" width="60" height="60"/>
-</svg>
