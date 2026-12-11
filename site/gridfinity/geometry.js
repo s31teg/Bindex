@@ -17,10 +17,13 @@ import {
   CLEARANCE,
   deriveValues,
   FLOOR_Z,
+  GROOVE_GAP,
   LIP_HEIGHT,
   LIP_REACH,
   OUTER_RADIUS,
   PITCH,
+  RIB_STEPS,
+  RIB_TIP,
   RIB_WIDTH,
 } from "./params.js";
 
@@ -560,10 +563,13 @@ export function buildMesh(values) {
           : [x0 + off, c, z];
   /**
    * A stretch of bare wall cut into parts by the grooves that fall in it.
+   * A rib is rounded into the wall when its rounding stays between `min`
+   * and `max` along the side.
    * @param {Part} part @param {number} k @param {number} z @param {boolean} flat
+   * @param {number} min @param {number} max
    * @returns {Part[]}
    */
-  const ribbed = (part, k, z, flat) => {
+  const ribbed = (part, k, z, flat, min, max) => {
     const { points, axis, sign } = part;
     const first = sign * points[0][axis];
     const last = sign * points[points.length - 1][axis];
@@ -575,24 +581,64 @@ export function buildMesh(values) {
     let row = [points[0]];
     let i = 1;
     const off = flat ? 0 : ribOut;
+    /**
+     * One rib, from the wall at its outer end to the wall at the slot:
+     * rounded into the wall where there is room, else square.
+     * @param {number} c @param {number} side  -1: before the slot, 1: after it.
+     * @returns {P3[]}
+     */
+    const rib = (c, side) => {
+      const dir = side * sign;
+      const slot = c + dir * slotHalf;
+      const end = slot + dir * (RIB_TIP + ribOut);
+      const round = end >= min - WELD && end <= max + WELD;
+      // The loop the ribs end at has only their two ends, on the wall.
+      if (flat) {
+        return [
+          onWall(k, round ? end : slot + dir * RIB_WIDTH, 0, z),
+          onWall(k, slot, 0, z),
+        ];
+      }
+      if (!round) {
+        const square = slot + dir * RIB_WIDTH;
+        return [
+          onWall(k, square, 0, z),
+          onWall(k, square, off, z),
+          onWall(k, slot, off, z),
+          onWall(k, slot, 0, z),
+        ];
+      }
+      /** @type {P3[]} */
+      const out = [];
+      for (let j = 0; j <= RIB_STEPS; j++) {
+        const a = (j / RIB_STEPS) * (Math.PI / 2);
+        out.push(
+          onWall(
+            k,
+            end - dir * ribOut * Math.sin(a),
+            j === RIB_STEPS ? off : off * (1 - Math.cos(a)),
+            z,
+          ),
+        );
+      }
+      out.push(onWall(k, slot, off, z), onWall(k, slot, 0, z));
+      return out;
+    };
     for (const c of here) {
-      const at = [
-        c - sign * (slotHalf + RIB_WIDTH),
-        c - sign * slotHalf,
-        c + sign * slotHalf,
-        c + sign * (slotHalf + RIB_WIDTH),
-      ];
-      while (i < points.length && sign * points[i][axis] < sign * at[0] - WELD)
+      const before = rib(c, -1);
+      const after = rib(c, 1).reverse();
+      while (
+        i < points.length &&
+        sign * points[i][axis] < sign * before[0][axis] - WELD
+      )
         row.push(points[i++]);
-      const wall = at.map((u) => onWall(k, u, 0, z));
-      const out = at.map((u) => onWall(k, u, off, z));
       parts.push(
-        { points: [...row, wall[0]], axis, sign },
-        { points: [wall[0], out[0], out[1], wall[1]], axis, sign, rib: true },
-        { points: [wall[1], wall[2]], axis, sign },
-        { points: [wall[2], out[2], out[3], wall[3]], axis, sign, rib: true },
+        { points: [...row, before[0]], axis, sign },
+        { points: before, axis, sign, rib: true },
+        { points: [before[before.length - 1], after[0]], axis, sign },
+        { points: after, axis, sign, rib: true },
       );
-      row = [wall[3]];
+      row = [after[after.length - 1]];
     }
     parts.push({ points: [...row, ...points.slice(i)], axis, sign });
     return parts;
@@ -641,13 +687,22 @@ export function buildMesh(values) {
       const label = sideParts(loop, 0);
       loop.parts = [
         [
-          ...ribbed(label[0], 0, z, flat),
+          ...ribbed(label[0], 0, z, flat, x0 + rIn, tabL - GROOVE_GAP),
           label[1],
           label[2],
           label[3],
-          ...ribbed(label[4], 0, z, flat),
+          ...ribbed(label[4], 0, z, flat, tabR + GROOVE_GAP, x1 - rIn),
         ],
-        ...[1, 2, 3].map((k) => ribbed(sideParts(loop, k)[0], k, z, flat)),
+        ...[1, 2, 3].map((k) =>
+          ribbed(
+            sideParts(loop, k)[0],
+            k,
+            z,
+            flat,
+            k === 2 ? x0 + rIn : y0 + d.shelf_reach + GROOVE_GAP,
+            k === 2 ? x1 - rIn : y1 - rIn,
+          ),
+        ),
       ];
     }
     return loop;
@@ -695,8 +750,13 @@ export function buildMesh(values) {
   for (const side of shelfEdge.parts ?? []) {
     for (const part of side) {
       if (!part.rib) continue;
-      const [a, b, c, e] = part.points;
-      face(m, turn(a, b, c) > 0 ? [a, b, c, e] : [e, c, b, a]);
+      const top = part.points;
+      let area = 0;
+      for (let i = 0; i < top.length; i++) {
+        const q = top[(i + 1) % top.length];
+        area += top[i][0] * q[1] - q[0] * top[i][1];
+      }
+      face(m, area > 0 ? top : [...top].reverse());
     }
   }
 

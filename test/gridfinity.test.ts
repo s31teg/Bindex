@@ -681,6 +681,15 @@ describe("a shelf only as wide as the label", () => {
   });
 });
 
+/**
+ * The section of a rib that is rounded into the wall: a 0.8 mm tip, and a
+ * square of the rib's height less the quarter circle (in six pieces) that
+ * rounds the compartment's corner.
+ */
+function roundedRib(out: number) {
+  return 0.8 * out + out * out - 6 * ((out * out) / 2) * Math.sin(Math.PI / 12);
+}
+
 describe("grooves for dividers on the grid lines", () => {
   it("are off by default, and with them every grid line clear of the label gets one", () => {
     expect(deriveValues(mustCheck({ grid_x: 3, grid_y: 3 }))).toMatchObject({
@@ -732,7 +741,7 @@ describe("grooves for dividers on the grid lines", () => {
     ).toMatchObject({ grooves_along: [], grooves_away: [] });
   });
 
-  it("adds two ribs at each end of a line, from the floor to the top of the wall", () => {
+  it("adds two ribs at each end of a line, from the floor to the top of the wall, rounded into the wall", () => {
     for (const lip of ["yes", "no"]) {
       const base = {
         grid_x: 1,
@@ -746,10 +755,12 @@ describe("grooves for dividers on the grid lines", () => {
       const mesh = buildMesh(v);
       expect(isClean(checkMesh(mesh))).toBe(true);
       expect(findCrossings(mesh).count).toBe(0);
-      // Past the lip by 1.5 mm, so that a divider goes in from above.
-      expect(d.rib_out).toBeCloseTo(lip === "yes" ? 2.6 - 0.95 + 1.5 : 1.5, 9);
-      // Two lines, two ends each, two ribs at each end.
-      const ribs = 8 * 1.2 * d.rib_out * (d.shelf_z - 7);
+      // Past the lip by 1.5 mm, so that a divider goes in from above, and
+      // at least the radius of the bin's inside corners (3.75 less the wall).
+      expect(d.rib_out).toBeCloseTo(lip === "yes" ? 2.6 - 0.95 + 1.5 : 2.8, 9);
+      // Two lines, two ends each, two ribs at each end, each rounded into
+      // the wall like the bin's own corners.
+      const ribs = 8 * roundedRib(d.rib_out) * (d.shelf_z - 7);
       expect(measureMesh(mesh).volume - plain.volume).toBeCloseTo(ribs, 6);
     }
   });
@@ -767,8 +778,10 @@ describe("grooves for dividers on the grid lines", () => {
     const mesh = buildMesh(v);
     expect(isClean(checkMesh(mesh))).toBe(true);
     expect(findCrossings(mesh).count).toBe(0);
-    // Four lines, two ends each, two ribs at each end.
-    const ribs = 16 * 1.2 * d.rib_out * (d.shelf_z - 7);
+    // Four lines, two ends each, two ribs at each end. The two ribs next to
+    // the label's shelf have no room to be rounded: they are 1.2 mm square.
+    const ribs =
+      (14 * roundedRib(d.rib_out) + 2 * 1.2 * d.rib_out) * (d.shelf_z - 7);
     expect(measureMesh(mesh).volume - plain.volume).toBeCloseTo(ribs, 6);
     // The ribs are the same on both sides: the bin stays balanced side to side.
     expect(Math.abs(measureMesh(mesh).centreOfMass[0])).toBeLessThan(1e-6);
@@ -792,8 +805,9 @@ describe("grooves for dividers on the grid lines", () => {
         ys.add(Math.round(mesh.positions[3 * i + 1] * 1000) / 1000);
       }
     }
-    // The line is at the middle of a two-unit bin; ribs 1.2 wide round a 2.6 slot.
-    expect([...ys].sort((a, b) => a - b)).toEqual([-2.5, -1.3, 1.3, 2.5]);
+    // The line is at the middle of a two-unit bin; the ribs' 0.8 mm tips
+    // on each side of a 2.6 mm slot.
+    expect([...ys].sort((a, b) => a - b)).toEqual([-2.1, -1.3, 1.3, 2.1]);
   });
 
   it("makes a divider that goes in past the lip", () => {

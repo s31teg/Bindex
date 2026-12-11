@@ -273,7 +273,7 @@ export const PARAMETERS = [
     label: "Divider grooves",
     default: "no",
     meaning:
-      "Grooves on the inside walls at each grid line that is clear of the label, and a divider for each, slotted where two cross",
+      "Grooves on the inside walls at each grid line that is clear of the label, and a divider for each, slotted where two cross. The grooves round the corners at the walls like the bin's own",
     options: [
       { value: "no", label: "No grooves" },
       { value: "yes", label: "Grooves and dividers" },
@@ -305,8 +305,12 @@ export const PARAMETERS = [
 
 /** How far a groove's ribs hold a divider's end, past the stacking lip. */
 export const GROOVE_HOLD = 1.5;
-/** The width of each of a groove's two ribs. */
+/** The width of each of a groove's two ribs, where there is no room to round it into the wall. */
 export const RIB_WIDTH = 1.2;
+/** The flat tip of a rib that is rounded into the wall. */
+export const RIB_TIP = 0.8;
+/** Straight pieces in a rib's rounding. */
+export const RIB_STEPS = 6;
 /** The least room between a groove and the label's shelf. */
 export const GROOVE_GAP = 0.4;
 /** How much shorter and lower than its place a divider is, at each end. */
@@ -435,7 +439,9 @@ export function deriveValues(v) {
           e - groove_half >= tab_to + GROOVE_GAP - 1e-9,
       )
     : [];
-  const rib_out = under_lip + GROOVE_HOLD;
+  // The ribs stand out past the lip, and at least by the radius of the
+  // bin's inside corners: they round each compartment's corners the same.
+  const rib_out = Math.max(under_lip + GROOVE_HOLD, r_in);
   return {
     /** Each groove's place: for a line along the label's edge, its distance from the label's wall (inside face); for a line away from it, its distance from the left wall. */
     grooves_along,
@@ -443,6 +449,8 @@ export function deriveValues(v) {
     /** How far a groove's ribs stand out from the wall, and half a groove's whole width. */
     rib_out,
     groove_half,
+    /** How far the shelf and what is under it reach in from the label's wall. */
+    shelf_reach,
     /** The dividers: the length of one along the label's edge and of one away from it, and their height. */
     divider_along: edge_in - 2 * under_lip - 2 * DIVIDER_PLAY,
     divider_away: reach_in - 2 * under_lip - 2 * DIVIDER_PLAY,
